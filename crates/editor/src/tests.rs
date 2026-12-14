@@ -960,13 +960,45 @@ fn a_list_of_values_opens_on_the_iteration_shown() {
     let mut painted = Vec::new();
     for time in [0.0, 0.1] {
         let mut output = ctx.run_ui(input(time), |ui| {
-            crate::series::show(ui, "n", &series, Theme::Light, false);
+            crate::series::show(ui, "n", &series, Theme::Light, None, false);
         });
         painted = texts(&std::mem::take(&mut output.shapes));
         output.drop_without_applying_deltas();
     }
     assert!(painted.iter().any(|text| text.contains("901  v900")), "{painted:?}");
     assert!(!painted.iter().any(|text| text.contains("  1  v0")), "{painted:?}");
+}
+
+/// The curve follows the paint of a number wire in a real drawing in both colour modes.
+#[test]
+fn a_series_curve_gets_its_paint_from_a_real_number_wire() {
+    let plain = drawing(ARMS, &ViewState::default());
+    let coloured =
+        drawing(ARMS, &ViewState { appearance: labcraft_diagram::Appearance { by_type: true, ..Default::default() }, ..ViewState::default() });
+    let group = plain.groups.iter().position(|group| group.wire.as_ref().is_some_and(|wire| wire.value == "a")).expect("number wire a");
+
+    assert_eq!(crate::series::wire_token(&plain, group), Some("wire.data"));
+    assert_eq!(crate::series::wire_token(&coloured, group), Some("type.number"));
+}
+
+/// A frame input already shows its name at the terminal, so its wire need not draw a label of its own.
+#[test]
+fn a_series_curve_uses_the_type_colour_of_an_unlabelled_input_wire() {
+    let source = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (y: f64) {
+    y = core.add(x, 1.0)
+}
+";
+    for (by_type, expected) in [(true, Some("type.number")), (false, Some("wire.data"))] {
+        let view = ViewState { appearance: labcraft_diagram::Appearance { by_type, ..Default::default() }, ..ViewState::default() };
+        let drawing = drawing(source, &view);
+        let group = drawing.groups.iter().position(|group| group.wire.as_ref().is_some_and(|wire| wire.value == "x")).expect("input wire x");
+        assert!(!drawing.groups[group].shapes.iter().any(|shape| matches!(shape, labcraft_diagram::Shape::Text { .. })));
+        assert_eq!(crate::series::wire_token(&drawing, group), expected);
+    }
 }
 
 /// A zoom that the host moves counts as moving, as a gesture's (11.3): the frame asks for the one where it settles, and
