@@ -1720,6 +1720,53 @@ fn a_constant_of_a_sub_library_of_a_lib_path_brings_the_use_of_the_sub_library()
     assert_eq!(added["summary"]["errors"], 0, "{added}");
 }
 
+/// Commands.md 9.11: `constant.add` and `constant.set` take a function reference too (`measure = one`, spec 4): `f`, a
+/// function of the same library, bare; `core.add`, of another library, qualified, with its `use` (9.2). One step each, and
+/// undo gives back the text that was not canonical, byte for byte. A bare name that is no function stays refused: the
+/// input `x`, a value, and a name of nothing. By hand, from those rows, spec 4, 5.1 and 5.2, and N-14 (`constant`).
+#[test]
+fn a_named_constant_takes_a_function_reference() {
+    let (mut session, memory) = session();
+    let added = ok(&mut session, "constant.add", json!({ "file": "g.lcf", "value": "f" }));
+    let referred = "labcraft 1\n\nfn g(x: f64) -> (y: f64) {\n    constant = f\n    y = x\n}\n";
+    assert_eq!(text(&memory, "/p/g.lcf"), referred);
+    assert_eq!(added["names"]["node"], "constant");
+    assert_eq!(added["summary"]["errors"], 0, "{added}");
+    ok(&mut session, "constant.set", json!({ "file": "g.lcf", "constant": "constant", "value": "core.add" }));
+    assert_eq!(text(&memory, "/p/g.lcf"), "labcraft 1\n\nuse core\n\nfn g(x: f64) -> (y: f64) {\n    constant = core.add\n    y = x\n}\n");
+    ok(&mut session, "history.undo", json!({}));
+    assert_eq!(text(&memory, "/p/g.lcf"), referred);
+    ok(&mut session, "history.undo", json!({}));
+    assert_eq!(text(&memory, "/p/g.lcf"), LOOSE);
+    let author = Author::User;
+    for value in ["x", "nowhere"] {
+        let error = refused(&mut session, &author, "constant.add", json!({ "file": "g.lcf", "value": value }));
+        assert_eq!(error.code, "params.invalid", "{value}");
+    }
+    assert_eq!(text(&memory, "/p/g.lcf"), LOOSE);
+}
+
+/// Commands.md 9.11 (decision of the owner, 2026-12-17): `input.set_constant` and `signature.set_default` take a function
+/// reference too, a function of the same library bare, with the judge of the session: `core.call(f, x)` becomes
+/// `core.call(g, x)`, and the default of `m` is `f`, each one step, and the check finds no error. By hand from 9.11, 6.7
+/// and spec 4, 5.2.
+#[test]
+fn a_constant_on_an_input_and_a_default_take_a_function_reference() {
+    let (mut session, memory) = session();
+    let calls = "labcraft 1\n\nuse core\n\nfn h(x: f64, m: fn(f64) -> (f64)) -> (y: f64) {\n    y = core.call(f, x)\n}\n";
+    ok(&mut session, "file.write", json!({ "path": "h.lcf", "text": calls }));
+    let set = ok(&mut session, "input.set_constant", json!({ "file": "h.lcf", "to": "y.function", "value": "g", "replace": true }));
+    assert_eq!(text(&memory, "/p/h.lcf"), calls.replace("core.call(f, x)", "core.call(g, x)"));
+    assert_eq!(set["summary"]["errors"], 0, "{set}");
+    let set = ok(&mut session, "signature.set_default", json!({ "file": "h.lcf", "terminal": "input m", "default": "f" }));
+    let both = calls.replace("core.call(f, x)", "core.call(g, x)").replace("m: fn(f64) -> (f64))", "m: fn(f64) -> (f64) = f)");
+    assert_eq!(text(&memory, "/p/h.lcf"), both);
+    assert_eq!(set["summary"]["errors"], 0, "{set}");
+    ok(&mut session, "history.undo", json!({}));
+    ok(&mut session, "history.undo", json!({}));
+    assert_eq!(text(&memory, "/p/h.lcf"), calls);
+}
+
 // The panel (commands.md 6.7, "The panel"; spec 10, 11.5). The texts expected are written by hand from them: canonical
 // form puts the controls, then the indicators by name, and the `element` entries by name (spec 5.2); a place goes to the
 // nearest point of the grid of 8.
