@@ -1,14 +1,14 @@
-//! The preview of a drag against the drawing after the drop (architecture 12.4; #363): the wires that touch a node
-//! dragged are routed by the router, around the drawing as it is, so that when the drop moves no node placed automatically
-//! and grows no frame across, the drop draws them as the preview did; a wire that touches no node dragged keeps its route
-//! during the drag. The canvas follows a shift of the whole drawing (#266), so the routes are compared past it.
+//! The preview of a drag against the drawing after the drop (architecture 12.4; #363, #707): the wires of a body where a
+//! node is dragged are routed by the router, around the drawing as it is, so that when the drop moves no node placed
+//! automatically and grows no frame across, the drop draws each of them as the preview did, those that touch no node
+//! dragged too. The canvas follows a shift of the whole drawing (#266), so the routes are compared past it.
 //!
 //! The drop is written by hand, as `node.move` writes it (notation 2.4, spec 11): the node at its place in its frame plus
 //! the move, on the grid of 8, in the `layout` section. The moves are those after which, by the rules of placement, no
 //! other node moves (checked too). Nothing here is a value read from the program: each check is that two drawings agree,
 //! or which wires a drag routes, worked out from the program by hand.
 
-use super::drawing_of;
+use super::{drawing_of, drawing_with};
 use crate::{Drawing, Group, PREVIEW_WORK, Shape, moved, preview, shift_between};
 
 /// A node read by two others, which read it on: `p` is fed by `s` and feeds `y`; `z` and `w` touch neither.
@@ -46,6 +46,44 @@ layout {
     node s at (200, 80)
 }
 ";
+
+/// A match whose arm holds a chain: `s` reads `x` and `o`, `r` reads `s` and `x`.
+const ARM: &str = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    o = core.mul(x, 2.0)
+    y = match on {
+        true => {
+            s = core.add(x, o)
+            r = core.mul(s, x)
+            yield r
+        }
+        false => yield x
+    }
+}
+";
+
+/// The struct `Step` of `examples/Step.lct`, and a function that reads a field of it: `under` reads `step.high`, a number
+/// out of a struct, so past the pill of `.high` its wire goes on as a stub of a number (notation 2.7, "A field of a
+/// struct"); `twice` reads `volts`.
+const STEP: &str =
+    "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
+const FIELD: &str = "labcraft 1
+
+use core
+
+fn main(step: Step, volts: f64[V]) -> (under: bool, twice: f64[V]) {
+    under = core.lt(volts, step.high)
+    twice = core.add(volts, volts)
+}
+";
+
+/// [`PLACED_AND_LOOP`] with a node that no wire reaches, `k`, whose constants stand on its inputs.
+fn with_a_lone_node() -> String {
+    PLACED_AND_LOOP.replace("    p = core.mul(s, 2.0)\n", "    p = core.mul(s, 2.0)\n    k = core.mul(2.0, 3.0)\n")
+}
 
 fn node(drawing: &Drawing, name: &str) -> usize {
     drawing.placed.iter().position(|placed| placed.name == name).unwrap_or_else(|| panic!("no node {name}"))
@@ -100,27 +138,47 @@ fn others_moved(before: &Drawing, after: &Drawing, carried: &std::collections::B
 
 /// Drags `name` by `by` in `text`: the preview, and the drawings before and after the drop.
 fn drag(text: &str, name: &str, by: (i64, i64)) -> (Drawing, crate::Preview, Drawing) {
-    let before = drawing_of(text);
+    let before = drawing_with(&[("main.lcf", text), ("Step.lct", STEP)]);
     let preview = preview(&before, &[node(&before, name)], (by.0 * 100, by.1 * 100));
-    let after = drawing_of(&dropped(text, &before, name, by));
+    let after = drawing_with(&[("main.lcf", &dropped(text, &before, name, by)), ("Step.lct", STEP)]);
     (before, preview, after)
 }
 
-/// The wires of the node dragged, in the preview, are those of the drawing after the drop; and the preview routes those
-/// alone.
-fn holds(text: &str, name: &str, by: (i64, i64)) {
+/// Every wire of the preview is drawn so after the drop, and every other wire, outside a structure dragged, as it was
+/// before: nothing changes at the drop. The preview routes a wire again; `wires` holds those that touch the node dragged,
+/// `others` the others, only when their route changes, with their pills and their names as they were. The values of
+/// `others`.
+fn holds(text: &str, name: &str, by: (i64, i64)) -> Vec<String> {
     let (before, preview, after) = drag(text, name, by);
     let (dx, dy) = shift_between(&before, &after);
     assert!(!others_moved(&before, &after, &preview.carried, (dx, dy)), "{name} by {by:?}: the drop moved another node, or a frame");
-    assert!(!preview.wires.is_empty(), "{name} by {by:?}: no wire routed again");
-    for (index, shapes) in &preview.wires {
-        let group = &before.groups[*index];
-        let wire = group.wire.as_ref().unwrap();
-        let key = &before.placed[node(&before, name)].key;
-        assert!(wire.from_node.as_ref() == Some(key) || wire.to_nodes.contains(key), "{name} by {by:?}: {} touches no node dragged", wire.value);
-        let shown: Vec<Shape> = routes(shapes).into_iter().map(|shape| moved(shape, dx, dy)).collect();
+    assert!(!preview.wires.is_empty() || !preview.others.is_empty(), "{name} by {by:?}: no wire routed again");
+    let key = &before.placed[node(&before, name)].key;
+    let touches = |wire: &crate::WireOf| wire.from_node.as_ref() == Some(key) || wire.to_nodes.contains(key);
+    let mut others = Vec::new();
+    for (index, group) in before.groups.iter().enumerate() {
+        let Some(wire) = &group.wire else { continue };
+        if preview.bodies.contains(&wire.body) {
+            continue;
+        }
+        let find = |list: &'_ [(usize, Vec<Shape>)]| list.iter().find(|(at, _)| *at == index).map(|(_, shapes)| shapes.clone());
+        let (touching, other) = (find(&preview.wires), find(&preview.others));
+        assert!(touching.is_none() || touches(wire), "{name} by {by:?}: {} touches no node dragged", wire.value);
+        if let Some(shapes) = &other {
+            assert!(!touches(wire), "{name} by {by:?}: {} touches the node dragged", wire.value);
+            assert_ne!(routes(shapes), routes(&group.shapes), "{name} by {by:?}: the wire {} is drawn again as it is", wire.value);
+            // Its pills and its names, which are not of its routes, stay.
+            let rest = |shapes: &[Shape]| -> Vec<Shape> {
+                shapes.iter().filter(|shape| !matches!(shape, Shape::Wire { .. } | Shape::Circle { .. })).cloned().collect()
+            };
+            assert_eq!(rest(shapes), rest(&group.shapes), "{name} by {by:?}: the pills and the names of {}", wire.value);
+            others.push(wire.value.clone());
+        }
+        let previewed = touching.or(other);
+        let shown: Vec<Shape> = routes(previewed.as_ref().unwrap_or(&group.shapes)).into_iter().map(|shape| moved(shape, dx, dy)).collect();
         assert_eq!(shown, routes(&same(group, &after).shapes), "{name} by {by:?}: the wire {}", wire.value);
     }
+    others
 }
 
 #[test]
@@ -139,28 +197,69 @@ fn the_wires_of_a_node_dragged_are_those_of_the_drop() {
     holds(PLACED_AND_LOOP, "u", (0, 40));
     holds(PLACED_AND_LOOP, "u", (-16, 0));
     holds(PLACED_AND_LOOP, "t", (0, 40));
-}
-
-/// A wire that touches no node dragged keeps its route during the drag: the preview does not route it again, and the
-/// canvas draws it as the drawing does. At the drop, the router may route it otherwise: the figure of the drop counts
-/// those (`cargo xtask figures`).
-#[test]
-fn a_wire_that_touches_no_node_dragged_keeps_its_route_during_the_drag() {
-    let (before, preview, _) = drag(CHAIN, "p", (0, 40));
-    let routed: Vec<&str> = preview.wires.iter().map(|(index, _)| before.groups[*index].wire.as_ref().unwrap().value.as_str()).collect();
-    for value in ["a", "b", "q", "z"] {
-        assert!(!routed.contains(&value), "{value} is routed again: {routed:?}");
+    // In an arm of a match.
+    for by in [(16, 0), (0, -16), (-48, 16)] {
+        holds(ARM, "s", by);
     }
-    let mut touching = routed.clone();
-    touching.sort_unstable();
-    assert_eq!(touching, ["p", "s"]);
+    holds(ARM, "r", (0, -16));
 }
 
-/// A move by nothing routes nothing again.
+/// A wire that touches no node dragged takes during the drag the route that the drop gives it, when the drop changes it
+/// (#707), and only then: on these drags, the drop routes another wire of the body otherwise (which `holds` checks
+/// against the drawings before and after it). The figure of the drop counts the others that still change at the drop
+/// (`cargo xtask figures`).
+#[test]
+fn a_wire_that_touches_no_node_dragged_takes_the_route_of_the_drop() {
+    for (text, name, by) in [(CHAIN, "p", (16, 0)), (CHAIN, "z", (-16, 0)), (PLACED_AND_LOOP, "t", (0, 96))] {
+        assert!(!holds(text, name, by).is_empty(), "{name} by {by:?}: the drop changes no other wire");
+    }
+}
+
+/// The wire of a struct that reads a field stops at its pill, and its stub goes on to the terminal: the preview draws it
+/// so, where the drop does, the pill where the end of the route puts it.
+#[test]
+fn the_stub_of_a_field_is_drawn_as_the_drop_draws_it() {
+    let before = drawing_with(&[("main.lcf", FIELD), ("Step.lct", STEP)]);
+    let step = before.groups.iter().find(|group| group.wire.as_ref().is_some_and(|wire| wire.value == "step")).unwrap();
+    // One reader: its wire up to the pill, then the stub.
+    assert_eq!(step.shapes.iter().filter(|shape| matches!(shape, Shape::Wire { .. })).count(), 2, "{:?}", step.shapes);
+    for by in [(-16, 0), (0, -40), (-32, 64)] {
+        holds(FIELD, "under", by);
+    }
+    for by in [(-16, 32), (-48, 0)] {
+        holds(FIELD, "twice", by);
+    }
+}
+
+/// A node that no wire reaches, dragged, routes its body again: the drop routes the other wires around it, and the
+/// preview draws them so.
+#[test]
+fn a_node_with_no_wire_dragged_routes_the_others_around_it() {
+    let text = with_a_lone_node();
+    let before = drawing_of(&text);
+    let key = &before.placed[node(&before, "k")].key;
+    assert!(
+        !before.groups.iter().filter_map(|group| group.wire.as_ref()).any(|wire| wire.from_node.as_ref() == Some(key) || wire.to_nodes.contains(key)),
+        "a wire reaches k"
+    );
+    for by in [(-16, 0), (-32, 64)] {
+        assert!(!holds(&text, "k", by).is_empty(), "k by {by:?}: the drop changes no other wire");
+    }
+}
+
+/// A move by nothing routes nothing again, so a drag back where it started draws every wire as the drawing does, the
+/// node that no wire reaches too, whose move routes its body again.
 #[test]
 fn a_move_by_nothing_keeps_every_route() {
     let before = drawing_of(CHAIN);
-    assert!(preview(&before, &[node(&before, "p")], (0, 0)).wires.is_empty());
+    let found = preview(&before, &[node(&before, "p")], (0, 0));
+    assert!(found.wires.is_empty() && found.others.is_empty());
+    let text = with_a_lone_node();
+    let before = drawing_of(&text);
+    let lone = node(&before, "k");
+    assert!(!preview(&before, &[lone], (-1_600, 0)).others.is_empty());
+    let back = preview(&before, &[lone], (0, 0));
+    assert!(back.wires.is_empty() && back.others.is_empty());
 }
 
 /// Past [`PREVIEW_WORK`], in a body that routing again would take more than a frame, a wire to a node dragged goes on a
@@ -174,6 +273,8 @@ fn a_large_body_falls_back_to_the_square_route() {
     let before = drawing_of(&text);
     let dragged = node(&before, "v1");
     let found = preview(&before, &[dragged], (0, 4_000));
+    // The other wires keep their routes.
+    assert!(found.others.is_empty(), "{:?}", found.others);
     // `v1` reads `v0`: that wire goes from the output of `v0` to the input of `v1` moved, square.
     let (index, shapes) = found.wires.iter().find(|(index, _)| before.groups[*index].wire.as_ref().unwrap().value == "v0").unwrap();
     let reader = before.groups[*index].wire.as_ref().unwrap().readers.iter().find(|(_, points)| {

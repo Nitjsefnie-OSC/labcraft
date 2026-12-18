@@ -2,7 +2,9 @@
 //! and the wires that touch them are routed again here, from the drawing as it is, so that a frame never waits for the
 //! placement. The router routes them, around the drawing as it is, as the drawing after the drop routes them when no node
 //! placed automatically moves; in a body too large for the budget of a frame, they go on a square route through the
-//! middle. The others do not move. At the drop, the command writes the file, and the new drawing replaces the preview.
+//! middle. The other wires of a body routed again whose route that gives differs from the drawing take it too, though
+//! their nodes stay, so that nothing changes at the drop (#707); past the budget, they stay. At the drop, the command
+//! writes the file, and the new drawing replaces the preview.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -10,7 +12,7 @@ use crate::graph::End;
 use crate::route::{self, Routed};
 use crate::routing::{Anchor, Routing, WireDrawn};
 use crate::shape::{Drawing, Shape};
-use crate::{net_shapes, to_frame_terminals};
+use crate::{stubbed_net_shapes, to_frame_terminals};
 
 /// What a drag moves, and the wires it routes again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -22,6 +24,10 @@ pub struct Preview {
     pub bodies: BTreeSet<usize>,
     /// The wires that reach a node dragged from outside, by their group, with the shapes that stand for them meanwhile.
     pub wires: Vec<(usize, Vec<Shape>)>,
+    /// The other wires of a body routed again whose route the drop changes, though their nodes stay (#707), by their
+    /// group, in the same way: their new routes, then their pills and their names as the drawing draws them, which stand
+    /// where their ends do. They hold only for a drop in the frame where the nodes stand.
+    pub others: Vec<(usize, Vec<Shape>)>,
 }
 
 /// How far around the box of a node the end of a wire is still at the node, in hundredths: its terminals stand on the
@@ -36,7 +42,9 @@ pub const PREVIEW_WORK: usize = 400;
 /// The preview of the nodes `moved` (indices in [`Drawing::placed`]) moved by `by`, in hundredths. A wire to a node that
 /// moves is routed by the router, its body routed again with the nodes moved, as the drop routes it; past
 /// [`PREVIEW_WORK`], a wire between two nodes that both move moves whole, and one to a node that moves goes from its start
-/// to the end moved, square, through the middle. A move by nothing routes nothing again: the wires keep their routes.
+/// to the end moved, square, through the middle. In a body routed again, that of each node dragged, one that no wire
+/// reaches too, the other wires whose route the router changes are drawn on their new route. A move by nothing routes
+/// nothing again: the wires keep their routes.
 pub fn preview(drawing: &Drawing, moved: &[usize], by: (i64, i64)) -> Preview {
     let mut preview = Preview::default();
     let mut pending: Vec<usize> = moved.iter().copied().filter(|&at| at < drawing.placed.len()).collect();
@@ -104,6 +112,31 @@ pub fn preview(drawing: &Drawing, moved: &[usize], by: (i64, i64)) -> Preview {
             .collect();
         preview.wires.push((index, shapes));
     }
+    // The bodies where a node dragged stands are routed again even when no wire reaches it: the drop routes the other
+    // wires of the body around it. After those of the wires, which keep the budget they had.
+    for placed in moved.iter().filter_map(|&at| drawing.placed.get(at)) {
+        if !preview.bodies.contains(&placed.body) {
+            routed.entry(placed.body).or_insert_with(|| Rerouted::of(drawing, placed.body, &preview.carried, by, &mut spent));
+        }
+    }
+    // The other wires of those bodies, drawn on the route the drop gives them when it is not the one the drawing draws:
+    // a wire drawn as it is stays out, or the canvas would paint it again on each frame.
+    let touched: HashSet<usize> = preview.wires.iter().map(|(index, _)| *index).collect();
+    for (index, group) in drawing.groups.iter().enumerate() {
+        let Some(wire) = &group.wire else { continue };
+        let Some(Some(rerouted)) = routed.get(&wire.body) else { continue };
+        if touched.contains(&index) {
+            continue;
+        }
+        let Some(mut shapes) = rerouted.shapes(index) else { continue };
+        // What the drawing draws of its routes: the shapes of `stubbed_net_shapes`, which come first, before its pills and
+        // its names.
+        let routes = group.shapes.iter().take_while(|shape| matches!(shape, Shape::Wire { .. } | Shape::Circle { .. })).count();
+        if shapes.as_slice() != group.shapes.get(..routes).unwrap_or_default() {
+            shapes.extend(group.shapes.iter().skip(routes).cloned());
+            preview.others.push((index, shapes));
+        }
+    }
     preview
 }
 
@@ -113,6 +146,8 @@ struct Rerouted<'d> {
     routes: Vec<Routed>,
     /// By wire of the body: its route, by its net and its branch in it.
     of_wire: HashMap<usize, (usize, usize)>,
+    /// By group of the drawing: its wires, in their order in the body, with how the drawing draws each.
+    of_group: HashMap<usize, Vec<(usize, WireDrawn)>>,
     /// The left edge of its frame and its right edge.
     frame: (i64, i64),
 }
@@ -134,15 +169,20 @@ impl<'d> Rerouted<'d> {
             .enumerate()
             .flat_map(|(net, routed)| routed.wires.iter().enumerate().map(move |(branch, &wire)| (wire, (net, branch))))
             .collect();
-        Some(Rerouted { routing, routes, of_wire, frame: (drawn.frame.0, drawn.frame.0 + drawn.frame.2) })
+        let mut of_group: HashMap<usize, Vec<(usize, WireDrawn)>> = HashMap::new();
+        for (wire, drawn) in routing.drawn.iter().enumerate() {
+            if let Some(drawn) = drawn {
+                of_group.entry(drawn.group).or_default().push((wire, *drawn));
+            }
+        }
+        Some(Rerouted { routing, routes, of_wire, of_group, frame: (drawn.frame.0, drawn.frame.0 + drawn.frame.2) })
     }
 
-    /// The wires of group `group` of the drawing, routed again and drawn as the drawing draws them (`net_shapes`); none
-    /// for a group of no wire of the body.
+    /// The wires of group `group` of the drawing, routed again and drawn as the drawing draws them (`stubbed_net_shapes`);
+    /// none for a group of no wire of the body.
     fn shapes(&self, group: usize) -> Option<Vec<Shape>> {
         // Its wires, with how the drawing draws each.
-        let found: HashMap<usize, WireDrawn> =
-            self.routing.drawn.iter().enumerate().filter_map(|(wire, drawn)| Some((wire, drawn.filter(|drawn| drawn.group == group)?))).collect();
+        let found: HashMap<usize, WireDrawn> = self.of_group.get(&group)?.iter().copied().collect();
         let mut wires: Vec<usize> = found.keys().copied().collect();
         wires.sort_unstable();
         // The net routed again that holds them all and nothing else, as the drawing after the drop groups it: its wires in
@@ -160,10 +200,15 @@ impl<'d> Rerouted<'d> {
         wires.sort_by_key(|wire| found.get(wire).is_some_and(|drawn| drawn.order));
         let mut branches = Vec::with_capacity(wires.len());
         let mut styles = Vec::with_capacity(wires.len());
+        let mut stubs = Vec::with_capacity(wires.len());
         for wire in &wires {
             let &(net, branch) = self.of_wire.get(wire)?;
-            branches.push(self.routes.get(net)?.branches.get(branch)?.clone());
-            styles.push(found.get(wire)?.style);
+            let branch = self.routes.get(net)?.branches.get(branch)?;
+            let drawn = found.get(wire)?;
+            // The pill of its field, where the route puts it.
+            stubs.push(drawn.stub.and_then(|stub| Some(stub.at(*branch.last()?))));
+            branches.push(branch.clone());
+            styles.push(drawn.style);
         }
         let junctions = whole.map_or_else(|| route::junctions(&branches), |routed| routed.junctions.clone());
         let from_left = wires.first().and_then(|&wire| self.routing.sources.get(wire)).is_some_and(|(source, _)| matches!(source, End::Left(_)));
@@ -171,7 +216,7 @@ impl<'d> Rerouted<'d> {
             .iter()
             .map(|&wire| self.routing.ends.get(wire).copied().flatten().is_some_and(|(_, _, anchor, _)| anchor == Anchor::Right))
             .collect();
-        Some(net_shapes(&to_frame_terminals(Some(self.frame), from_left, &to_right, &branches), &styles, &junctions))
+        Some(stubbed_net_shapes(&to_frame_terminals(Some(self.frame), from_left, &to_right, &branches), &styles, &junctions, &stubs))
     }
 }
 

@@ -12,7 +12,7 @@
 //!   shift of the whole drawing. Over the drags that put the node where it was dropped, after which no other node and no
 //!   terminal of a frame moved and no frame grew across, and whose preview routed a wire again: those whose wires the drop
 //!   draws as the preview did, and the other wires, which the preview leaves where they are, whose route changed at the
-//!   drop.
+//!   drop: since #707 the preview draws on its new route each wire of a body it routes again whose route changes.
 //!
 //! `cargo xtask figures` runs it and writes its table in Markdown, which the workflow `checks` adds to its summary.
 
@@ -203,20 +203,20 @@ fn compare(old: &Drawing, new: &Drawing, at: usize, by: (i64, i64)) -> Dropped {
             found.wire.as_ref().is_some_and(|found| found.value == wire.value && found.from_node == wire.from_node && found.body == wire.body)
         })
     };
-    let as_previewed =
-        shown.wires.iter().all(|(index, shapes)| same(*index).is_some_and(|after| routes(shapes, shift) == routes(&after.shapes, (0, 0))));
-    // The other wires, those the preview leaves where they are: after a drop that moved nothing else, their nodes and the
-    // terminals of the frames stayed.
+    let previewed = || shown.wires.iter().chain(&shown.others);
+    let as_previewed = previewed().all(|(index, shapes)| same(*index).is_some_and(|after| routes(shapes, shift) == routes(&after.shapes, (0, 0))));
+    // The other wires, those the preview leaves where they are (#707: it draws otherwise each wire whose route changes,
+    // within its budget): after a drop that moved nothing else, their nodes and the terminals of the frames stayed.
     let others = old
         .groups
         .iter()
         .enumerate()
         .filter(|(index, group)| {
-            group.wire.as_ref().is_some_and(|wire| !shown.wires.iter().any(|(at, _)| at == index) && !shown.bodies.contains(&wire.body))
+            group.wire.as_ref().is_some_and(|wire| !previewed().any(|(at, _)| at == index) && !shown.bodies.contains(&wire.body))
         })
         .filter(|(index, group)| same(*index).is_none_or(|after| routes(&group.shapes, shift) != routes(&after.shapes, (0, 0))))
         .count();
-    Dropped { routed: !shown.wires.is_empty(), alone, as_previewed, others }
+    Dropped { routed: previewed().next().is_some(), alone, as_previewed, others }
 }
 
 #[test]
