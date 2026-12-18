@@ -851,6 +851,14 @@ pub trait Judge {
         ValueType::default()
     }
 
+    /// The fields that a path can read from the value that [`Judge::value_type`] finds, in the order of their declaration,
+    /// a struct in a struct listed in full (`source.limit`), three levels down at most (notation 2.7, "A field of a
+    /// struct"). None when the check does not know its type; empty for a type that is no struct.
+    fn fields_of(&self, file: &str, text: &str, line: u32, name: &str) -> Option<FieldList> {
+        let _ = (file, text, line, name);
+        None
+    }
+
     /// The fields of a `string.format` template, `literal` as the text writes it between its quotes, each once in the
     /// order they first appear (spec 5.4); or the message of `check` for a template whose fields do not read (R-12).
     fn template(&self, literal: &str) -> Result<Vec<String>, String> {
@@ -913,6 +921,25 @@ pub fn imported_name(name: &str, parameter: &'static str) -> EditError {
 pub struct ValueType {
     pub kind: TypeKind,
     pub shown: String,
+}
+
+/// A field of a value, as a path reads it after the value (`source`, `limit` for `.source.limit`), its type as the check
+/// writes it, and the bounds that hold it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldShape {
+    pub path: Vec<String>,
+    pub ty: String,
+    /// The bounds of a type variable that hold its type (spec 3.5), as the check judges them: what tells a field that may
+    /// fit an input of a type variable from one that cannot.
+    pub bounds: Vec<labcraft_types::Bound>,
+}
+
+/// The fields of a value, as [`Judge::fields_of`] gives them, and whether the list holds them all: it is cut three levels
+/// down and past a bound (notation 2.7), so a path that it does not hold may still read a field.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FieldList {
+    pub fields: Vec<FieldShape>,
+    pub complete: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -1068,7 +1095,7 @@ pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Resu
         Op::NodeDelete { nodes, .. } => delete::nodes(&mut edit, judge, nodes)?,
         Op::WireConnect { from, to, arm, replace, accept_mismatch, through, .. } => {
             let how = wire::How { replace: *replace, accept_mismatch: *accept_mismatch, through: through.as_ref() };
-            wire::connect(&mut edit, judge, from, to, arm.as_deref(), &how, &mut edited)?;
+            wire::connect_command(&mut edit, judge, from, to, arm.as_deref(), &how, &mut edited)?;
         }
         Op::WireDisconnect { wire, arm, at, .. } if open::is_open(wire) => {
             open::refuse_arm(arm.as_deref())?;

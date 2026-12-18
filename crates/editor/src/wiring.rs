@@ -5,7 +5,12 @@
 //! `wire.connect`, which judges the wire again (architecture 12.6).
 
 use egui::{Pos2, Vec2};
-use labcraft_diagram::{Drawing, Holds, Port, Refusal, Verdict, constant_wiring, occupied, wiring};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use labcraft_diagram::{
+    Drawing, FieldFit, FieldOf, Holds, Port, Refusal, Verdict, constant_wiring, field_wiring, fields_for, occupied, refusal_of, wiring,
+};
 
 /// A terminal within this many units of the pointer takes a wire dropped there *(proposed)*, or 10 points on the screen
 /// when that is more.
@@ -68,7 +73,16 @@ pub(crate) struct Wiring {
     pub open: Option<crate::open::Open>,
     /// Whether the last click added a bend: the first click of a double-click adds none (notation 2.7).
     pub bent: bool,
+    /// The field of its value that it carries, from "Take a field ▸" (notation 2.7, "A field of a struct"): each input is
+    /// judged by the type of the field, and the wire written from the path. None for the value itself.
+    pub field: Option<FieldOf>,
+    /// For each terminal that refuses the value for its type, the fields of its struct offered there, when one fits
+    /// (notation 2.7): worked out once when the wire starts, by the type of each end, not on each frame.
+    pub field_fits: Vec<Option<Fits>>,
 }
+
+/// The fields of a struct offered to a terminal, in the order of their declaration.
+pub(crate) type Fits = Arc<[FieldFit]>;
 
 /// A bend of a wire by clicks: on the grid of 8 of the frame where it was clicked, the body of that frame and the point in
 /// its units, its `via` (spec 11), and the point on the canvas, in units.
@@ -140,6 +154,12 @@ pub(crate) enum Drop {
         accept_mismatch: bool,
         through: Vec<&'static str>,
     },
+    /// A wire of a struct on an input that does not take it, where these fields of it fit, by their paths (notation 2.7,
+    /// "A field of a struct"): one is written at once, several open the list.
+    Field {
+        replace: bool,
+        offers: Fits,
+    },
     Refused(Refusal),
 }
 
@@ -157,11 +177,13 @@ pub(crate) struct Rules {
 impl Wiring {
     /// A wire from the port `from`; none from a port that no command wires yet.
     pub fn new(drawing: &Drawing, from: usize, at: Pos2, state: State) -> Option<Wiring> {
-        drawing.ports.get(from).filter(|port| !port.name.is_empty())?;
+        let start = drawing.ports.get(from).filter(|port| !port.name.is_empty())?;
+        let verdicts = wiring(drawing, from);
+        let field_fits = offered_fields(drawing, start, &verdicts);
         Some(Wiring {
             from,
             taken: Taken::Nothing,
-            verdicts: wiring(drawing, from),
+            verdicts,
             at,
             over: None,
             state,
@@ -171,7 +193,19 @@ impl Wiring {
             pointer: false,
             open: None,
             bent: false,
+            field: None,
+            field_fits,
         })
+    }
+
+    /// A wire by clicks from the field `field` of the value of the output `from`: "Take a field ▸" (notation 2.7, "A field of
+    /// a struct").
+    pub fn field(drawing: &Drawing, from: usize, field: FieldOf, at: Pos2) -> Option<Wiring> {
+        let mut wiring = Wiring::new(drawing, from, at, State::Clicks)?;
+        wiring.verdicts = field_wiring(drawing, from, &field);
+        wiring.field = Some(field);
+        wiring.field_fits.clear();
+        Some(wiring)
     }
 
     /// The open wire `open` taken up again by its end (notation 2.7): from the terminal of its value, its bends kept.
@@ -236,6 +270,8 @@ impl Wiring {
             pointer: false,
             open: None,
             bent: false,
+            field: None,
+            field_fits: Vec::new(),
         })
     }
 
@@ -261,6 +297,8 @@ impl Wiring {
                 pointer: false,
                 open: None,
                 bent: false,
+                field: None,
+                field_fits: Vec::new(),
             });
         }
         let readers: Vec<usize> = drawing
@@ -311,6 +349,8 @@ impl Wiring {
             pointer: false,
             open: None,
             bent: false,
+            field: None,
+            field_fits: Vec::new(),
         })
     }
 
@@ -319,7 +359,7 @@ impl Wiring {
     /// grid of 8 on the wire. None for a value that no command wires from.
     pub fn branch(drawing: &Drawing, group: usize, at: Pos2, reach: f32) -> Option<Wiring> {
         let wire = drawing.groups.get(group)?.wire.as_ref()?;
-        let source = drawing.ports.iter().position(|port| !port.input && port.group == Some(group) && !port.name.is_empty())?;
+        let source = source_of_group(drawing, group)?;
         let origin = drawing.bodies.get(wire.body)?.origin;
         let point = hundredths(at);
         let reach = (reach * 100.0).round() as i64;
@@ -567,6 +607,25 @@ impl Wiring {
         let source = if target.input { drawing.ports.get(self.from)? } else { target };
         let holds = matches!(input.holds, Holds::Wire | Holds::Constant(_)) && !input.order;
         let refused_without_alt = |replace: bool| replace && rules.replace_with_alt && !rules.alt && !matches!(self.taken, Taken::Readers(_));
+        // A new wire of a struct where a field of it fits offers its fields (notation 2.7).
+        let offers = match verdict {
+            Verdict::Refused { wrong_type: true, .. } if self.taken == Taken::Nothing && self.field.is_none() => {
+                self.field_fits.get(port).cloned().flatten()
+            }
+            _ => None,
+        };
+        Some(match (verdict, offers) {
+            (Verdict::Refused { .. }, Some(_)) if refused_without_alt(holds) => Drop::Refused(occupied(input)),
+            (Verdict::Refused { .. }, Some(offers)) => Drop::Field { replace: holds, offers },
+            (verdict, _) => self.drop_of(drawing, verdict, (source, input), holds, rules)?,
+        })
+    }
+
+    /// What a drop does on a terminal of this verdict that offers no field: `source` and `input`, the ends of the wire.
+    fn drop_of(&self, drawing: &Drawing, verdict: &Verdict, (source, input): (&Port, &Port), holds: bool, rules: Rules) -> Option<Drop> {
+        let refused_without_alt = |replace: bool| replace && rules.replace_with_alt && !rules.alt && !matches!(self.taken, Taken::Readers(_));
+        // A field is judged by its own type (commands.md 9.11).
+        let carried = self.field.as_ref().map_or((source.ty, source.family.as_str()), |field| (field.ty, field.family.as_str()));
         Some(match verdict {
             Verdict::Takes { replaces, .. } if refused_without_alt(*replaces) => Drop::Refused(occupied(input)),
             Verdict::Takes { replaces, exits } if exits.is_empty() => Drop::Wire { replace: *replaces, accept_mismatch: false, through: Vec::new() },
@@ -579,7 +638,7 @@ impl Wiring {
             Verdict::Takes { replaces, exits } => {
                 let through = passages(drawing, source, input, exits, rules.alt);
                 let collects = through.iter().filter(|passage| **passage == "collect").count();
-                match labcraft_diagram::passage_refusal(drawing, source, input, collects) {
+                match refusal_of(drawing, carried, input, collects) {
                     None => Drop::Wire { replace: *replaces, accept_mismatch: false, through },
                     Some(_) if rules.accept_mismatch => Drop::Wire { replace: *replaces, accept_mismatch: true, through },
                     Some(refusal) => Drop::Refused(refusal),
@@ -600,7 +659,7 @@ impl Wiring {
     pub fn takers(&self, drawing: &Drawing, rules: Rules, visible: &dyn Fn(Option<usize>) -> bool) -> Vec<usize> {
         (0..drawing.ports.len())
             .filter(|&at| drawing.ports.get(at).is_some_and(|port| visible(port.within)))
-            .filter(|&at| matches!(self.drop_on(drawing, at, rules), Some(Drop::Wire { .. })))
+            .filter(|&at| matches!(self.drop_on(drawing, at, rules), Some(Drop::Wire { .. } | Drop::Field { .. })))
             .collect()
     }
 
@@ -635,8 +694,12 @@ impl Wiring {
                 } else {
                     self.branch_route(target).map(|(_, points)| (format!("{} -> {}", source.value, target.name), points)).into_iter().collect()
                 };
+                let from = match &self.field {
+                    Some(field) => format!("{}.{}", start_name(drawing, source), field.path),
+                    None => start_name(drawing, source),
+                };
                 crate::Intent::Wire {
-                    from: start_name(drawing, source),
+                    from,
                     to: target.name.clone(),
                     arm: (!target.arm.is_empty()).then(|| target.arm.clone()),
                     replace,
@@ -707,7 +770,41 @@ fn out_by_ctrl() -> Verdict {
 
 /// How a wire names where it starts: the name of its value, or `node.output` when that name is also a value of another
 /// body (9.2), which the command would find ambiguous out of its structure.
-fn start_name(drawing: &Drawing, source: &Port) -> String {
+/// The terminal where the wire of `group` starts, by its index in [`Drawing::ports`].
+pub(crate) fn source_of_group(drawing: &Drawing, group: usize) -> Option<usize> {
+    drawing.ports.iter().position(|port| !port.input && port.group == Some(group) && !port.name.is_empty())
+}
+
+/// The fields of the struct that a wire from `start` carries, offered to each terminal that refuses it for its type and
+/// where one of them fits (notation 2.7, "A field of a struct"), by its index in [`Drawing::ports`]. Worked out once per
+/// kind of end: the type of the value, and what the input takes.
+fn offered_fields(drawing: &Drawing, start: &Port, verdicts: &[Option<Verdict>]) -> Vec<Option<Fits>> {
+    type Kind = (Option<usize>, Option<usize>, String, bool, Option<&'static str>);
+    let mut known: HashMap<Kind, Option<Fits>> = HashMap::new();
+    verdicts
+        .iter()
+        .zip(&drawing.ports)
+        .map(|(verdict, port)| {
+            if !matches!(verdict, Some(Verdict::Refused { wrong_type: true, .. })) {
+                return None;
+            }
+            let (source, target) = if start.input { (port, start) } else { (start, port) };
+            if source.ty.is_none() || !labcraft_diagram::takes_field(target) {
+                return None;
+            }
+            let kind = (source.ty, target.ty, target.family.clone(), target.meets, target.bound.map(|bound| bound.as_str()));
+            known
+                .entry(kind)
+                .or_insert_with(|| {
+                    let offers = fields_for(drawing, source, target);
+                    offers.iter().any(FieldFit::fits).then(|| offers.into())
+                })
+                .clone()
+        })
+        .collect()
+}
+
+pub(crate) fn start_name(drawing: &Drawing, source: &Port) -> String {
     let elsewhere = drawing.ports.iter().any(|port| !port.input && !port.notch && port.name == source.name && port.body != source.body);
     let node = source.placed.and_then(|placed| drawing.placed.get(placed)).filter(|node| !node.name.is_empty() && node.body == source.body);
     match node {
@@ -781,7 +878,7 @@ fn wire_end(input: &Port) -> String {
 }
 
 /// The output whose value the input reads, the one it sees: in its body, or in a body around it.
-fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
+pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
     let mut body = Some(input.body);
     let mut seen = 0;
     while let Some(at) = body {

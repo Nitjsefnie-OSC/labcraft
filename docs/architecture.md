@@ -2784,3 +2784,23 @@ Each step ends with something the owner tries. The blocks go apart, beside the o
   insertion, in `ide/src/list.rs`, which both use. "Type it…" goes back to the canvas (`Canvas::type_arm`).
 - **"With its value"** is `Intent::SetPatterns`: `structure.set_patterns` leaves the holes, as it does for any pattern. No
   command changed.
+
+### 15.7 As step 4 writes a field of a struct
+
+- **The fields of a struct** are `Checked::fields_of` (`check/src/fields.rs`), three levels down, cut at a bound, and say
+  whether they are all there: `edit` asks them of its judge (`Judge::fields_of`) only for a path, and reads a path that a
+  cut list does not hold as a field all the same; the drawing of the window (`ViewState::fields`, never an export) lists
+  them through `Builder::fields`, bounded in number and in length, typed, in `Drawing::fields`.
+- **A path as `from`** is `field_path` of `edit/src/wire.rs`: the wire starts at the value and writes the path; `check` judges
+  the type, as for any wire. A struct refused where a field would fit is tried again with its fields, on a copy of the text
+  before the command, to name the fields that fit in its message: only the check of the text knows what the input takes.
+  Eight at most, the likest first: `FieldShape::bounds`, the bounds that the check finds holding the type of each field,
+  against the bound that the refusal describes (`Bound::described`).
+- **Whether a field goes there, and fits** is `takes_field` and `fields_for` of `diagram`, which judge each field as `wiring`
+  judges a value (`refusal_of`); `field_wiring` judges a wire from a field. The editor asks them (`editor/src/paths.rs`),
+  once when a wire starts (`Wiring::field_fits`), and computes neither.
+- **The stub** is drawn by `wire_groups` of `diagram`, from the field that `graph` puts on the pill (`PillField`): the wire
+  stops at the pill of a field of another family, and a wire of that family goes on to the terminal. The pill is kept on
+  its input (`Port::pill`), which a click opens the list on.
+- **The list** is opened by `Intent::ListFields` and drawn by `ide/src/field_list.rs`, on the frame of `ide/src/list.rs`; the
+  field chosen is the `Intent::Wire` it holds, from the path.

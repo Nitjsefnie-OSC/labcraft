@@ -2,23 +2,51 @@
 //! enumeration as a pattern writes them from the file.
 
 use labcraft_check::Checked;
-use labcraft_edit::{TypeKind, ValueType, VariantShape};
+use labcraft_edit::{FieldList, FieldShape, TypeKind, ValueType, VariantShape};
 use labcraft_graph::{Body, ClauseKind, Decl, Id, Rhs, SourceMap, Statement, StatementKind, Target};
-use labcraft_types::{Interner, LibraryId, Name, Ty, TyId, Unit};
+use labcraft_types::{Bound, Interner, LibraryId, Name, Ty, TyId, Unit};
 
 /// The type of the value `name` bound on `line` of the file at `index` of `checked`, or of the input `name` when `line` is 0.
 pub(super) fn of(checked: &Checked, names: &Interner, index: usize, line: u32, name: &str) -> ValueType {
-    let Some(file) = checked.files.get(index) else { return ValueType::default() };
-    let Some(wanted) = names.find(name) else { return ValueType::default() };
-    let Decl::Function(function) = &file.file.decl else { return ValueType::default() };
+    match value_ty(checked, names, index, line, name) {
+        Some((ty, viewer)) => describe(checked, names, ty, viewer),
+        None => ValueType::default(),
+    }
+}
+
+/// The fields that a path can read from that value (notation 2.7, "A field of a struct"), by their names and with their
+/// types as the file writes them; none when its type is not known.
+pub(super) fn fields(checked: &Checked, names: &Interner, index: usize, line: u32, name: &str) -> Option<FieldList> {
+    let (ty, viewer) = value_ty(checked, names, index, line, name)?;
+    if ty == TyId::ERROR {
+        return None;
+    }
+    let shown = |field: TyId| viewer.map(|viewer| checked.types.display(field, viewer, names)).unwrap_or_default();
+    let found = checked.fields_of(ty);
+    let fields = found
+        .list
+        .into_iter()
+        .map(|field| FieldShape {
+            path: field.path.iter().map(|name| names.resolve(*name).to_owned()).collect(),
+            ty: shown(field.ty),
+            bounds: [Bound::Number, Bound::Integer, Bound::Bits].into_iter().filter(|bound| bound.holds(checked.types.get(field.ty))).collect(),
+        })
+        .collect();
+    Some(FieldList { fields, complete: found.complete })
+}
+
+/// The type of that value, and the library of its file, which writes the types.
+fn value_ty(checked: &Checked, names: &Interner, index: usize, line: u32, name: &str) -> Option<(TyId, Option<LibraryId>)> {
+    let file = checked.files.get(index)?;
+    let wanted = names.find(name)?;
+    let Decl::Function(function) = &file.file.decl else { return None };
     let id = if line == 0 {
         function.signature.params.iter().find(|param| param.name == wanted).map(|param| param.id)
     } else {
         find(&function.body, &file.source_map, line, wanted)
-    };
-    let Some(id) = id else { return ValueType::default() };
+    }?;
     let viewer = checked.libraries.get(file.library as usize).map(|library| library.id);
-    describe(checked, names, file.resolved.ty(id), viewer)
+    Some((file.resolved.ty(id), viewer))
 }
 
 /// The id that binds `name` in the statement that starts on `line`: a target, a pattern, a clause or a carry.
@@ -78,20 +106,8 @@ fn clause_binds(clause: &ClauseKind, name: Name) -> Option<Id> {
 /// What a structure needs of a type, an alias followed to what it names.
 fn describe(checked: &Checked, names: &Interner, ty: TyId, viewer: Option<LibraryId>) -> ValueType {
     let shown = viewer.map(|viewer| checked.types.display(ty, viewer, names)).unwrap_or_default();
-    let mut current = ty;
-    // A named type stands for its definition; an alias of an alias, at most a few steps.
-    let mut named: Option<(LibraryId, Name)> = None;
-    for _ in 0..16 {
-        let Ty::Named { library, name } = checked.types.get(current) else { break };
-        let Some(declared) = checked.libraries.iter().find(|found| found.id == *library).and_then(|found| found.types.get(name)) else {
-            return ValueType { kind: TypeKind::Unknown, shown };
-        };
-        named = Some((*library, *name));
-        if declared.definition == current {
-            break;
-        }
-        current = declared.definition;
-    }
+    // A named type stands for its definition, through its aliases; an unknown name has none.
+    let (current, named) = checked.declared_definition(ty);
     let kind = match checked.types.get(current) {
         Ty::Error => TypeKind::Unknown,
         Ty::Bool => TypeKind::Bool,

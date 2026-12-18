@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_graph::{Arg, Function, Gather, Label, LayoutKind, Operand, OrderRef, Path, Pattern, Rhs, Statement, StatementKind, Target};
-use labcraft_types::{Code, Diagnostic, Name};
+use labcraft_types::{Bound as TypeBound, Code, Diagnostic, Name};
 
 use crate::delete::{Reader, callee, sources, take_out};
 use crate::model::Edit;
@@ -13,7 +13,7 @@ use crate::names::{fresh, of_output, rename, taken};
 use crate::places::{Slot, args, operand, operand_mut, reads, slots};
 use crate::refs::{InputName, NodeName, Part, node, split_wire};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Value};
-use crate::{Callable, EditError, Edited, Judge, Kind, Passage, Renamed, Through};
+use crate::{Callable, EditError, Edited, FieldList, FieldShape, Judge, Kind, Passage, Renamed, Through};
 
 /// The errors of `check` that a wire of the wrong type makes, where it goes and downstream (cli.md 5).
 const TYPE_CODES: &[Code] = &[
@@ -95,6 +95,216 @@ pub(crate) struct How<'a> {
     pub through: Option<&'a Through>,
 }
 
+/// The fields of a value tried at most, for the message of a wire of its struct where a field would fit (commands.md 9.11,
+/// *(proposed)*): each trial is a check of the whole text.
+const FIELDS_TRIED: usize = 8;
+
+/// `wire.connect` as the command gives it (commands.md 6.7, 9.11): [`connect`], and when it refuses a struct where a field
+/// would fit, its message names those fields. A command that wires on its way (`node.add` into a wire) calls [`connect`].
+pub(crate) fn connect_command(
+    edit: &mut Edit,
+    judge: &dyn Judge,
+    from: &str,
+    to: &str,
+    arm: Option<&str>,
+    how: &How,
+    edited: &mut Edited,
+) -> Result<(), EditError> {
+    match connect(edit, judge, from, to, arm, how, edited) {
+        Err(error) if error.code == "wire.type_mismatch" => Err(naming_fields(error, judge, edit, (from, to, arm), how)),
+        done => done,
+    }
+}
+
+/// A value wired with its struct where a field would fit is refused all the same, and the message names the fields that
+/// fit (commands.md 9.11). `edit` holds the wire refused. Whether a field fits takes the rules of the type of the input,
+/// which only the check of the text knows (a type variable that another input settles, a conversion of unit): each field
+/// is tried as `from` on a copy of the text before the command, [`FIELDS_TRIED`] at most, the likest first ([`likeness`]).
+/// A field of another type is tried only while none has fit; one that fits past the bound goes unnamed.
+fn naming_fields(mut error: EditError, judge: &dyn Judge, edit: &Edit, (from, to, arm): (&str, &str, Option<&str>), how: &How) -> EditError {
+    if !labcraft_format::is_name(from) {
+        return error;
+    }
+    let expected = new_error(edit, judge, TYPE_CODES).ok().flatten().and_then(|diagnostic| diagnostic.expected);
+    let Ok(before) = Edit::read(&edit.path, &edit.original, edit.limits()) else { return error };
+    let value = before.names.find(from).and_then(|name| scope::values(before.function()?).into_iter().find(|value| value.name == name));
+    let Some(list) = value.and_then(|value| fields_of_value(&before, judge, &value)) else { return error };
+    let mut fields: Vec<(u8, &FieldShape)> = list.fields.iter().map(|field| (likeness(field, expected.as_deref()), field)).collect();
+    fields.sort_by_key(|&(like, _)| like);
+    let mut fit = Vec::new();
+    for (like, field) in fields.into_iter().take(FIELDS_TRIED) {
+        if like == UNLIKE && !fit.is_empty() {
+            break;
+        }
+        let path = field.path.join(".");
+        let mut trial = before.clone();
+        if connect(&mut trial, judge, &format!("{from}.{path}"), to, arm, how, &mut Edited::default()).is_ok() {
+            fit.push(format!("`.{path}`"));
+        }
+    }
+    if !fit.is_empty() {
+        error.message = format!("{}; the fields of `{from}` that fit: {}", error.message, fit.join(", "));
+    }
+    error
+}
+
+/// How near a field is to what an input expects, as the refusal says it: 0 for the type expected, 1 for a field that the
+/// bound of a type variable holds (`an integer without a unit`, spec 3.5), or a number where a type of number is expected
+/// (a widening, a conversion of unit), [`UNLIKE`] for another. The bounds that hold the field come from the check.
+fn likeness(field: &FieldShape, expected: Option<&str>) -> u8 {
+    let Some(expected) = expected else { return UNLIKE };
+    let number = labcraft_types::NumberKind::from_name(expected.split('[').next().unwrap_or(expected)).is_some();
+    let bound = TypeBound::from_described(expected).or(number.then_some(TypeBound::Number));
+    match bound {
+        _ if field.ty == expected => 0,
+        Some(bound) if field.bounds.contains(&bound) => 1,
+        _ => UNLIKE,
+    }
+}
+
+/// The [`likeness`] of a field of another type than the one expected.
+const UNLIKE: u8 = 2;
+
+/// A path that reads fields of a value (commands.md 9.11): where the wire starts, a value or `node.output`, the fields
+/// after it (`source`, `limit`), and the fields that the type of that value lists, when the check knows it.
+struct FieldRead {
+    head: String,
+    rest: Vec<String>,
+    known: Option<FieldList>,
+}
+
+/// The fields of `value` as the check sees them in the text before the command.
+fn fields_of_value(edit: &Edit, judge: &dyn Judge, value: &Value) -> Option<FieldList> {
+    let line = match &value.bound {
+        Bound::Input => 0,
+        Bound::Line(loc, _) | Bound::Head(loc, _) => edit.lines.get(loc).copied().unwrap_or(0),
+    };
+    judge.fields_of(&edit.path, &edit.original, line, edit.text(value.name))
+}
+
+/// A path that reads a field (commands.md 9.11): of a value (`bench.source.limit`), or of an output of a node, named as
+/// 9.2 names it (`#close.out.high`, `@41.out.high`, `s.result.high`). None for a bare name and for `node.output`. A path
+/// whose first name names a value reads its fields, unless the rest is an output of the node of that name and no field:
+/// a path that is both is the field, as the text of the language reads it, when that output has a name of its own, which
+/// names it; otherwise it is `edit.ambiguous`. The fields of the value that the check lists may not be all of them (a
+/// list cut three levels down): one that it does not list is still a field, which `check` judges once written.
+fn field_path(edit: &Edit, judge: &dyn Judge, from: &str) -> Result<Option<FieldRead>, EditError> {
+    let segments: Vec<&str> = from.split('.').collect();
+    let Some((head, rest)) = segments.split_first() else { return Ok(None) };
+    if rest.is_empty() || !rest.iter().all(|segment| labcraft_format::is_name(segment)) {
+        return Ok(None);
+    }
+    let function = edit.body_function()?;
+    let read = |head: String, rest: &[&str], known: Option<FieldList>| FieldRead {
+        head,
+        rest: rest.iter().map(|field| (*field).to_owned()).collect(),
+        known,
+    };
+    // `node.output` then its fields, the node by its label or its line.
+    if head.starts_with(['#', '@']) {
+        let [output, fields @ ..] = rest else { return Ok(None) };
+        if fields.is_empty() {
+            return Ok(None);
+        }
+        let known =
+            output_of_node(edit, judge, function, &NodeName::parse(head), output).and_then(|found| output_fields(edit, judge, function, found));
+        return Ok(Some(read(format!("{head}.{output}"), fields, known)));
+    }
+    if !labcraft_format::is_name(head) {
+        return Ok(None);
+    }
+    let Some(name) = edit.names.find(head) else { return Ok(None) };
+    let Some(value) = scope::values(function).into_iter().find(|value| value.name == name) else { return Ok(None) };
+    let known = fields_of_value(edit, judge, &value);
+    let has = |path: &[&str]| known.iter().flat_map(|list| &list.fields).any(|field| field.path.iter().map(String::as_str).eq(path.iter().copied()));
+    let node_text = NodeName::parse(head);
+    let names_a_node = !crate::refs::find_nodes(edit, function, &node_text).is_empty();
+    let of_node = |output: &str| if names_a_node { output_of_node(edit, judge, function, &node_text, output) } else { None };
+    // A name of nodes in two bodies names no output: `edit.ambiguous`, which a label settles (9.2), when the path is no
+    // field of the value.
+    let several = || match node(edit, function, &node_text, "from") {
+        Err(error) if names_a_node && error.code == "edit.ambiguous" => Err(error),
+        _ => Ok(Some(read((*head).to_owned(), rest, known.clone()))),
+    };
+    match rest {
+        [output] => match of_node(output) {
+            Some(found) if has(rest) && found.name.is_none() => {
+                let joined = rest.join(".");
+                Err(EditError::new(
+                    "edit.ambiguous",
+                    format!(
+                        "`{from}` reads the field `{joined}` of `{head}`, or names the output `{joined}` of its node, which has no name: name that output"
+                    ),
+                )
+                .of("from"))
+            }
+            Some(_) if !has(rest) => Ok(None),
+            None if !has(rest) => several(),
+            _ => Ok(Some(read((*head).to_owned(), rest, known))),
+        },
+        // An output of the node of that name, then its fields, when the path is no field of the value.
+        [output, fields @ ..] if !has(rest) => match of_node(output) {
+            Some(found) => Ok(Some(read(format!("{head}.{output}"), fields, output_fields(edit, judge, function, found)))),
+            None => several(),
+        },
+        _ => Ok(Some(read((*head).to_owned(), rest, known))),
+    }
+}
+
+/// An output of a node (9.2): the node, the place of the output among its targets, and its name, none for `_`.
+struct NodeOutput {
+    loc: Loc,
+    index: usize,
+    name: Option<Name>,
+}
+
+/// The output `output` of the node `node_text`; none when it has no such output, or no node has that name.
+fn output_of_node(edit: &Edit, judge: &dyn Judge, function: &Function, node_text: &NodeName, output: &str) -> Option<NodeOutput> {
+    let loc = node(edit, function, node_text, "from").ok()?;
+    let statement = scope::statement(function, &loc)?;
+    let StatementKind::Binding { targets, value } = &statement.kind else { return None };
+    let index = match value {
+        Rhs::Call(_) => callee(edit, judge, statement)?.outputs.iter().position(|name| name == output)?,
+        _ => targets.iter().enumerate().position(|(index, target)| {
+            matches!(target, Target::Name(_, name) if edit.text(*name) == output)
+                || (output == "value" && index == 0 && matches!(value, Rhs::Operand(_)))
+        })?,
+    };
+    let name = match targets.get(index) {
+        Some(Target::Name(_, name)) => Some(*name),
+        _ => None,
+    };
+    Some(NodeOutput { loc, index, name })
+}
+
+/// The fields of the value that an output of a node gives, when it has a name; none for `_`, whose type the check gives
+/// no value to find it by.
+fn output_fields(edit: &Edit, judge: &dyn Judge, function: &Function, found: NodeOutput) -> Option<FieldList> {
+    let name = found.name?;
+    let value = scope::values(function)
+        .into_iter()
+        .find(|value| value.name == name && matches!(&value.bound, Bound::Line(at, i) if *at == found.loc && *i == found.index))?;
+    fields_of_value(edit, judge, &value)
+}
+
+/// Whether a field may go to `end` (commands.md 9.11): an input of a node or of a structure, such as the `in` of a `for`;
+/// not a terminal of a frame (`collect`, `last`, `until`, `yield`, `next`), an `after:`, an output of the function, nor a
+/// new output of a structure. The drawing holds the same rule (`labcraft_diagram::takes_field`).
+fn takes_a_field(end: &End) -> bool {
+    match end {
+        End::Slot(_, Slot::Collect | Slot::Until | Slot::Yield { .. }) => false,
+        End::Slot(..) | End::NewArg { .. } | End::Field { .. } => true,
+        End::After(_) | End::Output(_) | End::Next { .. } | End::NextBound { .. } | End::NewYield { .. } => false,
+    }
+}
+
+/// The operand that reads `value`, then its fields.
+fn read_of(edit: &mut Edit, value: Name, fields: &[Name]) -> Operand {
+    Operand::Path(Path { id: edit.id(), first: value, rest: fields.into() })
+}
+
+/// `wire.connect` (commands.md 6.7, 9.11), as a command that wires on its way calls it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn connect(
     edit: &mut Edit,
     judge: &dyn Judge,
@@ -105,8 +315,20 @@ pub(crate) fn connect(
     edited: &mut Edited,
 ) -> Result<(), EditError> {
     let (replace, accept_mismatch) = (how.replace, how.accept_mismatch);
+    // A path that reads a field: the wire starts at its value (commands.md 9.11).
+    let (from, rest, known) = match field_path(edit, judge, from)? {
+        Some(read) => (read.head, read.rest, read.known),
+        None => (from.to_owned(), Vec::new(), None),
+    };
+    let from = from.as_str();
     let function = edit.body_function()?.clone();
     let end = resolve_end(edit, judge, &function, &InputName::parse(to, "to")?, Some(from), arm)?;
+    if !rest.is_empty() && !takes_a_field(&end) {
+        return Err(EditError::invalid(
+            "from",
+            format!("a field goes to an input of a node or of a structure: `{to}` takes a value itself (commands.md 9.11)"),
+        ));
+    }
     // The template of a `string.format` is text written in the call: it has no terminal, so no wire reaches it (spec 5.4).
     if crate::constant::is_template(edit, &function, &end) {
         return Err(EditError::invalid(
@@ -121,11 +343,20 @@ pub(crate) fn connect(
         return Err(EditError::new("wire.out_of_scope", "an order wire does not leave a structure (R-17): `through` takes no `after`").of("through"));
     }
     let (start, from) = start_seen_from(edit, judge, from, &reader, how.through, edited)?;
-    let from = from.as_str();
     let function = edit.body_function()?.clone();
     if let (Start::Label(_), false) = (&start, matches!(end, End::After(_))) {
         return Err(EditError::invalid("from", format!("`{from}` is a label: a wire from a label is an order wire, to `node.after`")));
     }
+    // A field that the struct does not have, as its type lists them; deeper, or of another type, `check` says it after.
+    if let Some(known) = known.filter(|known| known.complete && !rest.is_empty())
+        && !known.fields.iter().any(|field| field.path == rest)
+    {
+        let expected = known.fields.iter().map(|field| field.path.join(".")).collect();
+        return Err(EditError::new("edit.unknown", format!("`{from}` has no field `{}`", rest.join("."))).of("from").expecting(expected));
+    }
+    let fields: Vec<Name> = rest.iter().map(|field| edit.intern(field)).collect();
+    let from = if rest.is_empty() { from } else { format!("{from}.{}", rest.join(".")) };
+    let from = from.as_str();
     // A `next` is read by its loop: a value that the loop makes, or that depends on it, would close a cycle; one of its body
     // comes back through the carry (spec 6.2).
     let reader_loc = match &end {
@@ -180,33 +411,36 @@ pub(crate) fn connect(
                 if !replace {
                     return Err(occupied(edit, to, held));
                 }
-                if let Operand::Path(path) = held {
+                // A path from the same value is the same wire but for its field: it keeps its entry (commands.md 9.11).
+                if let Operand::Path(path) = held
+                    && !(path.first == value.name && (!path.rest.is_empty() || !fields.is_empty()))
+                {
                     forget_wire(edit, path.first, statement_node(statement), input_name(edit, judge, statement, *slot).as_deref());
                 }
             }
-            let id = edit.id();
+            let read = read_of(edit, value.name, &fields);
             let function_mut = edit.body_function_mut()?;
             let place = scope::statement_mut(function_mut, loc).and_then(|statement| operand_mut(statement, *slot));
             let Some(place) = place else { return Err(EditError::internal("a place that went")) };
-            *place = Operand::Path(Path { id, first: value.name, rest: Box::new([]) });
+            *place = read;
         }
         End::NewArg { loc, param, variadic } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a parameter")) };
             let statement = scope::statement(&function, loc).cloned().ok_or_else(|| EditError::internal("a node that went"))?;
             let callable =
                 callee(edit, judge, &statement).ok_or_else(|| EditError::internal("a parameter of a call that the check does not know"))?;
-            let id = edit.id();
-            add_arg(edit, loc, &callable, *param, variadic.is_some(), Operand::Path(Path { id, first: value.name, rest: Box::new([]) }))?;
+            let read = read_of(edit, value.name, &fields);
+            add_arg(edit, loc, &callable, *param, variadic.is_some(), read)?;
         }
         End::Field { loc, field } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a field")) };
-            let id = edit.id();
-            add_field(edit, loc, field, Operand::Path(Path { id, first: value.name, rest: Box::new([]) }))?;
+            let read = read_of(edit, value.name, &fields);
+            add_field(edit, loc, field, read)?;
         }
         End::Next { loc, carry } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a carry")) };
-            let id = edit.id();
-            add_next(edit, loc, *carry, Operand::Path(Path { id, first: value.name, rest: Box::new([]) }))?;
+            let read = read_of(edit, value.name, &fields);
+            add_next(edit, loc, *carry, read)?;
         }
         End::NewYield { loc, arm } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a `yield`")) };
@@ -223,9 +457,15 @@ pub(crate) fn connect(
                 .of("to"));
             }
             unbind_next(edit, loc, *carry)?;
-            let id = edit.id();
-            add_next(edit, &loop_of(loc)?, *carry, Operand::Path(Path { id, first: value.name, rest: Box::new([]) }))?;
+            let read = read_of(edit, value.name, &fields);
+            add_next(edit, &loop_of(loc)?, *carry, read)?;
         }
+    }
+    // A field that its value does not have, past what its type lists (`LC2006`).
+    if !fields.is_empty()
+        && let Some(unknown) = new_error(edit, judge, &[Code::Lc2006])?
+    {
+        return Err(EditError::new("edit.unknown", unknown.message).of("from"));
     }
     judge_types(edit, judge, &format!("a wire from `{from}` to `{to}`"), accept_mismatch)
 }
