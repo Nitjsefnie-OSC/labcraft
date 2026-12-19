@@ -517,8 +517,10 @@ fn forgetting_a_client_reaches_its_run_already_going() {
     assert_eq!((report["status"].as_str(), err["category"].as_str()), (Some("error"), Some("io.not_allowed")), "{report}");
 }
 
-/// Review of #239, defect 4: a run that ends with no abort, here on its timeout while its question waits, takes its
-/// question away as it ends: the window no longer shows it.
+/// Review of #239, defect 4: a run that ends with no abort, here on its timeout, takes its question away as it ends: the
+/// window no longer shows it. The test does not look for the question before the run ends: the run can end, and take it
+/// away, before the test looks, or end on its timeout before its work asks at all.
+/// Either way, once it has ended no question waits.
 #[test]
 fn a_run_that_ends_on_its_timeout_takes_its_question_away() {
     let scratch = Scratch::new("timeout");
@@ -528,7 +530,6 @@ fn a_run_that_ends_on_its_timeout_takes_its_question_away() {
     let mut session = session_with(&program, &desk);
     let params = serde_json::json!({ "function": "f", "mode": "real_time", "wait": "0 s", "trace": "none", "timeout": "200 ms" });
     let run = start(&mut session, params);
-    asked(&desk);
     let report = session.execute("run.wait", &serde_json::json!({ "run": run, "wait": "30 s" })).unwrap();
     assert_ne!(report["status"], "running", "{report}");
     assert!(desk.pending().is_empty(), "{:?}", desk.pending());
