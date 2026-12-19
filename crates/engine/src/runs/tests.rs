@@ -905,12 +905,14 @@ fn a_run_in_real_time_on_a_clock_that_never_moves_is_not_enabled() {
     assert_eq!((error.code, error.parameter.as_deref()), ("command.not_enabled", Some("mode")));
 }
 
-/// The memory, slow to name the paths under `/slow`: a network share, where judging a run takes time.
-struct Slow(Memory);
+/// The memory, slow to name the paths under `/slow`: a network share, where judging a run takes time. It says on its
+/// channel when it begins to name one.
+struct Slow(Memory, std::sync::mpsc::Sender<()>);
 
 impl crate::Workspace for Slow {
     fn canonicalize(&self, path: &std::path::Path) -> std::io::Result<PathBuf> {
         if path.starts_with("/slow") {
+            let _ = self.1.send(());
             std::thread::sleep(std::time::Duration::from_millis(300));
         }
         self.0.canonicalize(path)
@@ -951,7 +953,8 @@ impl crate::Workspace for Slow {
 fn an_abort_of_a_run_refused_as_it_is_judged_ends() {
     let memory = Memory::new();
     memory.put("/p/double.lcf", DOUBLE);
-    let ws: Arc<dyn Workspace> = Arc::new(Slow(memory));
+    let (naming, named) = std::sync::mpsc::channel();
+    let ws: Arc<dyn Workspace> = Arc::new(Slow(memory, naming));
     let config = Config {
         root: PathBuf::from("/p"),
         lib_paths: Vec::new(),
@@ -967,8 +970,9 @@ fn an_abort_of_a_run_refused_as_it_is_judged_ends() {
     let aborting = {
         let ws = Arc::clone(&ws);
         std::thread::spawn(move || {
-            // While `run.start` judges its `folder`, the run is going, and this abort finds it.
-            std::thread::sleep(std::time::Duration::from_millis(100));
+            // While `run.start` judges its `folder`, the run is going, and this abort finds it. It waits for `Slow` to begin
+            // to name the folder, not for a time: on a loaded machine `run.start` can begin later than any fixed wait.
+            let _ = named.recv_timeout(std::time::Duration::from_secs(10));
             let _ = done.send(runs.execute(&*ws, std::path::Path::new("/p"), "run.abort", &json!({})));
         })
     };
