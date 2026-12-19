@@ -731,10 +731,10 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <path d="M2462.1 937.4 L2463.9 936 L2462.1 934.6 M2470.1 937.4 L2471.9 936 L2470.1 934.6 M2478.1 937.4 L2479.9 936 L2478.1 934.6 M2486.1 937.4 L2487.9 936 L2486.1 934.6 M2494.1 937.4 L2495.9 936 L2494.1 934.6 M2502.1 937.4 L2503.9 936 L2502.1 934.6 M2510.1 937.4 L2511.9 936 L2510.1 934.6 M2518.1 937.4 L2519.9 936 L2518.1 934.6 M2526.1 937.4 L2527.9 936 L2526.1 934.6 M2534.1 937.4 L2535.9 936 L2534.1 934.6 M2542.1 937.4 L2543.9 936 L2542.1 934.6 M2550.1 937.4 L2551.9 936 L2550.1 934.6 M2558.1 937.4 L2559.9 936 L2558.1 934.6 M2566.1 937.4 L2567.9 936 L2566.1 934.6 M2574.1 937.4 L2575.9 936 L2574.1 934.6 M2582.1 937.4 L2583.9 936 L2582.1 934.6 M2590.1 937.4 L2591.9 936 L2590.1 934.6 M2598.1 937.4 L2599.9 936 L2598.1 934.6 M2606.1 937.4 L2607.9 936 L2606.1 934.6 M2614.1 937.4 L2615.9 936 L2614.1 934.6 M2622.1 937.4 L2623.9 936 L2622.1 934.6" style="fill: none; stroke: var(--frame-fill-1); stroke-width: 0.9"/>
 <text x="2455" y="933" font-size="10" style="fill: var(--ink-muted)">e9</text>
 </g>
-<g data-wire="quit" data-to="asked.notifier">
+<g data-wire="quit" data-to="asked_to_stop.notifier">
 <path d="M1699 864 L1787.36 864 Q1793.36 864 1793.36 858 L1793.36 590 Q1793.36 584 1799.36 584 L2696 584 Q2702 584 2702 590 L2702 858 Q2702 864 2708 864 L2771 864" style="fill: none; stroke: var(--wire-channel); stroke-width: 1.5; stroke-dasharray: 4 2"/>
 </g>
-<g data-wire="e10" data-from="e10.err" data-to="failed.a next.e asked.after">
+<g data-wire="e10" data-from="e10.err" data-to="failed.a next.e asked_to_stop.after">
 <path d="M2675 936 L2688 936 Q2694 936 2694 930 L2694 814 Q2694 808 2700 808 L2771 808" style="fill: none; stroke: var(--wire-error); stroke-width: 4"/>
 <path d="M2686.1 937.4 L2687.9 936 L2686.1 934.6 M2695.4 930.9 L2694 929.1 L2692.6 930.9 M2695.4 922.9 L2694 921.1 L2692.6 922.9 M2695.4 914.9 L2694 913.1 L2692.6 914.9 M2695.4 906.9 L2694 905.1 L2692.6 906.9 M2695.4 898.9 L2694 897.1 L2692.6 898.9 M2695.4 890.9 L2694 889.1 L2692.6 890.9 M2695.4 882.9 L2694 881.1 L2692.6 882.9 M2695.4 874.9 L2694 873.1 L2692.6 874.9 M2695.4 866.9 L2694 865.1 L2692.6 866.9 M2695.4 858.9 L2694 857.1 L2692.6 858.9 M2695.4 850.9 L2694 849.1 L2692.6 850.9 M2695.4 842.9 L2694 841.1 L2692.6 842.9 M2695.4 834.9 L2694 833.1 L2692.6 834.9 M2695.4 826.9 L2694 825.1 L2692.6 826.9 M2695.4 818.9 L2694 817.1 L2692.6 818.9 M2699.1 809.4 L2700.9 808 L2699.1 806.6 M2707.1 809.4 L2708.9 808 L2707.1 806.6 M2715.1 809.4 L2716.9 808 L2715.1 806.6 M2723.1 809.4 L2724.9 808 L2723.1 806.6 M2731.1 809.4 L2732.9 808 L2731.1 806.6 M2739.1 809.4 L2740.9 808 L2739.1 806.6 M2747.1 809.4 L2748.9 808 L2747.1 806.6 M2755.1 809.4 L2756.9 808 L2755.1 806.6 M2763.1 809.4 L2764.9 808 L2763.1 806.6" style="fill: none; stroke: var(--frame-fill-1); stroke-width: 0.9"/>
 <path d="M2694 936 L3011 936" style="fill: none; stroke: var(--wire-error); stroke-width: 4"/>
@@ -751,9 +751,8 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <circle cx="2603" cy="776" r="3" style="fill: var(--wire-data)"/>
 <circle cx="2603" cy="832" r="3" style="fill: var(--wire-data)"/>
 </g>
-<g data-wire="asked" data-from="asked.value" data-to="halt.a">
+<g data-wire="asked_to_stop" data-from="asked_to_stop.value" data-to="halt.a">
 <path d="M2811 872 L2859 872" style="fill: none; stroke: var(--wire-data); stroke-width: 1.5"/>
-<text x="2815" y="869" font-size="10" style="fill: var(--ink-muted)">asked</text>
 </g>
 <g data-wire="failed" data-from="failed.result" data-to="halt.b">
 <path d="M2787 816 L2840 816 Q2846 816 2846 822 L2846 882 Q2846 888 2852 888 L2859 888" style="fill: none; stroke: var(--wire-data); stroke-width: 1.5"/>
@@ -1137,8 +1136,8 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-arm="stop">
 <text x="655" y="383.65" font-size="10" style="fill: var(--ink-muted)">stop</text>
 </g>
-<g data-arm="quit(asked)">
-<text x="655" y="511.65" font-size="10" style="fill: var(--wire-channel)">quit(asked)</text>
+<g data-arm="quit(asked_to_stop)">
+<text x="655" y="511.65" font-size="10" style="fill: var(--wire-channel)">quit(asked_to_stop)</text>
 </g>
 <g data-wire="setpoint" data-to="h2.notifier">
 <path d="M643 296 L731 296" style="fill: none; stroke: var(--wire-channel); stroke-width: 1.5; stroke-dasharray: 4 2"/>
@@ -1201,17 +1200,17 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="846.96" y="442.18" width="24.04" height="11.64" style="fill: var(--frame-fill-2)"/>
 <text x="850.96" y="451.65" font-size="10" style="fill: var(--node-title)">h1</text>
 </g>
-<g data-wire="asked" data-to="yield.0">
+<g data-wire="asked_to_stop" data-to="yield.0">
 <path d="M643 552 L875 552" style="fill: none; stroke: var(--wire-data); stroke-width: 1.5"/>
 </g>
 <g data-wire="e" data-to="yield.1">
 <path d="M643 576 L875 576" style="fill: none; stroke: var(--wire-error); stroke-width: 4"/>
 <path d="M654.1 577.4 L655.9 576 L654.1 574.6 M662.1 577.4 L663.9 576 L662.1 574.6 M670.1 577.4 L671.9 576 L670.1 574.6 M678.1 577.4 L679.9 576 L678.1 574.6 M686.1 577.4 L687.9 576 L686.1 574.6 M694.1 577.4 L695.9 576 L694.1 574.6 M702.1 577.4 L703.9 576 L702.1 574.6 M710.1 577.4 L711.9 576 L710.1 574.6 M718.1 577.4 L719.9 576 L718.1 574.6 M726.1 577.4 L727.9 576 L726.1 574.6 M734.1 577.4 L735.9 576 L734.1 574.6 M742.1 577.4 L743.9 576 L742.1 574.6 M750.1 577.4 L751.9 576 L750.1 574.6 M758.1 577.4 L759.9 576 L758.1 574.6 M766.1 577.4 L767.9 576 L766.1 574.6 M774.1 577.4 L775.9 576 L774.1 574.6 M782.1 577.4 L783.9 576 L782.1 574.6 M790.1 577.4 L791.9 576 L790.1 574.6 M798.1 577.4 L799.9 576 L798.1 574.6 M806.1 577.4 L807.9 576 L806.1 574.6 M814.1 577.4 L815.9 576 L814.1 574.6 M822.1 577.4 L823.9 576 L822.1 574.6 M830.1 577.4 L831.9 576 L830.1 574.6 M838.1 577.4 L839.9 576 L838.1 574.6 M846.1 577.4 L847.9 576 L846.1 574.6 M854.1 577.4 L855.9 576 L854.1 574.6 M862.1 577.4 L863.9 576 L862.1 574.6" style="fill: none; stroke: var(--frame-fill-2); stroke-width: 0.9"/>
 </g>
-<g data-arm="quit(asked)">
+<g data-arm="quit(asked_to_stop)">
 <polygon points="643,549 646,552 643,555 640,552" style="fill: var(--wire-data)"/>
-<rect x="647" y="546.18" width="42.1" height="11.64" style="fill: var(--frame-fill-2)"/>
-<text x="655" y="555.65" font-size="10" style="fill: var(--node-title)">asked</text>
+<rect x="647" y="546.18" width="90.27" height="11.64" style="fill: var(--frame-fill-2)"/>
+<text x="655" y="555.65" font-size="10" style="fill: var(--node-title)">asked_to_stop</text>
 <rect x="646" y="570.18" width="19.02" height="11.64" style="fill: var(--frame-fill-2)"/>
 <text x="655" y="579.65" font-size="10" style="fill: var(--node-title)">e</text>
 <polygon points="875,549 878,552 875,555 872,552" style="fill: var(--wire-data)"/>
@@ -1319,7 +1318,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <polygon points="2632,933 2638,936 2632,939 2634,936" style="fill: var(--wire-error)"/>
 <polygon points="2672,933 2678,936 2672,939 2674,936" style="fill: var(--wire-error)"/>
 </g>
-<g data-node="asked"><title>notifier.latest</title>
+<g data-node="asked_to_stop"><title>notifier.latest</title>
 <rect x="2771" y="856" width="40" height="40" rx="2" style="fill: var(--rgb-0B6B57-0B6B57); stroke: var(--rgb-0B6B57-0B6B57); stroke-width: 1"/>
 <use href="#icon-a261e1c6258bf2fe" x="2771" y="856" width="40" height="40"/>
 <circle cx="2771" cy="864" r="3" style="fill: var(--node-fill); stroke: var(--wire-channel); stroke-width: 1.5"/>
