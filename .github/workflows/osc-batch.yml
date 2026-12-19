@@ -3,7 +3,7 @@
 # Jobs kept (verbatim, except the two sanctioned adaptations:
 # checkout pinned to ${{ inputs.target_ref }}, and the inserted
 # Provenance step):
-#   - consent [test-run steps: Consent timeout test / cargo test --locked -p labcraft-engine --lib -- --exact consent::tests::a_run_that_ends_on_its_timeout_takes_its_question_away] [WARNING: source workflow does not run on pull_request/push (on: workflow_dispatch)]
+#   - abort [test-run steps: Abort test / cargo test --locked -p labcraft-engine --lib -- --exact runs::tests::an_abort_of_a_run_refused_as_it_is_judged_ends] [WARNING: source workflow does not run on pull_request/push (on: workflow_dispatch)]
 # DELIBERATELY EXCLUDED (loud):
 #   - none
 
@@ -45,7 +45,7 @@ jobs:
           exit 1
         fi
         printf 'checked-out SHA: %s\n' "$checked_out_sha"
-  consent:
+  abort:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -64,8 +64,8 @@ jobs:
       run: rustup toolchain install --no-self-update
     - name: Build the engine tests
       run: cargo test --locked -p labcraft-engine --no-run
-    - name: Consent timeout test
-      run: cargo test --locked -p labcraft-engine --lib -- --exact consent::tests::a_run_that_ends_on_its_timeout_takes_its_question_away
+    - name: Abort test
+      run: cargo test --locked -p labcraft-engine --lib -- --exact runs::tests::an_abort_of_a_run_refused_as_it_is_judged_ends
       id: osc_test_run
     - name: Mutant verdict (killed)
       if: always() && steps.osc_test_run.outcome == 'failure'
