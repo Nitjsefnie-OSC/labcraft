@@ -163,6 +163,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 bound,
                 literal: terminal.seldom().literal.clone().unwrap_or_default(),
                 constant: at.constants.get(input).copied().flatten(),
+                in_box: terminal.constant.as_deref().and_then(|constant| crate::constant::in_box(constant, terminal.family, false)),
                 opening: opening(terminal, settled_family),
                 enlarges: terminal.constant.as_ref().is_some_and(|constant| constant.form.enlarges()),
                 holds,
@@ -211,6 +212,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 bound: None,
                 literal: String::new(),
                 constant: None,
+                in_box: None,
                 opening: crate::Opening::Field,
                 enlarges: false,
                 holds: Holds::Nothing,
@@ -258,6 +260,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 bound: None,
                 literal: String::new(),
                 constant: None,
+                in_box: None,
                 opening: crate::Opening::Field,
                 enlarges: false,
                 holds: Holds::Nothing,
@@ -389,6 +392,11 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     bound: None,
                     literal: terminal.terminal.seldom().literal.clone().unwrap_or_default(),
                     constant,
+                    in_box: terminal
+                        .terminal
+                        .constant
+                        .as_deref()
+                        .and_then(|constant| crate::constant::in_box(constant, terminal.terminal.family, false)),
                     opening: opening(&terminal.terminal, terminal.terminal.family),
                     enlarges: false,
                     holds,
