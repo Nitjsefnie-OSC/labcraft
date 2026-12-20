@@ -167,3 +167,68 @@ fn the_element_passed_is_neither_disconnected_nor_cleared() {
         assert!(error.message.contains("element parameter"), "{error:?}");
     }
 }
+
+// A unit and an error category (appendix A, R-5, R-1): text written in the call, which no value gives.
+
+/// `e = errors.make(…)` and `v = core.with_unit(…)` with what their arguments are, in the order of spec 5.2.
+fn unit_and_category(category: &str, unit: &str) -> String {
+    format!(
+        "use core\nuse errors\n\nfn f(raw: f64, code: i32, why: string) -> (e: error, v: f64[V]) {{\n    e = errors.make({category})\n    v = core.with_unit({unit})\n}}\n"
+    )
+}
+
+/// Commands.md 6.7, `wire.connect`: refused whether the argument is written, by position or by name, is a hole or is left
+/// out, and `replace` and `accept_mismatch` change nothing. The message names the parameter, and says what it takes and
+/// what writes it.
+#[test]
+fn no_wire_gives_a_unit_or_a_category() {
+    for (category, unit) in [("io.timeout", "raw, [V]"), ("category: io.timeout", "raw, unit: [V]"), ("?", "raw, ?"), ("", "raw")] {
+        let before = unit_and_category(category, unit);
+        for (from, to, name, takes, command) in
+            [("why", "e.category", "`category`", "`io.timeout`", "`input.set_constant`"), ("raw", "v.unit", "`unit`", "`[V]`", "`node.set_unit`")]
+        {
+            for forced in [false, true] {
+                let wire = Op::WireConnect {
+                    file: FILE.to_owned(),
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    replace: forced,
+                    accept_mismatch: forced,
+                    arm: None,
+                    through: None,
+                };
+                let error = refused(&before, wire, "params.invalid");
+                assert_eq!(error.parameter, Some("to"), "{error:?}");
+                assert!(error.message.starts_with(name), "{error:?}");
+                assert!(error.message.contains(takes) && error.message.contains(command), "{error:?}");
+            }
+        }
+    }
+}
+
+/// What no wire gives, a constant still does: `input.set_constant` writes the category, `input.clear_constant` takes it out
+/// (commands.md 6.7).
+#[test]
+fn a_category_is_written_and_cleared_as_a_constant() {
+    let (without, with) = (unit_and_category("", "raw, [V]"), unit_and_category("io.timeout", "raw, [V]"));
+    let constant = Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: "e.category".to_owned(),
+        value: "io.timeout".to_owned(),
+        replace: false,
+        accept_mismatch: false,
+        arm: None,
+    };
+    gives(&without, constant, &with);
+    gives(&with, Op::InputClearConstant { file: FILE.to_owned(), to: "e.category".to_owned(), arm: None }, &without);
+}
+
+/// The other parameters of the same calls take values: a wire by position when those before it are given so, by name
+/// otherwise (R-11).
+#[test]
+fn the_values_beside_a_unit_and_a_category_take_a_wire() {
+    let before = unit_and_category("io.timeout", "?, [V]");
+    gives(&before, connect("code", "e.code"), &unit_and_category("io.timeout, code", "?, [V]"));
+    gives(&before, connect("why", "e.message"), &unit_and_category("io.timeout, message: why", "?, [V]"));
+    gives(&before, connect("raw", "v.x"), &unit_and_category("io.timeout", "raw, [V]"));
+}

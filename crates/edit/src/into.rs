@@ -1,8 +1,8 @@
 //! `node.add` with `into` (commands.md 6.7, visual notation 2.5): the node goes into a wire. The value enters the first
 //! input of the node that takes its type, and the first output of the node that the reader takes goes where the wire went,
-//! each judged as `wire.connect` judges a wire. A parameter that takes only a literal, the template of `string.format`,
-//! never takes it. When no input takes the value, or no output goes where it went, nothing is written (`params.invalid`;
-//! decision of the owner, 2026-11-17).
+//! each judged as `wire.connect` judges a wire. A parameter that takes only text written in the call (the template of
+//! `string.format`, a unit, an error category) never takes it. When no input takes the value, or no output goes where it
+//! went, nothing is written (`params.invalid`; decision of the owner, 2026-11-17).
 
 use labcraft_types::Limits;
 

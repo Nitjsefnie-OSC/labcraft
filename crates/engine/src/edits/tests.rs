@@ -1928,6 +1928,26 @@ fn the_element_of_ui_get_and_ui_set_takes_no_wire_and_no_constant() {
     assert_eq!(text(&memory, "/p/f.lcf"), renamed);
 }
 
+/// The `Judge` of the session describes the parameters of kind *unit* and *category* as appendix A declares them: no wire
+/// gives one, the text staying as it was, and `input.set_constant` still writes a category (commands.md 6.7).
+#[test]
+fn the_unit_and_the_category_of_a_primitive_take_no_wire() {
+    const CALLS: &str = "labcraft 1\n\nuse core\nuse errors\n\nfn f(raw: f64, volts: f64[V], late: bool) -> (made: error, n: f64, raised: error, v: f64[V]) {\n    made = errors.make(io.timeout)\n    n = core.unitless(volts, [V])\n    raised = errors.raise_if(late, io.timeout)\n    v = core.with_unit(raw, [V])\n}\n";
+    let memory = Arc::new(Memory::new());
+    memory.put("/p/f.lcf", CALLS);
+    let ws: Arc<dyn Workspace> = memory.clone();
+    let mut session = Session::new(ws, config(Vec::new()), false).unwrap_or_else(|error| panic!("{error:?}"));
+    for (to, takes) in [("v.unit", "`[V]`"), ("n.unit", "`[V]`"), ("made.category", "`io.timeout`"), ("raised.category", "`io.timeout`")] {
+        let wire = json!({ "file": "f.lcf", "from": "raw", "to": to, "replace": true, "accept_mismatch": true });
+        let error = refused(&mut session, &Author::User, "wire.connect", wire);
+        assert_eq!((error.code, error.parameter.as_deref()), ("params.invalid", Some("to")), "{to}: {}", error.to_json());
+        assert!(error.message.contains(takes), "{to}: {}", error.message);
+    }
+    assert_eq!(text(&memory, "/p/f.lcf"), CALLS);
+    ok(&mut session, "input.set_constant", json!({ "file": "f.lcf", "to": "made.category", "value": "io.closed", "replace": true }));
+    assert_eq!(text(&memory, "/p/f.lcf"), CALLS.replace("errors.make(io.timeout)", "errors.make(io.closed)"));
+}
+
 // Element parameters (#525, spec 10.1): `input.set_element`, `signature.add` and `signature.set_type` with `element T`.
 
 const WAIT_FOR: &str = "labcraft 1\n\nuse ui\n\nfn wait_for(stop: element bool) -> (n: i32) {\n    halt = ui.get(stop)\n    n = 0\n}\n";
