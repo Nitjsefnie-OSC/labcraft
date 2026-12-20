@@ -178,13 +178,14 @@ fn unit_and_category(category: &str, unit: &str) -> String {
 }
 
 /// Commands.md 6.7, `wire.connect`: refused whether the argument is written, by position or by name, is a hole or is left
-/// out, and `replace` and `accept_mismatch` change nothing. The message says what the argument takes and what writes it.
+/// out, and `replace` and `accept_mismatch` change nothing. The message names the parameter, and says what it takes and
+/// what writes it.
 #[test]
 fn no_wire_gives_a_unit_or_a_category() {
     for (category, unit) in [("io.timeout", "raw, [V]"), ("category: io.timeout", "raw, unit: [V]"), ("?", "raw, ?"), ("", "raw")] {
         let before = unit_and_category(category, unit);
-        for (from, to, takes, command) in
-            [("why", "e.category", "`io.timeout`", "`input.set_constant`"), ("raw", "v.unit", "`[V]`", "`node.set_unit`")]
+        for (from, to, name, takes, command) in
+            [("why", "e.category", "`category`", "`io.timeout`", "`input.set_constant`"), ("raw", "v.unit", "`unit`", "`[V]`", "`node.set_unit`")]
         {
             for forced in [false, true] {
                 let wire = Op::WireConnect {
@@ -198,6 +199,7 @@ fn no_wire_gives_a_unit_or_a_category() {
                 };
                 let error = refused(&before, wire, "params.invalid");
                 assert_eq!(error.parameter, Some("to"), "{error:?}");
+                assert!(error.message.starts_with(name), "{error:?}");
                 assert!(error.message.contains(takes) && error.message.contains(command), "{error:?}");
             }
         }
