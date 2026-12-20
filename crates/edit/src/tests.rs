@@ -52,6 +52,7 @@ impl Judge for Table {
             "core.abs" => function(Some("core"), vec![input("x", true)], &["result"]),
             // Their unit is text written in the call, with no terminal (spec A.1).
             "core.with_unit" | "core.unitless" => function(Some("core"), vec![input("x", true), input("unit", true)], &["result"]),
+            "errors.make" => function(Some("errors"), vec![input("category", true), input("code", false), input("message", false)], &["err"]),
             "visa.open" => function(Some("visa"), vec![input("resource", true), input("err", false)], &["session", "err"]),
             "sound.beep" => function(Some("sound"), vec![input("err", false)], &[]),
             "array.repeat" => function(Some("array"), vec![input("item", true), input("count", true), input("err", false)], &["array", "err"]),
@@ -462,6 +463,17 @@ fn a_ui_set_into_a_wire_takes_the_value_and_leaves_its_element_out() {
         "fn f(x: bool) -> (y: bool) {\n    y = x\n}\n",
         into("ui.set", "x -> y"),
         "use ui\n\nfn f(x: bool) -> (y: bool) {\n    y = ui.set(value: x)\n}\n",
+    );
+}
+
+#[test]
+fn an_errors_make_into_a_wire_takes_the_code_and_leaves_its_category_out() {
+    // The category is text of the call (R-1): no wire gives it, so the value enters `code`, named as the `value` of `ui.set`
+    // above, and the new line is before the one that reads it (spec 5.2).
+    gives(
+        "fn f(x: i32) -> (y: f64) {\n    b = g(x)\n    y = b\n}\n",
+        into("errors.make", "x -> b.a"),
+        "use errors\n\nfn f(x: i32) -> (y: f64) {\n    err = errors.make(code: x)\n    b = g(err)\n    y = b\n}\n",
     );
 }
 
