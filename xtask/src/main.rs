@@ -20,6 +20,7 @@ mod web;
 #[path = "../../tests/harness/tests/frames_case/mod.rs"]
 mod frames_case;
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 
@@ -300,20 +301,23 @@ fn lint() -> Result<(), String> {
 /// clock (#420); both runs go to the end, and the command says which failed. nextest does not run doctests.
 fn test() -> Result<(), String> {
     let nextest = cargo().args(["nextest", "--version"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let cargo = cargo_of("test");
     if !nextest.is_ok_and(|status| status.success()) {
-        return run(&["test", "--locked", "--workspace"]);
+        return run_on(cargo(), &["test", "--locked", "--workspace"]);
     }
     let runs = [("every test but the group `clock`", "not group(clock)"), ("the group `clock`, last and alone", "group(clock)")];
     let failed: Vec<String> = runs
         .into_iter()
         .filter_map(|(what, filter)| {
-            run(&["nextest", "run", "--locked", "--workspace", "--no-fail-fast", "-E", filter]).err().map(|error| format!("{what}: {error}"))
+            run_on(cargo(), &["nextest", "run", "--locked", "--workspace", "--no-fail-fast", "-E", filter])
+                .err()
+                .map(|error| format!("{what}: {error}"))
         })
         .collect();
     if !failed.is_empty() {
         return Err(failed.join("\n"));
     }
-    run(&["test", "--locked", "--workspace", "--doc"])
+    run_on(cargo(), &["test", "--locked", "--workspace", "--doc"])
 }
 
 /// Scenario 4, point 3, in release: the crates of the workspace are not optimized in tests (`tests/harness/tests/bounds.rs`).
@@ -526,7 +530,8 @@ fn wasm() -> Result<(), String> {
         let version = wasm_bindgen_version(&metadata(true)?).unwrap_or("<the version of wasm-bindgen in Cargo.lock>".to_owned());
         return Err(format!("{WASM_RUNNER} is missing; install it with\n  cargo install wasm-bindgen-cli --version {version} --locked"));
     }
-    run(&[
+    let cargo = cargo_of("wasm");
+    let build = [
         "build",
         "--locked",
         "--target",
@@ -569,19 +574,20 @@ fn wasm() -> Result<(), String> {
         "kit-shell",
         "--package",
         "labcraft-web",
-    ])?;
-    wasm_tests()
+    ];
+    run_on(cargo(), &build)?;
+    wasm_tests(cargo)
 }
 
 /// The tests run here only through an attribute that the harness imports for WASM: without it, the runner
 /// finds no test and succeeds. So some test must have passed.
-fn wasm_tests() -> Result<(), String> {
+fn wasm_tests(cargo: impl Fn() -> Command) -> Result<(), String> {
     // Each package on its own, so that each must have run some test.
-    wasm_tests_of("labcraft-harness")?;
-    wasm_tests_of("labcraft-web")
+    wasm_tests_of(&cargo, "labcraft-harness")?;
+    wasm_tests_of(&cargo, "labcraft-web")
 }
 
-fn wasm_tests_of(package: &str) -> Result<(), String> {
+fn wasm_tests_of(cargo: impl Fn() -> Command, package: &str) -> Result<(), String> {
     let args = ["test", "--locked", "--target", WASM_TARGET, "--package", package, "--lib"];
     let what = format!("cargo {}", args.join(" "));
     eprintln!("$ {what}");
@@ -626,10 +632,45 @@ fn report<V: std::fmt::Display>(check: &str, count: usize, what: &str, violation
 }
 
 fn run(args: &[&str]) -> Result<(), String> {
+    run_on(cargo(), args)
+}
+
+fn run_on(mut cargo: Command, args: &[&str]) -> Result<(), String> {
     let what = format!("cargo {}", args.join(" "));
     eprintln!("$ {what}");
-    let status = cargo().args(args).status().map_err(|error| format!("{what}: {error}"))?;
+    let status = cargo.args(args).status().map_err(|error| format!("{what}: {error}"))?;
     if status.success() { Ok(()) } else { Err(format!("{what}: {status}")) }
+}
+
+/// The `cargo()` of `step`, `test` or `wasm`; when it runs without the wrapper, the step says so here, once.
+fn cargo_of(step: &str) -> impl Fn() -> Command {
+    let (note, cargo) = without_wrapper(step, cfg!(windows), std::env::var_os("RUSTC_WRAPPER"));
+    if let Some(note) = note {
+        eprintln!("{note}");
+    }
+    cargo
+}
+
+/// Under Windows, the commands of `step` run without the `wrapper` of `RUSTC_WRAPPER` (sccache), and the step says so:
+/// cargo alone keeps the hundreds of `--cfg` of `web-sys`, and of `-L` of `labcraft`, under the limit of a command line,
+/// and the command that a wrapper starts again goes over it (issue 176).
+fn without_wrapper(step: &str, windows: bool, wrapper: Option<OsString>) -> (Option<String>, impl Fn() -> Command) {
+    let note = wrapper.filter(|wrapper| windows && !wrapper.is_empty()).map(|wrapper| {
+        format!(
+            "{step}: RUSTC_WRAPPER is `{}`: this step runs without it, since through a wrapper some command lines go over the limit of Windows",
+            wrapper.display()
+        )
+    });
+    let off = note.is_some();
+    let cargo = move || {
+        let mut command = cargo();
+        if off {
+            // Empty and not removed: without the variable, cargo takes `build.rustc-wrapper` of a config.toml.
+            command.env("RUSTC_WRAPPER", "");
+        }
+        command
+    };
+    (note, cargo)
 }
 
 fn metadata(with_dependencies: bool) -> Result<Value, String> {
@@ -747,6 +788,32 @@ mod tests {
     #[test]
     fn colours_do_not_hide_the_count() {
         assert_eq!(passed_tests("test result: \u{1b}[32mok\u{1b}[0m. 6 passed; 0 failed\n"), 6);
+    }
+
+    /// Under Windows a step with a wrapper runs its commands with `RUSTC_WRAPPER` empty, and says so; with no wrapper,
+    /// or on another host, nothing changes (issue 176).
+    #[test]
+    fn only_under_windows_a_step_runs_without_the_wrapper() {
+        use super::without_wrapper;
+        use std::ffi::{OsStr, OsString};
+        let said =
+            "test: RUSTC_WRAPPER is `sccache`: this step runs without it, since through a wrapper some command lines go over the limit of Windows";
+        let states = [(true, Some("sccache"), true), (true, Some(""), false), (true, None, false), (false, Some("sccache"), false)];
+        for (windows, wrapper, off) in states {
+            let (note, cargo) = without_wrapper("test", windows, wrapper.map(OsString::from));
+            assert_eq!(note.as_deref(), off.then_some(said), "windows: {windows}, wrapper: {wrapper:?}");
+            let envs = if off { vec![(OsStr::new("RUSTC_WRAPPER"), Some(OsStr::new("")))] } else { Vec::new() };
+            assert_eq!(cargo().get_envs().collect::<Vec<_>>(), envs, "windows: {windows}, wrapper: {wrapper:?}");
+        }
+    }
+
+    /// A wrapper whose path is not Unicode is turned off as any other (issue 176).
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapper_that_is_not_unicode_is_turned_off_too() {
+        use std::os::unix::ffi::OsStringExt;
+        let (note, _) = super::without_wrapper("wasm", true, Some(super::OsString::from_vec(b"/opt/\xff/sccache".to_vec())));
+        assert!(note.is_some_and(|note| note.starts_with("wasm: ") && note.contains("/sccache`")));
     }
 
     #[test]
