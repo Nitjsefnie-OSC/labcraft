@@ -169,7 +169,8 @@ struct BodyPlace {
     routing: Routing,
 }
 
-/// The error pair of a node: its input and its output on its bottom line (notation 3.1), or those of a structure.
+/// The error pair of a node: its input and its output on its bottom line (notation 3.1), or those of a structure, where the
+/// input of a `handle` is at its header (5.2).
 pub fn pair_of(node: &Node<'_>) -> Option<(usize, usize)> {
     if let Kind::Structure(structure) = &node.kind {
         return structure.pair;
@@ -511,9 +512,10 @@ fn size_structure(graph: &Graph<'_>, node: usize, bodies: &mut [BodyPlace], offs
             block.over = over;
             block.left = own_pills(structure, found);
             let last = arms.last();
-            // The last arm is on the axis (notation 5.2): the error enters and leaves on that line, whichever arm reads it.
+            // The last arm is on the axis (notation 5.2): the error enters and leaves on that line, whichever arm reads it, but
+            // for the selector of a `handle`.
             let axis = last.and_then(|(y, placed)| placed.axis.map(|axis| y + axis));
-            block.inputs = frame_inputs(structure, found.inputs.len(), axis, (height, style::frame_header() / 2 - over), |arm, left| {
+            block.inputs = frame_inputs(structure, found.inputs.len(), axis, style::frame_header() / 2 - over, |arm, left| {
                 let (y, placed) = arms.get(arm)?;
                 Some(y + placed.left.get(left).copied()?)
             });
@@ -623,7 +625,7 @@ fn tabs_block(
     let mut block = Sized::new(0, height, Vec::new());
     block.over = over;
     block.left = own_pills(structure, found);
-    block.inputs = frame_inputs(structure, found.inputs.len(), axis, (height, style::frame_header() / 2 - over), |arm, left| {
+    block.inputs = frame_inputs(structure, found.inputs.len(), axis, style::frame_header() / 2 - over, |arm, left| {
         let (_, corner, placed) = arms.get(arm)?;
         Some(corner + placed.left.get(left).copied()?)
     });
@@ -690,31 +692,27 @@ fn tabs_block(
 }
 
 /// Where the inputs of a `match`, a `handle` or an `events` stand on the left edge of its frame, unfolded or in tabs
-/// (notation 5.2, 5.3): the one that carries the error on the axis, the selector on the top line (a `handle`, whose
-/// selector is an error: on the bottom line, the axis when there is one), the terminals of an `events` from the top line
-/// down, the others at the notch of the last arm that reads them. `notch`
+/// (notation 5.2, 5.3): the selector on the top line, that of a `handle` too, so that no notch of an arm meets it; the
+/// terminals of an `events` from the top line down; the one that carries the error on the axis; the others at the notch of
+/// the last arm that reads them. `notch`
 /// gives the height of the notch `left` of the arm `arm`, from the top of the frame; `header`, the middle of its header,
 /// which stands higher when an arm grows upward (`Sized::over`).
 fn frame_inputs(
     structure: &crate::graph::Structure,
     count: usize,
     axis: Option<i64>,
-    (height, header): (i64, i64),
+    header: i64,
     notch: impl Fn(usize, usize) -> Option<i64>,
 ) -> Vec<(i64, i64)> {
     let entry = structure.pair.map(|(input, _)| input);
     (0..count)
         .map(|input| {
-            if let (Some(axis), true) = (axis, entry == Some(input)) {
-                return (0, axis);
-            }
             // From the middle of its header down, a place apart (notation 5.3).
             if input < structure.header_inputs() {
-                let y = match structure.kind {
-                    StructureKind::Handle => axis.unwrap_or(height - style::frame_pad()),
-                    _ => header + i64::try_from(input).unwrap_or(0) * style::slot(),
-                };
-                return (0, y);
+                return (0, header + i64::try_from(input).unwrap_or(0) * style::slot());
+            }
+            if let (Some(axis), true) = (axis, entry == Some(input)) {
+                return (0, axis);
             }
             let at = structure.inputs_at.get(input).map_or(&[][..], Vec::as_slice);
             (0, at.iter().rev().find_map(|&(arm, left)| notch(arm, left)).unwrap_or(header))
@@ -889,6 +887,14 @@ fn output_y(sized: &Sized, terminal: usize) -> i64 {
     sized.outputs.get(terminal).map_or(sized.height / 2, |at| at.1)
 }
 
+/// The height of a node of the chain that stands on the axis: the input of its error pair, or the output of a `handle`,
+/// whose selector is at its header (notation 5.2).
+fn on_the_axis(graph: &Graph<'_>, node: Option<&usize>, sized: &Sized, (input, output): (usize, usize)) -> i64 {
+    let kind = node.and_then(|&node| graph.nodes.get(node)).map(|node| &node.kind);
+    let at_header = matches!(kind, Some(Kind::Structure(structure)) if input < structure.header_inputs());
+    sized.outputs.get(output).filter(|_| at_header).map_or_else(|| input_y(sized, input), |at| at.1)
+}
+
 /// The state of a body while it is placed: local indices are positions in the canonical order of the body.
 struct Body<'g> {
     graph: &'g Graph<'g>,
@@ -926,12 +932,22 @@ impl Body<'_> {
         }
     }
 
+    /// The height of the input `terminal` of `node`, from the corner of its block. While the body is not `risen`, an input
+    /// on a header is where the header stands when no arm grows upward, so that the corner of the frame does not count it.
+    fn input_at(&self, node: usize, sized: &Sized, terminal: usize) -> i64 {
+        let on_header =
+            || matches!(self.graph.nodes.get(node).map(|node| &node.kind), Some(Kind::Structure(structure)) if terminal < structure.header_inputs());
+        let back = if !self.risen && sized.over > 0 && on_header() { sized.over } else { 0 };
+        input_y(sized, terminal) + back
+    }
+
     /// The height of where a wire ends.
     fn end_y(&self, end: &End) -> i64 {
         match end {
-            End::Node { node, terminal } => {
-                self.local.get(node).map_or(0, |&local| self.top(local) + self.sized.get(local).map_or(0, |sized| input_y(sized, *terminal)))
-            }
+            End::Node { node, terminal } => self
+                .local
+                .get(node)
+                .map_or(0, |&local| self.top(local) + self.sized.get(local).map_or(0, |sized| self.input_at(*node, sized, *terminal))),
             other => self.start_y(other),
         }
     }
@@ -966,7 +982,7 @@ impl Body<'_> {
         self.sized.get(local).map_or(0, |sized| sized.height + sized.below)
     }
 
-    /// Stacks a column from the bottom: its node of the chain, its pair on the axis, then the others in order, each 24
+    /// Stacks a column from the bottom: its node of the chain, the output of its pair on the axis, then the others in order, each 24
     /// above what the one below reaches up (`Body::up`).
     fn stack(&mut self, chain: Option<(usize, i64)>, members: &[usize], has_axis: bool) {
         if let Some((local, pair)) = chain
@@ -1048,7 +1064,7 @@ fn layout_body(graph: &Graph<'_>, index: usize, sized: &[Sized], header: i64, ti
     let mut chain_of: Vec<Option<(usize, i64)>> = vec![None; column_count];
     for &local in &chain {
         let pair = nodes.get(local).and_then(|&node| graph.nodes.get(node)).and_then(pair_of);
-        let pair_y = pair.and_then(|(input, _)| body.sized.get(local).map(|sized| input_y(sized, input))).unwrap_or(0);
+        let pair_y = pair.and_then(|pair| body.sized.get(local).map(|sized| on_the_axis(graph, nodes.get(local), sized, pair))).unwrap_or(0);
         if let Some(slot) = columns.get(local).and_then(|&column| chain_of.get_mut(column)) {
             *slot = Some((local, pair_y));
         }
@@ -1481,11 +1497,11 @@ fn main_wire_top(body: &Body<'_>, wires: &[crate::graph::Wire], incoming: &[Vec<
         .iter()
         .filter_map(|&index| wires.get(index))
         .filter_map(|wire| match (wire.from, wire.to) {
-            (End::Node { .. }, End::Node { terminal, .. }) if body.local_of(&wire.from).is_some_and(before) => Some((terminal, wire)),
+            (End::Node { .. }, End::Node { node, terminal }) if body.local_of(&wire.from).is_some_and(before) => Some((terminal, node, wire)),
             _ => None,
         })
-        .min_by_key(|(terminal, _)| *terminal)
-        .map(|(terminal, wire)| body.start_y(&wire.from) - input_y(sized, terminal))
+        .min_by_key(|(terminal, ..)| *terminal)
+        .map(|(terminal, node, wire)| body.start_y(&wire.from) - body.input_at(node, sized, terminal))
 }
 
 /// The terminals of one edge at the heights that `fixed` gives (spec 11), and the others in their order, each where the
@@ -1615,7 +1631,8 @@ fn wire_ends(body: &Body<'_>, frame: &BodyOf, left: &[i64], right: &[i64]) -> Ve
         match *end {
             End::Node { node: index, terminal } => {
                 let (anchor, sized) = node(index)?;
-                let &(dx, dy) = sized.inputs.get(terminal)?;
+                let dx = sized.inputs.get(terminal)?.0;
+                let dy = body.input_at(index, sized, terminal);
                 // An input on the top edge is reached from above; one on the right edge from above too, beside that edge, then
                 // into it (spec 11.2): each on its own lane above the block, which the node reserves. One on the bottom edge
                 // is reached from below, on its lane under the block (#254).

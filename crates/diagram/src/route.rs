@@ -288,6 +288,15 @@ pub fn plan(body: &BodyIn<'_>) -> Plan {
             *slot += before;
         }
     }
+    // The columns, counted as those, whose nodes do not all stand clear of the axis: a wire that runs along it keeps that
+    // distance, as from any node it passes.
+    let mut near_axis = vec![0usize; channels + 1];
+    let near = |&(top, bottom): &(i64, i64)| body.axis.is_some_and(|axis| top < axis + style::clear() && bottom > axis - style::clear());
+    let mut count = 0;
+    for (slot, extent) in near_axis.iter_mut().skip(1).zip(&extents) {
+        count += usize::from(extent.as_ref().is_some_and(near));
+        *slot = count;
+    }
     plan.straight = body
         .ends
         .iter()
@@ -367,7 +376,14 @@ pub fn plan(body: &BodyIn<'_>) -> Plan {
         let leaves_chain = error && body.axis == Some(net.source.y);
         let (start, end) = (2 * (from_column + 1), 2 * farthest);
         let columns = (from_column + 1, farthest.saturating_sub(1));
-        let track = if leaves_chain {
+        // Along the axis to the last channel when no node of the chain stands on the way: to the header of the next `handle`
+        // of the chain, past columns that the chain skips (notation 2.1, "Through structures").
+        let free = near_axis.get(farthest) == near_axis.get(from_column + 1)
+            && alone(from_column + 1, net.source.y, index)
+            && alone(farthest, net.source.y, index);
+        let track = if leaves_chain && free {
+            net.source.y
+        } else if leaves_chain {
             let lowest = bottoms.query(columns.0, columns.1).max(body.axis.unwrap_or(i64::MIN));
             let track = lowest.saturating_add(style::clear()).max(below.query(start, end).saturating_add(style::wire_gap()));
             below.update(start, end, track);

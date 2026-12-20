@@ -124,15 +124,17 @@ are the nodes that a `layout` section does not place (spec 11).
   numbers").
 - **Error pairs of structures.** A `loop` or a `for` with an error register has the two boxes of the
   register as its pair. A `match` or a `handle` whose arms take an outer error and yield an error output
-  has a pair too: that error, entering by its notch or as the selector of a `handle`, on the bottom line
-  of the left edge, and that output. With two error registers or two error outputs, the first in the
+  has a pair too: that error, entering by its notch on the bottom line of the left edge, or as the selector of a `handle`
+  at the level of its header (5.2), and that output. With two error registers or two error outputs, the first in the
   text makes the pair. Inside a body, the chain starts at the inner side of the pair (the register box,
   the notch, the value bound by the arm) and ends at `next` of the register or at the error that the arm
   yields.
 - **Through structures.** A structure on the chain is placed so that its error input and output sit on
   the axis around it, and the chain inside goes on along the same line: one straight line through every
-  level of nesting. Structures grow upward, and their error lines line up. A structure off the main
-  chain keeps its own chain straight along its own bottom.
+  level of nesting, but for one rise, before a `handle` whose selector is the error of the chain. That wire goes along the
+  axis to the channel before the `handle`, then up to its header (5.2); the output is on the axis, where the chain goes on.
+  Structures grow upward, and their error lines line up. A structure off the main chain keeps its own chain straight along
+  its own bottom.
 - **The numbers** *(proposed)*. In a column, the blocks are aligned on their left edge, and the column is as
   wide as its widest node. Two nodes stacked are 24 apart, plus what a label adds above the lower one (a band is inside its block, 3.2);
   a column with no node of the chain starts 40 above the axis. The order in a column comes from four sweeps of
@@ -146,7 +148,8 @@ are the nodes that a `layout` section does not place (spec 11).
   lower takes it; the node of the chain never moves for it. A channel is as wide as
   its wires need (2.2). A frame has a header of 24 for its title and 16 inside around what it holds; a
   `match` or a `handle` unfolded stacks its arms 16 apart, 16 below its header, each with a title of 24, all as wide
-  as the widest; the error enters and leaves it on the axis of its last arm, whichever arm reads it.
+  as the widest; the error enters and leaves it on the axis of its last arm, whichever arm reads it, but for the selector
+  of a `handle`, at its header (5.2).
   The terminals of a frame keep their order (the signature, the clauses of a loop), each at the height of the
   first node it feeds or that feeds it, as far as that order allows and at least 24 apart; the error terminal on
   the axis, at the bottom of its edge, and every other terminal at least 24 above it; the two boxes of a register at
@@ -208,7 +211,7 @@ are the nodes that a `layout` section does not place (spec 11).
   error wire, runs on a horizontal track, with one vertical segment at each end: through a lane free across all
   the nodes it passes over, between them or under them and above the main chain (`voltage` in `check_voltage`,
   under the `match`), or above them (`low` and `high`), whichever is nearest its source *(decided 2026-11-11)*;
-  a secondary error wire runs below the chain.
+  a secondary error wire runs below the chain, when a node of the chain is on its way.
 - Two wires never share a segment: parallel wires are 8 units apart. Two values that reach one terminal share the
   way into it: an input that reads several values, or a value bound twice, which `check` refuses.
 - **Narrow channels** *(proposed)*. The channel between two columns is as wide as its vertical segments need,
@@ -243,7 +246,7 @@ are the nodes that a `layout` section does not place (spec 11).
   The shortest tracks are laid first; of two of one length, the one that starts further right. In a body so large that the searches for lanes would read more than its budget
   (architecture 11.3), the tracks laid past it go over the nodes. A wire that goes back to the left runs over the
   nodes and the other tracks, 8 above where another wire ends in the channels at its ends. A secondary error wire
-  runs 16 below the chain. In a channel, a wire that enters at the height where another leaves (within 8) has its vertical left of
+  runs 16 below the chain, or along the axis where the chain is free. In a channel, a wire that enters at the height where another leaves (within 8) has its vertical left of
   the other's; otherwise those that rise stand left of those that fall. Wires that must each stand left of the next,
   round a cycle, cannot all keep 8 apart: all but the first of the cycle jog, a vertical where they enter, across at a
   height of the grid that no other wire of the channel enters, leaves or crosses within 8 (a track over it included),
@@ -266,7 +269,8 @@ are the nodes that a `layout` section does not place (spec 11).
 - Every wire that is not an error wire (data, session, order, function) stays above the main error
   chain and never crosses it, but one that reaches a terminal on the bottom side of a block: it goes down in the channel
   before that block, to its lane under it (#254). An error wire that leaves the main chain runs below it, and crosses it
-  once, in the channel before the node it reaches.
+  once, in the channel before the node it reaches; when no node of the chain stands on its way, it runs along the axis
+  instead, up to that channel.
 - Order wires are routed like the others.
 - The waypoints that a `via` gives (spec 11) are kept, and the routing joins them: across, then down to each, and
   from the last down to the height of the reader *(proposed)*. The frame of a body of a structure (a loop, an arm) holds
@@ -1787,9 +1791,9 @@ chain crosses the frame in a straight line (2.1).
 
 ### 5.2 `match` and `handle`
 
-- **Selector**: terminal on the left edge, at the level of the header. The selector of a `handle`,
-  which is an error, enters on the bottom line instead, which is the axis when the `handle` is on the
-  error chain (2.1).
+- **Selector**: terminal on the left edge, at the level of the header, always: that of a `handle` too, though it is an
+  error. Until 0.7.0 it entered on the bottom line, where an outer error that an arm reads enters as well: in tabs the two
+  stood at one point (decision of the owner, 2026-12-20, #741).
 - **One branch at a time**: the frame is as large as its largest branch, so that showing another
   branch moves nothing around it. A tab bar in the header lists the branches (`true`, `false`;
   `Init`, `WaitDut` …, the variant alone (3.3); `_` is written `other`). A branch with several patterns is one
