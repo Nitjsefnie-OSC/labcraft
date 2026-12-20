@@ -12,7 +12,7 @@ use labcraft_check::primitives::{PRIMITIVES, ParamKind, PrimitiveLibrary, primit
 use labcraft_check::{Checked, DeclaredFunction, DeclaredLibrary, MemberPlaces};
 use labcraft_diagram::{DiagramLimits, Drawn, style};
 use labcraft_edit::{
-    Callable, EditError, Files, Input, Judge, Kind, Lookup, Op, Passage, Point, StructureKind, StructureOption, Terminal, Through, Within,
+    Callable, EditError, Files, Input, Judge, Kind, Literal, Lookup, Op, Passage, Point, StructureKind, StructureOption, Terminal, Through, Within,
 };
 use labcraft_types::{Diagnostic, Interner, Severity, Ty, WireName};
 use serde_json::{Map, Value, json};
@@ -854,6 +854,7 @@ fn inputs_of(function: &DeclaredFunction, names: &Interner) -> Vec<Input> {
             variadic: param.variadic,
             named_only: variadic_at.is_some_and(|at| index > at),
             element: param.element,
+            literal: None,
         })
         .collect()
 }
@@ -885,7 +886,14 @@ fn type_callable(
             library: used.map(str::to_owned),
             inputs: fields
                 .iter()
-                .map(|(name, _)| Input { name: names.resolve(*name).to_owned(), required: true, variadic: false, named_only: false, element: false })
+                .map(|(name, _)| Input {
+                    name: names.resolve(*name).to_owned(),
+                    required: true,
+                    variadic: false,
+                    named_only: false,
+                    element: false,
+                    literal: None,
+                })
                 .collect(),
             outputs: vec![type_name.to_owned()],
             generics: 0,
@@ -901,7 +909,7 @@ fn type_callable(
                 inputs: found
                     .values
                     .iter()
-                    .map(|_| Input { name: String::new(), required: true, variadic: false, named_only: false, element: false })
+                    .map(|_| Input { name: String::new(), required: true, variadic: false, named_only: false, element: false, literal: None })
                     .collect(),
                 outputs: vec![type_name.to_owned()],
                 generics: 0,
@@ -952,6 +960,11 @@ impl SessionJudge<'_> {
                             variadic: param.variadic,
                             named_only: variadic_at.is_some_and(|at| index > at),
                             element: param.kind == ParamKind::Element,
+                            literal: match param.kind {
+                                ParamKind::Unit => Some(Literal::Unit),
+                                ParamKind::Category => Some(Literal::Category),
+                                ParamKind::Value | ParamKind::Element => None,
+                            },
                         })
                         .collect(),
                     outputs: found.outputs.unwrap_or(&[]).iter().map(|output| (*output).to_owned()).collect(),

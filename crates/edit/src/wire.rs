@@ -337,6 +337,7 @@ pub(crate) fn connect(
         ));
     }
     crate::constant::refuse_element(edit, judge, &function, &end, "to")?;
+    crate::constant::refuse_literal(edit, judge, &function, &end)?;
     let reader = reader_body(&function, &end);
     // An order wire does not leave a structure (R-17).
     if matches!(end, End::After(_)) && how.through.is_some() {

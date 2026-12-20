@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use labcraft_check::{Content, Found, Libraries, LibrarySource, Origin, SourceFile, check};
 use labcraft_types::{Diagnostic, Interner, Limits, Severity, WireName};
 
-use crate::{Callable, EditError, Edited, Files, Input, Judge, Kind, Lookup, Named, Op, Point, apply, selectable};
+use crate::{Callable, EditError, Edited, Files, Input, Judge, Kind, Literal, Lookup, Named, Op, Point, apply, selectable};
 
 struct Nothing;
 
@@ -17,11 +17,15 @@ impl Libraries for Nothing {
 }
 
 fn input(name: &str, required: bool) -> Input {
-    Input { name: name.to_owned(), required, variadic: false, named_only: false, element: false }
+    Input { name: name.to_owned(), required, variadic: false, named_only: false, element: false, literal: None }
 }
 
 fn element(name: &str) -> Input {
-    Input { name: name.to_owned(), required: true, variadic: false, named_only: false, element: true }
+    Input { name: name.to_owned(), required: true, variadic: false, named_only: false, element: true, literal: None }
+}
+
+fn literal(name: &str, kind: Literal) -> Input {
+    Input { literal: Some(kind), ..input(name, true) }
 }
 
 /// Signatures from a table, as the documents give them (spec A.1, 5.4), and the errors of the real check, which knows
@@ -50,29 +54,24 @@ impl Judge for Table {
                 function(Some("core"), vec![input("a", true), input("b", true)], &["result"])
             }
             "core.abs" => function(Some("core"), vec![input("x", true)], &["result"]),
-            // Their unit is text written in the call, with no terminal (spec A.1).
-            "core.with_unit" | "core.unitless" => function(Some("core"), vec![input("x", true), input("unit", true)], &["result"]),
-            "errors.make" => function(Some("errors"), vec![input("category", true), input("code", false), input("message", false)], &["err"]),
+            // As `engine` describes them: `unit` is of kind unit and `category` of kind category (appendix A), text written in
+            // the call, with no terminal.
+            "core.with_unit" | "core.unitless" => function(Some("core"), vec![input("x", true), literal("unit", Literal::Unit)], &["result"]),
+            "errors.make" => {
+                function(Some("errors"), vec![literal("category", Literal::Category), input("code", false), input("message", false)], &["err"])
+            }
             "visa.open" => function(Some("visa"), vec![input("resource", true), input("err", false)], &["session", "err"]),
             "sound.beep" => function(Some("sound"), vec![input("err", false)], &[]),
             "array.repeat" => function(Some("array"), vec![input("item", true), input("count", true), input("err", false)], &["array", "err"]),
             "time.now" => function(Some("time"), Vec::new(), &["timestamp"]),
             "queue.new" => function(Some("queue"), vec![input("capacity", true), input("err", false)], &["queue", "err"]),
             "string.format" => function(Some("string"), vec![input("template", true), input("values", false)], &["text"]),
-            "string.concat" => function(
-                Some("string"),
-                vec![input("first", true), Input { name: "parts".to_owned(), required: false, variadic: true, named_only: false, element: false }],
-                &["text"],
-            ),
+            "string.concat" => function(Some("string"), vec![input("first", true), Input { variadic: true, ..input("parts", false) }], &["text"]),
             // As `engine` describes them (#549): `element` is of kind element (appendix A).
             "ui.get" => function(Some("ui"), vec![element("element")], &["value"]),
             "ui.set" => function(Some("ui"), vec![element("element"), input("value", true)], &["value"]),
             "g" => function(None, vec![input("a", true), input("b", false)], &["r"]),
-            "wait_for" => function(
-                None,
-                vec![Input { name: "stop".to_owned(), required: true, variadic: false, named_only: false, element: true }, input("n", false)],
-                &["reads"],
-            ),
+            "wait_for" => function(None, vec![element("stop"), input("n", false)], &["reads"]),
             "Point" => Lookup::Found(Callable {
                 kind: Kind::Struct,
                 library: None,

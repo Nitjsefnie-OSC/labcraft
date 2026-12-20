@@ -804,6 +804,17 @@ pub struct Input {
     pub named_only: bool,
     /// An element parameter (spec 10.1): it takes the name of an element, which neither a wire nor a constant gives.
     pub element: bool,
+    /// A parameter of kind *unit* or *category* (spec, appendix A): it takes text written in the call, which no wire gives.
+    pub literal: Option<Literal>,
+}
+
+/// The text that a parameter takes in place of a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Literal {
+    /// `[V]` (R-5).
+    Unit,
+    /// `io.timeout` (R-1).
+    Category,
 }
 
 /// What `Judge::callable` finds.

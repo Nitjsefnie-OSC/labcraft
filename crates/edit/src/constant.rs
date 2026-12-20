@@ -12,7 +12,7 @@ use crate::places::{Slot, args_mut, operand, operand_mut};
 use crate::refs::{InputName, Part};
 use crate::scope;
 use crate::wire::{End, add_arg, add_field, call_args, forget_wire, format_call, input_name, judge_types, occupied, resolve_end, statement_node};
-use crate::{EditError, Edited, Judge, cut};
+use crate::{EditError, Edited, Input, Judge, Literal, cut};
 
 /// The values of the function that an operand reads: a wire, `p.volts` included (spec 11). A constant reads none; a
 /// variant such as `Verdict.Pass` names a type, not a value.
@@ -190,23 +190,39 @@ pub(crate) fn refuse_element(
     Ok(())
 }
 
+/// A unit and an error category are text written in the call (R-5, R-1): no wire gives them, `node.set_unit` and
+/// `input.set_constant` write them.
+pub(crate) fn refuse_literal(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, end: &End) -> Result<(), EditError> {
+    let Some(input) = parameter_at(edit, judge, function, end) else { return Ok(()) };
+    let takes = match input.literal {
+        Some(Literal::Unit) => "a unit in brackets, such as `[V]`, which `node.set_unit` writes, not a wire (R-5)",
+        Some(Literal::Category) => "an error category, such as `io.timeout`, which `input.set_constant` writes, not a wire (R-1)",
+        None => return Ok(()),
+    };
+    Err(EditError::invalid("to", format!("`{}` takes {takes}", cut(&input.name))))
+}
+
 /// The element parameter whose argument the end is, by its name.
 fn element_parameter(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, end: &End) -> Option<String> {
+    parameter_at(edit, judge, function, end).filter(|input| input.element).map(|input| input.name)
+}
+
+/// The parameter of a call whose argument the end is, given already or not.
+fn parameter_at(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, end: &End) -> Option<Input> {
     let (loc, at) = match end {
         End::Slot(loc, slot @ Slot::Arg(_)) => (loc, Err(*slot)),
         End::NewArg { loc, param, .. } => (loc, Ok(*param)),
         _ => return None,
     };
     let statement = scope::statement(function, loc)?;
-    let callable = callee(edit, judge, statement)?;
-    let input = match at {
-        Ok(position) => callable.inputs.get(position),
+    let mut inputs = callee(edit, judge, statement)?.inputs.into_iter();
+    match at {
+        Ok(position) => inputs.nth(position),
         Err(slot) => {
             let name = input_name(edit, judge, statement, slot)?;
-            callable.inputs.iter().find(|input| input.name == name)
+            inputs.find(|input| input.name == name)
         }
-    }?;
-    input.element.then(|| input.name.clone())
+    }
 }
 
 /// The template of a `string.format` is written by `node.set_template` alone.
