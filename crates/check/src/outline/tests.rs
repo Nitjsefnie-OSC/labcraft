@@ -258,6 +258,11 @@ fn a_variadic_value_or_w_named_as_a_terminal_is_no_anchor() {
         at.anchor = false;
     }
     assert_eq!(refused("    path (0, 0) (w, 0) (w, h) (0, h) (0, x)", &frame), [Code::Lc5017]);
+    // Nor does an output of the same name, on the right at 8, stand for it.
+    if let Some(at) = frame.terminals.get_mut(1) {
+        at.name = "x";
+    }
+    assert_eq!(refused("    path (0, 0) (w, 0) (w, x) (w, h) (0, h)", &frame), [Code::Lc5017]);
     // `w` is always the width, even with a terminal of that name.
     let mut frame = split();
     if let Some(at) = frame.terminals.get_mut(1) {
@@ -350,13 +355,25 @@ fn a_piece_sits_only_on_an_edge_that_faces_its_side() {
 
 #[test]
 fn an_anchor_is_a_terminal_of_its_axis_the_input_first() {
-    // `x` is an input on the top side and an output on the right side: as a height, it is the output (at 16).
-    let at = |side, along: i64, output| At { side, along: along * U, name: "x", output, anchor: true };
-    let frame =
-        Frame { width: 48 * U, height: 48 * U, terminals: vec![at(BlockSide::Top, 24, false), at(BlockSide::Right, 16, true)], chamfer: 8 * U };
-    let found = drawn("    path (0, 0) (w, 0) (w, x) (w, h) (0, h)", &frame);
-    assert!(found.points.contains(&(48 * U, 16 * U)), "{:?}", units(&found.points));
+    // `x` is an input on the top side and an output on the right side: it means the input, which gives no height.
+    let frame = Frame {
+        width: 48 * U,
+        height: 48 * U,
+        terminals: vec![
+            at(BlockSide::Top, 24, "x", false),
+            at(BlockSide::Right, 16, "x", true),
+            at(BlockSide::Right, 32, "y", true),
+            at(BlockSide::Bottom, 40, "z", true),
+        ],
+        chamfer: 8 * U,
+    };
+    assert_eq!(refused("    path (0, 0) (w, 0) (w, x) (w, h) (0, h)", &frame), [Code::Lc5017]);
     // As a first coordinate, the input on the top side (at 24).
     let found = drawn("    path (0, 0) (x, 0) (w, 0) (w, h) (0, h)", &frame);
     assert!(found.points.contains(&(24 * U, 0)), "{:?}", units(&found.points));
+    // `y` and `z` are only outputs: on the right side, a height (32); on the bottom side, a first coordinate (40).
+    let found = drawn("    path (0, 0) (w, 0) (w, y) (w, h) (0, h)", &frame);
+    assert!(found.points.contains(&(48 * U, 32 * U)), "{:?}", units(&found.points));
+    let found = drawn("    path (0, 0) (z, 0) (w, 0) (w, h) (0, h)", &frame);
+    assert!(found.points.contains(&(40 * U, 0)), "{:?}", units(&found.points));
 }

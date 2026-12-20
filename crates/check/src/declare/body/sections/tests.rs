@@ -969,6 +969,17 @@ fn an_outline_that_breaks_a_guard_at_the_size_of_its_section_is_a_warning() {
     assert_eq!(with(BLOCK_FUNCTION, "terminals {\n    left 5\n}\n\noutline {\n    path (0, 0) (w, 0) (w, 49) (0, h)\n}"), ["LC5017"]);
 }
 
+#[test]
+fn an_anchor_names_the_input_of_a_pair_split_between_the_left_and_the_bottom_side() {
+    // `bottom 3 err` moves the output alone, to 24 on the bottom side: the input stays on the left, at 32 (11.2).
+    let split = |path: &str| with(BLOCK_FUNCTION, &format!("terminals {{\n    bottom 3 err\n}}\n\noutline {{\n    path {path}\n}}"));
+    // `err` means the input (11.4), which gives no first coordinate.
+    assert_eq!(split("(0, 0) (err, 0) (w, 0) (w, h) (0, h)"), ["LC5017"]);
+    // As a height, it is the 32 of the input: 8 below is the corner of the box, 40 high, and 9 below is outside it.
+    assert_eq!(split("(0, 0) (w, 0) (w, h) (0, err + 8)"), NOTHING);
+    assert_eq!(split("(0, 0) (w, 0) (w, h) (0, err + 9)"), ["LC5017"]);
+}
+
 /// The diagnostics of a library of several files, each with its own name.
 fn judged_files(files: &[(&str, &str)]) -> Vec<(String, &'static str)> {
     let mut names = Interner::new();

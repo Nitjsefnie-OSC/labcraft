@@ -597,12 +597,14 @@ fn resolve(coordinate: &Length, frame: &Frame<'_>, axis: BlockSide) -> Result<i6
         Base::Width => frame.width,
         Base::Height => frame.height,
         Base::Terminal(name) => {
-            // The input when the name is both an input and an output.
+            // The input when the name is both an input and an output, chosen before its side is judged: where its output
+            // goes never changes what the name means.
             let found = frame
                 .terminals
                 .iter()
-                .filter(|terminal| terminal.name == name && terminal.anchor && terminal.side.horizontal() == axis.horizontal())
-                .min_by_key(|terminal| terminal.output);
+                .filter(|terminal| terminal.name == name)
+                .min_by_key(|terminal| terminal.output)
+                .filter(|terminal| terminal.anchor && terminal.side.horizontal() == axis.horizontal());
             match found {
                 Some(terminal) => terminal.along,
                 None => {
