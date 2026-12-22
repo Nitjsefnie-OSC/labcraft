@@ -12,7 +12,7 @@ use labcraft_types::{Interner, cut_text};
 use crate::block::Block;
 use crate::colour::Inks;
 use crate::constant::{self, ConstantBox};
-use crate::graph::{Base, Family, Glyph, Kind, Node, Terminal};
+use crate::graph::{Base, Family, Glyph, Kind, Node, PerValue, Terminal};
 use crate::shape::{Area, COARSE_NODE, Detail, IconDrawing, IconDrawn, IconItem, IconShape, Paint, Run, Shape, Token, token_of};
 use crate::style;
 use labcraft_check::outline::{Drawn, Frame, crossing, draw};
@@ -1343,7 +1343,11 @@ impl Sizer {
             if let Some(found) = self.outlines.borrow().get(&key) {
                 return found.clone();
             }
-            let frame = Frame::of(&places, &node.inputs, &node.outputs, style::chamfer());
+            let variadic = match &node.per_value {
+                Some(PerValue::Param(name)) => Some(name.as_str()),
+                _ => None,
+            };
+            let frame = Frame::of(&places, &node.inputs, &node.outputs, variadic, style::chamfer());
             let found = draw(read, &frame).ok().flatten().map(|drawn| {
                 let mut list = self.outlines_drawn.borrow_mut();
                 let index = *self.outline_index.borrow_mut().entry(drawn.points.clone()).or_insert_with(|| {
