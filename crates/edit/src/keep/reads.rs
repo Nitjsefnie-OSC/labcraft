@@ -5,13 +5,13 @@ use std::collections::{HashMap, HashSet};
 use labcraft_graph::{Arg, Function, Operand, OrderRef, Rhs, StatementKind, Target};
 use labcraft_types::Name;
 
-use crate::Judge;
 use crate::constant::args_that_fill;
 use crate::delete::sources;
 use crate::fragment::Index;
 use crate::model::Edit;
 use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, Bound, Loc, Step};
+use crate::{Input, Judge};
 
 /// All names of the wires reaching a destination with the layout name of `node`. The index in `values` identifies
 /// a binding: a second name in an arm can hide one of the same spelling in the outer body. Layout can name either
@@ -67,7 +67,7 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
             }
         };
         // Not `value_slots`: it reads no name in a compound bracket such as `[V/s]`, where `names_in` reads the first.
-        let non_values = args_that_fill(edit, judge, statement, |input| input.literal.is_some() || input.element);
+        let non_values = args_that_fill(edit, judge, statement, Input::takes_no_value);
         for (slot, frame) in slots(statement, &loc) {
             let direct = at_node || (child && (matches!(slot, Slot::Collect | Slot::Until) || (next && slot == Slot::Value)));
             if !matches!(slot, Slot::Arg(index) if non_values.contains(&index))

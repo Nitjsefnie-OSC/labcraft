@@ -826,6 +826,13 @@ pub struct Input {
     pub literal: Option<Literal>,
 }
 
+impl Input {
+    /// Whether what a call gives it reads no value, whatever values have that name: a unit, a category or an element (R-1, R-5).
+    pub(crate) fn takes_no_value(&self) -> bool {
+        self.literal.is_some() || self.element
+    }
+}
+
 /// The text that a parameter takes in place of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Literal {

@@ -131,7 +131,7 @@ impl Edit {
         if let Some(known) = self.apart.borrow().get(&call) {
             return known.clone();
         }
-        let list = ask().map(|callable| callable.inputs).filter(|list| list.iter().any(|input| input.literal.is_some() || input.element));
+        let list = ask().map(|callable| callable.inputs).filter(|list| list.iter().any(Input::takes_no_value));
         let found = list.map(|list| {
             let mut places = HashMap::with_capacity(list.len());
             for (at, input) in list.iter().enumerate() {

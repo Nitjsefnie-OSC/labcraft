@@ -95,7 +95,7 @@ pub(crate) fn value_slots(
     loc: &Loc,
     wanted: impl Fn(Name, &[Step]) -> bool,
 ) -> Vec<(Slot, BodyPath)> {
-    slots_apart(edit, judge, statement, loc, |input| input.literal.is_some() || input.element, wanted)
+    slots_apart(edit, judge, statement, loc, Input::takes_no_value, wanted)
 }
 
 /// [`value_slots`], where the arguments that read no value are those of the parameters that `apart` takes.

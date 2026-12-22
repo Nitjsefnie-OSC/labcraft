@@ -287,10 +287,10 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
     let no_constant = || EditError::invalid("to", format!("`{}` holds no constant", cut(to)));
     refuse_template(edit, &function, &end)?;
     refuse_element(edit, judge, &function, &end, "to")?;
+    // A unit or a category is a constant, even if it starts with the name of a value (R-1, R-5).
+    let literal = parameter_at(edit, judge, &function, &end).is_some_and(|input| input.literal.is_some());
     let End::Slot(loc, slot) = end else { return Err(no_constant()) };
     let statement = scope::statement(&function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
-    // A unit or a category is a constant, even if it starts with the name of a value (R-1, R-5).
-    let literal = matches!(slot, Slot::Arg(index) if args_that_fill(edit, judge, statement, |input| input.literal.is_some()).contains(&index));
     match operand(statement, slot) {
         // A wire, `p.volts` included, is unwired by `wire.disconnect`.
         Some(held) if !literal && !values_read(&function, held).is_empty() => return Err(no_constant()),

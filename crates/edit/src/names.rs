@@ -258,8 +258,9 @@ pub(crate) fn rename_in_bodies(edit: &mut Edit, judge: &dyn Judge, from: Name, t
     Ok(())
 }
 
-/// The arms of an `events` whose source is `from` wait on `to` (spec 6.5): a notifier that `rename` renames, or an element
-/// that `panel.rename` renames. A source of one segment only.
+/// The arms of an `events` whose source is `from` wait on `to` (spec 6.5): a notifier whose value takes another name in a walk
+/// of the function, or that gives way to another value, or an element that `panel.rename` renames. A source of one segment
+/// only.
 pub(crate) fn rename_sources(statement: &mut Statement, from: Name, to: Name) {
     let StatementKind::Binding { value: Rhs::Events(events), .. } = &mut statement.kind else { return };
     for arm in &mut events.arms {

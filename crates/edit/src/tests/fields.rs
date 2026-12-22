@@ -434,7 +434,7 @@ fn f(raw: f64) -> (y: f64) {
     );
 }
 
-/// A named argument fills the parameter of its name, wherever it stands (R-11).
+/// A named argument fills the parameter of its name, wherever it stands (spec 4).
 #[test]
 fn a_rename_leaves_the_unit_and_the_category_given_by_name_in_another_order() {
     let program = |unit: &str, power: &str| {

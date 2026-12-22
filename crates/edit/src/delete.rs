@@ -39,7 +39,7 @@ pub(crate) fn readers(edit: &Edit, judge: &dyn Judge, function: &Function, value
     // An element parameter of the function is no value: it is read where an element is named (spec 10.1). Looked for once, and
     // only where an element is named: a paste asks for each input of a fragment.
     let element = LazyCell::new(|| value.bound == Bound::Input && function.signature.params.iter().any(|param| param.element && param.name == name));
-    let apart = |input: &Input| input.literal.is_some() || (input.element && !*element);
+    let apart = |input: &Input| input.takes_no_value() && !(input.element && *element);
     let names_an_element = LazyCell::new(|| !*element && crate::panel::exists(edit, edit.text(name)).is_ok());
     let mut found = Vec::new();
     for loc in scope::all(function) {
