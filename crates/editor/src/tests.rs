@@ -65,12 +65,13 @@ fn stacked(text: &str) -> Arc<Drawing> {
     labcraft_diagram::style::scope(&Arc::new(style), || drawing(text, &ViewState::default()))
 }
 
-/// The drawing of `main.lcf` among `files`; a path `dev/open.lcf` puts a file in the sub-library `dev`.
+/// The drawing of `main.lcf` among `files`; a path `dev/open.lcf` puts a file in the sub-library `dev`, and `a/b/g.lcf`
+/// one in `a.b`.
 fn drawing_of(files: &[(&str, &str)], view: &ViewState) -> Arc<Drawing> {
     let mut names = Interner::new();
     let mut root = LibrarySource::new(String::new(), String::new(), Origin::Project);
     for (shown, text) in files {
-        let (library, shown) = shown.split_once('/').map_or((None, *shown), |(library, file)| (Some(library), file));
+        let (library, shown) = shown.rsplit_once('/').map_or((None, *shown), |(library, file)| (Some(library), file));
         let file = SourceFile { shown: shown.to_owned(), content: Content::Bytes(Cow::Owned(text.as_bytes().to_vec())) };
         match library {
             Some(library) => match root.sub_libraries.iter_mut().find(|sub| sub.name == library) {
@@ -2419,6 +2420,27 @@ fn a_name_that_the_drawing_shows_is_numbered() {
     let drawing = drawing_of(&[("main.lcf", text), ("scale.lcf", SCALE)], &ViewState::default());
     let hole = port_named(&drawing, "r.v", true);
     assert!(matches!(signature::make(&drawing, hole), Some(Intent::MakeTerminal { terminal, from, .. }) if terminal == "input v2" && from == "v2"));
+}
+
+/// A file of a library that a test imports for its name alone.
+const IMPORTED: &str = "labcraft 1\n\nfn g() -> () {}\n";
+
+/// R-1: no value takes the name that a `use` of its file binds, the first segment, `a` for `use a.b`; `b` stays free. The
+/// inputs `a` and `b` of `pick` hold their defaults, so each can be made an input of the function.
+#[test]
+fn a_name_that_an_import_binds_is_numbered() {
+    let pick = "labcraft 1\n\nfn pick(a: f64 = 1.0, b: f64 = 1.0) -> (r: f64) {\n    r = 1.0\n}\n";
+    let given = |path: &str, import: &str, to: &str| {
+        let main = format!("labcraft 1\n\nuse {import}\n\nfn main() -> (y: f64) {{\n    y = pick()\n}}\n");
+        let drawing = drawing_of(&[("main.lcf", main.as_str()), ("pick.lcf", pick), (path, IMPORTED)], &ViewState::default());
+        match signature::make(&drawing, port_named(&drawing, to, true)) {
+            Some(Intent::MakeTerminal { terminal, from, .. }) => (terminal, from),
+            other => panic!("no input made of {to}: {other:?}"),
+        }
+    };
+    assert_eq!(given("a/g.lcf", "a", "y.a"), ("input a2".to_owned(), "a2".to_owned()));
+    assert_eq!(given("a/b/g.lcf", "a.b", "y.a"), ("input a2".to_owned(), "a2".to_owned()));
+    assert_eq!(given("a/b/g.lcf", "a.b", "y.b"), ("input b".to_owned(), "b".to_owned()));
 }
 
 #[test]
