@@ -1151,7 +1151,7 @@ pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Resu
         Op::InputSetElement { to, element, .. } => constant::set_element(&mut edit, judge, to, element.as_deref())?,
         Op::InputAddValue { to, count, .. } => constant::add_value(&mut edit, judge, to, *count)?,
         Op::InputRemoveValue { to, .. } => constant::remove_value(&mut edit, judge, to)?,
-        Op::ValueRename { value, name, .. } => rename::value(&mut edit, value, name, &mut edited)?,
+        Op::ValueRename { value, name, .. } => rename::value(&mut edit, judge, value, name, &mut edited)?,
         Op::NodeSetLabel { line, label, .. } => rename::set_label(&mut edit, *line, label, &mut edited)?,
         Op::NodeSetTemplate { node, template, .. } => rename::set_template(&mut edit, judge, node, template)?,
         Op::NodeSetUnit { node, unit, .. } => rename::set_unit(&mut edit, judge, node, unit.as_deref())?,

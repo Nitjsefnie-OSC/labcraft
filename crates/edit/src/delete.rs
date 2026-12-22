@@ -57,6 +57,14 @@ pub(crate) fn readers(function: &Function, value: &Value, skip: &[Loc]) -> Vec<R
     found
 }
 
+/// Whether what `reader` writes is no value, even if a value has that name (R-1, R-5): the argument of a parameter of kind
+/// unit or category.
+pub(crate) fn names_no_value(edit: &Edit, judge: &dyn Judge, function: &Function, reader: &Reader) -> bool {
+    let Reader::Slot(loc, slot) = reader else { return false };
+    let end = crate::wire::End::Slot(loc.clone(), *slot);
+    crate::constant::parameter_at(edit, judge, function, &end).is_some_and(|input| input.literal.is_some())
+}
+
 /// The arms of an `events` whose source names a value, by their place among the arms, with that name: one segment, as
 /// `rename_sources` renames it. A source is read in the frame of the structure (spec 6.5).
 pub(crate) fn sources(statement: &Statement) -> Vec<(usize, Name)> {
@@ -223,7 +231,8 @@ pub(crate) fn nodes(edit: &mut Edit, judge: &dyn Judge, nodes: &[String]) -> Res
     // places of the others in that call. No statement goes before all are taken out, so the places of statements hold.
     for value in &gone_values {
         let now = edit.body_function()?.clone();
-        let found = readers(&now, value, &outer);
+        let mut found = readers(&now, value, &outer);
+        found.retain(|reader| !names_no_value(edit, judge, &now, reader));
         refuse_sources(edit, value.name, &found, "nodes")?;
         take_out(edit, judge, value.name, false, &found)?;
     }

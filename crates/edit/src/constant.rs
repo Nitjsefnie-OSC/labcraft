@@ -220,7 +220,7 @@ fn element_parameter(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::
 }
 
 /// The parameter of a call whose argument the end is, given already or not.
-fn parameter_at(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, end: &End) -> Option<Input> {
+pub(crate) fn parameter_at(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, end: &End) -> Option<Input> {
     let (loc, at) = match end {
         End::Slot(loc, slot @ Slot::Arg(_)) => (loc, Err(*slot)),
         End::NewArg { loc, param, .. } => (loc, Ok(*param)),

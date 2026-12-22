@@ -585,6 +585,171 @@ fn node_delete_names_what_it_does_not_find() {
     refused(twice, delete(&["d"]), "edit.ambiguous");
 }
 
+/// A value `power` beside the error category `power.overload` (R-1), and a value `V` beside the unit `[V]` (R-5).
+pub(super) const NAMESAKES: &str = "use core
+use errors
+
+fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
+    V = core.abs(raw)
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    v = core.with_unit(raw, [V])
+    y = core.add(V, power)
+}
+";
+
+/// The same names in the arms of a `match`, by name and by position, beside reads of the two values.
+pub(super) const NAMESAKES_IN_ARMS: &str = "use core
+use errors
+
+fn f(raw: f64, c: bool) -> (made: error, v: f64[V]) {
+    V = core.abs(raw)
+    power = core.abs(raw)
+    made, v = match c {
+        true => {
+            e = errors.make(category: power.overload)
+            w = core.with_unit(x: power, unit: [V])
+            yield (e, w)
+        }
+        false => {
+            e = errors.make(power.trip)
+            w = core.with_unit(V, [V])
+            yield (e, w)
+        }
+    }
+}
+";
+
+/// `[V]`, an array of one value (R-5), and `power.low`, a field, given to parameters that take values and to a function
+/// that nothing declares (`lost`), beside the unit `[V]`.
+pub(super) const READS_BESIDE_A_UNIT: &str = "use core
+
+fn f(raw: f64) -> (y: f64) {
+    V = core.abs(raw)
+    power = core.abs(raw)
+    r = g([V], power.low)
+    s = lost([V], power.low)
+    v = core.with_unit(raw, [V])
+    y = raw
+}
+";
+
+/// Commands.md 6.7: only an input that the deleted node fed is unwired, and no node feeds a category or a unit (R-1, R-5).
+/// The lines are in the order of spec 5.2, where a name that no line binds makes no line wait.
+#[test]
+fn a_deleted_node_leaves_the_category_and_the_unit_of_its_name() {
+    gives(
+        NAMESAKES,
+        delete(&["power"]),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
+    V = core.abs(raw)
+    made = errors.make(power.overload)
+    v = core.with_unit(raw, [V])
+    y = core.add(V)
+}
+",
+    );
+    gives(
+        NAMESAKES,
+        delete(&["V"]),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    v = core.with_unit(raw, [V])
+    y = core.add(?, power)
+}
+",
+    );
+}
+
+#[test]
+fn a_deleted_node_leaves_the_category_and_the_unit_of_its_name_in_an_arm() {
+    gives(
+        NAMESAKES_IN_ARMS,
+        delete(&["power"]),
+        "use core
+use errors
+
+fn f(raw: f64, c: bool) -> (made: error, v: f64[V]) {
+    V = core.abs(raw)
+    made, v = match c {
+        true => {
+            e = errors.make(category: power.overload)
+            w = core.with_unit(unit: [V])
+            yield (e, w)
+        }
+        false => {
+            e = errors.make(power.trip)
+            w = core.with_unit(V, [V])
+            yield (e, w)
+        }
+    }
+}
+",
+    );
+    gives(
+        NAMESAKES_IN_ARMS,
+        delete(&["V"]),
+        "use core
+use errors
+
+fn f(raw: f64, c: bool) -> (made: error, v: f64[V]) {
+    power = core.abs(raw)
+    made, v = match c {
+        true => {
+            e = errors.make(category: power.overload)
+            w = core.with_unit(x: power, unit: [V])
+            yield (e, w)
+        }
+        false => {
+            e = errors.make(power.trip)
+            w = core.with_unit(?, [V])
+            yield (e, w)
+        }
+    }
+}
+",
+    );
+}
+
+#[test]
+fn a_deleted_node_is_taken_out_of_an_array_and_of_a_field_beside_a_unit() {
+    gives(
+        READS_BESIDE_A_UNIT,
+        delete(&["V"]),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    power = core.abs(raw)
+    r = g(?, power.low)
+    s = lost(?, power.low)
+    v = core.with_unit(raw, [V])
+    y = raw
+}
+",
+    );
+    gives(
+        READS_BESIDE_A_UNIT,
+        delete(&["power"]),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    V = core.abs(raw)
+    r = g([V])
+    s = lost([V], ?)
+    v = core.with_unit(raw, [V])
+    y = raw
+}
+",
+    );
+}
+
 // wire.connect
 
 pub(super) const OPEN: &str = "use core\n\nfn f(x: f64, z: f64) -> (y: f64) {\n    s = core.add()\n    y = x\n}\n";

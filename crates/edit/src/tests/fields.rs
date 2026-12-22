@@ -2,7 +2,7 @@
 //! is written by hand from commands.md 6.7 and 9.1, and spec 5.2, 5.4 and 11.
 
 use super::FILE;
-use super::{OPEN, TWO, connect, gives, refused};
+use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, connect, gives, refused};
 use crate::Op;
 
 fn set(to: &str, value: &str) -> Op {
@@ -231,6 +231,128 @@ fn a_value_is_renamed_everywhere_in_the_function() {
         "use core\n\nfn f(x: f64) -> (y: f64) {\n    c = core.add(x, 1)\n    b = core.mul(c, 2)\n    y = b\n}\n\nlayout {\n    node c at (40, 80)\n    wire c -> b via (120, 80)\n}\n",
     );
     assert_eq!(edited.names.get("value").map(String::as_str), Some("c"));
+}
+
+/// Commands.md 6.7: a rename changes the readers of the value, and neither a category nor a unit reads one (R-1, R-5). The
+/// lines are in the order of spec 5.2, where a name that no line binds makes no line wait.
+#[test]
+fn a_rename_leaves_the_category_and_the_unit_of_the_name() {
+    gives(
+        NAMESAKES,
+        rename("power", "supply"),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
+    V = core.abs(raw)
+    made = errors.make(power.overload)
+    supply = core.abs(raw)
+    v = core.with_unit(raw, [V])
+    y = core.add(V, supply)
+}
+",
+    );
+    gives(
+        NAMESAKES,
+        rename("V", "level"),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
+    level = core.abs(raw)
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    v = core.with_unit(raw, [V])
+    y = core.add(level, power)
+}
+",
+    );
+}
+
+#[test]
+fn a_rename_leaves_the_category_and_the_unit_of_the_name_in_an_arm() {
+    gives(
+        NAMESAKES_IN_ARMS,
+        rename("power", "supply"),
+        "use core
+use errors
+
+fn f(raw: f64, c: bool) -> (made: error, v: f64[V]) {
+    V = core.abs(raw)
+    supply = core.abs(raw)
+    made, v = match c {
+        true => {
+            e = errors.make(category: power.overload)
+            w = core.with_unit(x: supply, unit: [V])
+            yield (e, w)
+        }
+        false => {
+            e = errors.make(power.trip)
+            w = core.with_unit(V, [V])
+            yield (e, w)
+        }
+    }
+}
+",
+    );
+    gives(
+        NAMESAKES_IN_ARMS,
+        rename("V", "level"),
+        "use core
+use errors
+
+fn f(raw: f64, c: bool) -> (made: error, v: f64[V]) {
+    level = core.abs(raw)
+    power = core.abs(raw)
+    made, v = match c {
+        true => {
+            e = errors.make(category: power.overload)
+            w = core.with_unit(x: power, unit: [V])
+            yield (e, w)
+        }
+        false => {
+            e = errors.make(power.trip)
+            w = core.with_unit(level, [V])
+            yield (e, w)
+        }
+    }
+}
+",
+    );
+}
+
+#[test]
+fn a_rename_follows_an_array_and_a_field_beside_a_unit() {
+    gives(
+        READS_BESIDE_A_UNIT,
+        rename("V", "level"),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    level = core.abs(raw)
+    power = core.abs(raw)
+    r = g([level], power.low)
+    s = lost([level], power.low)
+    v = core.with_unit(raw, [V])
+    y = raw
+}
+",
+    );
+    gives(
+        READS_BESIDE_A_UNIT,
+        rename("power", "supply"),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    V = core.abs(raw)
+    supply = core.abs(raw)
+    r = g([V], supply.low)
+    s = lost([V], supply.low)
+    v = core.with_unit(raw, [V])
+    y = raw
+}
+",
+    );
 }
 
 #[test]
