@@ -9,7 +9,7 @@ use crate::scope::{BodyPath, Loc};
 use crate::{Callable, Kind};
 
 /// An operand of a statement, by where it stands in it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Slot {
     /// An argument of a call, a construction of a variant included, by its index among the arguments.
     Arg(usize),

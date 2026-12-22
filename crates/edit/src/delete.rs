@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use labcraft_graph::{Arg, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind};
 use labcraft_types::Name;
 
+use crate::constant::literal_places;
 use crate::model::Edit;
 use crate::places::{Slot, args, args_mut, can_leave_out, hole_where_read, operand, operand_mut, out_of_after, reads, slots};
 use crate::refs::{NodeName, node};
@@ -223,7 +224,9 @@ pub(crate) fn nodes(edit: &mut Edit, judge: &dyn Judge, nodes: &[String]) -> Res
     // places of the others in that call. No statement goes before all are taken out, so the places of statements hold.
     for value in &gone_values {
         let now = edit.body_function()?.clone();
-        let found = readers(&now, value, &outer);
+        let mut found = readers(&now, value, &outer);
+        let literals = literal_places(edit, judge, &now, &found);
+        found.retain(|reader| !matches!(reader, Reader::Slot(loc, slot) if literals.contains(&(loc.clone(), *slot))));
         refuse_sources(edit, value.name, &found, "nodes")?;
         take_out(edit, judge, value.name, false, &found)?;
     }

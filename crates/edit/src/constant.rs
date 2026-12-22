@@ -3,6 +3,8 @@
 //! removes a value of a variadic parameter or an element of an array, and the values after it move up one place;
 //! `input.set_element` names the element passed to an element parameter (spec 10.1), which no wire and no constant gives.
 
+use std::collections::{HashMap, HashSet};
+
 use labcraft_graph::{Arg, LayoutKind, Operand, Rhs, StatementKind, Terminal};
 use labcraft_types::Code;
 
@@ -10,8 +12,10 @@ use crate::delete::{Reader, callee, leave_out_holes, sources};
 use crate::model::Edit;
 use crate::places::{Slot, args_mut, operand, operand_mut};
 use crate::refs::{InputName, Part};
-use crate::scope;
-use crate::wire::{End, add_arg, add_field, call_args, forget_wire, format_call, input_name, judge_types, occupied, resolve_end, statement_node};
+use crate::scope::{self, Loc};
+use crate::wire::{
+    End, add_arg, add_field, call_args, edit_node_text, forget_wire, format_call, input_name, judge_types, occupied, resolve_end, statement_node,
+};
 use crate::{EditError, Edited, Input, Judge, Literal, cut};
 
 /// The values of the function that an operand reads: a wire, `p.volts` included (spec 11). A constant reads none; a
@@ -212,6 +216,38 @@ pub(crate) fn names_an_element(edit: &Edit, judge: &dyn Judge, function: &labcra
             .is_some_and(|(_, source)| crate::panel::exists(edit, edit.text(source)).is_ok()),
         Reader::After(_) => false,
     }
+}
+
+/// The arguments that name no value, even if a value has that name (R-1, R-5): those of the parameters of kind unit or
+/// category, in every call where one of `readers` is. The judge is asked once for each callee, and a call is walked once for
+/// each value that it reads, since `readers` holds the places of one statement that read a value side by side.
+pub(crate) fn literal_places(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, readers: &[Reader]) -> HashSet<(Loc, Slot)> {
+    // The parameters of each callee; `None` when the judge does not know it, or when none of them is a unit or a category.
+    let mut known: HashMap<String, Option<Vec<Input>>> = HashMap::new();
+    let mut found = HashSet::new();
+    for of_statement in readers.chunk_by(|a, b| a.loc() == b.loc()) {
+        let Some(loc) = of_statement.first().map(Reader::loc) else { continue };
+        let Some(statement) = scope::statement(function, loc) else { continue };
+        let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { continue };
+        let inputs = known.entry(edit_node_text(edit, call)).or_insert_with(|| {
+            let inputs = callee(edit, judge, statement)?.inputs;
+            inputs.iter().any(|input| input.literal.is_some()).then_some(inputs)
+        });
+        let Some(inputs) = inputs else { continue };
+        // Positional arguments fill the parameters in order; the variadic one takes the rest.
+        let mut in_order = inputs.iter().take_while(|input| !input.variadic);
+        for (index, arg) in call.args.iter().enumerate() {
+            let Arg::Value { name, .. } = arg else { continue };
+            let input = match name {
+                Some(name) => inputs.iter().find(|input| input.name == edit.text(*name)),
+                None => in_order.next(),
+            };
+            if input.is_some_and(|input| input.literal.is_some()) {
+                found.insert((loc.clone(), Slot::Arg(index)));
+            }
+        }
+    }
+    found
 }
 
 /// The element parameter whose argument the end is, by its name.

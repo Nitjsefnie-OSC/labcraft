@@ -9,15 +9,17 @@ use labcraft_graph::{Arg, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKi
 use labcraft_types::Name;
 
 use crate::add::read_constant;
+use crate::constant::literal_places;
+use crate::delete::{Reader, readers};
 use crate::model::Edit;
-use crate::names::{given, rename, taken};
+use crate::names::{given, rename_except, taken};
 use crate::refs::{NodeName, find_nodes, nearest, node};
 use crate::scope::{self, Bound};
 use crate::wire::{edit_node_text, forget_wire, format_call, place_arg, statement_node, step_five, template_of};
 use crate::{EditError, Edited, Judge, cut};
 
 /// `value.rename`.
-pub(crate) fn value(edit: &mut Edit, value: &str, name: &str, edited: &mut Edited) -> Result<(), EditError> {
+pub(crate) fn value(edit: &mut Edit, judge: &dyn Judge, value: &str, name: &str, edited: &mut Edited) -> Result<(), EditError> {
     let function = edit.body_function()?.clone();
     if let Some(label) = value.strip_prefix('#') {
         let new = name.strip_prefix('#').unwrap_or(name);
@@ -54,8 +56,10 @@ pub(crate) fn value(edit: &mut Edit, value: &str, name: &str, edited: &mut Edite
         given(name, &taken(edit), "name")?;
         let new_name = edit.intern(name);
         // A name bound in several arms: each, so that the function names one value no more.
+        let read: Vec<Reader> = values.iter().flat_map(|found| readers(&function, found, &[])).collect();
+        let kept = literal_places(edit, judge, &function, &read);
         for found in &values {
-            rename(edit, found, new_name)?;
+            rename_except(edit, found, new_name, &kept)?;
         }
     }
     edited.names.insert("value", name.to_owned());
