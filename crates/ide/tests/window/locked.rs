@@ -1,10 +1,11 @@
 //! What the window does with an edit already under way when the diagram locks. A list is open, a run of Ctrl and the arrows
 //! goes on, or the copy of a cut or of a duplicate is on its way, while the function draws; then its text no longer parses, or
 //! it no longer draws and its drawing is kept. Nothing is written, no step is made, and the window says why; a copy alone,
-//! which edits nothing, still goes on the clipboard. Two edits name a file, and only a text that does not parse refuses them:
-//! a rename from `Project`, and an edit of the block of a function called, which its own text locks and not that of the
-//! caller, whose diagram shows it. What is expected is worked out by hand from commands.md 9.1 and ide.md 3: the file and the
-//! history as they were before, and the reason once more than where the diagram itself shows it.
+//! which edits nothing, still goes on the clipboard. A rename from `Project` names the file, so only a text that does not
+//! parse refuses it. An edit of the block of a function called writes in the file of that function, so the text of that
+//! function refuses it too, though the diagram shown is that of its caller. What is expected is worked out by hand from
+//! commands.md 9.1 and ide.md 3: the file and the history as they were before, and the reason once more than where the
+//! diagram itself shows it.
 
 use super::*;
 
