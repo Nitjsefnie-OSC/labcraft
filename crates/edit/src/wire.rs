@@ -365,7 +365,7 @@ pub(crate) fn connect(
         _ => end.loc().cloned(),
     };
     if let Some(loc) = reader_loc.as_ref()
-        && closes(edit, judge, &function, &start, loc)
+        && closes(&function, &start, loc)
     {
         return Err(EditError::new(
             "wire.cycle",
@@ -533,7 +533,7 @@ pub(crate) fn output_named(edit: &mut Edit, judge: &dyn Judge, text: &str, edite
 
 /// Whether a wire from `start` into the statement at `reader` closes a cycle (spec 5.2): the statement that makes what it
 /// carries, the line of a value or the node of a label, holds the reader or depends on it.
-fn closes(edit: &Edit, judge: &dyn Judge, function: &Function, start: &Start, reader: &Loc) -> bool {
+fn closes(function: &Function, start: &Start, reader: &Loc) -> bool {
     let made_by = match start {
         Start::Value(value) => match &value.bound {
             Bound::Line(loc, _) => Some(loc.clone()),
@@ -541,7 +541,7 @@ fn closes(edit: &Edit, judge: &dyn Judge, function: &Function, start: &Start, re
         },
         Start::Label(label) => scope::labels(function).into_iter().find(|(found, _)| found == label).map(|(_, loc)| loc),
     };
-    made_by.is_some_and(|made_by| closes_a_cycle(edit, judge, function, &made_by, reader))
+    made_by.is_some_and(|made_by| closes_a_cycle(function, &made_by, reader))
 }
 
 /// `structure.add_yield` (commands.md 6.7): the `match` or `handle` at `loc` gives `value` from its arm `arm`, as a new
@@ -566,7 +566,7 @@ pub(crate) fn add_yield(
             return Err(EditError::invalid("value", format!("`{}` is a label: a `yield` gives a value", crate::cut(text))));
         };
         let first = found.name;
-        if closes(edit, judge, edit.body_function()?, &start, loc) {
+        if closes(edit.body_function()?, &start, loc) {
             return Err(EditError::new(
                 "wire.cycle",
                 format!("`{}` is made by the structure or depends on it: it would read its own output (spec 5.2)", crate::cut(&from)),
@@ -2072,7 +2072,7 @@ fn unseen(function: &Function, from: &str, value: &Value, reader: &[scope::Step]
 
 /// Whether wiring what the statement `made_by` makes into the statement at `reader` closes a cycle (spec 5.2): that
 /// statement holds the reader, or depends on it, in its body.
-pub(crate) fn closes_a_cycle(edit: &Edit, judge: &dyn Judge, function: &Function, made_by: &Loc, reader: &Loc) -> bool {
+pub(crate) fn closes_a_cycle(function: &Function, made_by: &Loc, reader: &Loc) -> bool {
     let body_path = &made_by.body;
     let holder = if &reader.body == body_path {
         reader.index
@@ -2085,29 +2085,16 @@ pub(crate) fn closes_a_cycle(edit: &Edit, judge: &dyn Judge, function: &Function
     if holder == made_by.index {
         return true;
     }
-    judged(edit, judge, |asked| reaches(asked, function, body_path, vec![made_by.index], holder))
-}
-
-/// Whom a walk through what each line reads asks if a name is that of a value; none when it takes each name for one.
-type Asked<'a> = Option<(&'a Edit, &'a dyn Judge)>;
-
-/// Whether `finds` finds a cycle, first by the names alone, so that the judge is asked of the callees on the way only when
-/// there is one, which a unit, a category or an element may have closed.
-fn judged<'a>(edit: &'a Edit, judge: &'a dyn Judge, finds: impl Fn(Asked<'a>) -> bool) -> bool {
-    finds(None) && finds(Some((edit, judge)))
+    reaches(function, body_path, vec![made_by.index], holder)
 }
 
 /// Whether the statement at `at` reads, deep, what depends on itself in its body (spec 5.2): a structure made around
 /// nodes that are not next to each other can read a value that reads one of its outputs.
-pub(crate) fn depends_on_itself(edit: &Edit, judge: &dyn Judge, function: &Function, at: &Loc) -> bool {
-    judged(edit, judge, |asked| reads_itself(asked, function, at))
-}
-
-fn reads_itself(asked: Asked, function: &Function, at: &Loc) -> bool {
+pub(crate) fn depends_on_itself(function: &Function, at: &Loc) -> bool {
     let Some(body) = scope::body(function, &at.body) else { return false };
     let Some(statement) = body.statements.get(at.index) else { return false };
     let inputs: HashSet<Name> = if at.body.is_empty() { function.signature.params.iter().map(|param| param.name).collect() } else { HashSet::new() };
-    let reads: HashSet<Name> = deep_reads(asked, statement).into_iter().filter(|name| !inputs.contains(name)).collect();
+    let reads: HashSet<Name> = deep_reads(statement).into_iter().filter(|name| !inputs.contains(name)).collect();
     // A structure that reads what it binds itself: the source of an arm of an `events`, in it or deeper, that names one of
     // its outputs, which no operand holds (spec 6.5).
     let mut sources = HashSet::new();
@@ -2126,12 +2113,12 @@ fn reads_itself(asked: Asked, function: &Function, at: &Loc) -> bool {
         })
         .map(|(index, _)| index)
         .collect();
-    reaches(asked, function, &at.body, starts, at.index)
+    reaches(function, &at.body, starts, at.index)
 }
 
 /// Whether a walk from the lines `starts` of a body, through what each reads of the others, deep, reaches the line
 /// `holder`.
-fn reaches(asked: Asked, function: &Function, body_path: &[scope::Step], starts: Vec<usize>, holder: usize) -> bool {
+fn reaches(function: &Function, body_path: &[scope::Step], starts: Vec<usize>, holder: usize) -> bool {
     let Some(body) = scope::body(function, body_path) else { return false };
     // What each line of the body reads of the others, deep. In the body of the function, reading a name that is an input
     // and an output reads the input: the line `err = …` binds the output (R-2), and no line reads it.
@@ -2156,7 +2143,7 @@ fn reaches(asked: Asked, function: &Function, body_path: &[scope::Step], starts:
             continue;
         }
         let Some(statement) = body.statements.get(index) else { continue };
-        for name in deep_reads(asked, statement) {
+        for name in deep_reads(statement) {
             if let Some(at) = bound_by.get(&name) {
                 pending.extend(at.iter().copied().filter(|index| !seen.contains(index)));
             }
@@ -2166,14 +2153,10 @@ fn reaches(asked: Asked, function: &Function, body_path: &[scope::Step], starts:
 }
 
 /// Every name that a statement reads, in its sub-bodies too, the labels of its `after:` and the notifiers of an `events`.
-fn deep_reads(asked: Asked, statement: &Statement) -> Vec<Name> {
+fn deep_reads(statement: &Statement) -> Vec<Name> {
     let mut found = Vec::new();
     let loc = Loc { body: Vec::new(), index: 0 };
-    let read = match asked {
-        Some((edit, judge)) => value_slots(edit, judge, statement, &loc, |_, _| true),
-        None => slots(statement, &loc),
-    };
-    for (slot, _) in read {
+    for (slot, _) in slots(statement, &loc) {
         if let Some(operand) = operand(statement, slot) {
             names_in(operand, &mut found);
         }
@@ -2196,7 +2179,7 @@ fn deep_reads(asked: Asked, statement: &Statement) -> Vec<Name> {
     }
     for (body, _) in scope::subs(statement) {
         for inner in &body.statements {
-            found.extend(deep_reads(asked, inner));
+            found.extend(deep_reads(inner));
         }
     }
     found

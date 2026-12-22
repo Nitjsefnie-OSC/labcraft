@@ -1195,7 +1195,7 @@ pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Resu
         Op::StructureAddLast { structure, value, name, .. } => {
             parts::add_gather(&mut edit, judge, labcraft_graph::Gather::Last, structure, value, name.as_deref(), &mut edited)?;
         }
-        Op::StructureAddUntil { structure, value, .. } => parts::add_until(&mut edit, judge, structure, value.as_deref())?,
+        Op::StructureAddUntil { structure, value, .. } => parts::add_until(&mut edit, structure, value.as_deref())?,
         Op::StructureAddYield { structure, arm, value, name, .. } => {
             parts::add_yield(&mut edit, judge, structure, arm, value, name.as_deref(), &mut edited)?;
         }

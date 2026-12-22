@@ -477,7 +477,7 @@ pub(crate) fn reframe(
         }
         // A place that reads what a structure gives, from inside it.
         if let Some(Bound::Line(made_by, _)) = now.as_ref().map(|now| &now.bound)
-            && closes_a_cycle(edit, judge, &function, made_by, &loc)
+            && closes_a_cycle(&function, made_by, &loc)
         {
             return Err(EditError::new(
                 "wire.cycle",
@@ -498,7 +498,7 @@ pub(crate) fn reframe(
     holders.dedup();
     for holder in holders {
         let Some(loc) = loc_of(&function, holder) else { continue };
-        if depends_on_itself(edit, judge, &function, &loc) {
+        if depends_on_itself(&function, &loc) {
             return Err(EditError::new("wire.cycle", "the move would make a structure read what it gives").of("inside"));
         }
     }

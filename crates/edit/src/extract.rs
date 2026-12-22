@@ -195,7 +195,7 @@ pub fn extract(
         body.statements.insert(at, call);
     }
     let call_loc = Loc { body: frame.clone(), index: at };
-    if depends_on_itself(&edit, judge, edit.body_function()?, &call_loc) {
+    if depends_on_itself(edit.body_function()?, &call_loc) {
         return Err(EditError::new(
             "wire.cycle",
             "a node between the nodes selected reads what they make and is read by them: the call would read its own output",

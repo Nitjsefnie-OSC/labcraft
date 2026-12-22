@@ -432,7 +432,7 @@ pub(crate) fn surround(
             _ => None,
         });
         if let Some(made_by) = made_by
-            && closes_a_cycle(edit, judge, &function_now, &made_by, &structure_loc)
+            && closes_a_cycle(&function_now, &made_by, &structure_loc)
         {
             return Err(EditError::new(
                 "wire.cycle",
@@ -442,7 +442,7 @@ pub(crate) fn surround(
         }
     }
     // Nodes not next to each other: a value read inside can itself read what the structure gives.
-    if depends_on_itself(edit, judge, &function_now, &structure_loc) {
+    if depends_on_itself(&function_now, &structure_loc) {
         return Err(EditError::new(
             "wire.cycle",
             "a node between the nodes surrounded reads what they make and is read by them: the structure would read its own output",
