@@ -126,12 +126,14 @@ fn types(harness: &mut Harness<'_, State>, text: &str) {
     steps(harness, 3);
 }
 
-/// Quick insertion on the empty canvas, `searched` typed in it.
+/// Quick insertion on the empty canvas, `searched` typed in it. The click stays clear of the bottom of the canvas, since the
+/// notice of a refusal moves the drawing down.
 fn quick(harness: &mut Harness<'_, State>, searched: &str) {
     let (on_a, _) = canvas_element(harness, "a, core.mul");
-    click_at(harness, on_a + egui::vec2(40.0, 200.0), Modifiers::NONE);
+    click_at(harness, on_a + egui::vec2(40.0, 160.0), Modifiers::NONE);
     harness.key_press(Key::Space);
     steps(harness, 3);
+    assert!(says(harness, "Structures"), "quick insertion is open");
     types(harness, searched);
 }
 
@@ -224,7 +226,9 @@ fn a_notifier_refused_leaves_the_next_one_to_ask_its_type() {
         assert!(!session.view().main.kept, "the function draws again");
     }
     steps(&mut harness, 4);
+    assert!(!says(&harness, "Not drawn since the last change"), "the diagram is back");
     quick(&mut harness, "notifier.new");
+    assert!(says(&harness, "notifier.new"), "quick insertion is open on it");
     enter(&mut harness);
     assert!(says(&harness, "The type of notifier.new"), "the list of types opens");
 }
