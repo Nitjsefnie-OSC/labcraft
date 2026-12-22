@@ -136,6 +136,42 @@ fn a_name_of_several_bodies_is_told_apart() {
     assert_eq!(edited.renamed.len(), 1);
 }
 
+/// The value of the structure takes a name of its own with its readers; the unit `[V]` is none (R-5).
+#[test]
+fn a_name_of_several_bodies_is_told_apart_beside_the_unit_of_that_name() {
+    gives(
+        "use core
+
+fn f(x: f64, v: [f64]) -> (y: f64) {
+    _ = for e in v {
+        V = core.abs(e)
+        b = core.with_unit(V, [V])
+        collect b
+    }
+    V = core.abs(x)
+    y = core.abs(V)
+}
+",
+        leave("V", (8, 8), &[]),
+        "use core
+
+fn f(x: f64, v: [f64]) -> (y: f64) {
+    V = core.abs(x)
+    _ = for e in v {
+        V2 = core.abs(e)
+        b = core.with_unit(V2, [V])
+        collect b
+    }
+    y = core.abs(V)
+}
+
+layout {
+    wire V -> ? at (8, 8)
+}
+",
+    );
+}
+
 #[test]
 fn a_carry_of_the_name_of_the_output_of_its_loop_takes_its_own() {
     let before = "use core\n\nfn f(v: [f64]) -> (n: f64) {\n    n = for e in v, carry n = 0.0 {\n        next n = core.add(n, e)\n    }\n}\n";

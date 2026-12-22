@@ -140,6 +140,46 @@ fn f(x: f64, on: bool) -> (y: f64, z: f64) {
     assert!(edited.renamed.iter().any(|renamed| renamed.from == "o" && renamed.to == "o2"), "{:?}", edited.renamed);
 }
 
+/// An error category is no value (R-1): inside the arm the value takes a suffix with its readers, and `power.overload` stays.
+#[test]
+fn a_value_moved_into_an_arm_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(x: f64, on: bool) -> (made: error, y: f64, z: f64) {
+    power = core.mul(x, 2)
+    made, y = match on {
+        true => {
+            e = errors.make(power.overload)
+            s = core.add(x, power)
+            yield (e, s)
+        }
+        false => yield (none, x)
+    }
+    z = core.add(y, power)
+}
+",
+        reframe(&["power"], Some("made"), Some("true")),
+        "use core
+use errors
+
+fn f(x: f64, on: bool) -> (made: error, y: f64, z: f64) {
+    made, y, power = match on {
+        true => {
+            e = errors.make(power.overload)
+            power2 = core.mul(x, 2)
+            s = core.add(x, power2)
+            yield (e, s, power2)
+        }
+        false => yield (none, x, ?)
+    }
+    z = core.add(y, power)
+}
+",
+    );
+}
+
 /// Case D: inside the arm, `z` would read `y`, the output of its own structure.
 #[test]
 fn a_node_moved_into_the_structure_whose_output_it_reads_is_a_cycle() {

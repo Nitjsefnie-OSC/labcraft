@@ -231,6 +231,91 @@ fn an_output_removed_takes_its_wire_with_it() {
     assert_eq!(edited.renamed.first().map(|renamed| (renamed.from.as_str(), renamed.to.as_str())), Some(("y", "abs")));
 }
 
+/// An error category and an element of the panel read no value (R-1), nor does the source of an arm that names an element
+/// (R-23): an input or an output removed leaves them, and what reads it loses it.
+#[test]
+fn an_input_removed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64, power: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(raw, power)
+}
+",
+        remove(input("power")),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(raw)
+}
+",
+    );
+}
+
+#[test]
+fn an_input_removed_leaves_the_element_of_its_name() {
+    gives(
+        "use ui
+
+fn f(gain: f64, x: f64) -> (seen: f64, y: f64, z: f64) {
+    seen = ui.get(gain)
+    y = events {
+        gain(v) => yield v
+    }
+    z = g(x, gain)
+}
+
+panel {
+    control gain: numeric
+}
+",
+        remove(input("gain")),
+        "use ui
+
+fn f(x: f64) -> (seen: f64, y: f64, z: f64) {
+    seen = ui.get(gain)
+    y = events {
+        gain(v) => yield v
+    }
+    z = g(x)
+}
+
+panel {
+    control gain: numeric
+}
+",
+    );
+}
+
+#[test]
+fn an_output_removed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64) -> (power: f64, made: error, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(power, raw)
+}
+",
+        remove(output("power")),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, y: f64) {
+    abs = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(abs, raw)
+}
+",
+    );
+}
+
 #[test]
 fn a_terminal_that_is_not_there_is_unknown() {
     let error = refused(SIMPLE, remove(input("w")), "edit.unknown");
@@ -266,6 +351,76 @@ fn an_output_renamed_takes_its_line_with_it() {
     gives(SIMPLE, rename(output("y"), "out"), "fn f(x: f64) -> (out: f64) {\n    out = x\n}\n");
     let bound = "use core\n\nfn f(x: f64) -> (y: f64, z: f64) {\n    y = core.abs(x)\n    z = y\n}\n";
     gives(bound, rename(output("y"), "size"), "use core\n\nfn f(x: f64) -> (size: f64, z: f64) {\n    size = core.abs(x)\n    z = size\n}\n");
+}
+
+/// Neither a unit nor an error category reads a value (R-5, R-1): a terminal renamed leaves those of its name.
+#[test]
+fn an_input_renamed_leaves_the_unit_of_its_name() {
+    gives(
+        "use core
+
+fn f(raw: f64, V: f64) -> (v: f64[V], y: f64) {
+    v = core.with_unit(raw, [V])
+    y = core.add(V, raw)
+}
+",
+        rename(input("V"), "level"),
+        "use core
+
+fn f(raw: f64, level: f64) -> (v: f64[V], y: f64) {
+    v = core.with_unit(raw, [V])
+    y = core.add(level, raw)
+}
+",
+    );
+}
+
+#[test]
+fn an_input_renamed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64, power: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(power, raw)
+}
+",
+        rename(input("power"), "supply"),
+        "use core
+use errors
+
+fn f(raw: f64, supply: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(supply, raw)
+}
+",
+    );
+}
+
+#[test]
+fn an_output_renamed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64) -> (power: f64, made: error, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(power, raw)
+}
+",
+        rename(output("power"), "amps"),
+        "use core
+use errors
+
+fn f(raw: f64) -> (amps: f64, made: error, y: f64) {
+    amps = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(amps, raw)
+}
+",
+    );
 }
 
 #[test]

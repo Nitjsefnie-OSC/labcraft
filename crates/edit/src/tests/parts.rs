@@ -316,6 +316,44 @@ fn the_values_that_patterns_bind_follow_them() {
     );
 }
 
+/// An error category is no value (R-1): `power`, which the pattern binds no more, leaves a hole in the `yield` alone.
+#[test]
+fn a_pattern_changed_leaves_the_category_of_the_name_it_bound() {
+    gives(
+        "use errors
+
+fn f() -> (made: error, y: f64) {
+    made, y = events {
+        level(power) => {
+            e = errors.make(power.overload)
+            yield (e, power)
+        }
+    }
+}
+
+panel {
+    control level: numeric(default: 0.5)
+}
+",
+        Op::StructureSetPatterns { file: FILE.to_owned(), structure: owned("made"), arm: owned("level"), patterns: owned("level(v)") },
+        "use errors
+
+fn f() -> (made: error, y: f64) {
+    made, y = events {
+        level(v) => {
+            e = errors.make(power.overload)
+            yield (e, ?)
+        }
+    }
+}
+
+panel {
+    control level: numeric(default: 0.5)
+}
+",
+    );
+}
+
 /// The duration of the `timeout` arm of an `events` `y` is the input `y.timeout` (commands.md 9.2): wired, it fills the
 /// hole; unwired, it is a hole again (9.1).
 #[test]
@@ -412,6 +450,32 @@ fn a_carry_hides_an_outer_name_and_its_output_is_numbered() {
         "fn f(x: f64) -> () {\n    #l: _ = loop {\n        c = loop carry x = 1 {\n            next x = x\n            until true\n        }\n        until ?\n    }\n}\n",
         add_carry("x", Some("0"), None),
         "fn f(x: f64) -> () {\n    #l: x2 = loop carry x = 0 {\n        c = loop carry x = 1 {\n            next x = x\n            until true\n        }\n        until ?\n    }\n}\n",
+    );
+}
+
+/// An error category does not read the outer value of its name (R-1): a carry of that name takes nothing from it.
+#[test]
+fn a_carry_hides_an_outer_name_beside_the_category_of_that_name() {
+    gives(
+        "use errors
+
+fn f(power: f64, xs: [f64]) -> (y: f64) {
+    y = for x in xs {
+        e = errors.make(power.overload)
+        last x
+    }
+}
+",
+        add_carry_to("y", "power", Some("0.0")),
+        "use errors
+
+fn f(power: f64, xs: [f64]) -> (y: f64) {
+    power2, y = for x in xs, carry power = 0.0 {
+        e = errors.make(power.overload)
+        last x
+    }
+}
+",
     );
 }
 
@@ -599,6 +663,108 @@ fn a_part_goes_with_what_it_holds() {
     );
     refused(before, remove("a", "in v2"), "edit.unknown", "part");
     refused("fn f(xs: [f64]) -> () {\n    #l: _ = for v in xs {}\n}\n", remove("#l", "in v"), "params.invalid", "part");
+}
+
+/// An error category is no value (R-1): the output `power` goes with its `collect`, and `power.overload` stays. Nothing binds
+/// `power` any more, so `made` waits for no line (spec 5.2).
+#[test]
+fn a_part_removed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(xs: [f64]) -> (made: error, n: [f64], y: [f64]) {
+    n, power = for v in xs {
+        w = core.abs(v)
+        collect v
+        collect w
+    }
+    made = errors.make(power.overload)
+    y = power
+}
+",
+        remove("n", "collect power"),
+        "use core
+use errors
+
+fn f(xs: [f64]) -> (made: error, n: [f64], y: [f64]) {
+    made = errors.make(power.overload)
+    n = for v in xs {
+        w = core.abs(v)
+        collect v
+    }
+    y = ?
+}
+",
+    );
+}
+
+/// `V` and `y`, given by a loop, beside the unit `[V]` (R-5) and the element `y` of the panel (R-1), with a real read of
+/// each.
+const GIVEN_BESIDE_NAMESAKES: &str = "use core
+use ui
+
+fn f(raw: f64, xs: [f64]) -> (seen: f64, v: f64[V], z: f64) {
+    V, y = for x in xs {
+        collect x
+        collect x
+    }
+    seen = ui.get(y)
+    v = core.with_unit(raw, [V])
+    z = g(V, y)
+}
+
+panel {
+    control y: numeric
+}
+";
+
+#[test]
+fn a_part_removed_leaves_the_unit_of_its_name() {
+    gives(
+        GIVEN_BESIDE_NAMESAKES,
+        remove("V", "collect V"),
+        "use core
+use ui
+
+fn f(raw: f64, xs: [f64]) -> (seen: f64, v: f64[V], z: f64) {
+    v = core.with_unit(raw, [V])
+    y = for x in xs {
+        collect x
+    }
+    seen = ui.get(y)
+    z = g(?, y)
+}
+
+panel {
+    control y: numeric
+}
+",
+    );
+}
+
+#[test]
+fn a_part_removed_leaves_the_element_of_its_name() {
+    gives(
+        GIVEN_BESIDE_NAMESAKES,
+        remove("V", "collect y"),
+        "use core
+use ui
+
+fn f(raw: f64, xs: [f64]) -> (seen: f64, v: f64[V], z: f64) {
+    V = for x in xs {
+        collect x
+    }
+    seen = ui.get(y)
+    v = core.with_unit(raw, [V])
+    z = g(V)
+}
+
+panel {
+    control y: numeric
+}
+",
+    );
 }
 
 /// `structure.add_until` and `until` of `structure.remove_part` (commands.md 9.10, spec 6.2): the line goes at the end of
@@ -810,6 +976,38 @@ fn a_carry_that_its_body_reads_stays_a_carry() {
     assert!(error.message.contains("`a`"), "{error:?}");
     let until = "fn f(x: f64) -> () {\n    #l: a = loop carry a = false {\n        next a = true\n        until a\n    }\n}\n";
     refused(until, set_passage("#l", "carry a", Passage::Last), "params.invalid", "part");
+}
+
+/// An error category does not read the carry of its name (R-1), so the body does not hold it back.
+#[test]
+fn a_carry_beside_the_category_of_its_name_becomes_a_collect() {
+    gives(
+        "use core
+use errors
+
+fn f(xs: [f64]) -> (y: [f64]) {
+    #l: power = for v in xs, carry power = 0.0 {
+        e = errors.make(power.overload)
+        s = core.abs(v)
+        next power = s
+    }
+    y = power
+}
+",
+        set_passage("#l", "carry power", Passage::Collect),
+        "use core
+use errors
+
+fn f(xs: [f64]) -> (y: [f64]) {
+    #l: power = for v in xs {
+        e = errors.make(power.overload)
+        s = core.abs(v)
+        collect s
+    }
+    y = power
+}
+",
+    );
 }
 
 #[test]
@@ -1124,6 +1322,71 @@ fn every_reader_of_the_carry_reads_its_initial_value() {
         "use core\n\nfn f(xs: [f64], step: Step) -> (y: f64) {\n    lo, y = for x in xs, carry lo = step.low {\n        t = core.add(x, lo)\n        u = core.add(t, lo.margin)\n        next lo = t\n        last u\n    }\n}\n",
         inline_carry("lo", "lo"),
         "use core\n\nfn f(xs: [f64], step: Step) -> (y: f64) {\n    y = for x in xs {\n        t = core.add(x, step.low)\n        u = core.add(t, step.low.margin)\n        last u\n    }\n}\n",
+    );
+}
+
+/// An error category is no value (R-1): what read the carry `power` reads `k`, and `power.overload` stays.
+#[test]
+fn a_carry_inlined_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(xs: [f64], k: f64) -> (made: error, y: f64) {
+    acc, made, y = for x in xs, carry power = k {
+        e = errors.make(power.overload)
+        t = core.add(x, power)
+        next power = t
+        last e
+        last t
+    }
+}
+",
+        inline_carry("acc", "power"),
+        "use core
+use errors
+
+fn f(xs: [f64], k: f64) -> (made: error, y: f64) {
+    made, y = for x in xs {
+        e = errors.make(power.overload)
+        t = core.add(x, k)
+        last e
+        last t
+    }
+}
+",
+    );
+}
+
+/// The unit `[V]` does not read the carry `V` (R-5): a path takes the place of the carry where it is read, and none is asked to
+/// stand in the brackets.
+#[test]
+fn a_carry_that_starts_from_a_field_leaves_the_unit_of_its_name() {
+    gives(
+        "use core
+
+fn f(xs: [f64], step: Step, raw: f64) -> (v: f64[V], y: f64) {
+    V2, v, y = for x in xs, carry V = step.low {
+        t = core.add(x, V)
+        u = core.with_unit(raw, [V])
+        next V = t
+        last u
+        last t
+    }
+}
+",
+        inline_carry("V2", "V"),
+        "use core
+
+fn f(xs: [f64], step: Step, raw: f64) -> (v: f64[V], y: f64) {
+    v, y = for x in xs {
+        t = core.add(x, step.low)
+        u = core.with_unit(raw, [V])
+        last u
+        last t
+    }
+}
+",
     );
 }
 

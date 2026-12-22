@@ -271,6 +271,41 @@ fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
     );
 }
 
+/// R-1: `ui.get(y)` names the element `y`, not the value. A value cannot have the name of such an element (`LC2014`), and
+/// this rename is what repairs the program.
+#[test]
+fn a_rename_leaves_the_element_of_the_name() {
+    gives(
+        "use core
+use ui
+
+fn f(x: f64) -> (seen: f64, z: f64) {
+    y = core.abs(x)
+    seen = ui.get(y)
+    z = core.add(y, 1.0)
+}
+
+panel {
+    control y: numeric(default: 0.5)
+}
+",
+        rename("y", "level"),
+        "use core
+use ui
+
+fn f(x: f64) -> (seen: f64, z: f64) {
+    level = core.abs(x)
+    seen = ui.get(y)
+    z = core.add(level, 1.0)
+}
+
+panel {
+    control y: numeric(default: 0.5)
+}
+",
+    );
+}
+
 #[test]
 fn a_rename_leaves_the_category_and_the_unit_of_the_name_in_an_arm() {
     gives(
@@ -442,6 +477,20 @@ fn f(raw: f64) -> (y: f64) {{
     let mut asked = judge.0.into_inner();
     asked.sort();
     assert_eq!(asked, ["core.with_unit", "string.concat"]);
+}
+
+/// Nor is it asked again for each value that goes: `V` and `W`, each beside the unit of its name.
+#[test]
+fn a_delete_of_two_values_asks_once_for_each_callee() {
+    let units = "    u = core.with_unit(raw, [V])\n    w = core.with_unit(raw, [W])\n    y = raw\n}\n";
+    let before = super::text(&format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n    V = core.abs(raw)\n    W = core.abs(raw)\n{units}"));
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let judge = Asked(RefCell::default());
+    let delete = Op::NodeDelete { file: FILE.to_owned(), nodes: vec!["V".to_owned(), "W".to_owned()] };
+    let edited = apply(&files, &delete, &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&super::text(&format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n{units}"))));
+    assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
 }
 
 /// The places that keep the name are looked up in a set, not in a list: with this many, a quadratic cost shows as a test that
