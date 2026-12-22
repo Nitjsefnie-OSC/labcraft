@@ -12,10 +12,12 @@ use labcraft_types::panel::{self as kinds, Entry, OTHER_LEAST, Size};
 use labcraft_types::{Code, Name};
 
 use crate::add::{coordinate, in_range};
+use crate::constant::args_that_fill;
 use crate::layout::{on_grid, value_of};
 use crate::model::Edit;
+use crate::places::{args, args_mut};
 use crate::refs::nearest;
-use crate::{EditError, Edited, Judge, Lookup, Point, Terminal, cut, names, scope};
+use crate::{EditError, Edited, Judge, Point, Terminal, cut, names, scope};
 
 fn items(edit: &Edit) -> &[PanelItem] {
     edit.file.panel.as_ref().map(|panel| panel.items.as_slice()).unwrap_or_default()
@@ -350,38 +352,14 @@ fn arg_name(edit: &Edit, arg: &Arg) -> Option<String> {
 /// `events`, that name `from`: an element source is the element whatever value bears its name (spec 6.5, R-23).
 fn rename_in_body(edit: &mut Edit, judge: &dyn Judge, from: Name, to: Name) -> Result<(), EditError> {
     let names_from = |arg: &Arg| matches!(arg, Arg::Value { value: Operand::Path(path), .. } if path.first == from && path.rest.is_empty());
-    // The element parameters of each callee, by their place among the inputs and their name: one lookup per callee.
-    let mut known: HashMap<String, Vec<(usize, String)>> = HashMap::new();
     // Where each argument to rename is: the statement, and the place of the argument in its call.
     let mut found: Vec<(scope::Loc, usize)> = Vec::new();
     let function = edit.body_function()?;
     for loc in scope::all(function) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
-        let (StatementKind::Call(call) | StatementKind::Binding { value: labcraft_graph::Rhs::Call(call), .. }) = &statement.kind else { continue };
-        if !call.args.iter().any(names_from) {
-            continue;
-        }
-        let callee = crate::wire::edit_node_text(edit, call);
-        let elements = known.entry(callee).or_insert_with_key(|callee| match judge.callable(&edit.path, callee) {
-            Lookup::Found(callable) => {
-                callable.inputs.iter().enumerate().filter(|(_, input)| input.element).map(|(at, input)| (at, input.name.clone())).collect()
-            }
-            Lookup::Unknown(_) => Vec::new(),
-        });
-        let mut positional = 0;
-        for (at, arg) in call.args.iter().enumerate() {
-            let named = arg_name(edit, arg);
-            let an_element = match &named {
-                Some(named) => elements.iter().any(|(_, input)| input == named),
-                None => elements.iter().any(|(place, _)| *place == positional),
-            };
-            if named.is_none() {
-                positional += 1;
-            }
-            if an_element && names_from(arg) {
-                found.push((loc.clone(), at));
-            }
-        }
+        let Some(args) = args(statement).filter(|args| args.iter().any(names_from)) else { continue };
+        let elements = args_that_fill(edit, judge, statement, |input| input.element);
+        found.extend(args.iter().enumerate().filter(|(at, arg)| elements.contains(at) && names_from(arg)).map(|(at, _)| (loc.clone(), at)));
     }
     let function = edit.body_function_mut()?;
     for loc in scope::all(function) {
@@ -391,7 +369,7 @@ fn rename_in_body(edit: &mut Edit, judge: &dyn Judge, from: Name, to: Name) -> R
     }
     for (loc, at) in found {
         let Some(Arg::Value { value: Operand::Path(path), .. }) =
-            scope::statement_mut(function, &loc).and_then(crate::places::args_mut).and_then(|args| args.get_mut(at))
+            scope::statement_mut(function, &loc).and_then(args_mut).and_then(|args| args.get_mut(at))
         else {
             continue;
         };
