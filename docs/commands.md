@@ -467,7 +467,7 @@ Every command of this section also takes *`expected_revision`*, except `history.
 the window (`project.*`, `view.*`), `fragment.copy` and `type.uses`, which write nothing, and `commands.execute`, whose
 `params` carry the `expected_revision` of the command it runs. It is an object that maps a path to a revision, for the files that the command may write
 (9.1). A file it does not name is not judged. Each row lists it. An editing command can return `params.*`, `path.*`, `file.*` (section 3), `edit.unknown`,
-`edit.ambiguous` and `internal`; a command that takes a new name, `name.taken` and `name.invalid`; a command that adds a
+`edit.ambiguous`, `wire.cycle` and `internal`; a command that takes a new name, `name.taken` and `name.invalid`; a command that adds a
 `use` line, `name.taken` (9.2); a command that
 makes or renames a file, `path.exists`. Each row names only its other errors. A command that also changes other
 files of the project (a rename that updates the callers) refuses, and writes nothing, when one of them does not
