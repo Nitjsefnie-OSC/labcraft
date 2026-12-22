@@ -213,7 +213,8 @@ pub fn extract(
     let caller = crate::keep::finish(edit, text, judge, limits, &edited.renamed)?;
     edited.texts.insert(path.to_owned(), caller);
     edited.texts.insert(new_file.to_owned(), new_text);
-    Ok(edited)
+    // A body around the call can be in a cycle too: a unit that the nodes leave behind names a line there now.
+    crate::cycle::refuse(files, edited, limits)
 }
 
 /// Whether one of these entries is an open wire from `name`.

@@ -56,6 +56,19 @@ impl BodyOrders {
     pub fn of(&self, owner: Id) -> Option<Result<&[usize], Unorderable>> {
         self.inner.get(&owner).map(borrowed)
     }
+
+    /// The first line of a cycle ([`Unorderable::Cycle`]) in `body`, the body of the function that these orders are of, or in
+    /// a body inside it, the outer ones first.
+    pub fn cycle<'b>(&self, body: &'b Body) -> Option<&'b Statement> {
+        let mut pending = vec![(self.of_function(), body)];
+        while let Some((order, current)) = pending.pop() {
+            if let Some(Err(Unorderable::Cycle(line))) = order {
+                return current.statements.get(line);
+            }
+            pending.extend(inner_bodies(current).into_iter().map(|(owner, inner)| (self.of(owner), inner)));
+        }
+        None
+    }
 }
 
 fn borrowed(order: &Result<Vec<usize>, Unorderable>) -> Result<&[usize], Unorderable> {

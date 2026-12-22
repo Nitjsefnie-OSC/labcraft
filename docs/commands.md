@@ -147,7 +147,7 @@ the text of `message`. These codes are strings, not `LC` codes: they describe a 
 | `name.taken`, `name.invalid` | *(M1)* A new name that the function already binds, or that only a wire gives (notation 2.4), or that is the name of a library that the command imports; an input or an output that bears the name of a library that the command imports (9.2); a name that is not an identifier, or is a keyword |
 | `wire.occupied` | *(M1)* An input that is already wired or that holds a constant, without `replace` (6.7); `message` says what is there |
 | `wire.type_mismatch` | *(M1)* A value or a constant of a type that the input does not take, without `accept_mismatch`; `message` gives both types |
-| `wire.cycle`, `wire.out_of_scope` | *(M1)* A wire that would close a cycle; a wire from a value that the input cannot see (6.7) |
+| `wire.cycle`, `wire.out_of_scope` | *(M1)* A wire that would close a cycle, or any command of 6.7 that would write a body whose lines wait for one another by the names they read, that of a unit or a category too (spec 5.2), where the text before had none; a wire from a value that the input cannot see (6.7) |
 | `history.empty`, `history.not_yours` | *(M1)* Nothing to undo or redo; a step that an agent may not undo, since it is not its own (9.5) |
 | `gesture.busy` | *(M1)* An editing command of an agent waited 30 s *(proposed)* for the end of a gesture of the user, and changed nothing (9.1) |
 | `agent.not_allowed` | *(M1)* A command of an agent attached to the IDE that its policy does not allow, that the user refused or did not answer in time, or that only the window calls ([ide.md](ide.md), 8) |

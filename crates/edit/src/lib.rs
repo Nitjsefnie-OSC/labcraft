@@ -29,6 +29,7 @@ use labcraft_types::{Diagnostic, Limits, WireName};
 mod add;
 mod block;
 mod constant;
+mod cycle;
 mod default;
 mod delete;
 mod extract;
@@ -1081,8 +1082,13 @@ pub fn copy(files: &Files, path: &str, nodes: &[String], judge: &dyn Judge, limi
 }
 
 /// Applies one operation to the texts, under the limits of the session (`--max-file-size`, `--max-nesting`). It never
-/// writes a text that does not parse (commands.md 9.1).
+/// writes a text that does not parse (commands.md 9.1), nor one that puts the lines of a body in a cycle (spec 5.2).
 pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result<Edited, EditError> {
+    cycle::refuse(files, applied(files, op, judge, limits)?, limits)
+}
+
+/// What the operation gives, whichever way it goes, before [`apply`] looks for a cycle in it.
+fn applied(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result<Edited, EditError> {
     let path = op.file();
     let Some(text) = files.get(path) else {
         return Err(EditError::new("path.not_found", format!("`{path}` is not a file of the project")).of("file"));
