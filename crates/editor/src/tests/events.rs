@@ -230,6 +230,33 @@ fn the_value_given_back_leaves_the_name_of_an_imported_library() {
     assert_eq!(sources::toggled(&drawn, "gain"), Some((false, "gain(x2)".to_owned())));
 }
 
+/// R-1: no value takes the name of a type of its library that shows what it holds.
+#[test]
+fn the_error_given_back_leaves_the_name_of_a_type_of_the_library() {
+    let text = "labcraft 1\n\nfn main(e: error) -> () {\n    #h: _ = handle e {\n        ok => {\n        }\n        _ => {\n        }\n    }\n}\n";
+    let ty = "labcraft 1\n\ntype other = enum { Fast, Slow }\n";
+    let drawn = drawing_of(&[("main.lcf", text), ("other.lct", ty)], &ViewState::default());
+    assert_eq!(sources::toggled_other(&drawn, "_"), Some((false, "_(other2)".to_owned())));
+}
+
+#[test]
+fn the_value_given_back_leaves_the_name_of_a_type_of_the_library() {
+    let text = "labcraft 1\n\nfn main() -> () {\n    #l: _ = loop {\n        seen = events {\n            gain => yield false\n            stop => yield true\n        }\n        until seen\n    }\n}\n\npanel {\n    control gain: numeric(default: 0.0)\n    control stop: button\n}\n";
+    let ty = "labcraft 1\n\ntype x = enum { Fast, Slow }\n";
+    let drawn = drawing_of(&[("main.lcf", text), ("x.lct", ty)], &ViewState::default());
+    assert_eq!(sources::toggled(&drawn, "gain"), Some((false, "gain(x2)".to_owned())));
+}
+
+#[test]
+fn an_input_made_leaves_the_name_of_a_type_of_the_library() {
+    let main = "labcraft 1\n\nuse dev\n\nfn main() -> (y: f64) {\n    y = dev.get()\n}\n";
+    let get = "labcraft 1\n\nfn get(x: f64 = 1.0) -> (r: f64) {\n    r = x\n}\n";
+    let ty = "labcraft 1\n\ntype x = enum { Fast, Slow }\n";
+    let drawn = drawing_of(&[("main.lcf", main), ("dev/get.lcf", get), ("x.lct", ty)], &ViewState::default());
+    let Some(Intent::MakeTerminal { terminal, .. }) = signature::make(&drawn, port_named(&drawn, "y.x", true)) else { panic!("no input made") };
+    assert_eq!(terminal, "input x2");
+}
+
 /// A click on the `+` of an `events` asks the host for its list, under the `+`, and opens no field; "Type it…" opens it on
 /// what was searched. The `+` of a `match` opens its field, as before.
 #[test]
