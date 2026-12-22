@@ -651,8 +651,9 @@ in progress writes nothing (2.4).
 
 - **The keys are the user's.** Each binding below is a default. The user changes it in their settings, never in
   those of the project: keys belong to the hands, not to the program (`craft-keymap`, `craft-settings`). On macOS,
-  Cmd stands for Ctrl and Option for Alt. A binding that clashes with another, or with a key that the system keeps,
-  is named in the settings and in the command palette, never dropped in silence.
+  Cmd stands for Ctrl and Option for Alt, except in the key of "Format file" (below). A binding that clashes with
+  another, or with a key that the system keeps, is named in the settings and in the command palette, never dropped in
+  silence.
 - **Nothing is hidden.** Every gesture has an entry in a menu (the context menu, or the menu of the window), and the
   entry shows its key. The **command palette** (Ctrl+Shift+P, or F1) lists every command of the IDE, with its key,
   searched as quick insertion searches.
@@ -660,8 +661,10 @@ in progress writes nothing (2.4).
   replacing on a drop (2.4). A gesture keeps its meaning from one version to the next; a change of meaning is a new
   binding, never the old one reused.
 - **The focus decides.** A text field (a name, a constant, a template, the `Text` panel) keeps its keys: Ctrl+Z,
-  Ctrl+C, Delete and the arrows act in the field ([commands.md](commands.md), 9.1). The keys below act when the
-  canvas has the focus.
+  Ctrl+C, Delete and the arrows act in the field ([commands.md](commands.md), 9.1). While it types, off macOS, a press
+  with the left Alt held that runs a command of the keymap runs it, and its text is dropped; AltGr (the right Alt)
+  types, and so does Option on macOS: this is why "Format file", Shift+Alt+F in the `Text` panel, is Cmd+Shift+F there.
+  The keys below act when the canvas has the focus.
 
 **With the pointer.**
 
