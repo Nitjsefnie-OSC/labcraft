@@ -962,6 +962,14 @@ fn f(raw: f64) -> (y: f64) {
     assert_eq!(error.parameter, Some("to"));
 }
 
+/// A wire to an output gives the value its name, and by the names alone `[V]` reads `V` (spec 5.2): `V` would wait for `b`,
+/// which would wait for it. The refusal is of the text written, so it names no parameter.
+#[test]
+fn a_wire_to_an_output_that_closes_a_cycle_by_its_name_is_refused() {
+    let before = "use core\n\nfn f(raw: f64) -> (V: f64[V], y: f64) {\n    b = core.with_unit(raw, [V])\n    a = core.abs(b)\n    y = core.unitless(a, [V])\n}\n";
+    assert_eq!(refused(before, connect("a", "V"), "wire.cycle").parameter, None);
+}
+
 #[test]
 fn an_output_given_already_is_replaced_only_when_asked() {
     let before = "use core\n\nfn f(x: f64) -> (y: f64) {\n    s = core.abs(x)\n    y = core.add(x, x)\n}\n";

@@ -443,6 +443,13 @@ fn a_rename_needs_a_free_name() {
     refused(two, rename(input("x"), "fn"), "name.invalid");
 }
 
+/// By the names alone, `[V]` reads `V` (spec 5.2): the output of a line that depends on that one does not take that name.
+#[test]
+fn a_rename_of_an_output_that_closes_a_cycle_by_its_name_is_refused() {
+    let before = "use core\n\nfn f(raw: f64) -> (y: f64[V]) {\n    b = core.with_unit(raw, [V])\n    y = core.abs(b)\n}\n";
+    assert_eq!(refused(before, rename(output("y"), "V"), "wire.cycle").parameter, None);
+}
+
 // signature.rename, in the callers
 
 const CALLER: &str = "main.lcf";

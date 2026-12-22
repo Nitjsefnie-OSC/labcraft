@@ -699,6 +699,27 @@ fn f(xs: [f64]) -> (made: error, n: [f64], y: [f64]) {
     );
 }
 
+/// The carry `V` hides the outer `V` from the unit `[V]` (R-3). Without it, the loop would wait for the outer line by that name
+/// (spec 5.2), and that line waits for the loop.
+#[test]
+fn a_carry_removed_that_hides_an_outer_value_from_a_unit_is_a_cycle() {
+    let before = "use core
+
+fn f(xs: [f64]) -> (w: f64) {
+    acc, y = for x in xs, carry V = 0.0 {
+        u = core.with_unit(x, [V])
+        t = core.unitless(u, [V])
+        next V = t
+        last t
+    }
+    V = core.abs(y)
+    w = core.abs(V)
+}
+";
+    let refused = run(before, remove("acc", "carry V")).map(|edited| edited.texts).map_err(|error| (error.code, error.parameter));
+    assert_eq!(refused, Err(("wire.cycle", None)));
+}
+
 /// `V` and `y`, given by a loop, beside the unit `[V]` (R-5) and the element `y` of the panel (R-1), with a real read of
 /// each.
 const GIVEN_BESIDE_NAMESAKES: &str = "use core

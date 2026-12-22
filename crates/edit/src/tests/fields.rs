@@ -547,6 +547,34 @@ fn a_rename_refuses_a_name_taken_or_not_a_name() {
     refused(TWO, rename("q", "z"), "edit.unknown");
 }
 
+/// By the names alone, `[V]` reads `V` and `power.overload` reads `power` (spec 5.2): a value that depends on such a line does
+/// not take that name.
+#[test]
+fn a_rename_that_closes_a_cycle_by_a_unit_or_a_category_is_refused() {
+    let unit = "use core\n\nfn f(raw: f64) -> (y: f64) {\n    b = core.with_unit(raw, [V])\n    a = core.abs(b)\n    y = core.unitless(a, [V])\n}\n";
+    assert_eq!(refused(unit, rename("a", "V"), "wire.cycle").parameter, None);
+    let category = "use core\nuse errors\n\nfn f(raw: f64) -> (y: f64, err: error) {\n    e = errors.make(power.overload)\n    a = errors.merge(e)\n    y = core.abs(raw)\n    err = a\n}\n";
+    refused(category, rename("a", "power"), "wire.cycle");
+}
+
+/// A body whose lines wait for one another keeps its written order (spec 5.2). It is still edited: a rename that leaves the
+/// cycle, and one that takes it away.
+#[test]
+fn a_body_in_a_cycle_already_is_still_edited() {
+    let before =
+        "use core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(b)\n    b = core.with_unit(raw, [V])\n    y = core.unitless(V, [V])\n}\n";
+    gives(
+        before,
+        rename("b", "c"),
+        "use core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(c)\n    c = core.with_unit(raw, [V])\n    y = core.unitless(V, [V])\n}\n",
+    );
+    gives(
+        before,
+        rename("V", "level"),
+        "use core\n\nfn f(raw: f64) -> (y: f64) {\n    b = core.with_unit(raw, [V])\n    level = core.abs(b)\n    y = core.unitless(level, [V])\n}\n",
+    );
+}
+
 #[test]
 fn a_label_is_renamed_with_the_after_that_wait_for_it() {
     let before = "use core\nuse sound\n\nfn f(x: f64) -> (y: f64) {\n    #beep: sound.beep()\n    s = core.add(x, 1, after: #beep)\n    y = s\n}\n";

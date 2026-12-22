@@ -1044,6 +1044,74 @@ fn an_extracted_error_leaves_the_category_of_its_name() {
     assert_eq!(edited.texts.get("waits.lcf"), Some(&after));
 }
 
+/// `V` in the loop hides the outer `V` from the unit `[V]` (R-3), and the outer one waits for the loop. `OUTER` is its name.
+const HIDDEN_BY_A_VALUE: &str = "use core
+
+fn f(xs: [f64], ok: bool) -> (w: f64) {
+    y = for x in xs {
+        V = core.abs(x)
+        s = core.abs(V)
+        u = core.with_unit(x, [V])
+        t = core.unitless(u, [V])
+        r = core.add(s, t)
+        last r
+    }
+    OUTER = core.abs(y)
+    w = core.abs(OUTER)
+}
+";
+
+/// Once the inner `V` is in another body, `[V]` names the outer line (spec 5.2): the loop and that line would wait for one
+/// another.
+#[test]
+fn a_value_taken_out_of_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
+    let judge = typed(&[("ok", TypeKind::Bool), ("s", TypeKind::Other), ("x", TypeKind::Other)]);
+    let before = HIDDEN_BY_A_VALUE.replace("OUTER", "V");
+    // The inner `V`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, the loop, then it.
+    let nodes = ["@7", "s"];
+    let cycle = Err(("wire.cycle", None));
+    let surrounded = run_with(&judge, &before, with_selector(surround(StructureKind::Match, &nodes), "ok"));
+    assert_eq!(surrounded.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
+    let whole = text(&before);
+    let mut files = Files::new();
+    files.insert(FILE, &whole);
+    let extracted = crate::extract(&files, FILE, &nodes.map(str::to_owned), "part", "part.lcf", &judge, &Limits::default());
+    assert_eq!(extracted.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
+}
+
+/// With no outer `V`, the unit names nothing, and the inner `V` still goes with `s`: it is no output, as `[V]` reads no value.
+#[test]
+fn a_value_beside_a_unit_of_its_name_is_extracted_and_makes_no_output() {
+    let judge = typed(&[("s", TypeKind::Other), ("x", TypeKind::Other)]);
+    let edited = extracted(&judge, &HIDDEN_BY_A_VALUE.replace("OUTER", "W"), &["V", "s"], "part", "part.lcf");
+    let after = text(
+        "use core
+
+fn f(xs: [f64], ok: bool) -> (w: f64) {
+    y = for x in xs {
+        s = part(x)
+        u = core.with_unit(x, [V])
+        t = core.unitless(u, [V])
+        r = core.add(s, t)
+        last r
+    }
+    W = core.abs(y)
+    w = core.abs(W)
+}
+",
+    );
+    let made = text(
+        "use core
+
+fn part(x: f64) -> (s: f64) {
+    V = core.abs(x)
+    s = core.abs(V)
+}
+",
+    );
+    assert_eq!(edited.texts, BTreeMap::from([(FILE.to_owned(), after), ("part.lcf".to_owned(), made)]));
+}
+
 // An element parameter (spec 10.1).
 
 #[test]
