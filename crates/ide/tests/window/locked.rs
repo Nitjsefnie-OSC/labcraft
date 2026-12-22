@@ -1,9 +1,9 @@
-//! What is asked of a diagram that locks before it is done: a list is open, a run of Ctrl and the arrows goes on, or the copy
-//! of a cut or of a duplicate is on its way, while the function draws; then its text no longer parses (commands.md 9.1), or it
-//! no longer draws and its drawing is kept (ide.md 3). Nothing is written, no step is made, and the window says why. A copy
-//! alone, which edits nothing, still goes on the clipboard. A rename from `Project` names the file: only a text that does not
-//! parse refuses it. The block of a function called is edited in the file of that function: its text locks it, not that of
-//! the caller, whose diagram shows it. What is expected is worked out by hand from those two sections: the file and the
+//! What the window does with an edit already under way when the diagram locks. A list is open, a run of Ctrl and the arrows
+//! goes on, or the copy of a cut or of a duplicate is on its way, while the function draws; then its text no longer parses, or
+//! it no longer draws and its drawing is kept. Nothing is written, no step is made, and the window says why; a copy alone,
+//! which edits nothing, still goes on the clipboard. Two edits name a file, and only a text that does not parse refuses them:
+//! a rename from `Project`, and an edit of the block of a function called, which its own text locks and not that of the
+//! caller, whose diagram shows it. What is expected is worked out by hand from commands.md 9.1 and ide.md 3: the file and the
 //! history as they were before, and the reason once more than where the diagram itself shows it.
 
 use super::*;
@@ -16,7 +16,7 @@ const STEP: &str = "labcraft 1\n\ntype Step = struct { voltage: f64[V], low: f64
 
 /// `main` calls `helper`, a function of the project.
 const CALLER: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    a = helper(x)\n    y = core.add(a, 1.0)\n}\n";
-/// Its block has 4 places on the left, its input `x` on the first (spec 11.2).
+/// The file of `helper`, whose block has 4 places on the left, its input `x` on the first (spec 11.2).
 const CALLED: &str =
     "labcraft 1\n\nuse core\n\nfn helper(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n}\n\nterminals {\n    left 4\n    left 1 x\n}\n";
 
