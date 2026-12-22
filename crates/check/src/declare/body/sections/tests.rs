@@ -1009,6 +1009,19 @@ fn an_outline_is_judged_at_the_size_of_each_call_once_for_its_item() {
 }
 
 #[test]
+fn an_outline_anchored_on_a_variadic_parameter_is_a_warning_also_when_no_call_gives_it_a_value() {
+    // `x` is an input and an output, so it means the input (11.4), a variadic parameter, which anchors nothing: one
+    // warning, on the item, for the size of the section and for the call.
+    let f = "fn f(x: f64...) -> (x: f64) {\n    x = 1.0\n}\n\noutline {\n    path (0, 0) (w - 4, 0) (w, x) (w, h) (0, h)\n}";
+    let main = "fn main() -> (y: f64) {\n    y = f()\n}";
+    assert_eq!(judged_files(&[("f.lcf", f), ("main.lcf", main)]), [("f.lcf".to_owned(), "LC5017")]);
+    // With a piece on the right side, still the `path` alone, at both sizes. Were the output `x`, on the right at 8, an anchor
+    // at the call, the right edge would start there, not 4 above it as the piece needs: a second warning, on the piece.
+    let pinned = f.replace("(0, h)\n", "(0, h)\n    right terminal { path (0, -2) (8, 0) (0, 2) }\n");
+    assert_eq!(judged_files(&[("f.lcf", &pinned), ("main.lcf", main)]), [("f.lcf".to_owned(), "LC5017")]);
+}
+
+#[test]
 fn a_line_on_a_side_that_grows_is_judged_at_the_size_of_each_call() {
     // `g(a, b, rest...)` with `left middle a` and `left 5 b` (#250). Worked out by hand from spec 11.2:
     // - one value of `rest`: 3 lines, at least 5 places for `left 5`, so 6, odd with the middle: 7; the middle is 4, and
