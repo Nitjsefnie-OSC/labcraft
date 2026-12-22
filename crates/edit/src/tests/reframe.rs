@@ -282,6 +282,67 @@ fn f(x: f64, on: bool) -> (y: f64) {
     );
 }
 
+/// Spec 5.2 orders the lines from the syntax alone, so `[A]` reads `A` and `[V]` reads `V`, though they are units (R-5). In one
+/// body, `A` and `V` would wait for one another, and the body would have no canonical order.
+#[test]
+fn a_node_moved_beside_one_that_waits_for_it_by_a_unit_alone_is_a_cycle() {
+    let error = refused(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    A = core.with_unit(raw, [V])
+    m = match ok {
+        true => {
+            V = core.with_unit(raw, [A])
+            r = core.unitless(V, [A])
+            yield r
+        }
+        false => yield raw
+    }
+    p = core.unitless(A, [V])
+    y = core.add(m, p)
+}
+",
+        reframe(&["V"], None, None),
+        "wire.cycle",
+    );
+    assert_eq!(error.parameter, Some("inside"));
+}
+
+/// A line waits for the others alone (spec 5.2): `V` names itself by its unit, and moves.
+#[test]
+fn a_node_that_has_the_name_of_its_unit_moves() {
+    gives(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    V = core.with_unit(raw, [V])
+    y = match ok {
+        true => {
+            s = core.unitless(V, [V])
+            yield s
+        }
+        false => yield raw
+    }
+}
+",
+        reframe(&["V"], Some("y"), Some("true")),
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    y = match ok {
+        true => {
+            V = core.with_unit(raw, [V])
+            s = core.unitless(V, [V])
+            yield s
+        }
+        false => yield raw
+    }
+}
+",
+    );
+}
+
 /// A name of the new frame that hides what the node reads (R-3).
 #[test]
 fn a_node_moved_where_a_carry_hides_what_it_reads_is_refused() {
