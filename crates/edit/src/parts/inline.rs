@@ -246,7 +246,8 @@ fn instead(operand: &mut Operand, from: Name, to: &Path) -> bool {
 }
 
 /// The `next` of the carry `name` of the loop at `loc` goes: a line `next x = v`, with its label, which the `after:` that
-/// name it lose (R-15); a node that binds `next x` binds a value named after the carry (N-14), one name of `names`.
+/// name it lose (R-15); a node that binds `next x` binds a value named after the carry (N-14), a name that is neither in
+/// `names` nor written in the body.
 fn drop_next(
     edit: &mut Edit,
     judge: &dyn Judge,
@@ -257,6 +258,8 @@ fn drop_next(
 ) -> Result<(), EditError> {
     let body_path = loc.sub(0);
     let lines = scope::body(edit.body_function()?, &body_path).map(|body| body.statements.clone()).unwrap_or_default();
+    // A unit, a category or an element that stays would wait for a line of its name (spec 5.2).
+    names.extend(lines.iter().flat_map(crate::wire::deep_reads).map(|read| edit.text(read).to_owned()));
     let mut dropped = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let StatementKind::Binding { targets, value } = &line.kind else { continue };

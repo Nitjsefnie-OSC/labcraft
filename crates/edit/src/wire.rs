@@ -2153,7 +2153,7 @@ fn reaches(function: &Function, body_path: &[scope::Step], starts: Vec<usize>, h
 }
 
 /// Every name that a statement reads, in its sub-bodies too, the labels of its `after:` and the notifiers of an `events`.
-fn deep_reads(statement: &Statement) -> Vec<Name> {
+pub(crate) fn deep_reads(statement: &Statement) -> Vec<Name> {
     let mut found = Vec::new();
     let loc = Loc { body: Vec::new(), index: 0 };
     for (slot, _) in slots(statement, &loc) {
