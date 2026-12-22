@@ -264,7 +264,8 @@ fn piece_refused(points: &[(i64, i64)]) -> Option<String> {
 }
 
 /// A terminal of the block at the size it takes: its side, its place (a height on the left and the right, a distance
-/// from the left on the top and the bottom), its name, and whether it anchors a coordinate (a variadic parameter does not).
+/// from the left on the top and the bottom), its name, and whether it anchors a coordinate (one with the name of a variadic
+/// parameter does not).
 #[derive(Clone, Copy, Debug)]
 pub struct At<'t> {
     pub side: BlockSide,
@@ -285,14 +286,16 @@ pub struct Frame<'t> {
 }
 
 impl<'t> Frame<'t> {
-    /// The block whose terminals are on `places` (11.2).
-    pub fn of<T: Slot>(places: &Places, inputs: &'t [T], outputs: &'t [T], chamfer: i64) -> Frame<'t> {
+    /// The block whose terminals are on `places` (11.2). `variadic` is the name of the variadic parameter of its function,
+    /// which has no terminal at a call that gives it no value: an output of that name still anchors nothing (11.4).
+    pub fn of<T: Slot>(places: &Places, inputs: &'t [T], outputs: &'t [T], variadic: Option<&str>, chamfer: i64) -> Frame<'t> {
         let mut terminals = Vec::with_capacity(inputs.len() + outputs.len());
         for (output, list, at) in [(false, inputs, &places.inputs), (true, outputs, &places.outputs)] {
             for (terminal, place) in list.iter().zip(at) {
                 let (x, y) = places.at(*place);
                 let along = if place.0.horizontal() { x } else { y };
-                terminals.push(At { side: place.0, along, name: terminal.name(), output, anchor: terminal.anchor() });
+                let name = terminal.name();
+                terminals.push(At { side: place.0, along, name, output, anchor: terminal.anchor() && variadic != Some(name) });
             }
         }
         Frame { width: places.width(), height: places.height(), terminals, chamfer }

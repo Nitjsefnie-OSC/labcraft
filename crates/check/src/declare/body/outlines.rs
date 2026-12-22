@@ -147,7 +147,8 @@ impl<'a> Pass<'a> {
             }
         }
         if let Some(outline) = &judged.outline {
-            problems.extend(draw(outline, &Frame::of(&found, &inputs, &outputs, CHAMFER)).err().unwrap_or_default());
+            let variadic = function.params.iter().find(|param| param.variadic).map(|param| self.names.resolve(param.name));
+            problems.extend(draw(outline, &Frame::of(&found, &inputs, &outputs, variadic, CHAMFER)).err().unwrap_or_default());
         }
         problems
     }

@@ -4048,21 +4048,30 @@ fn the_pill_of_a_wire_on_the_right_side_steps_past_a_neighbour() {
 // The outline of a block (spec 11.4). `g(x) -> (n)`: 40 × 40, `x` on the left at 8, `n` on the right at 8. Worked out by
 // hand from 11.4: a piece moves where a terminal starts and how far the block reaches.
 
+/// The size of a call, and the points of the outlines that its sizer drew.
+type Outlined = (crate::size::Sized, Vec<Vec<(i64, i64)>>);
+
 /// The size of the call of `main` to `g`, with `sections` added to `g`, and the outlines that the sizer drew.
-fn g_outlined(sections: &str) -> (crate::size::Sized, Vec<Vec<(i64, i64)>>) {
-    let callee = format!("labcraft 1\n\n{G}{sections}");
-    let main = "labcraft 1\n\nfn main(v: f64, e: error) -> (r: i64, err: error) {\n    r = g(v)\n    err = e\n}\n";
-    let (checked, names) = checked(&[("main.lcf", main), ("g.lcf", &callee)]);
+fn g_outlined(sections: &str) -> Outlined {
+    let main = "fn main(v: f64, e: error) -> (r: i64, err: error) {\n    r = g(v)\n    err = e\n}\n";
+    calls_outlined(main, "g.lcf", &format!("{G}{sections}")).swap_remove(0)
+}
+
+/// The same for each call of `main` to the function of `file`, all by one sizer.
+fn calls_outlined(main: &str, file: &str, callee: &str) -> Vec<Outlined> {
+    let (main, callee) = (format!("labcraft 1\n\n{main}"), format!("labcraft 1\n\n{callee}"));
+    let (checked, names) = checked(&[("main.lcf", &main), (file, &callee)]);
     assert_eq!(checked.report.errors(), 0, "{:?}", checked.report.diagnostics());
     let graph = graph(&checked, &names, "main.lcf");
-    let node = graph.nodes.iter().find(|node| matches!(node.kind, Kind::Call { .. })).unwrap();
     let sizer = Sizer::new(false);
-    let sized = sizer.size(node, None, None);
-    (sized, sizer.take_outlines())
+    let calls = graph.nodes.iter().filter(|node| matches!(node.kind, Kind::Call { .. }));
+    let sized: Vec<crate::size::Sized> = calls.map(|node| sizer.size(node, None, None)).collect();
+    let outlines = sizer.take_outlines();
+    sized.into_iter().map(|sized| (sized, outlines.clone())).collect()
 }
 
 /// The outlines that a block draws, as their points.
-fn outline_polygons((sized, outlines): &(crate::size::Sized, Vec<Vec<(i64, i64)>>)) -> Vec<Vec<(i64, i64)>> {
+fn outline_polygons((sized, outlines): &Outlined) -> Vec<Vec<(i64, i64)>> {
     sized
         .shapes
         .iter()
@@ -4106,6 +4115,32 @@ fn an_outline_that_breaks_a_guard_is_drawn_as_the_ordinary_block() {
     let drawn = g_outlined("\noutline {\n    path (8, 0) (w, 0) (w, h) (8, h)\n}\n");
     assert!(outline_polygons(&drawn).is_empty());
     assert_eq!((drawn.0.inputs, drawn.0.outputs), (vec![(0, 800)], vec![(4000, 800)]));
+}
+
+/// Spec 11.4: a name that is both an input and an output means the input, and a variadic parameter is no anchor, also at a
+/// call that gives it no value (5.4), where the block has no terminal for it: the outline names no terminal, so the block
+/// is the ordinary one at both calls.
+#[test]
+fn the_name_of_a_variadic_parameter_anchors_nothing_whatever_its_values() {
+    let main = "fn main() -> (y: f64, z: f64) {\n    y = f()\n    z = f(1.0)\n}\n";
+    let outlined = |output: &str| {
+        let outline = format!("outline {{\n    path (0, 0) (w - 4, 0) (w, {output}) (w, h) (0, h)\n}}\n");
+        calls_outlined(main, "f.lcf", &format!("fn f(x: f64...) -> ({output}: f64) {{\n    {output} = 1.0\n}}\n\n{outline}"))
+    };
+    let calls = outlined("x");
+    assert_eq!(calls.iter().map(|call| call.0.inputs.len()).collect::<Vec<_>>(), [0, 1]);
+    for call in &calls {
+        assert!(outline_polygons(call).is_empty());
+    }
+    // An output of another name anchors at both. Without a section, each side has 4 places 8 apart, so the block is 40 × 40,
+    // and its only output is on the first of the right side, at 8 (11.2): `w - 4` is 36, `(w, n)` is (40, 8).
+    let calls = outlined("n");
+    // Each terminal starts on its place, where the outline meets it: the value of `f(1.0)` on the left edge, at 8.
+    let starts: Vec<_> = calls.iter().map(|call| (call.0.inputs.clone(), call.0.outputs.clone())).collect();
+    assert_eq!(starts, [(vec![], vec![(4000, 800)]), (vec![(0, 800)], vec![(4000, 800)])]);
+    for call in &calls {
+        assert_eq!(outline_polygons(call), [vec![(0, 0), (3600, 0), (4000, 800), (4000, 4000), (0, 4000)]]);
+    }
 }
 
 /// #691 (notation 3.2, 4.1): the `after:` terminal of a compact block is a hollow chevron on its top edge, 8 from the left
