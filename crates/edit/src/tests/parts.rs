@@ -1417,6 +1417,79 @@ fn the_node_of_the_next_stays_and_the_readers_outside_lose_the_output() {
     );
 }
 
+/// Spec 5.2 orders the lines from the syntax alone, so `[V]` reads `V`, though it is a unit (R-5). The node of the `next` takes
+/// a name that the body does not write (N-14): as `V`, it would wait for `u`, which would wait for it.
+#[test]
+fn the_node_of_the_next_takes_no_name_that_a_unit_or_a_category_of_the_body_has() {
+    gives(
+        "use core
+
+fn f(xs: [f64], start: f64[V]) -> (y: f64) {
+    V, y = for x in xs, carry V = start {
+        u = core.with_unit(x, [V])
+        t = core.unitless(u, [V])
+        next V = core.add(V, u)
+        last t
+    }
+}
+",
+        inline_carry("V", "V"),
+        "use core
+
+fn f(xs: [f64], start: f64[V]) -> (y: f64) {
+    y = for x in xs {
+        u = core.with_unit(x, [V])
+        V2 = core.add(start, u)
+        t = core.unitless(u, [V])
+        last t
+    }
+}
+",
+    );
+    // Two categories (R-1), in a structure of the body: `power2`, the next name, is written there too.
+    gives(
+        "use core
+use errors
+
+fn f(xs: [f64], start: f64, on: bool) -> (made: error, y: f64) {
+    acc, made, y = for x in xs, carry power = start {
+        e, e2 = match on {
+            true => {
+                a = errors.make(power.overload)
+                b = errors.make(power2.overload)
+                yield (a, b)
+            }
+            false => yield (none, none)
+        }
+        next power = core.add(power, x)
+        last e
+        last x
+    }
+}
+",
+        inline_carry("acc", "power"),
+        "use core
+use errors
+
+fn f(xs: [f64], start: f64, on: bool) -> (made: error, y: f64) {
+    made, y = for x in xs {
+        e, e2 = match on {
+            true => {
+                a = errors.make(power.overload)
+                b = errors.make(power2.overload)
+                yield (a, b)
+            }
+            false => yield (none, none)
+        }
+        power3 = core.add(start, x)
+        last e
+        last x
+    }
+}
+",
+    );
+}
+
 /// A carry that starts from a constant (decision of the owner, 2026-12-21): the constant becomes a line before the loop
 /// (spec 5.1), named as the carry was, or the first free name when the function has that one (N-14), and its readers read
 /// it; a type written on the carry goes, since a named constant takes that of each terminal (spec 5.1).
