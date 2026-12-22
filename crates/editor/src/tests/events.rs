@@ -213,7 +213,8 @@ fn with_its_value_on_the_last_arm_of_a_handle() {
     assert_eq!(sources::toggled_other(&drawn, "ok"), None);
 }
 
-/// R-1: the error given back takes no name of a library that the file imports; it is numbered as for any name taken (N-14).
+/// R-1: the name of the error given back is never that of a library that the file imports; that name is numbered, as any
+/// name taken is (N-14).
 #[test]
 fn the_error_given_back_leaves_the_name_of_an_imported_library() {
     let text = "labcraft 1\n\nuse other\n\nfn main(e: error) -> () {\n    #h: _ = handle e {\n        ok => {\n        }\n        _ => {\n        }\n    }\n}\n";
@@ -221,7 +222,7 @@ fn the_error_given_back_leaves_the_name_of_an_imported_library() {
     assert_eq!(sources::toggled_other(&drawn, "_"), Some((false, "_(other2)".to_owned())));
 }
 
-/// The same of the value of an arm of an `events` (N-14, R-1).
+/// R-1: the name of the value given back on an arm of an `events` is never that of a library that the file imports (N-14).
 #[test]
 fn the_value_given_back_leaves_the_name_of_an_imported_library() {
     let text = "labcraft 1\n\nuse x\n\nfn main() -> () {\n    #l: _ = loop {\n        seen = events {\n            gain => yield false\n            stop => yield true\n        }\n        until seen\n    }\n}\n\npanel {\n    control gain: numeric(default: 0.0)\n    control stop: button\n}\n";
