@@ -1388,7 +1388,7 @@ impl Ide {
         if let Some(host) = host
             && !quick_elsewhere
         {
-            self.show_quick(ui.ctx(), host);
+            self.show_quick(ui.ctx(), host, &view);
         }
         let arms_elsewhere = self.arms.as_ref().is_some_and(|list| self.native.contains(&Opened::Function(list.function.clone())));
         if let Some(host) = host
@@ -1409,13 +1409,13 @@ impl Ide {
         if let Some(host) = host
             && !values_elsewhere
         {
-            self.show_values(ui.ctx(), host);
+            self.show_values(ui.ctx(), host, &view);
         }
         let picks_elsewhere = self.picks.as_ref().is_some_and(|list| self.native.contains(&Opened::Function(list.function.clone())));
         if let Some(host) = host
             && !picks_elsewhere
         {
-            self.show_picks(ui.ctx(), host);
+            self.show_picks(ui.ctx(), host, &view);
         }
         // The palette opened in a window of the system is drawn there (`Content::window_drawn`).
         let elsewhere = self.palette_in.as_ref().is_some_and(|tab| self.native.contains(tab));
@@ -3076,6 +3076,10 @@ impl Ide {
             panels::Asked::PickDefinition { path } => self.open_definitions(&path),
             panels::Asked::Rename { file, name } => match host {
                 Some(host) => {
+                    if let Some(why) = self.diagram_locked(view, &file, false) {
+                        self.renaming.refused(why);
+                        return;
+                    }
                     let id = if file.ends_with(".lct") { "type.rename" } else { "function.rename" };
                     self.renamed = Some(host.send(id, json!({ "file": file, "name": name })));
                 }
@@ -3104,6 +3108,14 @@ impl Ide {
     /// 2026-11-17).
     fn ask_move(&mut self, host: &dyn Host, view: &Published, function: &str, nodes: &[String], by: (i64, i64)) {
         let Some(file) = file_of(view, function) else { return };
+        if let Some(why) = self.diagram_locked(view, &file, true) {
+            // Its nodes go back now, as when the session refuses the move.
+            if let Some(drawn) = self.drawn.get_mut(function) {
+                drawn.canvas.cancel_move();
+            }
+            self.say(why);
+            return;
+        }
         let moving = json!({ "file": file, "nodes": nodes, "by": [by.0, by.1] });
         self.send_fixing(host, view, function, &file, "node.move", moving, "Move Nodes");
     }
@@ -3399,10 +3411,15 @@ impl Ide {
     /// The list of types open, and the command of the type chosen (notation 2.4).
     fn show_types(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.types.take() else { return };
+        let locked = self.diagram_locked(view, &list.file, true);
         match list.show(ctx) {
             types::Closed::Open => self.types = Some(list),
             types::Closed::Cancelled => self.untyped = None,
             types::Closed::Refused(why) => self.say(why),
+            types::Closed::Typed(_) | types::Closed::Picked(..) if let Some(why) = locked => {
+                self.untyped = None;
+                self.say(why);
+            }
             // The insertion that waited for its type, with it or without one (notation 2.6).
             types::Closed::Typed(chosen) => {
                 if let Some(untyped) = self.untyped.take() {
@@ -3484,14 +3501,16 @@ impl Ide {
 
     /// The list of the values of a constant, while it is open (notation 2.7): a value picked is written as its field would
     /// write it, one step.
-    fn show_picks(&mut self, ctx: &egui::Context, host: &dyn Host) {
+    fn show_picks(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.picks.take() else { return };
+        let locked = self.read_only(view, &list.function);
         match list.show(ctx) {
             picks::Picked::Open => {
                 self.picks = Some(list);
                 return;
             }
             picks::Picked::Cancelled => {}
+            picks::Picked::Value(_) if let Some(why) = locked => self.say(why),
             picks::Picked::Value(value) => {
                 let (id, params) = field_command(&list.file, list.kind.clone(), &value, self.settings.accept_mismatch);
                 let reply = host.send(id, params);
@@ -3503,7 +3522,7 @@ impl Ide {
         }
     }
 
-    fn show_values(&mut self, ctx: &egui::Context, host: &dyn Host) {
+    fn show_values(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.values.take() else { return };
         match list.show(ctx) {
             values::Chosen::Open => {
@@ -3512,8 +3531,8 @@ impl Ide {
             }
             values::Chosen::Cancelled => {}
             values::Chosen::Value(value) => {
-                let reply = host.send(values::command_id(&list.around), values::command(&list.file, list.kind, &list.around, Some(&value)));
-                self.edits.push((list.function.clone(), reply, None));
+                let params = values::command(&list.file, list.kind, &list.around, Some(&value));
+                self.send_edit(host, view, &list.function, values::command_id(&list.around), params);
             }
         }
         if let Some(canvas) = list.canvas {
@@ -3577,6 +3596,10 @@ impl Ide {
     fn send_wire(&mut self, host: &dyn Host, view: &Published, function: &str, wire: Intent) {
         let Intent::Wire { from, to, arm, replace, accept_mismatch, routes, branch, through, open } = wire else { return };
         let Some(file) = file_of(view, function) else { return };
+        if let Some(why) = self.diagram_locked(view, &file, true) {
+            self.say(why);
+            return;
+        }
         let mut params = json!({ "file": file, "from": from, "to": to, "replace": replace, "accept_mismatch": accept_mismatch });
         // Out of loops: how each takes the value out (notation 2.6).
         if let (false, Some(object)) = (through.is_empty(), params.as_object_mut()) {
@@ -3603,8 +3626,9 @@ impl Ide {
     }
 
     /// The list of quick insertion, while it is open: a choice is one step, the node and its wire (notation 2.6).
-    fn show_quick(&mut self, ctx: &egui::Context, host: &dyn Host) {
+    fn show_quick(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.quick.take() else { return };
+        let locked = self.read_only(view, &list.function);
         let catalog = self.callables.catalog.clone();
         let theme = self.theme();
         let (callables, file) = (&mut self.callables, list.file.clone());
@@ -3630,6 +3654,8 @@ impl Ide {
                 }
             }
             insert::Closed::Paste => self.ask_paste(list.function.clone(), Some(list.quick.screen)),
+            // A structure and a paste are refused where they are written; every other choice, here.
+            insert::Closed::Leave | insert::Closed::Picked(_) if let Some(why) = locked => self.say(why),
             // The wire left open where the list opened (notation 2.7).
             insert::Closed::Leave => {
                 if let Some(leave) = &list.quick.leave {
@@ -5018,7 +5044,7 @@ impl Content<'_> {
             }
         }
         if self.ide.quick.as_ref().is_some_and(|list| list.function == function) {
-            self.ide.show_quick(&ctx, self.host);
+            self.ide.show_quick(&ctx, self.host, self.view);
         }
         if self.ide.arms.as_ref().is_some_and(|list| list.function == function) {
             self.ide.show_arms(&ctx, self.host, self.view);
@@ -5027,10 +5053,10 @@ impl Content<'_> {
             self.ide.show_fields(&ctx, self.host, self.view);
         }
         if self.ide.values.as_ref().is_some_and(|list| list.function == function) {
-            self.ide.show_values(&ctx, self.host);
+            self.ide.show_values(&ctx, self.host, self.view);
         }
         if self.ide.picks.as_ref().is_some_and(|list| list.function == function) {
-            self.ide.show_picks(&ctx, self.host);
+            self.ide.show_picks(&ctx, self.host, self.view);
         }
         if self.ide.palette_in.as_ref().is_some_and(|tab| tab.is_function(&function))
             && let Some(chosen) = self.ide.palette.show(&ctx, self.entries)
