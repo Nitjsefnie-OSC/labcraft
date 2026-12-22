@@ -279,21 +279,84 @@ fn the_list_of_the_fields_of_a_struct_wires_none() {
     refuses_the_choice(FIELDS, ".voltage", opens, enter);
 }
 
-/// A run of Ctrl and the arrows, which another key ends (notation 2.6), here in the frame where the diagram locks.
-#[test]
-fn a_run_of_the_arrows_moves_no_node() {
+/// Where the canvas paints what a run of the arrows moves: the constant of `a`, from that of `y`, which stays, since the
+/// notice of a refusal moves the drawing down; and whether a terminal has the mark of its move, a line through the centre of
+/// a circle. Read from the shapes, since the tree of AccessKit gives the places of the drawing, which a run does not change.
+fn painted(harness: &Harness<'_, State>) -> (egui::Vec2, bool) {
+    let shapes = &harness.output().shapes;
+    let texts = |wanted: &'static str| {
+        shapes.iter().filter_map(move |found| match &found.shape {
+            egui::Shape::Text(text) if text.galley.text() == wanted => Some((found.clip_rect, text.pos)),
+            _ => None,
+        })
+    };
+    let (canvas, y) = texts("1.0").next().expect("the constant of `y` is painted");
+    // The one of the canvas: `Inspector` can show it too.
+    let (_, a) = texts("2.0").find(|(clip, _)| *clip == canvas).expect("the constant of `a` is painted");
+    let centres: Vec<egui::Pos2> =
+        shapes.iter().filter_map(|found| if let egui::Shape::Circle(circle) = &found.shape { Some(circle.center) } else { None }).collect();
+    let marked = shapes.iter().filter(|found| found.clip_rect == canvas).any(|found| match &found.shape {
+        egui::Shape::LineSegment { points: [from, to], .. } => centres.iter().any(|centre| centre.distance(from.lerp(*to, 0.5)) < 0.5),
+        _ => false,
+    });
+    (a - y, marked)
+}
+
+/// A run of Ctrl and `arrow` on `element` goes on while the diagram locks, for each reason in turn; once it `ends`, it is
+/// refused, and the canvas paints `element` where it was. A frame of the harness lasts 0.25 s: `ends` takes fewer than the 3 s
+/// after which the nodes of a move without an answer go back by themselves.
+fn refuses_the_run(element: &str, arrow: Key, ends: impl Fn(&mut Harness<'_, State>)) {
     for lock in [Lock::Text, Lock::Kept] {
         let mut harness = on(MAIN, lock);
-        let (on_a, _) = canvas_element(&harness, "a, core.mul");
-        click_at(&mut harness, on_a, Modifiers::NONE);
-        press(&mut harness, Key::ArrowRight, Modifiers::COMMAND);
+        let (at, _) = canvas_element(&harness, element);
+        click_at(&mut harness, at, Modifiers::NONE);
+        let (a, marked) = painted(&harness);
+        let at_rest = |harness: &Harness<'_, State>| {
+            let (now, marked_now) = painted(harness);
+            (now - a).length() < 1.0 && marked_now == marked
+        };
+        press(&mut harness, arrow, Modifiers::COMMAND);
         assert_eq!(gesture(&harness), Some(labcraft_engine::Gesture::Move), "{lock:?}: the run goes on");
+        // A node is painted where it goes from the next frame on.
+        steps(&mut harness, 1);
+        assert!(!at_rest(&harness), "{lock:?}: the run moves `{element}` on the canvas");
         breaks(&harness, MAIN, lock);
         let before = written(&harness);
-        press(&mut harness, Key::F1, Modifiers::NONE);
-        steps(&mut harness, 3);
+        ends(&mut harness);
         refused(&harness, &before, lock);
+        assert!(at_rest(&harness), "{lock:?}: `{element}` is back where it was");
     }
+}
+
+/// Another key ends the run (notation 2.6), here in the frame where the diagram locks.
+fn another_key(harness: &mut Harness<'_, State>) {
+    press(harness, Key::F1, Modifiers::NONE);
+    steps(harness, 3);
+}
+
+/// No key: the run ends by itself, a second after its last press (notation 2.6), when the diagram is locked already.
+fn no_key(harness: &mut Harness<'_, State>) {
+    steps(harness, 6);
+}
+
+#[test]
+fn a_run_of_the_arrows_moves_no_node() {
+    refuses_the_run("a, core.mul", Key::ArrowRight, another_key);
+}
+
+#[test]
+fn a_run_of_the_arrows_moves_no_terminal() {
+    refuses_the_run("input x, f64", Key::ArrowDown, another_key);
+}
+
+#[test]
+fn a_run_that_ends_by_itself_moves_no_node() {
+    refuses_the_run("a, core.mul", Key::ArrowRight, no_key);
+}
+
+#[test]
+fn a_run_that_ends_by_itself_moves_no_terminal() {
+    refuses_the_run("input x, f64", Key::ArrowDown, no_key);
 }
 
 /// `main` renamed `renamed` in the field of its line in `Project` (ide.md 4), opened and typed before the diagram locks.
