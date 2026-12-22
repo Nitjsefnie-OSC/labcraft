@@ -156,6 +156,16 @@ fn quick_insertion_asks_no_type_for_a_notifier() {
     refuses_the_choice(MAIN, "notifier.new", |harness| quick(harness, "notifier.new"), chooses);
 }
 
+/// At rest, the structures are the first line of the list, which Enter chooses (notation 2.7).
+#[test]
+fn quick_insertion_takes_no_structure() {
+    let chooses = |harness: &mut Harness<'_, State>| {
+        enter(harness);
+        assert!(!harness.state_mut().ide.shown_canvas("main").unwrap().0.draws_structure(), "no structure waits for its corners");
+    };
+    refuses_the_choice(MAIN, "Structures", |harness| quick(harness, ""), chooses);
+}
+
 #[test]
 fn quick_insertion_leaves_no_wire_open() {
     let opens = |harness: &mut Harness<'_, State>| {
@@ -194,6 +204,29 @@ fn the_list_of_types_adds_no_notifier() {
         enter(harness);
     };
     refuses_the_choice(MAIN, "The type of notifier.new", opens, |harness| type_then_enter(harness, "f64"));
+}
+
+/// Once the function draws again, a notifier asks for its type as before: the one refused waits for none.
+#[test]
+fn a_notifier_refused_leaves_the_next_one_to_ask_its_type() {
+    let mut harness = on(MAIN, Lock::Kept);
+    quick(&mut harness, "notifier.new");
+    enter(&mut harness);
+    breaks(&harness, MAIN, Lock::Kept);
+    steps(&mut harness, 2);
+    let before = written(&harness);
+    type_then_enter(&mut harness, "f64");
+    refused(&harness, &before, Lock::Kept);
+    {
+        let mut session = harness.state().host.session.borrow_mut();
+        session.execute("file.write", &json!({ "path": "main.lcf", "text": MAIN })).unwrap();
+        session.files_changed();
+        assert!(!session.view().main.kept, "the function draws again");
+    }
+    steps(&mut harness, 4);
+    quick(&mut harness, "notifier.new");
+    enter(&mut harness);
+    assert!(says(&harness, "The type of notifier.new"), "the list of types opens");
 }
 
 #[test]
