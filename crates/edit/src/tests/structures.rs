@@ -852,11 +852,12 @@ fn f(raw: f64, ok: bool) -> (made: error, y: f64) {
     );
 }
 
-/// `power` reads `a`, which the structure gives; the category in the structure does not read `power`: no cycle (spec 5.2).
+/// Spec 5.2 orders the lines from the syntax alone: `power.overload` reads `power`, though it is a category (R-1). The
+/// structure would give `a`, which `power` reads, and wait for `power`: the body would have no canonical order.
 #[test]
-fn a_category_in_the_nodes_surrounded_closes_no_cycle() {
+fn nodes_surrounded_with_a_category_that_closes_a_cycle_by_its_name_are_refused() {
     let judge = typed(&[("ok", TypeKind::Bool)]);
-    gives_with(
+    refused_with(
         &judge,
         "use core
 use errors
@@ -869,22 +870,8 @@ fn f(raw: f64, ok: bool) -> (y: f64) {
 }
 ",
         with_selector(surround(StructureKind::Match, &["a", "e"]), "ok"),
-        "use core
-use errors
-
-fn f(raw: f64, ok: bool) -> (y: f64) {
-    a = match ok {
-        true => {
-            a2 = core.abs(raw)
-            e = errors.make(power.overload)
-            yield a2
-        }
-        false => yield ?
-    }
-    power = core.abs(a)
-    y = core.abs(power)
-}
-",
+        "wire.cycle",
+        "nodes",
     );
 }
 

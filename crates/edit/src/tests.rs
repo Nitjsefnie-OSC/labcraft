@@ -943,11 +943,11 @@ fn f(x: f64) -> (made: error, y: f64, z: f64) {
     );
 }
 
-/// The unit `[V]` does not read the value `V` (R-5), so `v` does not depend on it. The lines keep their written order: by
-/// their text alone, as spec 5.2 orders them, they wait for one another.
+/// Spec 5.2 orders the lines from the syntax alone: `[V]` reads `V`, though it is a unit (R-5). With `v` wired into `V`, the
+/// two lines would wait for one another, and the body would have no canonical order.
 #[test]
-fn a_wire_beside_the_unit_of_its_name_closes_no_cycle() {
-    gives(
+fn a_wire_that_closes_a_cycle_through_the_unit_of_its_name_is_refused() {
+    let error = refused(
         "use core
 
 fn f(raw: f64) -> (y: f64) {
@@ -957,15 +957,9 @@ fn f(raw: f64) -> (y: f64) {
 }
 ",
         connect("v", "V.x"),
-        "use core
-
-fn f(raw: f64) -> (y: f64) {
-    V = core.abs(v)
-    v = core.with_unit(raw, [V])
-    y = raw
-}
-",
+        "wire.cycle",
     );
+    assert_eq!(error.parameter, Some("to"));
 }
 
 #[test]
