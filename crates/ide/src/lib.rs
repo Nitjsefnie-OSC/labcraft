@@ -3096,26 +3096,35 @@ impl Ide {
             match intent {
                 Intent::Move { nodes, by } => self.ask_move(host, view, &function, &nodes, by),
                 Intent::MoveTerminal { terminal, y } => {
-                    self.send_edit(host, view, &function, "terminal.move", json!({ "terminal": terminal, "y": y }))
+                    if self.refuse_move(view, &function) {
+                        continue;
+                    }
+                    self.send_edit(host, view, &function, "terminal.move", json!({ "terminal": terminal, "y": y }));
                 }
                 _ => {}
             }
         }
     }
 
+    /// Refuses a move asked for on the canvas of `function` when no gesture edits its diagram: what moved goes back now, as
+    /// when the session refuses the move, and the window says why. Whether it is refused.
+    fn refuse_move(&mut self, view: &Published, function: &str) -> bool {
+        let Some(why) = self.read_only(view, function) else { return false };
+        if let Some(drawn) = self.drawn.get_mut(function) {
+            drawn.canvas.cancel_move();
+        }
+        self.say(why);
+        true
+    }
+
     /// `node.move` for a drag or a run of keys on the canvas of `function`; with the setting "fix every node at the first
     /// move", in one batch with a `node.place` of every other free node where it is (notation 2.4; decision of the owner,
     /// 2026-11-17).
     fn ask_move(&mut self, host: &dyn Host, view: &Published, function: &str, nodes: &[String], by: (i64, i64)) {
-        let Some(file) = file_of(view, function) else { return };
-        if let Some(why) = self.diagram_locked(view, &file, true) {
-            // Its nodes go back now, as when the session refuses the move.
-            if let Some(drawn) = self.drawn.get_mut(function) {
-                drawn.canvas.cancel_move();
-            }
-            self.say(why);
+        if self.refuse_move(view, function) {
             return;
         }
+        let Some(file) = file_of(view, function) else { return };
         let moving = json!({ "file": file, "nodes": nodes, "by": [by.0, by.1] });
         self.send_fixing(host, view, function, &file, "node.move", moving, "Move Nodes");
     }
@@ -3414,6 +3423,7 @@ impl Ide {
             types::Closed::Open => self.types = Some(list),
             types::Closed::Cancelled => self.untyped = None,
             types::Closed::Refused(why) => self.say(why),
+            // By its file, not `read_only`: the list can be of a `.lct` or of a new type, which has no function.
             types::Closed::Typed(_) | types::Closed::Picked(..) if let Some(why) = self.diagram_locked(view, &list.file, true) => {
                 self.untyped = None;
                 self.say(why);
@@ -5538,14 +5548,11 @@ impl Content<'_> {
         if view.main.function.as_deref() == Some(function) {
             self.ide.canvas_rect = Some(response.response.rect);
         }
-        // A structure dropped from `Palette` on a diagram that nothing edits: its preview goes, and the window says why.
-        if let Some(why) =
-            self.ide.read_only(view, function).filter(|_| response.intents.iter().any(|intent| matches!(intent, Intent::Structure { .. })))
-        {
-            if let Some(drawn) = self.ide.drawn.get_mut(function) {
-                drawn.canvas.cancel_move();
-            }
-            self.ide.say(why);
+        // A structure dropped from `Palette`, or a move that the canvas ends itself, on a diagram that nothing edits: the
+        // preview goes, and the window says why.
+        let previewed = |intent: &Intent| matches!(intent, Intent::Structure { .. } | Intent::Move { .. } | Intent::MoveTerminal { .. });
+        if response.intents.iter().any(previewed) {
+            self.ide.refuse_move(view, function);
         }
         if window.is_none() || disabled {
             return;
