@@ -217,13 +217,13 @@ pub(crate) fn args_that_fill(
 ) -> HashSet<usize> {
     let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { return HashSet::new() };
     let Some(inputs) = edit.inputs_apart(edit_node_text(edit, call), || callee(edit, judge, statement)) else { return HashSet::new() };
-    // As `input_name` says it of one argument, but past a variadic parameter, whose values it numbers: they fill none here.
-    let mut in_order = inputs.iter().take_while(|input| !input.variadic);
+    // Unlike `input_name`, the values of a variadic parameter fill none here.
+    let mut in_order = inputs.list.iter().take_while(|input| !input.variadic);
     let mut found = HashSet::new();
     for (index, arg) in call.args.iter().enumerate() {
         let Arg::Value { name, .. } = arg else { continue };
         let input = match name {
-            Some(name) => inputs.iter().find(|input| input.name == edit.text(*name)),
+            Some(name) => inputs.places.get(edit.text(*name)).and_then(|at| inputs.list.get(*at)),
             None => in_order.next(),
         };
         if input.is_some_and(&wanted) {

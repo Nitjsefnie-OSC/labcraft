@@ -2,6 +2,7 @@
 //! it. No other node is deleted (decision of the owner, 2026-11-15): an input that a deleted node fed is left out, or gets
 //! a hole where the text cannot leave it out (9.1); an `after:` loses it, and goes when it is empty.
 
+use std::cell::LazyCell;
 use std::collections::HashSet;
 
 use labcraft_graph::{Arg, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind};
@@ -35,10 +36,11 @@ impl Reader {
 /// an element of the panel is none of them, whatever values have it (R-1, R-5, R-23).
 pub(crate) fn readers(edit: &Edit, judge: &dyn Judge, function: &Function, value: &Value, skip: &[Loc]) -> Vec<Reader> {
     let name = value.name;
-    // An element parameter of the function is no value: it is read where an element is named (spec 10.1).
-    let element = value.bound == Bound::Input && function.signature.params.iter().any(|param| param.element && param.name == name);
-    let apart = |input: &Input| input.literal.is_some() || (input.element && !element);
-    let mut names_an_element = None;
+    // An element parameter of the function is no value: it is read where an element is named (spec 10.1). Looked for once, and
+    // only where an element is named: a paste asks for each input of a fragment.
+    let element = LazyCell::new(|| value.bound == Bound::Input && function.signature.params.iter().any(|param| param.element && param.name == name));
+    let apart = |input: &Input| input.literal.is_some() || (input.element && !*element);
+    let names_an_element = LazyCell::new(|| !*element && crate::panel::exists(edit, edit.text(name)).is_ok());
     let mut found = Vec::new();
     for loc in scope::all(function) {
         if skip.iter().any(|skipped| inside(&loc, skipped)) {
@@ -53,7 +55,7 @@ pub(crate) fn readers(edit: &Edit, judge: &dyn Judge, function: &Function, value
         // The source of an arm is read in the frame of its `events`, which no operand holds.
         if scope::sees(function, value, &loc.body) {
             for (arm, _) in sources(statement).into_iter().filter(|(_, source)| *source == name) {
-                if !*names_an_element.get_or_insert_with(|| !element && crate::panel::exists(edit, edit.text(name)).is_ok()) {
+                if !*names_an_element {
                     found.push(Reader::Source(loc.clone(), arm));
                 }
             }

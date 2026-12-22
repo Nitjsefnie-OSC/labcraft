@@ -86,7 +86,8 @@ pub(crate) fn slots(statement: &Statement, loc: &Loc) -> Vec<(Slot, BodyPath)> {
 
 /// The slots of a statement that read a value whose name `wanted` takes, in the body it is read in: what a command asks before
 /// it takes a value out, renames it, moves it or copies it. A unit, an error category and an element of the panel read none,
-/// whatever values have their name (R-1, R-5). The judge is asked only of a call with an argument that `wanted` takes.
+/// whatever values have their name (R-1, R-5). The judge is asked only of a call with an argument that `wanted` takes. An
+/// element parameter of the function is no value, so none is read here; `readers` alone is asked for one.
 pub(crate) fn value_slots(
     edit: &Edit,
     judge: &dyn Judge,

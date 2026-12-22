@@ -30,7 +30,13 @@ pub(crate) struct Edit {
     next: Id,
     limits: Limits,
     /// What [`Edit::inputs_apart`] was told of each callee.
-    apart: RefCell<HashMap<String, Option<Rc<[Input]>>>>,
+    apart: RefCell<HashMap<String, Option<Rc<Inputs>>>>,
+}
+
+/// The inputs of a callee in order, and the place of each by its name, the first of a name.
+pub(crate) struct Inputs {
+    pub list: Vec<Input>,
+    pub places: HashMap<String, usize>,
 }
 
 /// What tells a statement from another: its kind, its label, the values it binds.
@@ -120,13 +126,19 @@ impl Edit {
     }
 
     /// The inputs of what `call` names, when one of them takes a unit, a category or an element; none for any other callee.
-    /// `ask` asks the judge, once for each callee of a command: one answer can take a check of the whole project.
-    pub fn inputs_apart(&self, call: String, ask: impl FnOnce() -> Option<Callable>) -> Option<Rc<[Input]>> {
+    /// `ask` asks the judge, once for each callee for this question: one answer can take a check of the whole project.
+    pub fn inputs_apart(&self, call: String, ask: impl FnOnce() -> Option<Callable>) -> Option<Rc<Inputs>> {
         if let Some(known) = self.apart.borrow().get(&call) {
             return known.clone();
         }
-        let inputs = ask().map(|callable| callable.inputs);
-        let found: Option<Rc<[Input]>> = inputs.filter(|inputs| inputs.iter().any(|input| input.literal.is_some() || input.element)).map(Rc::from);
+        let list = ask().map(|callable| callable.inputs).filter(|list| list.iter().any(|input| input.literal.is_some() || input.element));
+        let found = list.map(|list| {
+            let mut places = HashMap::with_capacity(list.len());
+            for (at, input) in list.iter().enumerate() {
+                places.entry(input.name.clone()).or_insert(at);
+            }
+            Rc::new(Inputs { list, places })
+        });
         self.apart.borrow_mut().insert(call, found.clone());
         found
     }

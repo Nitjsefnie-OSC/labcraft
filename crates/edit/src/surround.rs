@@ -9,13 +9,13 @@ use labcraft_format::{is_name, read};
 use labcraft_graph::{Attached, Carry, Clause, ClauseKind, Gather, HOLE, Id, LayoutKind, Operand, Path, Rhs, Statement, StatementKind, Target};
 use labcraft_types::Name;
 
-use crate::delete::{after_reads, inside, label_readers};
+use crate::delete::{inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Look, designate, designation, pick_place, point_of, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, taken};
-use crate::places::{operand_mut, rename_read, slots, value_places, value_slots};
+use crate::places::{operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, names_in, node_name_of, type_now};
@@ -174,9 +174,8 @@ pub(crate) fn surround(
                 None => loc.body.len() == frame.len() && selected.contains(&loc.index),
             }
     };
-    // Outside, what reads a value that the nodes make; inside, where each name is written, a value read or not.
     let made: HashSet<Name> = statements.iter().flat_map(scope::targets).collect();
-    let mut written_inside: HashMap<Name, Vec<Loc>> = HashMap::new();
+    let mut read_inside: HashSet<Name> = HashSet::new();
     let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     let mut held_values: HashSet<Name> = HashSet::new();
     let mut held_nodes: HashSet<Loc> = HashSet::new();
@@ -193,8 +192,8 @@ pub(crate) fn surround(
         }
         let inside_it = in_selection(&loc);
         let mut reads: Vec<(Name, BodyPath)> = Vec::new();
-        let read = if inside_it { slots(statement, &loc) } else { value_slots(edit, judge, statement, &loc, |name, _| made.contains(&name)) };
-        for (slot, seen_in) in read {
+        // Outside, only what the nodes make matters.
+        for (slot, seen_in) in value_slots(edit, judge, statement, &loc, |name, _| inside_it || made.contains(&name)) {
             let mut names = Vec::new();
             if let Some(operand) = crate::places::operand(statement, slot) {
                 names_in(operand, &mut names);
@@ -213,12 +212,7 @@ pub(crate) fn surround(
             }
         }
         if inside_it {
-            for (name, _) in reads {
-                let locs = written_inside.entry(name).or_default();
-                if locs.last() != Some(&loc) {
-                    locs.push(loc.clone());
-                }
-            }
+            read_inside.extend(reads.into_iter().map(|(name, _)| name));
             held_values.extend(scope::targets(statement));
             held_values.extend(statement.label.map(|label| label.name));
             for sub in 0..scope::subs(statement).len() {
@@ -231,17 +225,9 @@ pub(crate) fn surround(
             }
         }
     }
-    // Whether the nodes surrounded read a value of that name, not a unit, a category or an element (R-1, R-5).
-    let read_inside = |edit: &Edit, name: Name| {
-        written_inside.get(&name).into_iter().flatten().any(|loc| {
-            scope::statement(&function, loc).is_some_and(|statement| {
-                after_reads(statement, name, false) || !value_slots(edit, judge, statement, loc, |read, _| read == name).is_empty()
-            })
-        })
-    };
     let event = given.arm.filter(|_| given.kind == StructureKind::Events).map(|text| event_of(edit, &function, text, &frame)).transpose()?;
     // The value of the event would take the place of a value that the nodes read or make (R-3): they would read it.
-    if let Some(name) = event.iter().flat_map(|event| &event.binds).find(|name| held_values.contains(name) || read_inside(edit, **name)) {
+    if let Some(name) = event.iter().flat_map(|event| &event.binds).find(|name| read_inside.contains(name) || held_values.contains(name)) {
         let name = edit.text(*name);
         return Err(EditError::new(
             "name.taken",
@@ -284,14 +270,14 @@ pub(crate) fn surround(
         .collect();
     let mut entering: Vec<Value> = Vec::new();
     for value in &values {
-        if !written_inside.contains_key(&value.name) || entering.iter().any(|known| known.name == value.name) {
+        if !read_inside.contains(&value.name) || entering.iter().any(|known| known.name == value.name) {
             continue;
         }
         let made_inside = match &value.bound {
             Bound::Line(loc, _) | Bound::Head(loc, _) => in_selection(loc),
             Bound::Input => false,
         };
-        if !made_inside && scope::sees(&function, value, &frame) && type_of(value).kind == TypeKind::Error && read_inside(edit, value.name) {
+        if !made_inside && scope::sees(&function, value, &frame) && type_of(value).kind == TypeKind::Error {
             entering.push(value.clone());
         }
     }

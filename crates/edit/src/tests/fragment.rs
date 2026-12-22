@@ -52,6 +52,14 @@ fn a_copy_keeps_the_category_that_has_the_name_of_a_value_outside() {
     assert_eq!(copy(before, &["made"]).as_deref(), Ok(copied));
 }
 
+/// `ui.get(stop)` names an element parameter of the function (spec 10.1), which is no value that the copy reads from outside.
+#[test]
+fn a_copy_keeps_the_element_parameter_that_a_node_names() {
+    let before = "use ui\n\nfn f(stop: element bool) -> (x: bool) {\n    x = ui.get(stop)\n}\n";
+    let copied = "labcraft 1\n\nuse ui\n\nfn clipboard() -> () {\n    x = ui.get(stop)\n}\n";
+    assert_eq!(copy(before, &["x"]).as_deref(), Ok(copied));
+}
+
 #[test]
 fn a_copy_takes_the_nodes_of_one_frame() {
     let refused = copy(STRUCTURE, &["m", "d"]);
@@ -87,13 +95,18 @@ fn a_paste_takes_any_function_and_leaves_what_it_does_not_bind() {
     assert_eq!(edited.lists.get("nodes"), Some(&vec!["s".to_owned(), "#close2".to_owned()]));
 }
 
-/// The input `power` of the fragment is not pasted; the error category `power.overload` is no value (R-1), and stays.
+/// The input `power` of the fragment is not pasted, so what reads it loses it (9.1); the error category `power.overload` is no
+/// value (R-1), and stays.
 #[test]
 fn a_paste_keeps_the_category_that_has_the_name_of_an_input() {
     gives(
         TWO,
-        paste("labcraft 1\n\nuse errors\n\nfn g(power: f64) -> (made: error) {\n    made = errors.make(power.overload)\n}\n", 0, 0),
-        "use core\nuse errors\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    made = errors.make(power.overload)\n    y = b\n}\n",
+        paste(
+            "labcraft 1\n\nuse core\nuse errors\n\nfn g(power: f64) -> (made: error, s: f64) {\n    made = errors.make(power.overload)\n    s = core.abs(power)\n}\n",
+            0,
+            0,
+        ),
+        "use core\nuse errors\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    made = errors.make(power.overload)\n    s = core.abs()\n    y = b\n}\n",
     );
 }
 

@@ -779,16 +779,17 @@ fn f(raw: f64) -> (y: f64) {
 }
 
 /// R-1: `ui.get(y)` names the element `y`, even though the output `y` has the same name, so the node that gave the output
-/// feeds nothing there.
+/// feeds nothing there. The node fed `z`, which loses it (9.1).
 #[test]
 fn a_deleted_node_leaves_the_element_of_its_name() {
     gives(
         "use core
 use ui
 
-fn f(x: f64) -> (y: f64, seen: f64) {
+fn f(x: f64) -> (y: f64, seen: f64, z: f64) {
     y = core.abs(x)
     seen = ui.get(y)
+    z = core.add(x, y)
 }
 
 panel {
@@ -799,8 +800,9 @@ panel {
         "use core
 use ui
 
-fn f(x: f64) -> (y: f64, seen: f64) {
+fn f(x: f64) -> (y: f64, seen: f64, z: f64) {
     seen = ui.get(y)
+    z = core.add(x)
 }
 
 panel {

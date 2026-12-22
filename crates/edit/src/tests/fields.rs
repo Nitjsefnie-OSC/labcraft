@@ -434,6 +434,18 @@ fn f(raw: f64) -> (y: f64) {
     );
 }
 
+/// A named argument fills the parameter of its name, wherever it stands (R-11).
+#[test]
+fn a_rename_leaves_the_unit_and_the_category_given_by_name_in_another_order() {
+    let program = |unit: &str, power: &str| {
+        format!(
+            "use core\nuse errors\n\nfn f(raw: f64) -> (made: error, v: f64[V]) {{\n    {unit} = core.abs(raw)\n    {power} = core.abs(raw)\n    made = errors.make(code: {power}, category: power.overload)\n    v = core.with_unit(unit: [V], x: {unit})\n}}\n"
+        )
+    };
+    gives(&program("V", "power"), rename("V", "level"), &program("level", "power"));
+    gives(&program("V", "power"), rename("power", "supply"), &program("V", "supply"));
+}
+
 /// The judge of the table, with a record of each call that `callable` is asked about.
 struct Asked(RefCell<Vec<String>>);
 
