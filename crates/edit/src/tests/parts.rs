@@ -743,7 +743,8 @@ panel {
     );
 }
 
-/// With this many units of the name, a quadratic cost shows as a test that takes minutes instead of seconds.
+/// This test guards against a timeout: with this many, a quadratic cost takes minutes instead of seconds. It asserts no
+/// bound on the cost.
 #[test]
 fn a_part_removed_beside_many_units_of_its_name_is_linear() {
     let many = 100_000;

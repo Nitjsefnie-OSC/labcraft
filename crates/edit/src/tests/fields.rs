@@ -505,8 +505,8 @@ fn a_delete_of_two_values_asks_once_for_each_callee() {
     assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
 }
 
-/// The places that keep the name are looked up in a set, not in a list: with this many, a quadratic cost shows as a test that
-/// takes minutes instead of seconds.
+/// The places that keep the name are looked up in a set, not in a list. This test guards against a timeout: with this many,
+/// a quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
 fn a_rename_beside_many_units_of_the_name_is_linear() {
     let many = 100_000;
@@ -519,8 +519,8 @@ fn a_rename_beside_many_units_of_the_name_is_linear() {
     assert_eq!(after.matches("[level]").count(), 0);
 }
 
-/// The arguments of a call are not counted again for each one that reads the value: with this many, a quadratic cost shows as
-/// a test that takes minutes instead of seconds.
+/// The arguments of a call are not counted again for each one that reads the value. This test guards against a timeout:
+/// with this many, a quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
 fn a_rename_of_many_arguments_of_one_call_is_linear() {
     let many = 200_000;
