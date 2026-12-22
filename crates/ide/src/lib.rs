@@ -3410,12 +3410,11 @@ impl Ide {
     /// The list of types open, and the command of the type chosen (notation 2.4).
     fn show_types(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.types.take() else { return };
-        let locked = self.diagram_locked(view, &list.file, true);
         match list.show(ctx) {
             types::Closed::Open => self.types = Some(list),
             types::Closed::Cancelled => self.untyped = None,
             types::Closed::Refused(why) => self.say(why),
-            types::Closed::Typed(_) | types::Closed::Picked(..) if let Some(why) = locked => {
+            types::Closed::Typed(_) | types::Closed::Picked(..) if let Some(why) = self.diagram_locked(view, &list.file, true) => {
                 self.untyped = None;
                 self.say(why);
             }
@@ -3502,14 +3501,13 @@ impl Ide {
     /// write it, one step.
     fn show_picks(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.picks.take() else { return };
-        let locked = self.read_only(view, &list.function);
         match list.show(ctx) {
             picks::Picked::Open => {
                 self.picks = Some(list);
                 return;
             }
             picks::Picked::Cancelled => {}
-            picks::Picked::Value(_) if let Some(why) = locked => self.say(why),
+            picks::Picked::Value(_) if let Some(why) = self.read_only(view, &list.function) => self.say(why),
             picks::Picked::Value(value) => {
                 let (id, params) = field_command(&list.file, list.kind.clone(), &value, self.settings.accept_mismatch);
                 let reply = host.send(id, params);
@@ -3628,7 +3626,6 @@ impl Ide {
     /// The list of quick insertion, while it is open: a choice is one step, the node and its wire (notation 2.6).
     fn show_quick(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.quick.take() else { return };
-        let locked = self.read_only(view, &list.function);
         let catalog = self.callables.catalog.clone();
         let theme = self.theme();
         let (callables, file) = (&mut self.callables, list.file.clone());
@@ -3641,7 +3638,7 @@ impl Ide {
             }
             insert::Closed::Cancelled => {}
             // A paste is refused where it is written; every other choice, here.
-            insert::Closed::Leave | insert::Closed::Picked(_) if let Some(why) = locked => self.say(why),
+            insert::Closed::Leave | insert::Closed::Picked(_) if let Some(why) = self.read_only(view, &list.function) => self.say(why),
             // A structure is drawn by its two corners, on the wire it was chosen from, or on a hole (notation 2.7).
             insert::Closed::Picked(insert::Picked::Structure(kind)) => {
                 let library = structures::library_of(&list.file);
