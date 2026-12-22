@@ -1158,6 +1158,10 @@ pub struct Drawing {
     /// its element parameters, in the order of its signature. Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]
     pub nameable: Vec<Nameable>,
+    /// The names that the `use` lines of its file bind, the first segment of each (`a` for `use a.b`), which no value can
+    /// take (R-1). Not in the SVG.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub imported: BTreeSet<String>,
     /// The inputs that name an element (spec 10.1): the argument of each element parameter of a call, and the element of
     /// each `ui.get` and `ui.set`, which `input.set_element` writes. Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]

@@ -42,7 +42,7 @@ fn checked(files: &[(&str, &str)]) -> (Checked, Interner) {
 fn checked_with(files: &[(&str, &str)], names: &mut Interner) -> Checked {
     let mut root = LibrarySource::new(String::new(), String::new(), Origin::Project);
     for (path, text) in files {
-        match path.split_once('/') {
+        match path.rsplit_once('/') {
             Some((library, file)) => {
                 let index = match root.sub_libraries.iter().position(|sub| sub.name == library) {
                     Some(index) => index,
@@ -5880,6 +5880,16 @@ fn the_inputs_that_name_an_element_list_the_elements_that_fit() {
     assert_eq!(inputs, [("reads.stop", true, "halt", "bool", Some(&[true, true, false, true, true][..])), ("put.element", false, "count", "", None)]);
     let port = drawing.element_inputs[0].port.unwrap();
     assert_eq!(drawing.ports[port].name, "reads.stop");
+}
+
+/// R-1: what the imports of the file bind, the first segment of each `use`, once for `a` and `a.b`; on a drawing where no
+/// node names an element.
+#[test]
+fn the_names_that_the_imports_bind_are_on_the_drawing() {
+    let main = "labcraft 1\n\nuse a\nuse a.b\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    y = core.neg(x)\n}\n";
+    let library = "labcraft 1\n\nfn g() -> () {}\n";
+    let drawing = drawing_with(&[("main.lcf", main), ("a/g.lcf", library), ("a/b/g.lcf", library)]);
+    assert_eq!(drawing.imported.iter().map(String::as_str).collect::<Vec<_>>(), ["a", "core"]);
 }
 
 /// A queue made and used by two loops, and a notifier: the program of the tests of the channels (notation 4.1).

@@ -76,7 +76,7 @@ pub(crate) fn edge_field_at(drawing: &Drawing, input: bool, y: f32) -> Pos2 {
 }
 
 /// `base`, or `base2`, `base3`… the first that is free (N-14); a base that ends in a digit takes `_` before its number.
-/// The rule of `edit`, on the names the drawing shows: the command refuses a name taken that it does not show.
+/// For a value, `taken` comes from `names_taken`; `signature.add` and `constant.add` judge the name again.
 pub fn fresh(base: &str, taken: &BTreeSet<String>) -> String {
     if !taken.contains(base) {
         return base.to_owned();
@@ -100,8 +100,8 @@ pub(crate) fn constant_base(caption: &str) -> &str {
 }
 
 /// The names that a value made by a gesture cannot take, or would hide: those that the drawing shows (the terminals of the
-/// frame of the function, the values on the wires and the nodes), and the elements that the function can name (R-1). Not the
-/// types of its library nor the libraries that its file imports, which the drawing does not hold.
+/// frame of the function, the values on the wires and the nodes), the elements that the function can name, and the names
+/// that the imports of its file bind (R-1). Not the types of its library, which the drawing does not hold.
 pub(crate) fn names_taken(drawing: &Drawing) -> BTreeSet<String> {
     let mut taken = BTreeSet::new();
     for port in &drawing.ports {
@@ -118,6 +118,7 @@ pub(crate) fn names_taken(drawing: &Drawing) -> BTreeSet<String> {
         }
     }
     taken.extend(drawing.nameable.iter().map(|element| element.name.clone()));
+    taken.extend(drawing.imported.iter().cloned());
     taken
 }
 
