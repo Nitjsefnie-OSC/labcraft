@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use labcraft_graph::{Arg, Function, Id, LayoutKind, OrderRef, StatementKind, Target};
 use labcraft_types::Name;
 
-use crate::delete::{Reader, label_readers, readers, sources};
+use crate::delete::{Reader, inside, label_readers, readers, sources};
 use crate::fragment::loop_only;
 use crate::frame::{Within, target};
 use crate::layout::{designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
@@ -429,15 +429,10 @@ pub(crate) fn reframe(
     let values = scope::values(&function);
     let named = by_name(&values);
     let at = locs_by_id(&function);
-    let mut touched: HashSet<Name> = held.iter().map(|(_, name)| *name).collect();
+    let mut touched = near;
     for (name, levels) in levels_of.values() {
         touched.insert(*name);
         touched.extend(levels.iter().map(|(_, level)| *level));
-    }
-    for (place, name, _) in &reads_before {
-        if matches!(place, Place::Slot(id, _) if moved_set.contains(id)) {
-            touched.insert(*name);
-        }
     }
     for (place, name, found) in &reads_before {
         if !touched.contains(name) {
@@ -475,15 +470,44 @@ pub(crate) fn reframe(
             };
             return Err(EditError::new("wire.out_of_scope", message).of("inside"));
         }
-        // A place that reads what a structure gives, from inside it.
+        // A place that reads what its own node gives, or a structure around it.
         if let Some(Bound::Line(made_by, _)) = now.as_ref().map(|now| &now.bound)
-            && closes_a_cycle(&function, made_by, &loc)
+            && inside(&loc, made_by)
         {
             return Err(EditError::new(
                 "wire.cycle",
-                format!("`{}` is made by a structure that the move puts around what reads it: it would read its own output", edit.text(read_name)),
+                format!("`{}` would be read by the node that makes it, or inside it: that node would read its own output", edit.text(read_name)),
             )
             .of("inside"));
+        }
+    }
+    // Spec 5.2 orders the lines by the names alone: a unit, a category or an element that has the name of a value waits for it
+    // too. What makes a name that the move touches must not wait for another line that reads it.
+    for loc in scope::all(&function) {
+        let Some(statement) = scope::statement(&function, &loc) else { continue };
+        let mut reads: Vec<(Name, BodyPath)> = sources(statement).into_iter().map(|(_, name)| (name, loc.body.clone())).collect();
+        for (slot, seen_in) in slots(statement, &loc) {
+            let mut names = Vec::new();
+            if let Some(read) = operand(statement, slot) {
+                names_in(read, &mut names);
+            }
+            reads.extend(names.into_iter().map(|name| (name, seen_in.clone())));
+        }
+        for (name, seen_in) in reads.into_iter().filter(|(name, _)| touched.contains(name)) {
+            if let Some(Value { bound: Bound::Line(made_by, _), .. }) = resolve(&function, &named, name, &seen_in)
+                && !inside(&loc, &made_by)
+                && closes_a_cycle(&function, &made_by, &loc)
+            {
+                return Err(EditError::new(
+                    "wire.cycle",
+                    format!(
+                        "`{}` would wait for a line that names it, as a value, a unit, a category or an element: the lines would have no order \
+                         (spec 5.2)",
+                        edit.text(name)
+                    ),
+                )
+                .of("inside"));
+            }
         }
     }
     // A structure around the frames, or that a value left, which would now read what it gives.
