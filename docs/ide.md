@@ -592,7 +592,8 @@ lexer of LabCraft itself, so that it never disagrees with `check`; the diagnosti
 hover and in `Problems`; completion of names (functions, values, types, keywords of the section it is in) in a popup,
 opened by typing or by Ctrl+Space, taken with Enter or Tab; the name under the pointer at rest (the signature of a
 function, the type of a value) on hover; "Go to definition" (F12, or Ctrl+click, Cmd+click on a Mac), to the line that binds a
-value or to the tab of a function or of a type of the project; "Format file" (Shift+Alt+F, `file.format`) once the text typed is written; one
+value or to the tab of a function or of a type of the project; "Format file" (Shift+Alt+F,
+Cmd+Shift+F on a Mac, `file.format`) once the text typed is written; one
 cursor; the keys of a text field (notation 2.6). Between two checks, the diagnostics underlined follow what is typed,
 and the error of a text that does not parse is underlined and in `Problems` too.
 Multiple cursors, folding and search come later.

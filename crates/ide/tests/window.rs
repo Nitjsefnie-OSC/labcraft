@@ -2464,6 +2464,21 @@ fn shift_alt_f_with_its_text_formats_and_types_nothing() {
     assert!(history["steps"].as_array().is_some_and(|steps| steps.len() >= 2), "written, then formatted: {history}");
 }
 
+/// On macOS, where Shift+Option+F types a character, Cmd+Shift+F formats the file (notation 2.6). egui-winit sends no Text
+/// event with Cmd.
+#[test]
+fn cmd_shift_f_on_macos_formats_and_types_nothing() {
+    let mut harness = text_of_main();
+    harness.ctx.set_os(egui::os::OperatingSystem::Mac);
+    harness.get_by_label("Text of main.lcf").type_text("\n\n");
+    steps(&mut harness, 2);
+    harness.key_press_modifiers(Modifiers::SHIFT | Modifiers::MAC_CMD | Modifiers::COMMAND, Key::F);
+    steps(&mut harness, 6);
+    assert_eq!(file(&harness, "/p/main.lcf").as_deref(), Some(MAIN), "formatted, with nothing typed");
+    let history = harness.state().host.session.borrow_mut().execute("history.list", &json!({})).unwrap();
+    assert!(history["steps"].as_array().is_some_and(|steps| steps.len() >= 2), "written, then formatted: {history}");
+}
+
 /// AltGr (the right Alt held) still types its text (#538). egui-winit sends no Alt for it; the press carries Alt here
 /// so that the guard on the right Alt, not the missing modifier, is what keeps the text.
 #[test]

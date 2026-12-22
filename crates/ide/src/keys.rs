@@ -91,6 +91,7 @@ pub const RENAME: &str = "ide.rename";
 /// 2026-11-21).
 pub const DEFINITION: &str = "ide.go_to_definition";
 /// Shift+Alt+F in the view `Text`: "Format file", `file.format` of its file (decision of the owner, 2026-11-21).
+/// Cmd+Shift+F on macOS.
 pub const FORMAT: &str = "ide.format_file";
 /// Copy, cut, paste and duplicate (notation 2.6): the selection as the text of a function `clipboard` on the clipboard of
 /// the system (`fragment.copy`), then `node.delete` for cut; the text of the clipboard into the frame (`fragment.paste`);
@@ -296,13 +297,14 @@ pub fn keymap(platform: Platform) -> Keymap {
         on_canvas(PASTE, "Paste", &["Cmd+V"]),
         on_canvas(DUPLICATE, "Duplicate", &["Cmd+D"]),
         on_text(DEFINITION, "Go to definition", &["F12"]),
-        on_text(FORMAT, "Format file", &["Shift+Alt+F"]),
+        // Shift+Option+F types a character on macOS, and the field keeps it (notation 2.6).
+        on_text(FORMAT, "Format file", &[if platform == Platform::Mac { "Cmd+Shift+F" } else { "Shift+Alt+F" }]),
     ];
     let catalog = catalog.into_iter().chain(canvas.into_iter().flatten()).collect();
     // A key of the canvas never acts when the canvas does not have the focus, nor one of the view Text out of it.
-    // While a field types, only its plain keys wait (Shift+Alt+F formats the view `Text`), as craft-keymap did before
-    // its default became `CommandKeysOnly`: a key that typed a character (AltGr) stays the field's, except off macOS with
-    // the left Alt held, which runs its command (`crate::dispatch`).
+    // While a field types, only its plain keys wait (off macOS, Shift+Alt+F formats the view `Text`), as craft-keymap
+    // did before its default became `CommandKeysOnly`: a key that typed a character (AltGr) stays the field's, except
+    // off macOS with the left Alt held, which runs its command (`crate::dispatch`).
     Keymap::new(catalog, Scopes::new().with_panel(DIAGRAM_SCOPE).with_panel(TEXT_SCOPE).with_panel_fallthrough(false), platform)
         .with_typing_rule(craft_keymap::TypingRule::PlainKeysWait)
 }
@@ -607,10 +609,29 @@ mod tests {
             &["Alt+Left", "Alt+Right", "Shift+Alt+Left", "Shift+Alt+Right"],
             &["W", "Space", "Delete", "Backspace", "Shift+Alt+F", "F12"],
             &["Cmd+C", "Cmd+X", "Cmd+V", "Cmd+D"],
+            &["Cmd+Shift+F"],
         ] {
             for key in keys {
                 assert!(binding(key).is_some(), "{key}");
             }
+        }
+    }
+
+    /// "Format file" has one key on each platform: with Cmd on macOS, where Shift+Option+F types `Ï` (notation 2.6).
+    #[test]
+    fn format_file_is_cmd_shift_f_on_macos_and_shift_alt_f_elsewhere() {
+        let chord = |text: &str| craft_keymap::Chord::parse(text).unwrap();
+        let format = CommandRef::new(FORMAT);
+        let chords = |keymap: &Keymap| -> Vec<_> { keymap.bindings(&format).iter().map(|binding| binding.trigger.chord).collect() };
+        let mac = keymap(Platform::Mac);
+        assert_eq!(chords(&mac), [chord("Cmd+Shift+F")]);
+        // The glyphs in the order of Apple, Shift then Command, as ⇧⌘P in ide.md 3.
+        assert_eq!(key_of(&mac, &format).as_deref(), Some("⇧⌘F"));
+        let in_text = mac.catalog().iter().filter(|def| def.scope.is_app() || def.scope.as_str() == TEXT_SCOPE);
+        let holders = in_text.filter(|def| def.defaults.iter().any(|binding| binding.trigger.chord == chord("Cmd+Shift+F")));
+        assert_eq!(holders.map(|def| def.command.id.as_str()).collect::<Vec<_>>(), [FORMAT], "no other command takes it in the view `Text`");
+        for platform in [Platform::Windows, Platform::Linux] {
+            assert_eq!(chords(&keymap(platform)), [chord("Shift+Alt+F")], "{platform:?}");
         }
     }
 

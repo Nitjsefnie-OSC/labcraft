@@ -572,7 +572,7 @@ impl Editing {
         }
     }
 
-    /// "Format file" (Shift+Alt+F, `file.format`): at once when the file holds the text, else once the text typed is
+    /// "Format file" (`keys::FORMAT`, `file.format`): at once when the file holds the text, else once the text typed is
     /// written. What to say when it cannot be.
     pub fn format(&mut self, host: &dyn Host) -> Option<&'static str> {
         if self.read_only() || self.loading() {
