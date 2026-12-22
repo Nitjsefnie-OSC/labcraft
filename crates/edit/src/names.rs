@@ -4,13 +4,14 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_format::{is_name, numbering, numbering_after};
-use labcraft_graph::{Arg, ClauseKind, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind, Target, Terminal};
+use labcraft_graph::{Arg, ClauseKind, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind, Target, Terminal};
 use labcraft_types::Name;
 
+use crate::delete::{Reader, readers};
 use crate::model::Edit;
-use crate::places::{rename_read, slots};
+use crate::places::{args_mut, operand_mut, rename_read, value_places};
 use crate::scope::{self, Bound, Value};
-use crate::{Callable, EditError, Kind};
+use crate::{Callable, EditError, Judge, Kind};
 
 /// Every name that a new value or label of the function would meet: its inputs and outputs, its values and labels in
 /// every body, and the libraries it uses, whose calls a value of that name would hide.
@@ -106,55 +107,20 @@ pub(crate) fn of_output(callable: &Callable, call: &str, index: usize) -> Option
 }
 
 /// Renames a value bound by a line: the target, every reader that sees it, and the entries of `layout` that name it.
-pub(crate) fn rename(edit: &mut Edit, value: &Value, to: Name) -> Result<(), EditError> {
-    rename_except(edit, value, to, &HashSet::new())
-}
-
-/// As [`rename`], but leaves the places in `kept` as they are.
-pub(crate) fn rename_except(edit: &mut Edit, value: &Value, to: Name, kept: &HashSet<(scope::Loc, crate::places::Slot)>) -> Result<(), EditError> {
+pub(crate) fn rename(edit: &mut Edit, judge: &dyn Judge, value: &Value, to: Name) -> Result<(), EditError> {
     let Bound::Line(loc, target) = &value.bound else {
         return Err(EditError::internal("only a value of a line is renamed"));
     };
     let from = value.name;
-    let function = edit.body_function()?.clone();
     // The output of an input of its name (R-2): reading the name reads the input, so no reader follows the rename.
-    let output_of_an_input = scope::binds_the_output_of_an_input(&function, value);
-    let sees = |seen_in: &[scope::Step]| !output_of_an_input && scope::sees(&function, value, seen_in);
-    let readers: Vec<(scope::Loc, crate::places::Slot)> = scope::all(&function)
-        .into_iter()
-        .flat_map(|reader| {
-            let statement = scope::statement(&function, &reader).cloned();
-            statement
-                .map(|statement| {
-                    slots(&statement, &reader)
-                        .into_iter()
-                        .filter(|(slot, seen_in)| sees(seen_in) && !kept.contains(&(reader.clone(), *slot)))
-                        .map(|(slot, _)| (reader.clone(), slot))
-                        .collect::<Vec<_>>()
-                })
-                .unwrap_or_default()
-        })
-        .collect();
-    let after_readers: Vec<scope::Loc> = scope::all(&function).into_iter().filter(|reader| sees(&reader.body)).collect();
-    let target_function: &mut Function = edit.body_function_mut()?;
-    if let Some(statement) = scope::statement_mut(target_function, loc)
+    if !scope::binds_the_output_of_an_input(edit.body_function()?, value) {
+        rename_reads(edit, judge, value, to)?;
+    }
+    if let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc)
         && let StatementKind::Binding { targets, .. } = &mut statement.kind
         && let Some(Target::Name(_, name)) = targets.get_mut(*target)
     {
         *name = to;
-    }
-    for (reader, slot) in readers {
-        if let Some(operand) = scope::statement_mut(target_function, &reader).and_then(|statement| crate::places::operand_mut(statement, slot)) {
-            rename_read(operand, from, to);
-        }
-    }
-    // An `events` whose frame sees the value names it by the source of an arm (spec 6.5), which no operand holds.
-    for reader in after_readers {
-        let Some(statement) = scope::statement_mut(target_function, &reader) else { continue };
-        rename_sources(statement, from, to);
-        if let Some(args) = crate::places::args_mut(statement) {
-            rename_after(args, from, to);
-        }
     }
     let still_named = scope::values(edit.body_function()?).iter().any(|other| other.name == from);
     if !still_named {
@@ -163,10 +129,42 @@ pub(crate) fn rename_except(edit: &mut Edit, value: &Value, to: Name, kept: &Has
     Ok(())
 }
 
+/// Each place that reads `value`, each `after:` that waits for it and each arm of an `events` that waits on it, reads `to`
+/// instead.
+pub(crate) fn rename_reads(edit: &mut Edit, judge: &dyn Judge, value: &Value, to: Name) -> Result<(), EditError> {
+    let from = value.name;
+    let found = readers(edit, judge, edit.body_function()?, value, &[]);
+    let function = edit.body_function_mut()?;
+    for reader in found {
+        let Some(statement) = scope::statement_mut(function, reader.loc()) else { continue };
+        match reader {
+            Reader::Slot(_, slot) => {
+                if let Some(operand) = operand_mut(statement, slot) {
+                    rename_read(operand, from, to);
+                }
+            }
+            Reader::After(_) => {
+                if let Some(args) = args_mut(statement) {
+                    rename_after(args, from, to);
+                }
+            }
+            // An `events` whose frame sees the value names it by the source of an arm (spec 6.5), which no operand holds.
+            Reader::Source(_, arm) => {
+                if let StatementKind::Binding { value: Rhs::Events(events), .. } = &mut statement.kind
+                    && let Some(Pattern::Source { source, .. }) = events.arms.get_mut(arm).map(|arm| &mut arm.pattern)
+                {
+                    source.first = to;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Renames the values named `from` that the bodies of `to` bind, by a line or at their head (a pattern, an `in` clause, a
 /// carry), each to its own name, in one walk of the function: what binds them, their readers, the routes of the wires to
 /// those, and the input of a loop that a clause names. The values of that name in the other bodies keep it.
-pub(crate) fn rename_in_bodies(edit: &mut Edit, from: Name, to: &HashMap<scope::BodyPath, Name>) -> Result<(), EditError> {
+pub(crate) fn rename_in_bodies(edit: &mut Edit, judge: &dyn Judge, from: Name, to: &HashMap<scope::BodyPath, Name>) -> Result<(), EditError> {
     let function = edit.body_function()?.clone();
     let binders: HashSet<scope::BodyPath> =
         scope::values(&function).into_iter().filter(|value| value.name == from).map(|value| value.seen_in).collect();
@@ -185,8 +183,9 @@ pub(crate) fn rename_in_bodies(edit: &mut Edit, from: Name, to: &HashMap<scope::
     // By node, the names that its readers now read: an entry that can name two of these wires stays as it is.
     let mut reached: HashMap<(Name, bool), HashSet<Option<Name>>> = HashMap::new();
     let mut holders: HashMap<(Name, bool), Name> = HashMap::new();
+    let places = value_places(edit, judge, &function, |name, _| name == from);
     let target = edit.body_function_mut()?;
-    for loc in scope::all(&function) {
+    for (loc, read) in places {
         let Some(before) = scope::statement(&function, &loc) else { continue };
         let Some(statement) = scope::statement_mut(target, &loc) else { continue };
         let node = node_of(&loc, before);
@@ -195,14 +194,11 @@ pub(crate) fn rename_in_bodies(edit: &mut Edit, from: Name, to: &HashMap<scope::
                 reached.entry(node).or_default().insert(now);
             }
         };
-        for (slot, seen_in) in slots(before, &loc) {
-            if !crate::places::operand(before, slot).is_some_and(|operand| crate::places::reads(operand, from)) {
-                continue;
-            }
+        for (slot, seen_in) in read {
             let Some(now) = seen(&seen_in) else { continue };
             reads(now);
             if let Some(to) = now
-                && let Some(operand) = crate::places::operand_mut(statement, slot)
+                && let Some(operand) = operand_mut(statement, slot)
             {
                 rename_read(operand, from, to);
             }
@@ -212,7 +208,7 @@ pub(crate) fn rename_in_bodies(edit: &mut Edit, from: Name, to: &HashMap<scope::
             let now = seen(&loc.body).flatten();
             reads(now);
             if let Some(to) = now {
-                if let Some(args) = crate::places::args_mut(statement) {
+                if let Some(args) = args_mut(statement) {
                     rename_after(args, from, to);
                 }
                 rename_sources(statement, from, to);
@@ -295,17 +291,17 @@ pub(crate) fn rename_after(args: &mut [Arg], from: Name, to: Name) {
 /// what hid what still does (R-3). A path `from.x` is renamed as a read of the value, so a library must not bear the name
 /// in the function yet: `fragment.paste` renames before the fragment comes in. A read that reaches no value of the name
 /// (an error of `check`) is renamed too, and stays an error.
-pub(crate) fn rename_everywhere(edit: &mut Edit, from: Name, to: Name) -> Result<(), EditError> {
+pub(crate) fn rename_everywhere(edit: &mut Edit, judge: &dyn Judge, from: Name, to: Name) -> Result<(), EditError> {
+    let places = value_places(edit, judge, edit.body_function()?, |name, _| name == from);
     let function = edit.body_function_mut()?;
-    for loc in scope::all(function) {
+    for (loc, read) in places {
         let Some(statement) = scope::statement_mut(function, &loc) else { continue };
-        let read: Vec<crate::places::Slot> = slots(statement, &loc).into_iter().map(|(slot, _)| slot).collect();
-        for slot in read {
-            if let Some(operand) = crate::places::operand_mut(statement, slot) {
+        for (slot, _) in read {
+            if let Some(operand) = operand_mut(statement, slot) {
                 rename_read(operand, from, to);
             }
         }
-        if let Some(args) = crate::places::args_mut(statement) {
+        if let Some(args) = args_mut(statement) {
             rename_after(args, from, to);
         }
         rename_sources(statement, from, to);

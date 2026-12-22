@@ -627,6 +627,13 @@ fn signature_add_with_element_t_adds_an_element_parameter() {
     gives(SIMPLE, add(input("stop"), "element bool", None, Some(0)), "fn f(stop: element bool, x: f64) -> (y: f64) {\n    y = x\n}\n");
 }
 
+/// `ui.get(stop)` reads the element parameter `stop` (spec 10.1), which is no value: a rename and a removal reach it.
+#[test]
+fn an_element_parameter_renamed_or_removed_is_followed_where_an_element_is_named() {
+    gives(WITH_STOP, rename(input("stop"), "halt"), &WITH_STOP.replace("stop", "halt"));
+    gives(WITH_STOP, remove(input("stop")), "use ui\n\nfn f() -> (x: bool) {\n    x = ui.get()\n}\n");
+}
+
 /// Rule: an element parameter is never an output and never has a default: `params.invalid` (spec 10.1, 14.2).
 #[test]
 fn signature_add_refuses_an_element_output_and_an_element_with_a_default() {

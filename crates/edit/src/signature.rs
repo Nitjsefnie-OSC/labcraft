@@ -6,15 +6,14 @@ use std::collections::BTreeSet;
 
 use labcraft_format::{format, is_name};
 use labcraft_graph::{
-    Arg, Attached, Comment, CommentKind, Constant, LayoutKind, Operand, OrderRef, Output, Param, Rhs, StatementKind, Target, Terminal as Entry,
-    TypeExpr,
+    Arg, Attached, Comment, CommentKind, Constant, LayoutKind, Operand, Output, Param, Rhs, StatementKind, Target, Terminal as Entry, TypeExpr,
 };
 use labcraft_types::{Code, Limits, Name};
 
 use crate::delete::{readers, take_out};
 use crate::model::Edit;
-use crate::names::rename;
-use crate::places::{args_mut, operand_mut, rename_read};
+use crate::names::{rename, rename_reads};
+use crate::places::args_mut;
 use crate::scope::{self, Bound, Value};
 use crate::wire::{edit_node_text, node_name_of, statement_node};
 use crate::{EditError, Edited, Files, Judge, Renamed, cut};
@@ -157,7 +156,7 @@ fn place_of(count: usize, last_is_error: bool, position: Option<u64>) -> Result<
 /// of the body, the labels and the libraries the file uses. An input and an output may bear the same name (`err`), as
 /// long as no line of the body binds it but the one that gives the output. A new output may bear the name of a value
 /// that a line of the body of the function binds (`given`): that line gives it, as a file writes it (spec 5.2).
-fn taken_for(edit: &Edit, terminal: &Terminal, except: Option<Name>, given: bool) -> BTreeSet<String> {
+fn taken_for(edit: &Edit, judge: &dyn Judge, terminal: &Terminal, except: Option<Name>, given: bool) -> BTreeSet<String> {
     let mut taken = BTreeSet::new();
     let Some(function) = edit.function() else { return taken };
     match terminal {
@@ -174,7 +173,8 @@ fn taken_for(edit: &Edit, terminal: &Terminal, except: Option<Name>, given: bool
         let gives_it = given && matches!(terminal, Terminal::Output(_)) && value.seen_in.is_empty() && matches!(value.bound, Bound::Line(..));
         // `err = e2` gives the output `err`: an input `err` beside it is read where `err` is read (R-2), so only while
         // nothing reads the value of that line, and no open wire starts at it.
-        let beside = matches!(terminal, Terminal::Input(_)) && gives_unread_output(function, &value) && !crate::open::leaves(edit, value.name);
+        let beside =
+            matches!(terminal, Terminal::Input(_)) && gives_unread_output(edit, judge, function, &value) && !crate::open::leaves(edit, value.name);
         if !matches!(value.bound, Bound::Input) && Some(value.name) != except && !gives_it && !beside {
             taken.insert(edit.text(value.name).to_owned());
         }
@@ -190,11 +190,11 @@ fn taken_for(edit: &Edit, terminal: &Terminal, except: Option<Name>, given: bool
 
 /// Whether `value` is bound by a line of the body of the function to the name of one of its outputs, which gives that
 /// output, and nothing reads it.
-fn gives_unread_output(function: &labcraft_graph::Function, value: &Value) -> bool {
+fn gives_unread_output(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, value: &Value) -> bool {
     value.seen_in.is_empty()
         && matches!(value.bound, Bound::Line(..))
         && function.signature.outputs.iter().any(|output| output.name == value.name)
-        && readers(function, value, &[]).is_empty()
+        && readers(edit, judge, function, value, &[]).is_empty()
 }
 
 /// The target of the line of `value` named `to`, and nothing else: an output that shares its name with an input, whose
@@ -230,7 +230,15 @@ fn wires_to_output(edit: &mut Edit, from: Name, to: Option<Name>) {
 }
 
 /// A name that a terminal takes: one name of the language, free on its side.
-fn free_name(edit: &Edit, terminal: &Terminal, name: &str, except: Option<Name>, given: bool, parameter: &'static str) -> Result<(), EditError> {
+fn free_name(
+    edit: &Edit,
+    judge: &dyn Judge,
+    terminal: &Terminal,
+    name: &str,
+    except: Option<Name>,
+    given: bool,
+    parameter: &'static str,
+) -> Result<(), EditError> {
     if !is_name(name) {
         return Err(EditError::new(
             "name.invalid",
@@ -238,7 +246,7 @@ fn free_name(edit: &Edit, terminal: &Terminal, name: &str, except: Option<Name>,
         )
         .of(parameter));
     }
-    if taken_for(edit, terminal, except, given).contains(name) {
+    if taken_for(edit, judge, terminal, except, given).contains(name) {
         return Err(EditError::new("name.taken", format!("`{}` is already a name of this function", cut(name))).of(parameter));
     }
     Ok(())
@@ -354,7 +362,7 @@ pub(crate) fn add(
     position: Option<u64>,
     edited: &mut Edited,
 ) -> Result<(), EditError> {
-    free_name(edit, terminal, terminal.name(), None, true, "terminal")?;
+    free_name(edit, judge, terminal, terminal.name(), None, true, "terminal")?;
     let (ty, element) = type_of(edit, ty)?;
     if element {
         refuse_element_terminal(terminal, default.is_some(), false)?;
@@ -439,14 +447,14 @@ pub(crate) fn remove(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, ed
             let Some(param) = function.signature.params.get(at) else { return Err(EditError::internal("an input that went")) };
             let name = param.name;
             let value = Value { name, bound: Bound::Input, seen_in: Vec::new() };
-            let found = readers(&function, &value, &[]);
+            let found = readers(edit, judge, &function, &value, &[]);
             crate::delete::refuse_sources(edit, name, &found, "terminal")?;
             take_out(edit, judge, name, false, &found)?;
             edit.body_function_mut()?.signature.params.remove(at);
             // The entries of `layout` of the wires that left it: no value of that name is left for them, the line that gives
             // an output of that name apart, which nothing reads (R-2).
             let left = edit.body_function()?.clone();
-            let other_value = scope::values(&left).iter().any(|other| other.name == name && !gives_unread_output(&left, other));
+            let other_value = scope::values(&left).iter().any(|other| other.name == name && !gives_unread_output(edit, judge, &left, other));
             if !other_value && let Some(layout) = &mut edit.file.layout {
                 layout.items.retain(|item| match &item.kind {
                     LayoutKind::Wire { from, .. } => from.node.is_label || from.node.name != name,
@@ -464,7 +472,7 @@ pub(crate) fn remove(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, ed
                     // What reads the output reads what it gave (`z = y` after `y = x` becomes `z = x`); beside the input of
                     // the same name, what reads `err` reads the input (R-2), and stays.
                     if !shared && let Some(source) = alias_source(edit, &value) {
-                        rename_reads(edit, &value, source)?;
+                        rename_reads(edit, judge, &value, source)?;
                         wires_from(edit, name, source);
                     }
                     if let Bound::Line(loc, _) = &value.bound
@@ -480,7 +488,7 @@ pub(crate) fn remove(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, ed
                     if shared {
                         rename_target(edit, &value, back_name)?;
                     } else {
-                        rename(edit, &value, back_name)?;
+                        rename(edit, judge, &value, back_name)?;
                     }
                     edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(name).to_owned(), to: back });
                 }
@@ -496,9 +504,9 @@ pub(crate) fn remove(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, ed
 
 /// Renames the input `from` in the body of the function: each place that reads it, each `after:` that waits for it, and
 /// the `wire` entries of `layout` that start at it (spec 11).
-fn rename_input(edit: &mut Edit, from: Name, to: Name) -> Result<(), EditError> {
+fn rename_input(edit: &mut Edit, judge: &dyn Judge, from: Name, to: Name) -> Result<(), EditError> {
     let value = Value { name: from, bound: Bound::Input, seen_in: Vec::new() };
-    rename_reads(edit, &value, to)?;
+    rename_reads(edit, judge, &value, to)?;
     let target = edit.body_function_mut()?;
     for param in &mut target.signature.params {
         if param.name == from {
@@ -528,43 +536,6 @@ fn wires_from(edit: &mut Edit, from: Name, to: Name) {
     }
 }
 
-/// Each place that reads `value`, each `after:` that waits for it and each arm of an `events` that waits on it, reads `to`
-/// instead.
-fn rename_reads(edit: &mut Edit, value: &Value, to: Name) -> Result<(), EditError> {
-    let from = value.name;
-    let function = edit.body_function()?.clone();
-    let found = readers(&function, value, &[]);
-    let target = edit.body_function_mut()?;
-    for reader in found {
-        match reader {
-            crate::delete::Reader::Slot(loc, slot) => {
-                if let Some(operand) = scope::statement_mut(target, &loc).and_then(|statement| operand_mut(statement, slot)) {
-                    rename_read(operand, from, to);
-                }
-            }
-            // An `events` whose frame sees the input names it by the source of an arm (spec 6.5), which no operand holds.
-            crate::delete::Reader::Source(loc, _) => {
-                if let Some(statement) = scope::statement_mut(target, &loc) {
-                    crate::names::rename_sources(statement, from, to);
-                }
-            }
-            crate::delete::Reader::After(loc) => {
-                let Some(args) = scope::statement_mut(target, &loc).and_then(args_mut) else { continue };
-                for arg in args.iter_mut() {
-                    if let Arg::After { refs, .. } = arg {
-                        for reference in refs.iter_mut() {
-                            if let OrderRef::Value(operand) = reference {
-                                rename_read(operand, from, to);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The value that the line `o = v` of `value` gives: `v`.
 fn alias_source(edit: &Edit, value: &Value) -> Option<Name> {
     let Bound::Line(loc, _) = &value.bound else { return None };
@@ -576,7 +547,7 @@ fn alias_source(edit: &Edit, value: &Value) -> Option<Name> {
 }
 
 /// `signature.rename` in the file of the function: the input or the output, in the signature, the body and `layout`.
-fn rename_terminal(edit: &mut Edit, terminal: &Terminal, new: &str, edited: &mut Edited) -> Result<(), EditError> {
+fn rename_terminal(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, new: &str, edited: &mut Edited) -> Result<(), EditError> {
     let at = find(edit, terminal)?;
     let function = edit.body_function()?.clone();
     let renamed = match terminal {
@@ -591,16 +562,16 @@ fn rename_terminal(edit: &mut Edit, terminal: &Terminal, new: &str, edited: &mut
         Terminal::Input(_) => {
             let from = function.signature.params.get(at).map(|param| param.name).ok_or_else(|| EditError::internal("an input that went"))?;
             // A value of the body by the new name would hide it, an output that a line gives included.
-            free_name(edit, terminal, new, Some(from), false, "name")?;
+            free_name(edit, judge, terminal, new, Some(from), false, "name")?;
             let to = edit.intern(new);
-            rename_input(edit, from, to)?;
+            rename_input(edit, judge, from, to)?;
             rename_entry(edit, false, from, to)?;
             Ok(())
         }
         Terminal::Output(_) => {
             let from = function.signature.outputs.get(at).map(|output| output.name).ok_or_else(|| EditError::internal("an output that went"))?;
             let given = output_value(edit, from);
-            free_name(edit, terminal, new, Some(from), false, "name")?;
+            free_name(edit, judge, terminal, new, Some(from), false, "name")?;
             let to = edit.intern(new);
             let shared = function.signature.params.iter().any(|param| param.name == from);
             if let Some(value) = &given {
@@ -611,7 +582,7 @@ fn rename_terminal(edit: &mut Edit, terminal: &Terminal, new: &str, edited: &mut
                 } else {
                     // Onto the name of an input, the value of the output would be read in place of the input: only while
                     // nothing reads it (notation 2.4).
-                    let read = !readers(&function, value, &[]).is_empty() || crate::open::leaves(edit, from);
+                    let read = !readers(edit, judge, &function, value, &[]).is_empty() || crate::open::leaves(edit, from);
                     if function.signature.params.iter().any(|param| param.name == to) && read {
                         return Err(EditError::new(
                             "name.taken",
@@ -619,7 +590,7 @@ fn rename_terminal(edit: &mut Edit, terminal: &Terminal, new: &str, edited: &mut
                         )
                         .of("name"));
                     }
-                    rename(edit, value, to)?;
+                    rename(edit, judge, value, to)?;
                 }
             }
             if let Some(output) = edit.body_function_mut()?.signature.outputs.get_mut(at) {
@@ -715,7 +686,7 @@ pub(crate) fn rename_everywhere(
     let function_name = edit.text(edit.body_function()?.name).to_owned();
     // The element that shows it (spec 10, rule 1), while the signature still has the terminal by its name.
     crate::panel::rename_with_terminal(&mut edit, judge, terminal, new)?;
-    rename_terminal(&mut edit, terminal, new, &mut edited)?;
+    rename_terminal(&mut edit, judge, terminal, new, &mut edited)?;
     // A live element of the new name would show the terminal now.
     crate::panel::refuse_rebinding(&edit, judge)?;
     let input = matches!(terminal, Terminal::Input(_)) && terminal.name() != new;

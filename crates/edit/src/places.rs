@@ -2,11 +2,13 @@
 //! place when the value it reads goes: the place is left out where the text can leave it out and no position moves,
 //! and gets a hole `?` everywhere else (commands.md 9.1).
 
-use labcraft_graph::{Arg, ClauseKind, Id, Operand, OrderRef, Rhs, Statement, StatementKind, UnitTerm};
+use labcraft_graph::{Arg, ClauseKind, Function, Id, Operand, OrderRef, Rhs, Statement, StatementKind, UnitTerm};
 use labcraft_types::Name;
 
-use crate::scope::{BodyPath, Loc};
-use crate::{Callable, Kind};
+use crate::constant::args_that_fill;
+use crate::model::Edit;
+use crate::scope::{self, BodyPath, Loc, Step};
+use crate::{Callable, Input, Judge, Kind};
 
 /// An operand of a statement, by where it stands in it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -80,6 +82,48 @@ pub(crate) fn slots(statement: &Statement, loc: &Loc) -> Vec<(Slot, BodyPath)> {
         },
     }
     found
+}
+
+/// The slots of a statement that read a value whose name `wanted` takes, in the body it is read in: what a command asks before
+/// it takes a value out, renames it, moves it or copies it. A unit, an error category and an element of the panel read none,
+/// whatever values have their name (R-1, R-5). The judge is asked only of a call with an argument that `wanted` takes.
+pub(crate) fn value_slots(
+    edit: &Edit,
+    judge: &dyn Judge,
+    statement: &Statement,
+    loc: &Loc,
+    wanted: impl Fn(Name, &[Step]) -> bool,
+) -> Vec<(Slot, BodyPath)> {
+    slots_apart(edit, judge, statement, loc, |input| input.literal.is_some() || input.element, wanted)
+}
+
+/// [`value_slots`], where the arguments that read no value are those of the parameters that `apart` takes.
+pub(crate) fn slots_apart(
+    edit: &Edit,
+    judge: &dyn Judge,
+    statement: &Statement,
+    loc: &Loc,
+    apart: impl Fn(&Input) -> bool,
+    wanted: impl Fn(Name, &[Step]) -> bool,
+) -> Vec<(Slot, BodyPath)> {
+    let mut found = slots(statement, loc);
+    found.retain(|(slot, seen_in)| operand(statement, *slot).is_some_and(|operand| reads_one(operand, &|name| wanted(name, seen_in))));
+    if found.iter().any(|(slot, _)| matches!(slot, Slot::Arg(_))) {
+        let set_apart = args_that_fill(edit, judge, statement, apart);
+        found.retain(|(slot, _)| !matches!(slot, Slot::Arg(index) if set_apart.contains(index)));
+    }
+    found
+}
+
+/// Each statement of the function with its [`value_slots`], outer ones first.
+pub(crate) fn value_places(
+    edit: &Edit,
+    judge: &dyn Judge,
+    function: &Function,
+    wanted: impl Fn(Name, &[Step]) -> bool,
+) -> Vec<(Loc, Vec<(Slot, BodyPath)>)> {
+    let read = |loc: &Loc| scope::statement(function, loc).map(|statement| value_slots(edit, judge, statement, loc, &wanted));
+    scope::all(function).into_iter().filter_map(|loc| read(&loc).map(|found| (loc, found))).collect()
 }
 
 /// The operand at a slot, for an argument the value of an `Arg::Value` (an `after:` has none).
@@ -186,10 +230,15 @@ pub(crate) fn bracket_name(unit: &labcraft_graph::UnitExpr) -> Option<Name> {
 
 /// Whether an operand reads a name: itself, the first segment of its path, or an element.
 pub(crate) fn reads(operand: &Operand, name: Name) -> bool {
+    reads_one(operand, &|read| read == name)
+}
+
+/// Whether an operand reads a name that `wanted` takes.
+fn reads_one(operand: &Operand, wanted: &dyn Fn(Name) -> bool) -> bool {
     match operand {
-        Operand::Path(path) => path.first == name,
-        Operand::Bracket(_, unit) => bracket_name(unit) == Some(name),
-        Operand::Array(_, values) => values.iter().any(|value| reads(value, name)),
+        Operand::Path(path) => wanted(path.first),
+        Operand::Bracket(_, unit) => bracket_name(unit).is_some_and(wanted),
+        Operand::Array(_, values) => values.iter().any(|value| reads_one(value, wanted)),
         Operand::Number(..) | Operand::Text(..) | Operand::Bool(..) | Operand::None(_) | Operand::Hole(_) => false,
     }
 }

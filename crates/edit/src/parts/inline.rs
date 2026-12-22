@@ -43,7 +43,8 @@ pub(crate) fn inline_carry(edit: &mut Edit, judge: &dyn Judge, structure: &str, 
         _ => None,
     };
     let is_the_carry = |value: &Value| value.name == name && matches!(&value.bound, Bound::Head(at, _) if *at == loc);
-    let found = scope::values(&function).into_iter().find(is_the_carry).map(|carried| readers(&function, &carried, &[])).unwrap_or_default();
+    let found =
+        scope::values(&function).into_iter().find(is_the_carry).map(|carried| readers(edit, judge, &function, &carried, &[])).unwrap_or_default();
     if let Some(path) = &outer {
         refuse_hidden(edit, &function, &loc, &found, path, name, &is_the_carry)?;
     }
@@ -212,14 +213,14 @@ fn read_instead(edit: &mut Edit, found: &[Reader], name: Name, to: &Path) -> Res
     Err(EditError::invalid(
         "carry",
         format!(
-            "`{}` is read where only a name goes (a unit, the source of an arm): `{}` cannot stand there",
+            "`{}` is read where only a name goes (alone in brackets, the source of an arm): `{}` cannot stand there",
             crate::cut(edit.text(name)),
             crate::cut(&shown.join("."))
         ),
     ))
 }
 
-/// Makes the operand read `to` where it reads `from`. False where only a name goes (the unit of a bracket) and `to` is a
+/// Makes the operand read `to` where it reads `from`. False where only a name goes (alone in brackets) and `to` is a
 /// path of several segments.
 fn instead(operand: &mut Operand, from: Name, to: &Path) -> bool {
     match operand {

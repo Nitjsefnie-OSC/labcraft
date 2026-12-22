@@ -9,13 +9,13 @@ use labcraft_format::{is_name, read};
 use labcraft_graph::{Attached, Carry, Clause, ClauseKind, Gather, HOLE, Id, LayoutKind, Operand, Path, Rhs, Statement, StatementKind, Target};
 use labcraft_types::Name;
 
-use crate::delete::{inside, label_readers};
+use crate::delete::{after_reads, inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Look, designate, designation, pick_place, point_of, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, taken};
-use crate::places::{operand_mut, rename_read, slots};
+use crate::places::{operand_mut, rename_read, slots, value_places, value_slots};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, names_in, node_name_of, type_now};
@@ -174,7 +174,9 @@ pub(crate) fn surround(
                 None => loc.body.len() == frame.len() && selected.contains(&loc.index),
             }
     };
-    let mut read_inside: HashSet<Name> = HashSet::new();
+    // Outside, what reads a value that the nodes make; inside, where each name is written, a value read or not.
+    let made: HashSet<Name> = statements.iter().flat_map(scope::targets).collect();
+    let mut written_inside: HashMap<Name, Vec<Loc>> = HashMap::new();
     let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     let mut held_values: HashSet<Name> = HashSet::new();
     let mut held_nodes: HashSet<Loc> = HashSet::new();
@@ -191,7 +193,8 @@ pub(crate) fn surround(
         }
         let inside_it = in_selection(&loc);
         let mut reads: Vec<(Name, BodyPath)> = Vec::new();
-        for (slot, seen_in) in slots(statement, &loc) {
+        let read = if inside_it { slots(statement, &loc) } else { value_slots(edit, judge, statement, &loc, |name, _| made.contains(&name)) };
+        for (slot, seen_in) in read {
             let mut names = Vec::new();
             if let Some(operand) = crate::places::operand(statement, slot) {
                 names_in(operand, &mut names);
@@ -210,7 +213,12 @@ pub(crate) fn surround(
             }
         }
         if inside_it {
-            read_inside.extend(reads.into_iter().map(|(name, _)| name));
+            for (name, _) in reads {
+                let locs = written_inside.entry(name).or_default();
+                if locs.last() != Some(&loc) {
+                    locs.push(loc.clone());
+                }
+            }
             held_values.extend(scope::targets(statement));
             held_values.extend(statement.label.map(|label| label.name));
             for sub in 0..scope::subs(statement).len() {
@@ -223,9 +231,17 @@ pub(crate) fn surround(
             }
         }
     }
+    // Whether the nodes surrounded read a value of that name, not a unit, a category or an element (R-1, R-5).
+    let read_inside = |edit: &Edit, name: Name| {
+        written_inside.get(&name).into_iter().flatten().any(|loc| {
+            scope::statement(&function, loc).is_some_and(|statement| {
+                after_reads(statement, name, false) || !value_slots(edit, judge, statement, loc, |read, _| read == name).is_empty()
+            })
+        })
+    };
     let event = given.arm.filter(|_| given.kind == StructureKind::Events).map(|text| event_of(edit, &function, text, &frame)).transpose()?;
     // The value of the event would take the place of a value that the nodes read or make (R-3): they would read it.
-    if let Some(name) = event.iter().flat_map(|event| &event.binds).find(|name| read_inside.contains(name) || held_values.contains(name)) {
+    if let Some(name) = event.iter().flat_map(|event| &event.binds).find(|name| held_values.contains(name) || read_inside(edit, **name)) {
         let name = edit.text(*name);
         return Err(EditError::new(
             "name.taken",
@@ -268,14 +284,14 @@ pub(crate) fn surround(
         .collect();
     let mut entering: Vec<Value> = Vec::new();
     for value in &values {
-        if !read_inside.contains(&value.name) || entering.iter().any(|known| known.name == value.name) {
+        if !written_inside.contains_key(&value.name) || entering.iter().any(|known| known.name == value.name) {
             continue;
         }
         let made_inside = match &value.bound {
             Bound::Line(loc, _) | Bound::Head(loc, _) => in_selection(loc),
             Bound::Input => false,
         };
-        if !made_inside && scope::sees(&function, value, &frame) && type_of(value).kind == TypeKind::Error {
+        if !made_inside && scope::sees(&function, value, &frame) && type_of(value).kind == TypeKind::Error && read_inside(edit, value.name) {
             entering.push(value.clone());
         }
     }
@@ -413,14 +429,14 @@ pub(crate) fn surround(
             seen_in: inner_body.clone(),
         };
         let inner = edit.intern(&output.inner);
-        rename(edit, &value, inner)?;
+        rename(edit, judge, &value, inner)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(output.name).to_owned(), to: output.inner.clone() });
     }
     if let (Some(error), Some(carry)) = (chain_in, carry_name.as_deref())
         && matches!(given.kind, StructureKind::For | StructureKind::Loop)
     {
         let carry = edit.intern(carry);
-        read_carry(edit, &inner_body, error, carry)?;
+        read_carry(edit, judge, &inner_body, error, carry)?;
     }
     // A structure that reads what its own nodes make would close a cycle (spec 5.2).
     let function_now = edit.body_function()?.clone();
@@ -430,7 +446,7 @@ pub(crate) fn surround(
             _ => None,
         });
         if let Some(made_by) = made_by
-            && closes_a_cycle(&function_now, &made_by, &structure_loc)
+            && closes_a_cycle(edit, judge, &function_now, &made_by, &structure_loc)
         {
             return Err(EditError::new(
                 "wire.cycle",
@@ -440,7 +456,7 @@ pub(crate) fn surround(
         }
     }
     // Nodes not next to each other: a value read inside can itself read what the structure gives.
-    if depends_on_itself(&function_now, &structure_loc) {
+    if depends_on_itself(edit, judge, &function_now, &structure_loc) {
         return Err(EditError::new(
             "wire.cycle",
             "a node between the nodes surrounded reads what they make and is read by them: the structure would read its own output",
@@ -983,16 +999,11 @@ fn fill(
 }
 
 /// In the body `inner` of a loop, the nodes that read the error that came in read the carry.
-fn read_carry(edit: &mut Edit, inner: &[scope::Step], error: Name, carry: Name) -> Result<(), EditError> {
-    let function = edit.body_function()?.clone();
-    let places: Vec<(Loc, crate::places::Slot)> = scope::all(&function)
+fn read_carry(edit: &mut Edit, judge: &dyn Judge, inner: &[scope::Step], error: Name, carry: Name) -> Result<(), EditError> {
+    let places: Vec<(Loc, crate::places::Slot)> = value_places(edit, judge, edit.body_function()?, |name, _| name == error)
         .into_iter()
-        .filter(|loc| loc.body.starts_with(inner))
-        .flat_map(|loc| {
-            scope::statement(&function, &loc)
-                .map(|statement| slots(statement, &loc).into_iter().map(|(slot, _)| (loc.clone(), slot)).collect::<Vec<_>>())
-                .unwrap_or_default()
-        })
+        .filter(|(loc, _)| loc.body.starts_with(inner))
+        .flat_map(|(loc, read)| read.into_iter().map(move |(slot, _)| (loc.clone(), slot)))
         .collect();
     let function = edit.body_function_mut()?;
     for (loc, slot) in places {

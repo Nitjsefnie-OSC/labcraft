@@ -15,7 +15,7 @@ use crate::frame::{Within, target};
 use crate::layout::{designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, rename_in_layout, taken};
-use crate::places::{Slot, operand, operand_mut, rename_read, slots};
+use crate::places::{Slot, operand, operand_mut, rename_read, slots, value_places};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Step, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, give, names_in, node_name_of, pass};
 use crate::{EditError, Edited, Judge, Passage, Point, Renamed, Through, TypeKind};
@@ -117,7 +117,7 @@ pub(crate) fn reframe(
         }
         let Some(found) = key_of(value) else { continue };
         held.push((found, value.name));
-        let places: Vec<Place> = readers(&function, value, &locs)
+        let places: Vec<Place> = readers(edit, judge, &function, value, &locs)
             .into_iter()
             .filter_map(|reader| match reader {
                 Reader::Slot(loc, slot) => id_at(&loc).map(|id| Place::Slot(id, slot)),
@@ -133,11 +133,18 @@ pub(crate) fn reframe(
     }
     let held_keys: HashSet<Key> = held.iter().map(|(found, _)| *found).collect();
     let named_before = by_name(&values_before);
-    // What every other place of the function reads, to be found again after the move.
+    // What each place of the function reads, to be found again after the move, which touches only the names that the nodes make
+    // or write.
+    let mut near: Vec<Name> = held.iter().map(|(_, name)| *name).collect();
+    for loc in &locs {
+        let Some(statement) = scope::statement(&function, loc) else { continue };
+        slots(statement, loc).into_iter().filter_map(|(slot, _)| operand(statement, slot)).for_each(|read| names_in(read, &mut near));
+    }
+    let near: HashSet<Name> = near.into_iter().collect();
     let mut reads_before: Vec<(Place, Name, Key)> = Vec::new();
-    for loc in scope::all(&function) {
+    for (loc, read) in value_places(edit, judge, &function, |name, _| near.contains(&name)) {
         let Some(statement) = scope::statement(&function, &loc) else { continue };
-        for (slot, seen_in) in slots(statement, &loc) {
+        for (slot, seen_in) in read {
             let mut names = Vec::new();
             if let Some(found) = operand(statement, slot) {
                 names_in(found, &mut names);
@@ -470,7 +477,7 @@ pub(crate) fn reframe(
         }
         // A place that reads what a structure gives, from inside it.
         if let Some(Bound::Line(made_by, _)) = now.as_ref().map(|now| &now.bound)
-            && closes_a_cycle(&function, made_by, &loc)
+            && closes_a_cycle(edit, judge, &function, made_by, &loc)
         {
             return Err(EditError::new(
                 "wire.cycle",
@@ -491,7 +498,7 @@ pub(crate) fn reframe(
     holders.dedup();
     for holder in holders {
         let Some(loc) = loc_of(&function, holder) else { continue };
-        if depends_on_itself(&function, &loc) {
+        if depends_on_itself(edit, judge, &function, &loc) {
             return Err(EditError::new("wire.cycle", "the move would make a structure read what it gives").of("inside"));
         }
     }
@@ -641,7 +648,7 @@ fn lift(
     if let Bound::Line(..) = &value.bound {
         let inner = if bound_to_output { node_name_of(edit, judge, &function, value) } else { fresh(&shown_name, &taken(edit)) };
         let inner_name = edit.intern(&inner);
-        rename(edit, value, inner_name)?;
+        rename(edit, judge, value, inner_name)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: shown_name.clone(), to: inner });
         current = inner_name;
     }

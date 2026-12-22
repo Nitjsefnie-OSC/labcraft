@@ -743,6 +743,20 @@ panel {
     );
 }
 
+/// With this many units of the name, a quadratic cost shows as a test that takes minutes instead of seconds.
+#[test]
+fn a_part_removed_beside_many_units_of_its_name_is_linear() {
+    let many = 100_000;
+    let units: String = (0..many).map(|at| format!("    u{at:06} = core.with_unit(raw, [V])\n")).collect();
+    let before = format!(
+        "use core\n\nfn f(raw: f64, xs: [f64]) -> (z: f64) {{\n    V, y = for x in xs {{\n        collect x\n        collect x\n    }}\n{units}    z = g(V, y)\n}}\n"
+    );
+    let edited = run(&before, remove("V", "collect V")).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).cloned().unwrap_or_default();
+    assert_eq!(after.matches("[V]").count(), many);
+    assert!(after.contains("    y = for x in xs {\n        collect x\n    }\n") && after.contains("    z = g(?, y)\n"));
+}
+
 #[test]
 fn a_part_removed_leaves_the_element_of_its_name() {
     gives(

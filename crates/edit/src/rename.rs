@@ -9,10 +9,8 @@ use labcraft_graph::{Arg, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKi
 use labcraft_types::Name;
 
 use crate::add::read_constant;
-use crate::constant::literal_places;
-use crate::delete::{Reader, readers};
 use crate::model::Edit;
-use crate::names::{given, rename_except, taken};
+use crate::names::{given, rename, taken};
 use crate::refs::{NodeName, find_nodes, nearest, node};
 use crate::scope::{self, Bound};
 use crate::wire::{edit_node_text, forget_wire, format_call, place_arg, statement_node, step_five, template_of};
@@ -56,10 +54,8 @@ pub(crate) fn value(edit: &mut Edit, judge: &dyn Judge, value: &str, name: &str,
         given(name, &taken(edit), "name")?;
         let new_name = edit.intern(name);
         // A name bound in several arms: each, so that the function names one value no more.
-        let read: Vec<Reader> = values.iter().flat_map(|found| readers(&function, found, &[])).collect();
-        let kept = literal_places(edit, judge, &function, &read);
         for found in &values {
-            rename_except(edit, found, new_name, &kept)?;
+            rename(edit, judge, found, new_name)?;
         }
     }
     edited.names.insert("value", name.to_owned());
@@ -213,7 +209,7 @@ pub(crate) fn set_template(edit: &mut Edit, judge: &dyn Judge, node_name: &str, 
     *args = list.into_boxed_slice();
     for (_, field, read) in &gone {
         for name in read {
-            forget_wire(edit, *name, statement_node(&statement), Some(field));
+            forget_wire(edit, judge, *name, statement_node(&statement), Some(field));
         }
     }
     Ok(())

@@ -1,13 +1,15 @@
 //! One file being edited: its model in canonical form, the names it interns, and the way back to text.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use labcraft_format::{canonicalize, format, read};
 use labcraft_graph::{Decl, File, Function, Id, SourceMap};
 use labcraft_types::{Interner, Limits, Name, Report};
 
-use crate::EditError;
 use crate::scope::{self, Loc};
+use crate::{Callable, EditError, Input};
 
 #[derive(Clone)]
 pub(crate) struct Edit {
@@ -27,6 +29,8 @@ pub(crate) struct Edit {
     /// is read again at the end.
     next: Id,
     limits: Limits,
+    /// What [`Edit::inputs_apart`] was told of each callee.
+    apart: RefCell<HashMap<String, Option<Rc<[Input]>>>>,
 }
 
 /// What tells a statement from another: its kind, its label, the values it binds.
@@ -86,7 +90,17 @@ impl Edit {
         let after = shapes(&file, None);
         let same = before.len() == after.len() && before.iter().zip(&after).all(|(a, b)| a.0 == b.0 && a.2 == b.2);
         let lines = if same { before.into_iter().filter_map(|(loc, line, _)| Some((loc, line?))).collect() } else { HashMap::new() };
-        Ok(Edit { path: path.to_owned(), original: text.to_owned(), names, file, lines, replaced_input_of: None, next, limits })
+        Ok(Edit {
+            path: path.to_owned(),
+            original: text.to_owned(),
+            names,
+            file,
+            lines,
+            replaced_input_of: None,
+            next,
+            limits,
+            apart: RefCell::default(),
+        })
     }
 
     /// Another file of the same path, made of the names of this one: the text that `fragment.copy` gives. It has no text
@@ -101,7 +115,20 @@ impl Edit {
             replaced_input_of: None,
             next: self.next,
             limits: self.limits.clone(),
+            apart: self.apart.clone(),
         }
+    }
+
+    /// The inputs of what `call` names, when one of them takes a unit, a category or an element; none for any other callee.
+    /// `ask` asks the judge, once for each callee of a command: one answer can take a check of the whole project.
+    pub fn inputs_apart(&self, call: String, ask: impl FnOnce() -> Option<Callable>) -> Option<Rc<[Input]>> {
+        if let Some(known) = self.apart.borrow().get(&call) {
+            return known.clone();
+        }
+        let inputs = ask().map(|callable| callable.inputs);
+        let found: Option<Rc<[Input]>> = inputs.filter(|inputs| inputs.iter().any(|input| input.literal.is_some() || input.element)).map(Rc::from);
+        self.apart.borrow_mut().insert(call, found.clone());
+        found
     }
 
     pub fn function(&self) -> Option<&Function> {

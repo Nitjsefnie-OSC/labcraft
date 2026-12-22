@@ -1188,7 +1188,7 @@ pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Resu
         Op::StructureAddLast { structure, value, name, .. } => {
             parts::add_gather(&mut edit, judge, labcraft_graph::Gather::Last, structure, value, name.as_deref(), &mut edited)?;
         }
-        Op::StructureAddUntil { structure, value, .. } => parts::add_until(&mut edit, structure, value.as_deref())?,
+        Op::StructureAddUntil { structure, value, .. } => parts::add_until(&mut edit, judge, structure, value.as_deref())?,
         Op::StructureAddYield { structure, arm, value, name, .. } => {
             parts::add_yield(&mut edit, judge, structure, arm, value, name.as_deref(), &mut edited)?;
         }
@@ -1246,7 +1246,7 @@ pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Resu
         | Op::StructureAddYield { name, .. } => name.as_deref(),
         _ => None,
     };
-    imports::follow(&mut edit, &imported, given, &mut edited)?;
+    imports::follow(&mut edit, judge, &imported, given, &mut edited)?;
     layout::drop_sizes(&mut edit)?;
     let new_text = keep::finish(edit, text, judge, limits, &edited.renamed)?;
     if new_text != text {
