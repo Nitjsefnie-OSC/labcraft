@@ -1,9 +1,11 @@
 //! The fields in place of M1 step 4b (commands.md 6.7): constants on inputs, renames, labels, templates. Each expected text
 //! is written by hand from commands.md 6.7 and 9.1, and spec 5.2, 5.4 and 11.
 
+use std::cell::RefCell;
+
 use super::FILE;
-use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, connect, gives, refused};
-use crate::Op;
+use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, Table, connect, gives, refused};
+use crate::{Files, Judge, Limits, Lookup, Op, apply};
 
 fn set(to: &str, value: &str) -> Op {
     Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), value: value.to_owned(), replace: false, accept_mismatch: false, arm: None }
@@ -321,6 +323,48 @@ fn f(raw: f64, c: bool) -> (made: error, v: f64[V]) {
     );
 }
 
+/// A name bound in two arms is two values, renamed together: the unit of the name stays in both.
+#[test]
+fn a_rename_of_a_name_bound_in_two_arms_leaves_the_unit_of_the_name() {
+    gives(
+        "use core
+
+fn f(raw: f64, c: bool) -> (v: f64[V]) {
+    v = match c {
+        true => {
+            V = core.abs(raw)
+            w = core.with_unit(V, [V])
+            yield w
+        }
+        false => {
+            V = core.abs(raw)
+            w = core.with_unit(V, [V])
+            yield w
+        }
+    }
+}
+",
+        rename("V", "level"),
+        "use core
+
+fn f(raw: f64, c: bool) -> (v: f64[V]) {
+    v = match c {
+        true => {
+            level = core.abs(raw)
+            w = core.with_unit(level, [V])
+            yield w
+        }
+        false => {
+            level = core.abs(raw)
+            w = core.with_unit(level, [V])
+            yield w
+        }
+    }
+}
+",
+    );
+}
+
 #[test]
 fn a_rename_follows_an_array_and_a_field_beside_a_unit() {
     gives(
@@ -353,6 +397,80 @@ fn f(raw: f64) -> (y: f64) {
 }
 ",
     );
+}
+
+/// The judge of the table, with a record of each call that `callable` is asked about.
+struct Asked(RefCell<Vec<String>>);
+
+impl Judge for Asked {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.0.borrow_mut().push(call.to_owned());
+        Table.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<labcraft_types::Diagnostic> {
+        Table.errors(file, text)
+    }
+}
+
+/// `callable` is asked once for each callee, however many calls and arguments read the value: in `engine`, one answer can
+/// take a check of the whole project.
+#[test]
+fn a_rename_asks_once_for_each_callee() {
+    let program = |name: &str| {
+        let parts = [name; 12].join(", ");
+        super::text(&format!(
+            "use core
+use string
+
+fn f(raw: f64) -> (y: f64) {{
+    {name} = core.abs(raw)
+    s = string.concat({parts})
+    u0 = core.with_unit(raw, [V])
+    u1 = core.with_unit(raw, [V])
+    u2 = core.with_unit(raw, [V])
+    y = raw
+}}
+"
+        ))
+    };
+    let before = program("V");
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let judge = Asked(RefCell::default());
+    let edited = apply(&files, &rename("V", "level"), &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&program("level")));
+    let mut asked = judge.0.into_inner();
+    asked.sort();
+    assert_eq!(asked, ["core.with_unit", "string.concat"]);
+}
+
+/// The places that keep the name are looked up in a set, not in a list: with this many, a quadratic cost shows as a test that
+/// takes minutes instead of seconds.
+#[test]
+fn a_rename_beside_many_units_of_the_name_is_linear() {
+    let many = 100_000;
+    let units: String = (0..many).map(|at| format!("    u{at:06} = core.with_unit(raw, [V])\n")).collect();
+    let before = format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n    V = core.abs(raw)\n{units}    y = raw\n}}\n");
+    let edited = super::run(&super::text(&before), rename("V", "level")).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).unwrap();
+    assert_eq!(after.matches("[V]").count(), many);
+    assert_eq!(after.matches("    level = core.abs(raw)\n").count(), 1);
+    assert_eq!(after.matches("[level]").count(), 0);
+}
+
+/// The arguments of a call are not counted again for each one that reads the value: with this many, a quadratic cost shows as
+/// a test that takes minutes instead of seconds.
+#[test]
+fn a_rename_of_many_arguments_of_one_call_is_linear() {
+    let many = 200_000;
+    let parts = vec!["V"; many].join(", ");
+    let before =
+        format!("use core\nuse string\n\nfn f(raw: f64) -> (y: f64) {{\n    V = core.abs(raw)\n    s = string.concat({parts})\n    y = raw\n}}\n");
+    let edited = super::run(&super::text(&before), rename("V", "level")).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).unwrap();
+    // The arguments, and the line that gives the value.
+    assert_eq!(after.matches("level").count(), many + 1);
+    assert_eq!(after.matches('V').count(), 0);
 }
 
 #[test]

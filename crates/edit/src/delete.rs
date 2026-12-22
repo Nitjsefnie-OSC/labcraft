@@ -7,6 +7,7 @@ use std::collections::HashSet;
 use labcraft_graph::{Arg, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind};
 use labcraft_types::Name;
 
+use crate::constant::literal_places;
 use crate::model::Edit;
 use crate::places::{Slot, args, args_mut, can_leave_out, hole_where_read, operand, operand_mut, out_of_after, reads, slots};
 use crate::refs::{NodeName, node};
@@ -55,14 +56,6 @@ pub(crate) fn readers(function: &Function, value: &Value, skip: &[Loc]) -> Vec<R
         }
     }
     found
-}
-
-/// Whether what `reader` writes is no value, even if a value has that name (R-1, R-5): the argument of a parameter of kind
-/// unit or category.
-pub(crate) fn names_no_value(edit: &Edit, judge: &dyn Judge, function: &Function, reader: &Reader) -> bool {
-    let Reader::Slot(loc, slot) = reader else { return false };
-    let end = crate::wire::End::Slot(loc.clone(), *slot);
-    crate::constant::parameter_at(edit, judge, function, &end).is_some_and(|input| input.literal.is_some())
 }
 
 /// The arms of an `events` whose source names a value, by their place among the arms, with that name: one segment, as
@@ -232,7 +225,8 @@ pub(crate) fn nodes(edit: &mut Edit, judge: &dyn Judge, nodes: &[String]) -> Res
     for value in &gone_values {
         let now = edit.body_function()?.clone();
         let mut found = readers(&now, value, &outer);
-        found.retain(|reader| !names_no_value(edit, judge, &now, reader));
+        let literals = literal_places(edit, judge, &now, &found);
+        found.retain(|reader| !matches!(reader, Reader::Slot(loc, slot) if literals.contains(&(loc.clone(), *slot))));
         refuse_sources(edit, value.name, &found, "nodes")?;
         take_out(edit, judge, value.name, false, &found)?;
     }

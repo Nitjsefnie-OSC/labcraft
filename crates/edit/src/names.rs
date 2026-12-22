@@ -7,7 +7,6 @@ use labcraft_format::{is_name, numbering, numbering_after};
 use labcraft_graph::{Arg, ClauseKind, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind, Target, Terminal};
 use labcraft_types::Name;
 
-use crate::delete::Reader;
 use crate::model::Edit;
 use crate::places::{rename_read, slots};
 use crate::scope::{self, Bound, Value};
@@ -108,11 +107,11 @@ pub(crate) fn of_output(callable: &Callable, call: &str, index: usize) -> Option
 
 /// Renames a value bound by a line: the target, every reader that sees it, and the entries of `layout` that name it.
 pub(crate) fn rename(edit: &mut Edit, value: &Value, to: Name) -> Result<(), EditError> {
-    rename_except(edit, value, to, &[])
+    rename_except(edit, value, to, &HashSet::new())
 }
 
-/// As [`rename`], but for the places of `kept`, which stay as they are.
-pub(crate) fn rename_except(edit: &mut Edit, value: &Value, to: Name, kept: &[Reader]) -> Result<(), EditError> {
+/// As [`rename`], but leaves the places in `kept` as they are.
+pub(crate) fn rename_except(edit: &mut Edit, value: &Value, to: Name, kept: &HashSet<(scope::Loc, crate::places::Slot)>) -> Result<(), EditError> {
     let Bound::Line(loc, target) = &value.bound else {
         return Err(EditError::internal("only a value of a line is renamed"));
     };
@@ -129,7 +128,7 @@ pub(crate) fn rename_except(edit: &mut Edit, value: &Value, to: Name, kept: &[Re
                 .map(|statement| {
                     slots(&statement, &reader)
                         .into_iter()
-                        .filter(|(slot, seen_in)| sees(seen_in) && !kept.contains(&Reader::Slot(reader.clone(), *slot)))
+                        .filter(|(slot, seen_in)| sees(seen_in) && !kept.contains(&(reader.clone(), *slot)))
                         .map(|(slot, _)| (reader.clone(), slot))
                         .collect::<Vec<_>>()
                 })

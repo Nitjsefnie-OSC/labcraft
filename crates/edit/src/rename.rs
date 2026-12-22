@@ -9,7 +9,8 @@ use labcraft_graph::{Arg, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKi
 use labcraft_types::Name;
 
 use crate::add::read_constant;
-use crate::delete::{names_no_value, readers};
+use crate::constant::literal_places;
+use crate::delete::{Reader, readers};
 use crate::model::Edit;
 use crate::names::{given, rename_except, taken};
 use crate::refs::{NodeName, find_nodes, nearest, node};
@@ -55,9 +56,9 @@ pub(crate) fn value(edit: &mut Edit, judge: &dyn Judge, value: &str, name: &str,
         given(name, &taken(edit), "name")?;
         let new_name = edit.intern(name);
         // A name bound in several arms: each, so that the function names one value no more.
+        let read: Vec<Reader> = values.iter().flat_map(|found| readers(&function, found, &[])).collect();
+        let kept = literal_places(edit, judge, &function, &read);
         for found in &values {
-            let mut kept = readers(&function, found, &[]);
-            kept.retain(|reader| names_no_value(edit, judge, &function, reader));
             rename_except(edit, found, new_name, &kept)?;
         }
     }
