@@ -3407,7 +3407,6 @@ impl Ide {
         self.values = Some(values::ValueList::new(function.to_owned(), file, "for", around, screen, seen, canvas));
     }
 
-    /// The list of values, while it is open: Enter makes the structure, one step (notation 2.6).
     /// The list of types open, and the command of the type chosen (notation 2.4).
     fn show_types(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.types.take() else { return };
@@ -3522,6 +3521,7 @@ impl Ide {
         }
     }
 
+    /// The list of values, while it is open: Enter makes the structure, one step (notation 2.6).
     fn show_values(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         let Some(mut list) = self.values.take() else { return };
         match list.show(ctx) {
@@ -3640,6 +3640,8 @@ impl Ide {
                 return;
             }
             insert::Closed::Cancelled => {}
+            // A paste is refused where it is written; every other choice, here.
+            insert::Closed::Leave | insert::Closed::Picked(_) if let Some(why) = locked => self.say(why),
             // A structure is drawn by its two corners, on the wire it was chosen from, or on a hole (notation 2.7).
             insert::Closed::Picked(insert::Picked::Structure(kind)) => {
                 let library = structures::library_of(&list.file);
@@ -3654,8 +3656,6 @@ impl Ide {
                 }
             }
             insert::Closed::Paste => self.ask_paste(list.function.clone(), Some(list.quick.screen)),
-            // A structure and a paste are refused where they are written; every other choice, here.
-            insert::Closed::Leave | insert::Closed::Picked(_) if let Some(why) = locked => self.say(why),
             // The wire left open where the list opened (notation 2.7).
             insert::Closed::Leave => {
                 if let Some(leave) = &list.quick.leave {
