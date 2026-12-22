@@ -355,6 +355,8 @@ fn the_output_of_errors_clear_is_not_judged() {
     assert_eq!(judged(inputs, outputs, "y = 1.0\ne = errors.clear(x)"), NOTHING, "a name that nothing reads");
     assert_eq!(judged(inputs, outputs, "y = 1.0\nerrors.clear(x)"), NOTHING, "a call alone (5.1)");
     assert_eq!(judged(inputs, outputs, "y = 1.0\n_ = errors.merge(x, none)"), ["LC4101"], "a merge can give an error");
+    let own = [("clear.lcf", "fn clear(e: error) -> (err: error) {\n    err = e\n}")];
+    assert_eq!(judged_with(&own, inputs, outputs, "y = 1.0\n_ = clear(x)"), ["LC4101"], "a function of this library named `clear`");
 }
 
 #[test]
