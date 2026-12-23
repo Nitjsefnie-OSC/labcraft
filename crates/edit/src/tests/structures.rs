@@ -1079,7 +1079,7 @@ fn a_value_taken_out_of_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
     assert_eq!(extracted.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
 }
 
-/// The inner `V` deleted, `[V]` names the outer line as well.
+/// With the inner `V` deleted, `[V]` names the outer line (spec 5.2): the loop and that line would wait for one another.
 #[test]
 fn a_value_deleted_from_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
     let before = HIDDEN_BY_A_VALUE.replace("OUTER", "V");

@@ -604,7 +604,7 @@ fn f(raw: f64) -> (y: f64) {
     );
 }
 
-/// The same in the body of a loop: the body of the function has an order.
+/// A second `c` is deleted beside a cycle in the body of a loop too, where the body of the function has an order.
 #[test]
 fn a_name_defined_twice_in_a_loop_is_deleted_beside_a_cycle() {
     gives(
@@ -635,7 +635,7 @@ fn f(xs: [f64]) -> (y: f64) {
     );
 }
 
-/// The same with a label defined twice (R-17).
+/// The line that defines a label a second time (R-17) is deleted beside a cycle too.
 #[test]
 fn a_label_defined_twice_is_deleted_beside_a_cycle() {
     gives(
