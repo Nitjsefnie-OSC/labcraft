@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use super::FILE;
-use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, Table, connect, gives, refused};
+use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, Table, connect, delete, gives, refused};
 use crate::{Files, Judge, Limits, Lookup, Op, apply};
 
 fn set(to: &str, value: &str) -> Op {
@@ -572,6 +572,93 @@ fn a_body_in_a_cycle_already_is_still_edited() {
         before,
         rename("V", "level"),
         "use core\n\nfn f(raw: f64) -> (y: f64) {\n    b = core.with_unit(raw, [V])\n    level = core.abs(b)\n    y = core.unitless(level, [V])\n}\n",
+    );
+}
+
+/// A body with a name defined twice keeps its written order too (spec 5.2). Its second `c` is deleted, though the cycle of `a`
+/// and `b` stays.
+#[test]
+fn a_name_defined_twice_is_deleted_beside_a_cycle() {
+    // The second `c`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, `a`, `b`, `c`, then it.
+    gives(
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    c = core.abs(raw)
+    c = core.abs(raw)
+    y = raw
+}
+",
+        delete(&["@9"]),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    c = core.abs(raw)
+    y = raw
+}
+",
+    );
+}
+
+/// The same in the body of a loop: the body of the function has an order.
+#[test]
+fn a_name_defined_twice_in_a_loop_is_deleted_beside_a_cycle() {
+    gives(
+        "use core
+
+fn f(xs: [f64]) -> (y: f64) {
+    y = for x in xs {
+        a = core.abs(b)
+        b = core.abs(a)
+        c = core.abs(x)
+        c = core.abs(x)
+        last x
+    }
+}
+",
+        delete(&["@10"]),
+        "use core
+
+fn f(xs: [f64]) -> (y: f64) {
+    y = for x in xs {
+        a = core.abs(b)
+        b = core.abs(a)
+        c = core.abs(x)
+        last x
+    }
+}
+",
+    );
+}
+
+/// The same with a label defined twice (R-17).
+#[test]
+fn a_label_defined_twice_is_deleted_beside_a_cycle() {
+    gives(
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    #l: c = core.abs(raw)
+    #l: d = core.abs(raw)
+    y = raw
+}
+",
+        delete(&["@9"]),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    #l: c = core.abs(raw)
+    y = raw
+}
+",
     );
 }
 

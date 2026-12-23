@@ -169,7 +169,7 @@ fn disconnect(wire: &str) -> Op {
     Op::WireDisconnect { file: FILE.to_owned(), wire: wire.to_owned(), arm: None, at: None }
 }
 
-fn delete(nodes: &[&str]) -> Op {
+pub(super) fn delete(nodes: &[&str]) -> Op {
     Op::NodeDelete { file: FILE.to_owned(), nodes: nodes.iter().map(|node| (*node).to_owned()).collect() }
 }
 

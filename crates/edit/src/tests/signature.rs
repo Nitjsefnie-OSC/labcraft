@@ -291,6 +291,14 @@ panel {
     );
 }
 
+/// While `V` is an input too, `[V]` reads no line (R-2, spec 5.2). With the input gone, it reads the line that gives the output
+/// `V`, which waits for `b`.
+#[test]
+fn an_input_removed_from_beside_the_output_of_its_name_can_close_a_cycle() {
+    let before = "use core\n\nfn f(V: f64, raw: f64) -> (V: f64[V]) {\n    b = core.with_unit(raw, [V])\n    V = core.abs(b)\n}\n";
+    assert_eq!(refused(before, remove(input("V")), "wire.cycle").parameter, None);
+}
+
 #[test]
 fn an_output_removed_leaves_the_category_of_its_name() {
     gives(

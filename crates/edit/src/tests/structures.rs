@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use labcraft_types::{Diagnostic, Limits};
 
-use super::{FILE, Table, text};
+use super::{FILE, Table, delete, refused, text};
 use crate::{EditError, Edited, Files, Judge, Lookup, Op, Point, StructureKind, TypeKind, ValueType, VariantShape, Within, apply};
 
 /// The judge of the table, with the types of some values by their name.
@@ -1077,6 +1077,13 @@ fn a_value_taken_out_of_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
     files.insert(FILE, &whole);
     let extracted = crate::extract(&files, FILE, &nodes.map(str::to_owned), "part", "part.lcf", &judge, &Limits::default());
     assert_eq!(extracted.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
+}
+
+/// The inner `V` deleted, `[V]` names the outer line as well.
+#[test]
+fn a_value_deleted_from_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
+    let before = HIDDEN_BY_A_VALUE.replace("OUTER", "V");
+    assert_eq!(refused(&before, delete(&["@7"]), "wire.cycle").parameter, None);
 }
 
 /// With no outer `V`, the unit names nothing, and the inner `V` still goes with `s`: it is no output, as `[V]` reads no value.
