@@ -93,6 +93,9 @@ pub const DEFINITION: &str = "ide.go_to_definition";
 /// Shift+Alt+F in the view `Text`: "Format file", `file.format` of its file (decision of the owner, 2026-11-21).
 /// Cmd+Shift+F on macOS.
 pub const FORMAT: &str = "ide.format_file";
+/// Ctrl+S (ide.md 2): every change is written as it is made, so the status bar answers so; in the view `Text`, a text that
+/// waits for its pause is written at once.
+pub const SAVE: &str = "ide.save";
 /// Copy, cut, paste and duplicate (notation 2.6): the selection as the text of a function `clipboard` on the clipboard of
 /// the system (`fragment.copy`), then `node.delete` for cut; the text of the clipboard into the frame (`fragment.paste`);
 /// copy and paste 16 to the right and 16 below, without the clipboard, for duplicate.
@@ -212,6 +215,9 @@ pub const WINDOW_ACTIONS: &[(&str, &str)] = &[
     (RENAME, "Rename the node selected"),
     (DEFINITION, "Go to definition"),
     (FORMAT, "Format file"),
+    // Not on the web, where the page holds the project in memory and `Download` saves it (ide.md 12).
+    #[cfg(not(target_arch = "wasm32"))]
+    (SAVE, "Save"),
     (COPY, "Copy the selection"),
     (CUT, "Cut the selection"),
     (PASTE, "Paste into the frame"),
@@ -280,6 +286,8 @@ pub fn keymap(platform: Platform) -> Keymap {
         // Not on the web, where runs cannot go (D-22) and F5 reloads the page.
         bindable(CommandRef::new(RUN), "Run", &(if cfg!(target_arch = "wasm32") { vec![] } else { vec!["F5"] })),
         bindable(CommandRef::new(STOP), "Abort", &(if cfg!(target_arch = "wasm32") { vec![] } else { vec!["Shift+F5"] })),
+        // Not on the web, where the browser takes Ctrl+S and `Download` saves the project (ide.md 12).
+        bindable(CommandRef::new(SAVE), "Save", &(if cfg!(target_arch = "wasm32") { vec![] } else { vec!["Cmd+S"] })),
     ];
     let canvas = [
         on_canvas(SELECT_ALL, "Select all", &["Cmd+A"]),
