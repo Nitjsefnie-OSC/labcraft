@@ -1079,6 +1079,21 @@ fn a_value_taken_out_of_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
     assert_eq!(extracted.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
 }
 
+/// In `f`, `[V]` reads the input `V` (R-2). The new function has no such input, so its lines `b` and `V` would wait for one
+/// another: the cycle is in the new file alone, as `f` keeps one line.
+#[test]
+fn an_output_extracted_without_the_input_of_its_name_can_close_a_cycle() {
+    let judge = typed(&[("V", TypeKind::Other), ("raw", TypeKind::Other)]);
+    let before = text("use core\n\nfn f(V: f64, raw: f64) -> (V: f64[V]) {\n    b = core.with_unit(raw, [V])\n    V = core.abs(b)\n}\n");
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let nodes = ["b".to_owned(), "V".to_owned()];
+    let error = crate::extract(&files, FILE, &nodes, "part", "part.lcf", &judge, &Limits::default()).unwrap_err();
+    assert_eq!((error.code, error.parameter), ("wire.cycle", None), "{error:?}");
+    // Only the new file has a line `b`.
+    assert!(error.message.starts_with("`b` "), "{}", error.message);
+}
+
 /// With the inner `V` deleted, `[V]` names the outer line (spec 5.2): the loop and that line would wait for one another.
 #[test]
 fn a_value_deleted_from_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
