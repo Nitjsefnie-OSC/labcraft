@@ -2156,12 +2156,15 @@ fn a_text_typed_is_written_after_a_pause_when_it_parses() {
     shot(&mut harness, "text-written");
 }
 
-/// Ctrl+S pressed, after the events given, in one frame: 0.25 s on the clock of the harness, half of the pause of the keys.
-/// `key_press_modifiers` takes four frames, in which the pause would end.
+/// Ctrl+S pressed and released, after the events given, in one frame: 0.25 s on the clock of the harness, half of the pause
+/// of the keys. `key_press_modifiers` takes four frames, in which the pause would end. Without the release, egui takes the
+/// next press for a repeat, which runs no command.
 fn ctrl_s_after(harness: &mut Harness<'_, State>, events: impl IntoIterator<Item = egui::Event>) {
     harness.input_mut().events.extend(events);
     let modifiers = Modifiers::COMMAND;
-    harness.input_mut().events.push(egui::Event::Key { key: Key::S, physical_key: Some(Key::S), pressed: true, repeat: false, modifiers });
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::Key { key: Key::S, physical_key: Some(Key::S), pressed, repeat: false, modifiers });
+    }
     steps(harness, 1);
 }
 
@@ -2306,7 +2309,7 @@ fn ctrl_s_does_not_write_over_a_file_changed_while_typing() {
         session.execute("file.write", &json!({ "path": "main.lcf", "text": changed })).unwrap();
         session.files_changed();
     }
-    for press in ["before the window reads the file", "under the banner"] {
+    for press in ["while the window reads the file", "under the banner"] {
         ctrl_s_after(&mut harness, []);
         steps(&mut harness, 5);
         assert_eq!(file(&harness, "/p/main.lcf").as_ref(), Some(&changed), "{press}: not written over");
