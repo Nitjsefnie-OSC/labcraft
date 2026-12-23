@@ -2242,8 +2242,9 @@ fn ctrl_s_in_the_text_writes_at_once_what_waits_for_its_pause() {
 }
 
 /// Ctrl+S while a text is on its way to the file: the text typed since is sent as soon as the answer comes, once, and not
-/// before. With a frame that passes while the answer is held, the window could send the text again, and does not; that frame
-/// uses up the pause, so only without it do the two frames after the answer prove that the text does not wait for its pause.
+/// before. With a frame that passes while the answer is held, the window could send that text too early, and does not; that
+/// frame uses up the pause, so only without it do the two frames after the answer prove that the text does not wait for its
+/// pause.
 #[test]
 fn ctrl_s_while_a_text_is_being_written_sends_the_next_one_after_it() {
     for held in [0, 1] {
