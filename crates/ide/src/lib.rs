@@ -505,7 +505,7 @@ pub struct Ide {
     gesture_said: Option<labcraft_engine::Gesture>,
     /// The agent whose editing command waits for the end of the gesture, as the session last published it.
     waiting: Option<String>,
-    /// The file whose view `Text` has the keyboard: its keys act on it (F12, Shift+Alt+F).
+    /// The file whose view `Text` has the keyboard: its keys act on it (F12, Shift+Alt+F, Ctrl+S).
     text_focus: Option<String>,
     /// When `Save` found nothing to write: the status bar says so for [`SAVED_SECONDS`].
     saved_at: Option<f64>,
