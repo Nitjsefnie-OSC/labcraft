@@ -847,12 +847,12 @@ What all editing commands share, decided with the owner on 2026-11-14 (spec, sec
   the gesture ends, the next ones are `gesture.busy` at once. A command that changes no file does not wait.
 - **The `Text` panel.** The text of a function, edited by hand in the IDE, is written when it parses (grammar
   correct, with or without errors of types or of `check`, which the diagram shows), after about 0.5 s without a
-  key or when the panel loses the focus; each such pause is one step (`text.save`, 6.7). A text that does not parse
-  stays in the IDE, with a banner, and in the recovery folder; the file keeps the last text that parsed, and its
-  diagram cannot be edited until the text parses again. When the file changes while the panel holds a text not yet
-  written, the text stays in the panel and in the recovery folder, and a banner offers the file or the text; with no
-  such text, the panel follows the file, and the change is one step of the undo of the panel (decisions of the owner,
-  2026-11-21).
+  key, when the panel loses the focus, or at once on `Save` (Ctrl+S, [ide.md](ide.md) 2); each such write is one step
+  (`text.save`, 6.7). A text that does not parse stays in the IDE, with a banner, and in the recovery folder; the file
+  keeps the last text that parsed, and its diagram cannot be edited until the text parses again. When the file changes
+  while the panel holds a text not yet written, the text stays in the panel and in the recovery folder, and a banner
+  offers the file or the text; with no such text, the panel follows the file, and the change is one step of the undo of
+  the panel (decisions of the owner, 2026-11-21).
 - **Incomplete is normal.** A node added without its required inputs writes a file that has `LC2101`: the
   diagram shows it, and wiring it removes the error. **Where the text cannot leave a place out** (a selector, an
   `until`, a `yield`, `collect`, `last`, `next x`, the initial value of a carry, a bound of a range, the duration of the
