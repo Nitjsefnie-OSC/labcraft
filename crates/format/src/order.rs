@@ -69,6 +69,12 @@ impl BodyOrders {
         }
         None
     }
+
+    /// Whether a body, that of the function or one inside it, has no order: its lines are in a cycle, or it defines a value or a
+    /// label twice.
+    pub fn has_unorderable(&self) -> bool {
+        self.function.iter().chain(self.inner.values()).any(Result::is_err)
+    }
 }
 
 fn borrowed(order: &Result<Vec<usize>, Unorderable>) -> Result<&[usize], Unorderable> {

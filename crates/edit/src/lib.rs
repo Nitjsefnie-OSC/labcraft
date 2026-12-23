@@ -1082,7 +1082,8 @@ pub fn copy(files: &Files, path: &str, nodes: &[String], judge: &dyn Judge, limi
 }
 
 /// Applies one operation to the texts, under the limits of the session (`--max-file-size`, `--max-nesting`). It never
-/// writes a text that does not parse (commands.md 9.1), nor one that puts the lines of a body in a cycle (spec 5.2).
+/// writes a text that does not parse (commands.md 9.1), nor one with the lines of a body in a cycle when every body of the
+/// text before had a canonical order (spec 5.2).
 pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result<Edited, EditError> {
     cycle::refuse(files, applied(files, op, judge, limits)?, limits)
 }
