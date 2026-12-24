@@ -848,7 +848,7 @@ structure selected:
   field, on the names of the sources, the lines under the titles `Controls`, `Element parameters`, `Notifiers` and `Time`, the arrows, Enter and Escape. A line is the
   arm it writes, with the kind of its control or its type: `gain(x)`, `stop` for a `button` (`stop(x)` when `held`), `quit(x)`, `timeout 1 s`; those
   that have an arm already are not there, nor what an arm cannot wait on: the control of an input or an output of the function (R-23), a
-  notifier that depends on the structure. `x` is numbered when a value or an element has that name (N-14, R-1). One
+  notifier that depends on the structure. `x` is numbered when a value, an element or a library that the file imports (`a` for `use a.b`) has that name (N-14, R-1). One
   chosen is `structure.add_arm`, one step, and its tab is shown. "Type it…", at the bottom, opens the field above on what was searched, its cursor at the end, the source typed
   as the text writes it, over the list of the sources, chosen as when surrounding. A search that says more than a name, as `timeout 5 s`,
   chooses that line. "With its value", in the context menu, after

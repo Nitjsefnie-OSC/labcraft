@@ -125,7 +125,8 @@ impl Canvas {
         Wanted::of_port(drawing, port)
     }
 
-    /// The names that a name given by a gesture leaves (N-14): those that the drawing shows, and the elements.
+    /// The names that a name given by a gesture leaves (N-14): those that the drawing shows, the elements, and the
+    /// libraries that the file imports.
     pub fn names_taken(&self) -> std::collections::BTreeSet<String> {
         self.drawing.as_ref().map(|drawing| crate::signature::names_taken(drawing)).unwrap_or_default()
     }

@@ -186,6 +186,7 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
             }
             let mut drawn = drawing(&graph, names, view, Some(&checked.types));
             elements::fill(checked, checked_file, function, &graph, names, &mut drawn);
+            drawn.imported = checked_file.file.uses.iter().map(|used| names.resolve(used.path.first).to_owned()).collect();
             for warning in &mut drawn.warnings {
                 warning.file.clone_from(&checked_file.shown);
             }
