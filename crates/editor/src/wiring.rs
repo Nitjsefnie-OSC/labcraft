@@ -392,14 +392,8 @@ impl Wiring {
                 field_fits: Vec::new(),
             });
         }
-        let readers: Vec<usize> = drawing
-            .ports
-            .iter()
-            .enumerate()
-            .filter(|(_, reader)| reader.input && !reader.name.is_empty() && reader.holds == Holds::Wire && reader.value == port.value)
-            .filter(|(_, reader)| source_of(drawing, reader) == Some(from))
-            .map(|(at, _)| at)
-            .collect();
+        let named = |at: &usize| drawing.ports.get(*at).is_some_and(|reader| !reader.name.is_empty());
+        let readers: Vec<usize> = readers_of(drawing, from).filter(named).collect();
         if readers.is_empty() {
             return None;
         }
@@ -899,7 +893,7 @@ fn named_constant(drawing: &Drawing, first: &Port, second: &Port, corner: (i64, 
     Some(crate::Intent::NamedConstant {
         value: first.literal.clone(),
         name,
-        at,
+        at: Some(at),
         within,
         first: (first.name.clone(), arm(first)),
         second: Some((second.name.clone(), arm(second))),
@@ -1085,6 +1079,19 @@ pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
         }
     }
     None
+}
+
+/// The inputs whose wire carries the value of the output `from`, each that sees it (R-3), by their index in
+/// [`Drawing::ports`].
+pub(crate) fn readers_of(drawing: &Drawing, from: usize) -> impl Iterator<Item = usize> {
+    let value = drawing.ports.get(from).map(|port| port.value.as_str()).unwrap_or_default();
+    drawing
+        .ports
+        .iter()
+        .enumerate()
+        .filter(move |(_, reader)| reader.input && reader.holds == Holds::Wire && reader.value == value)
+        .filter(move |(_, reader)| source_of(drawing, reader) == Some(from))
+        .map(|(at, _)| at)
 }
 
 /// An old wire that a new one replaces, retracting toward its source (notation 2.4): its route, in units, its colour

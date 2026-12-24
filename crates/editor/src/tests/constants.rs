@@ -103,7 +103,7 @@ fn a_pill_dragged_to_a_second_input_makes_a_named_constant() {
     let expected = Intent::NamedConstant {
         value: "1.0".to_owned(),
         name: "constant".to_owned(),
-        at,
+        at: Some(at),
         within: InFrame::default(),
         first: ("a.b".to_owned(), None),
         second: Some(("b.b".to_owned(), None)),
@@ -475,7 +475,7 @@ fn a_box_dragged_off_its_terminal_makes_a_named_constant() {
     let expected = Intent::NamedConstant {
         value: "1.0".to_owned(),
         name: "constant".to_owned(),
-        at,
+        at: Some(at),
         within: InFrame::default(),
         first: ("a.b".to_owned(), None),
         second: None,
@@ -510,7 +510,7 @@ fn a_constant_brought_near_its_terminal_goes_back_onto_it() {
     let none = Shown::default();
     let (from, by) = home_by("duration");
     let intents = drag_with(&ctx, &mut canvas, (from, from + by + Vec2::new(5.0, -6.0)), 0.2, &none);
-    let expected = Intent::PutBack { constant: "duration".to_owned(), to: "e1.duration".to_owned(), value: "200 ms".to_owned() };
+    let expected = Intent::PutBack { constant: "duration".to_owned(), to: "e1.duration".to_owned(), arm: None, value: "200 ms".to_owned() };
     assert_eq!(intents.last(), Some(&expected), "{intents:?}");
     canvas.cancel_move();
     assert!(node("limit").home.is_none());
@@ -536,7 +536,7 @@ fn the_corner_of_a_text_enlarges_it() {
     let intents = drag_with(&ctx, &mut canvas, (press, press + Vec2::new(20.0, 16.0)), 0.2, &none);
     assert!(
         matches!(intents.as_slice(), [Intent::NamedConstant { size: Some(size), second: None, at, first, .. }]
-            if *size == (width, 32) && *at == (snap(area.min.x, origin.0), snap(area.min.y, origin.1)) && first.0 == "line.parts.0"),
+            if *size == (width, 32) && *at == Some((snap(area.min.x, origin.0), snap(area.min.y, origin.1))) && first.0 == "line.parts.0"),
         "{intents:?}"
     );
     let named =
@@ -683,7 +683,7 @@ fn the_left_edge_of_a_text_changes_its_width() {
     let area = line_box(&drawn);
     let origin = drawn.bodies.first().map_or((0, 0), |body| body.origin);
     let intents = drag(&drawn, area.left_center() + Vec2::new(2.0, 0.0), -20.0);
-    let [Intent::NamedConstant { name, at, size: Some(size), second: None, .. }] = intents.as_slice() else { panic!("{intents:?}") };
+    let [Intent::NamedConstant { name, at: Some(at), size: Some(size), second: None, .. }] = intents.as_slice() else { panic!("{intents:?}") };
     let right = area.max.x - origin.0 as f32 / 100.0;
     assert_eq!((name.as_str(), at.0 % 8, at.1 % 8, size.1), ("parts", 0, 0, 16));
     assert!(((at.0 + size.0) as f32 - right).abs() <= 1.0, "{at:?} {size:?} {right}");
@@ -850,4 +850,75 @@ fn a_constant_too_long_for_a_field_is_not_attached() {
     let (hovered, intents) = attach(&text, &line);
     assert!(hovered.iter().any(|said| said == fields::CUT_CONSTANT), "{:?}", hovered.last());
     assert_eq!(intents, Vec::new());
+}
+
+/// "Detach the constant" of the menu of a right-click at `at`: what a click on it asks for; none without that entry.
+fn detach(drawn: &Arc<Drawing>, at: Pos2) -> Option<Vec<Intent>> {
+    let (menu, chosen) = gestures::menu_entry(drawn, at, "Detach the constant");
+    assert!(menu.iter().any(|entry| entry == "Label…"), "the menu is open: {menu:?}");
+    chosen.map(|(_, intents)| intents)
+}
+
+/// Notation 2.6: "Detach the constant" asks for the named constant that the drag of the box makes, named as the drag names
+/// it, in the frame of its node, an arm too, and with no place.
+#[test]
+fn the_menu_detaches_the_constant_of_an_input() {
+    let asked = |to: &str, value: &str, within: InFrame| {
+        let first = (to.to_owned(), None);
+        let (value, name) = (value.to_owned(), "constant".to_owned());
+        vec![Intent::NamedConstant { value, name, at: None, within, first, second: None, size: None, replace: false, accept_mismatch: false }]
+    };
+    let drawn = drawing(TWO, &ViewState::default());
+    assert_eq!(detach(&drawn, pill_of(&drawn, "a.b").center()), Some(asked("a.b", "1.0", InFrame::default())));
+    let drawn = drawing(IN_ARM, &ViewState::default());
+    let arm = InFrame { inside: Some("y".to_owned()), arm: Some("true".to_owned()) };
+    assert_eq!(detach(&drawn, pill_of(&drawn, "s.b").center()), Some(asked("s.b", "1.5", arm)));
+}
+
+/// Notation 2.6: no "Detach the constant" on an input that holds no constant (a wire, a default), one too long for a field,
+/// which none can write again, nor one of a structure, which no drag takes off its terminal (2.7, "Moving").
+#[test]
+fn the_menu_detaches_nothing_where_no_drag_does() {
+    let drawn = drawing(TWO, &ViewState::default());
+    assert_eq!(detach(&drawn, port_of(&drawn, "a.a", true)), None, "a wire");
+    let drawn = drawing_of(&PICKED, &ViewState::default());
+    assert_eq!(detach(&drawn, port_of(&drawn, "m.low", true)), None, "a default");
+    let text = format!("labcraft 1\n\nuse string\n\nfn main(t: string) -> (y: string) {{\n    y = string.concat(t, \"{}\")\n}}\n", "x".repeat(5000));
+    let drawn = drawing(&text, &ViewState::default());
+    let at = port_of(&drawn, "y.parts.1", true);
+    assert!(gestures::menu_entry(&drawn, at, "Remove the constant").1.is_some(), "it holds a constant");
+    assert_eq!(detach(&drawn, at), None, "a constant too long for a field");
+    let drawn = drawing(&function("    y = match on {\n        true => yield 1.5\n        false => yield x\n    }\n"), &ViewState::default());
+    let at = drawn.ports.iter().find(|port| port.name == "y" && port.arm == "true").and_then(|port| port.constant).map(fields::units).unwrap();
+    assert!(gestures::menu_entry(&drawn, at.center(), "Remove the constant").1.is_some(), "it holds a constant");
+    assert_eq!(detach(&drawn, at.center()), None, "a `yield`");
+}
+
+/// Notation 2.6: "Attach to its input" asks for what the drop of the constant on its terminal does, a name chosen or not, a
+/// size or not; the `yield` that reads it, with its arm; an input in a body inside.
+#[test]
+fn the_menu_attaches_a_constant_to_the_input_that_reads_it() {
+    let asked = |constant: &str, to: &str, arm: Option<&str>, value: &str| {
+        let (constant, to, arm, value) = (constant.to_owned(), to.to_owned(), arm.map(str::to_owned), value.to_owned());
+        vec![Intent::PutBack { constant, to, arm, value }]
+    };
+    assert_eq!(attach(HOMES, "duration = 200 ms").1, asked("duration", "e1.duration", None, "200 ms"));
+    assert_eq!(attach(HOMES, "limit = 1 s").1, asked("limit", "err.duration", None, "1 s"));
+    let sized = LINES[1].replace("at (80, 40)", "at (80, 40) size (120, 32)");
+    assert_eq!(attach(&sized, "parts = \"MEAS:VOLT\"").1, asked("parts", "line.parts.0", None, "\"MEAS:VOLT\""));
+    let arm = function("    k = 1.5\n    y = match on {\n        true => yield x\n        false => yield k\n    }\n");
+    assert_eq!(attach(&arm, "k = 1.5").1, asked("k", "y", Some("false"), "1.5"));
+    let body = "        true => {\n            a = core.add(x, k)\n            yield a\n        }\n        false => yield x\n    }\n";
+    assert_eq!(attach(&function(&format!("    k = 1.5\n    y = match on {{\n{body}")), "k = 1.5").1, asked("k", "a.b", None, "1.5"));
+}
+
+/// Notation 2.6: another node than a named constant has no "Attach to its input", nor has the hole of one not written yet.
+#[test]
+fn only_a_named_constant_is_attached() {
+    for (body, name) in [("    y = core.add(x, 1.0)\n", "y"), ("    k = ?\n    y = core.add(x, k)\n", "k")] {
+        let drawn = drawing(&function(body), &ViewState::default());
+        let (menu, chosen) = gestures::menu_entry(&drawn, centre_of(&drawn, name), "Attach to its input");
+        assert!(menu.iter().any(|entry| entry == "Label…"), "the menu is open: {menu:?}");
+        assert!(chosen.is_none(), "{menu:?}");
+    }
 }

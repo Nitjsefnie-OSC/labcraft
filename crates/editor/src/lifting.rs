@@ -2,17 +2,18 @@
 //! terminal goes off it and makes a named constant where it is dropped, the corner of a text or an array enlarges it, and
 //! its left edge makes it wider or narrower.
 //! Nothing is written while the pointer moves: the canvas shows the box where the drop puts it.
+//! "Detach the constant" and "Attach to its input", in the context menu, move it without a drag (notation 2.6).
 
 use egui::{Pos2, Rect, Vec2};
-use labcraft_diagram::{Drawing, Holds, NODE_HEIGHT, below_corner};
+use labcraft_diagram::{Drawing, Holds, NODE_HEIGHT, Placed, Port, WireOf, below_corner};
 
 use crate::Gesture;
-use crate::fields::{arm_of, lifts_constant, units};
+use crate::fields::{CUT_CONSTANT, arm_of, lifts_constant, takes_constant, units};
 use crate::frames::{InFrame, in_frame_of, snapped};
 use crate::moving::GRID;
 use crate::rerouting;
 use crate::sizing::State;
-use crate::wiring::{hundredths, unit};
+use crate::wiring::{hundredths, readers_of, unit};
 
 /// How near the corner of a box a press takes it, in units, outside it.
 const CORNER: f32 = 3.0;
@@ -112,7 +113,7 @@ pub(crate) struct Lifting {
 
 /// The box of the constant written on `port`, in units, when a gesture takes it: an input of a node that holds a constant
 /// that a field can write again (notation 2.6).
-fn inline_box(drawing: &Drawing, port: usize) -> Option<Rect> {
+pub(crate) fn inline_box(drawing: &Drawing, port: usize) -> Option<Rect> {
     let found = drawing.ports.get(port)?;
     let held = matches!(found.holds, Holds::Constant(_)) && !found.literal.is_empty() && lifts_constant(drawing, found);
     found.constant.filter(|_| held).map(units)
@@ -358,7 +359,7 @@ impl Lifting {
                     return Err(refused.to_owned());
                 }
                 let (Some(input), Some(within)) = (drawing.ports.get(port), landing.frame.clone()) else { return Ok(None) };
-                Ok(Some(named(drawing, input, landing.at, within, None)))
+                Ok(Some(named(drawing, input, Some(landing.at), within, None)))
             }
             _ if self.pull == Pull::Left => Ok(self.widen(drawing)),
             _ if !self.resized(drawing) => Ok(None),
@@ -371,7 +372,7 @@ impl Lifting {
                 let Some(input) = drawing.ports.get(port) else { return Ok(None) };
                 let Some(within) = in_frame_of(drawing, input.body) else { return Ok(None) };
                 let at = snapped(drawing, input.body, self.area.min);
-                Ok(Some(named(drawing, input, at, within, Some(self.size()))))
+                Ok(Some(named(drawing, input, Some(at), within, Some(self.size()))))
             }
         }
     }
@@ -390,15 +391,95 @@ impl Lifting {
             }
             Held::Inline { port } => {
                 let input = drawing.ports.get(port)?;
-                Some(named(drawing, input, at, in_frame_of(drawing, input.body)?, Some(size)))
+                Some(named(drawing, input, Some(at), in_frame_of(drawing, input.body)?, Some(size)))
             }
         }
     }
 }
 
+/// "Detach the constant" of the context menu of the input `port` (notation 2.6): the named constant that a drag makes of the
+/// constant it holds, in the frame of its node, where the automatic placement puts it. None where no drag takes one.
+pub(crate) fn detached(drawing: &Drawing, port: usize) -> Option<crate::Intent> {
+    inline_box(drawing, port)?;
+    let input = drawing.ports.get(port)?;
+    Some(named(drawing, input, None, in_frame_of(drawing, input.body)?, None))
+}
+
+/// Why "Attach to its input" is greyed (notation 2.6).
+const SEVERAL: &str = "Several inputs read it: its value goes back on one alone";
+const NOTHING: &str = "Nothing reads it: it has no input to go back to";
+const TAKES_NONE: &str =
+    "What reads it takes no constant: an output of the function, the header of a structure, an `after:` or a line that gives it a new name";
+
+/// "Attach to its input" of the context menu of the named constant `placed` (notation 2.6): its value written on the input
+/// that reads it, the constant deleted, whatever its name and its size; or why it cannot go back. None for another node.
+pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate::Intent, &'static str>> {
+    let node = drawing.placed.get(placed)?;
+    // A text or an array too long for a field has no literal, but a size; a construction folded has neither.
+    let is_constant = if node.literal.is_empty() { node.box_size.is_some() } else { node.literal != "?" };
+    if !is_constant || node.name.is_empty() {
+        return None;
+    }
+    // The constant of a `next` line, a node of its body, gives no value of a name.
+    let from = drawing.ports.iter().position(|port| port.placed == Some(placed) && !port.input && !port.value.is_empty())?;
+    Some(only_reader(drawing, node, from).and_then(|reader| {
+        if node.literal.is_empty() {
+            return Err(CUT_CONSTANT);
+        }
+        Ok(crate::Intent::PutBack { constant: node.name.clone(), to: reader.name.clone(), arm: arm_of(reader), value: node.literal.clone() })
+    }))
+}
+
+/// The input that alone reads the named constant `node`, whose output is `from`, when it takes a constant from the canvas.
+fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&'d Port, &'static str> {
+    let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at));
+    match (readers.next(), readers.next()) {
+        (Some(reader), None) if reads_alone(drawing, node, reader) => {
+            if takes_constant(drawing, reader) {
+                Ok(reader)
+            } else {
+                Err(TAKES_NONE)
+            }
+        }
+        (Some(_), _) => Err(SEVERAL),
+        (None, _) => {
+            let mut wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref());
+            Err(if wires.any(|wire| wire.from_node.as_deref() == Some(node.key.as_str())) { TAKES_NONE } else { NOTHING })
+        }
+    }
+}
+
+/// Whether nothing but the input `reader` reads the named constant `node`, not even an `after:` or a line that gives it a
+/// new name, whose ports do not say its value: from the input out to the constant, its wire has one branch in each body,
+/// and it enters no other body.
+fn reads_alone(drawing: &Drawing, node: &Placed, reader: &Port) -> bool {
+    let value = reader.value.as_str();
+    let branches = |body: usize| -> usize {
+        let wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).filter(|wire| wire.body == body);
+        // In the body of the constant, whatever name a line gives its value; in one inside, the wire starts at a notch.
+        let its_own = |wire: &&WireOf| if body == node.body { wire.from_node.as_deref() == Some(node.key.as_str()) } else { wire.value == value };
+        wires.filter(its_own).map(|wire| wire.readers.len()).sum()
+    };
+    let notches = drawing.ports.iter().filter(|port| port.notch && port.body == node.body && port.name == value).count();
+    let mut body = reader.body;
+    for entered in 0..=drawing.bodies.len() {
+        if branches(body) != 1 {
+            return false;
+        }
+        if body == node.body {
+            return entered == notches;
+        }
+        match drawing.bodies.get(body).and_then(|found| found.owner).and_then(|owner| drawing.placed.get(owner)) {
+            Some(around) => body = around.body,
+            None => return false,
+        }
+    }
+    false
+}
+
 /// The named constant that the constant of `input` becomes at `at` in the frame `within`, of `size` when its corner made it
 /// (notation 2.7): named after that input, or `constant` when that says nothing (N-14, numbered when taken).
-fn named(drawing: &Drawing, input: &labcraft_diagram::Port, at: (i64, i64), within: InFrame, size: Option<(i64, i64)>) -> crate::Intent {
+fn named(drawing: &Drawing, input: &Port, at: Option<(i64, i64)>, within: InFrame, size: Option<(i64, i64)>) -> crate::Intent {
     let name = crate::signature::fresh(crate::signature::constant_base(&input.caption), &crate::signature::names_taken(drawing));
     crate::Intent::NamedConstant {
         value: input.literal.clone(),

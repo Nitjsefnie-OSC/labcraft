@@ -1333,10 +1333,10 @@ stay with it.
 
 | Gesture | Commands |
 |---|---|
-| Moving a constant off its terminal | `constant.add` with `name` and `at`, then `wire.connect` with `replace` |
+| Moving a constant off its terminal | `constant.add` with `name` and `at`, then `wire.connect` with `replace`; "Detach the constant" in the context menu, the same without `at` |
 | Enlarging it there | the same, then `node.resize` |
 | Making a named constant wider or narrower by its left edge | `node.place`, then `node.resize` |
-| Bringing it back to its terminal | `input.set_constant` with `replace`, then `node.delete` |
+| Bringing it back to its terminal, by a drag or by "Attach to its input" in the context menu | `input.set_constant` with `replace`, then `node.delete` |
 | Editing an element of an enlarged array | `input.set_constant` with `replace` on its place (`k.1`) |
 | Adding one by its `+` | `input.add_value`, then `input.set_constant` on the new place |
 | A wire with bends | `wire.connect`, then one `wire.route` per frame with bends |
