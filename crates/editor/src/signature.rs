@@ -339,12 +339,13 @@ mod tests {
 
     use super::fresh;
 
-    /// N-14, written by hand: `gain` gives `gain2`, `e2` gives `e2_2`.
+    /// N-14, written by hand: `gain` gives `gain2`, `e2` gives `e2_2`, and `e2_2` goes on to `e2_3`.
     #[test]
     fn a_name_taken_is_numbered() {
         let taken: BTreeSet<String> = ["gain", "gain2", "e2"].iter().map(|name| (*name).to_owned()).collect();
         assert_eq!(fresh("gain", &taken), "gain3");
         assert_eq!(fresh("e2", &taken), "e2_2");
+        assert_eq!(fresh("e2_2", &["e2_2".to_owned()].into()), "e2_3");
         assert_eq!(fresh("free", &taken), "free");
     }
 }

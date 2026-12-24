@@ -1,0 +1,229 @@
+//! The names that the commands give to values by themselves (visual notation N-14): never one that R-1 refuses, that of a
+//! type of the library whose variants or fields a path can name, or that of an element of the panel. The names expected are
+//! worked out by hand: the name that the row of the command gives (commands.md 6.7), numbered once more than without the
+//! type (`x` gives `x2`, `v2` gives `v3`).
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::{bench, ok, text};
+use crate::Memory;
+
+/// `main.lcf` in the tests of `node.add`: `y` alone.
+const PLAIN: &str = "use dev\n\nfn main() -> (y: f64) {\n    y = 1.0\n}\n";
+/// A function of the library `dev` whose output is named `x`.
+const MAKE: (&str, &str) = ("dev/make.lcf", "fn make() -> (x: f64) {\n    x = 1.0\n}\n");
+
+/// What a command gave, and the project after it.
+struct Done {
+    result: Value,
+    memory: Arc<Memory>,
+    main: String,
+    /// The codes of `library.check`.
+    codes: Vec<String>,
+}
+
+/// The command `id` on `main.lcf`, in the project of `main` and `others`; each text after its line `labcraft 1`.
+#[track_caller]
+fn run(main: &str, others: &[(&str, &str)], id: &str, mut params: Value) -> Done {
+    let files: Vec<(&str, String)> = [("main.lcf", main)].iter().chain(others).map(|(name, rest)| (*name, format!("labcraft 1\n\n{rest}"))).collect();
+    let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (*name, text.as_str())).collect();
+    let (mut session, memory) = bench(&files);
+    params["file"] = json!("main.lcf");
+    let result = ok(&mut session, id, params);
+    let report = ok(&mut session, "library.check", json!({}));
+    let codes = report["diagnostics"].as_array().into_iter().flatten().filter_map(|found| found["code"].as_str()).map(str::to_owned).collect();
+    let main = text(&memory, "/p/main.lcf");
+    Done { result, memory, main, codes }
+}
+
+/// In a library that has the type `ty`, an enumeration, the command writes each text of `written` in `main.lcf`, and `check`
+/// finds no name that R-1 refuses.
+#[track_caller]
+fn leaves(ty: &str, main: &str, others: &[(&str, &str)], id: &str, params: Value, written: &[&str]) -> Done {
+    let (file, declared) = (format!("{ty}.lct"), format!("type {ty} = enum {{ Fast, Slow }}\n"));
+    let done = run(main, &[&[(file.as_str(), declared.as_str())][..], others].concat(), id, params);
+    for expected in written {
+        assert!(done.main.contains(expected), "{id}, {expected}: {}", done.main);
+    }
+    assert!(!done.codes.iter().any(|code| code == "LC2014"), "{id}: {:?}\n{}", done.codes, done.main);
+    done
+}
+
+/// `node.add` and `constant.add`: a node after its output `x`, a struct after its type (`StepResult` gives `step_result`), a
+/// constant `constant`.
+#[test]
+fn a_node_added_leaves_the_name_of_a_type() {
+    let done = leaves("x", PLAIN, &[MAKE], "node.add", json!({ "call": "dev.make" }), &["    x2 = dev.make()\n"]);
+    assert_eq!(done.result["names"]["node"], "x2");
+    assert_eq!(done.result["summary"]["errors"], 0, "{}", done.result);
+    let built = ("StepResult.lct", "type StepResult = struct { low: f64 }\n");
+    leaves("step_result", PLAIN, &[MAKE, built], "node.add", json!({ "call": "StepResult" }), &["    step_result2 = StepResult"]);
+    leaves("constant", PLAIN, &[MAKE], "constant.add", json!({ "value": "1.5" }), &["    constant2 = 1.5\n"]);
+}
+
+/// `structure.surround` (commands.md 9.6): what the head of a new structure binds, the values that it gives outside, which
+/// take a suffix inside or the name of their node, and the carry of the error chain.
+#[test]
+fn a_new_structure_leaves_the_name_of_a_type() {
+    let surround = "structure.surround";
+    let handled = "fn main(e: error) -> () {\n}\n";
+    leaves("other", handled, &[], surround, json!({ "kind": "handle", "selector": "e" }), &["        _(other2) => {\n"]);
+    let readings = "fn main(readings: [f64]) -> () {\n}\n";
+    leaves("reading", readings, &[], surround, json!({ "kind": "for", "over": "readings" }), &["for reading2 in readings {\n"]);
+    let state = ("State.lct", "type State = enum { Value(f64), Missing }\n");
+    let matched = "fn main(state: State) -> () {\n}\n";
+    leaves("value", matched, &[state], surround, json!({ "kind": "match", "selector": "state" }), &["        State.Value(value2) => {\n"]);
+    let nodes = "use core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    b = core.neg(x)\n    y = core.abs(b)\n}\n";
+    let around = |node: &str| json!({ "kind": "match", "selector": "on", "nodes": [node] });
+    leaves("b2", nodes, &[], surround, around("b"), &["    b = match on {\n", "b3 = core.neg(x)\n", "yield b3\n"]);
+    leaves("abs", nodes, &[], surround, around("y"), &["    y = match on {\n", "abs2 = core.abs(b)\n", "yield abs2\n"]);
+    let chain = "use time\n\nfn main() -> (done: error) {\n    e1 = time.wait(1 s)\n    e2 = time.wait(1 s, err: e1)\n    done = time.wait(1 s, err: e2)\n}\n";
+    leaves("err", chain, &[], surround, json!({ "kind": "loop", "nodes": ["e2"] }), &["loop carry err2 = e1 {\n", "time.wait(1 s, err: err2)\n"]);
+}
+
+/// The commands of a part of a structure: the clause and the outputs that they name after a value, `collected` or `value`, the
+/// output of a carry, and what stands in place of a carry that goes.
+#[test]
+fn a_part_of_a_structure_leaves_the_name_of_a_type() {
+    let on = |mut params: Value| {
+        params["structure"] = json!("#l");
+        params
+    };
+    let repeated = "fn main(xs: [f64], readings: [f64], k: f64) -> () {\n    #l: _ = for x in xs {\n    }\n}\n";
+    leaves("reading", repeated, &[], "structure.add_clause", on(json!({ "over": "readings" })), &["for x in xs, reading2 in readings {\n"]);
+    leaves("collected", repeated, &[], "structure.add_collect", on(json!({ "value": "2.5" })), &["    #l: collected2 = for x in xs {\n"]);
+    leaves("k2", repeated, &[], "structure.add_carry", on(json!({ "name": "k", "initial": "k" })), &["    #l: k3 = for x in xs, carry k = k {\n"]);
+    let matched = "fn main(on: bool) -> () {\n    #l: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n}\n";
+    leaves("value", matched, &[], "structure.add_yield", on(json!({ "arm": "true", "value": "2.5" })), &["    #l: value2 = match on {\n"]);
+    // A node that binds the `next` of the carry binds a value named after it, while the carry has its name.
+    let carried =
+        "use core\n\nfn main() -> () {\n    #l: t = loop carry acc = 0.0 {\n        next acc = core.add(1.0, 2.0)\n        until true\n    }\n}\n";
+    let passage = on(json!({ "part": "carry acc", "to": "collect" }));
+    leaves("acc2", carried, &[], "structure.set_passage", passage, &["        acc3 = core.add(1.0, 2.0)\n", "        collect acc3\n"]);
+    // The line of the constant beside the input `s`, then the node that bound the `next`.
+    let started =
+        "use core\n\nfn main(s: i64) -> () {\n    #l: t = loop carry s = 5 {\n        next s = core.add(s, 1)\n        until true\n    }\n}\n";
+    let inlined = &["    s3 = 5\n", "        s4 = core.add(s3, 1)\n"];
+    leaves("s2", started, &[], "structure.inline_carry", on(json!({ "carry": "s" })), inlined);
+}
+
+/// Out of an arm, out of a loop, from an output without a name, and with the end of a wire left open: `v` read outside the
+/// structure that holds it gives an output `v2`, and `a` of two arms, `a2` in one.
+#[test]
+fn a_wire_leaves_the_name_of_a_type() {
+    let arm = "use core\n\nfn main(on: bool, x: f64) -> (y: f64) {\n    #m: _ = match on {\n        true => {\n            v = core.abs(x)\n        }\n        false => {\n        }\n    }\n    y = core.neg(?)\n}\n";
+    let done = leaves("v2", arm, &[], "wire.connect", json!({ "from": "v", "to": "y.x" }), &["    #m: v3 = match on {\n", "    y = core.neg(v3)\n"]);
+    assert_eq!(done.result["names"]["output"], "v3");
+    let looped = "use core\n\nfn main(xs: [f64]) -> (y: f64) {\n    #l: _ = for x in xs {\n        v = core.abs(x)\n    }\n    y = core.neg(?)\n}\n";
+    let last = json!({ "from": "v", "to": "y.x", "through": "last" });
+    leaves("v2", looped, &[], "wire.connect", last, &["    #l: v3 = for x in xs {\n", "    y = core.neg(v3)\n"]);
+    let two = ("dev/two.lcf", "fn two() -> (a: f64, x: f64) {\n    a = 1.0\n    x = 2.0\n}\n");
+    let unnamed = "use core\nuse dev\n\nfn main() -> (y: f64) {\n    a, _ = dev.two()\n    y = core.neg(?)\n}\n";
+    leaves("x", unnamed, &[two], "wire.connect", json!({ "from": "a.x", "to": "y.x" }), &["    a, x2 = dev.two()\n", "    y = core.neg(x2)\n"]);
+    let arms = "use core\n\nfn main(on: bool, x: f64) -> () {\n    #m: _ = match on {\n        true => {\n            a = core.abs(x)\n        }\n        false => {\n            a = core.neg(x)\n        }\n    }\n}\n";
+    let open = json!({ "from": "a", "inside": "#m", "arm": "true", "at": [200, 120] });
+    leaves(
+        "a2",
+        arms,
+        &[],
+        "wire.leave",
+        open,
+        &["            a3 = core.abs(x)\n", "            a = core.neg(x)\n", "    wire a3 -> ? at (200, 120)\n"],
+    );
+}
+
+/// A node moved into an arm keeps the name of its value outside and takes a suffix inside; the node of an output that goes takes
+/// back the name that inserting it would have given; a value named after a library that a command imports takes a suffix.
+#[test]
+fn a_value_renamed_by_a_command_leaves_the_name_of_a_type() {
+    let moved = "use core\n\nfn main(on: bool, x: f64) -> (y: f64) {\n    a = core.abs(x)\n    #m: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n    y = core.neg(a)\n}\n";
+    let into = json!({ "nodes": ["a"], "inside": "#m", "arm": "true" });
+    leaves("a2", moved, &[], "node.reframe", into, &["    #m: a = match on {\n", "            a3 = core.abs(x)\n", "            yield a3\n"]);
+    let given = "use dev\n\nfn main() -> (y: f64) {\n    y = dev.make()\n}\n";
+    leaves("x", given, &[MAKE], "signature.remove", json!({ "terminal": "output y" }), &["    x2 = dev.make()\n"]);
+    let named = "fn main() -> () {\n    dev = 1.0\n}\n";
+    leaves("dev2", named, &[MAKE], "node.add", json!({ "call": "dev.make", "name": "made" }), &["    dev3 = 1.0\n", "    made = dev.make()\n"]);
+}
+
+/// `fragment.paste`: a line, and the clause or the carry of a loop, named as a type or as a library, take a suffix, their readers
+/// following.
+#[test]
+fn a_paste_leaves_the_name_of_a_type() {
+    let pasted = |body: &str| json!({ "text": format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{body}}}\n"), "at": [0, 0] });
+    let done =
+        leaves("x", PLAIN, &[MAKE], "fragment.paste", pasted("    x = 1.0\n    z = core.neg(x)\n"), &["    x2 = 1.0\n", "    z = core.neg(x2)\n"]);
+    assert_eq!(done.result["renamed"], json!([{ "file": "main.lcf", "from": "x", "to": "x2" }]));
+    let each = pasted("    v = [1.0, 2.0]\n    #l: _ = for x in v {\n        w = core.neg(x)\n    }\n");
+    leaves("x", PLAIN, &[MAKE], "fragment.paste", each, &["for x2 in v {\n", "        w = core.neg(x2)\n"]);
+    // The file imports `dev` and the paste brings `use core`: neither names a value. `core2` is a type, so `core3`.
+    let libraries = pasted("    v = [1.0, 2.0]\n    #l: t = for dev in v, carry core = 0.0 {\n        next core = core.add(dev, core)\n    }\n");
+    let written = &["for dev2 in v, carry core3 = 0.0 {\n", "        next core3 = core.add(dev2, core3)\n"];
+    leaves("core2", PLAIN, &[MAKE], "fragment.paste", libraries, written);
+}
+
+/// `function.extract`: an error that enters and one that leaves become no `err` where `err` is a type (commands.md 9.8, as when
+/// another value has that name), and the node that keeps an open wire beside the input `err` takes the first free name.
+#[test]
+fn a_function_made_of_nodes_leaves_the_name_of_a_type() {
+    let chain = "use time\n\nfn main() -> (done: error) {\n    e1 = time.wait(1 s)\n    e2 = time.wait(2 s, err: e1)\n    done = time.wait(3 s, err: e2)\n}\n";
+    let done = leaves("err", chain, &[], "function.extract", json!({ "nodes": ["e2"], "name": "again" }), &["    e2 = again(e1)\n"]);
+    let made = text(&done.memory, "/p/again.lcf");
+    assert!(made.contains("fn again(e1: error) -> (e2: error) {\n    e2 = time.wait(2 s, err: e1)\n}\n"), "{made}");
+    let open = "use time\n\nfn main(d: duration) -> (err: error) {\n    e1 = time.wait(d)\n    err = time.wait(d, err: e1)\n}\n\nlayout {\n    node e1 at (100, 40)\n    node err at (300, 40)\n    wire err -> ? at (500, 190)\n}\n";
+    let done = leaves("err2", open, &[], "function.extract", json!({ "nodes": ["err"], "name": "mid" }), &[]);
+    let made = text(&done.memory, "/p/mid.lcf");
+    for expected in ["    err3 = time.wait(d, err: err)\n", "    err = err3\n", "    wire err3 -> ? at ("] {
+        assert!(made.contains(expected), "{expected}: {made}");
+    }
+}
+
+/// R-1 refuses to a value the name of an element of the panel that is neither an input nor an output (spec 10.1): the names that
+/// the commands give leave it too.
+#[test]
+fn a_node_added_or_pasted_leaves_the_name_of_an_element() {
+    let main = format!("{PLAIN}\npanel {{\n    control x: numeric(default: 0.0)\n}}\n");
+    let pasted = json!({ "text": "labcraft 1\n\nfn clipboard() -> () {\n    x = 2.0\n}\n", "at": [0, 0] });
+    for (id, params, written) in [("node.add", json!({ "call": "dev.make" }), "    x2 = dev.make()\n"), ("fragment.paste", pasted, "    x2 = 2.0\n")]
+    {
+        let done = run(&main, &[MAKE], id, params);
+        assert!(done.main.contains(written), "{id}: {}", done.main);
+        assert!(!done.codes.iter().any(|code| code == "LC2014"), "{id}: {:?}\n{}", done.codes, done.main);
+    }
+}
+
+/// The names that R-1 leaves to a value (spec 3.2): that of an opaque type, of an alias of one, and of a type of another library;
+/// `check` says nothing either of a value named as an alias of a type that does not exist (`LC2003`, the mistake of the alias).
+#[test]
+fn a_node_added_takes_the_name_of_a_type_that_no_path_can_name() {
+    let takes = |types: &[(&str, &str)], codes: &[&str]| {
+        let done = run(PLAIN, &[&[MAKE][..], types].concat(), "node.add", json!({ "call": "dev.make" }));
+        assert_eq!(done.result["names"]["node"], "x", "{types:?}");
+        assert_eq!(done.codes, codes, "{types:?}: {}", done.main);
+    };
+    takes(&[("x.lct", "type x = opaque\n")], &[]);
+    takes(&[("conn.lct", "type conn = opaque\n"), ("x.lct", "type x = conn\n")], &[]);
+    takes(&[("other/x.lct", "type x = enum { Fast, Slow }\n")], &[]);
+    takes(&[("x.lct", "type x = nowhere\n")], &["LC2003"]);
+}
+
+/// A name that the caller gives is judged as any text, by `check` (commands.md 9.1), and is never numbered behind their back; a
+/// label is no value, so a type does not number it.
+#[test]
+fn a_name_that_the_caller_gives_and_a_label_keep_the_name_of_a_type() {
+    let ty = ("x.lct", "type x = enum { Fast, Slow }\n");
+    let done = run(PLAIN, &[MAKE, ty], "node.add", json!({ "call": "dev.make", "name": "x" }));
+    assert!(done.main.contains("    x = dev.make()\n"), "{}", done.main);
+    assert_eq!(done.codes, ["LC2014"], "{}", done.main);
+    let beep = [("dev/x.lcf", "fn x() -> () {\n}\n"), ty];
+    let done = run(PLAIN, &beep, "node.add", json!({ "call": "dev.x" }));
+    assert_eq!(done.result["names"]["node"], "#x", "{}", done.main);
+    // `#q` is taken, so `#q2`, though `q2` is a type.
+    let labelled = "use dev\n\nfn main() -> () {\n    #q: dev.x()\n}\n";
+    let fragment = json!({ "text": "labcraft 1\n\nuse dev\n\nfn clipboard() -> () {\n    #q: dev.x()\n    #x: dev.x()\n}\n", "at": [0, 0] });
+    let q2 = ("q2.lct", "type q2 = enum { Fast, Slow }\n");
+    let done = run(labelled, &[beep[0], ty, q2], "fragment.paste", fragment);
+    assert!(done.main.contains("    #q2: dev.x()\n") && done.main.contains("    #x: dev.x()\n"), "{}", done.main);
+    assert_eq!(done.codes, Vec::<String>::new(), "{}", done.main);
+}
