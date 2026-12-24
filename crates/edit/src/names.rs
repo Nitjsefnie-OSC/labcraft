@@ -36,13 +36,12 @@ pub(crate) fn taken(edit: &Edit) -> BTreeSet<String> {
 }
 
 /// The names that R-1 refuses to a value, those of the libraries apart, which [`taken`] has: the types of the library that a path
-/// can name, and the elements that the function can name, but one that shows an input or an output.
+/// can name, the element parameters, and the elements of the panel but one that shows an input or an output.
 pub(crate) fn refused(edit: &Edit, judge: &dyn Judge) -> BTreeSet<String> {
     let mut refused = edit.refused_types(judge).clone();
     let Some(function) = edit.function() else { return refused };
     let (params, outputs) = (&function.signature.params, &function.signature.outputs);
-    let inputs = params.iter().filter(|param| !param.element).map(|param| param.name);
-    let shown: HashSet<Name> = inputs.chain(outputs.iter().map(|output| output.name)).collect();
+    let shown: HashSet<Name> = params.iter().map(|param| param.name).chain(outputs.iter().map(|output| output.name)).collect();
     let items = edit.file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name).filter(|name| !shown.contains(name));
     let elements = params.iter().filter(|param| param.element).map(|param| param.name).chain(items);
     refused.extend(elements.map(|name| edit.text(name).to_owned()));
