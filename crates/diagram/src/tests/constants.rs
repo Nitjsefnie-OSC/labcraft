@@ -720,3 +720,32 @@ fn a_type_written_in_a_call_is_that_of_its_inputs() {
     // With no type written, nothing says it.
     assert_eq!(call("notifier.new()", "n.initial").0, None);
 }
+
+/// Notation 3.1: a construction is folded when every field is a constant. An array that reads `item` is none, so a wire goes
+/// from `item` to the construction.
+#[test]
+fn a_construction_whose_array_reads_a_value_shows_its_wire() {
+    let main = "labcraft 1\n\nuse array\n\nfn main(item: f64) -> (err: error) {\n    p = Points { values: [item, 2.0] }\n    _, err = array.repeat(p, 3)\n}\n";
+    let points = "labcraft 1\n\ntype Points = struct { values: [f64] }\n";
+    let (checked, names) = checked(&[("main.lcf", main), ("Points.lct", points)]);
+    let errors: Vec<_> = checked.report.diagnostics().iter().filter(|found| found.severity() == labcraft_types::Severity::Error).collect();
+    assert!(errors.is_empty(), "{errors:?}");
+    let wired = |fold: bool| {
+        let view = ViewState { fold_constructions: fold, ..ViewState::default() };
+        let Drawn::Drawing(drawing) = draw(&checked, index_of(&checked, "main.lcf"), &names, &view, &DiagramLimits::default()) else { panic!() };
+        drawing.groups.iter().filter_map(|group| group.wire.as_ref()).any(|wire| wire.value == "item")
+    };
+    assert_eq!((wired(false), wired(true)), (true, true), "a wire from `item`, unfolded and folded");
+}
+
+/// R-2: an output of the function can be read back. Bound by a second name (`n = x`), it gives a wire to what reads it, as
+/// when a node binds it.
+#[test]
+fn an_output_bound_by_a_second_name_is_wired_to_what_reads_it() {
+    let wired = |line: &str| {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> (n: f64, z: f64) {{\n    {line}\n    z = core.add(n, 1.0)\n}}\n");
+        let drawing = drawing_of(&main, &ViewState::default());
+        drawing.ports.iter().find(|port| port.input && port.name == "z.a").unwrap().group.is_some()
+    };
+    assert_eq!((wired("n = core.abs(x)"), wired("n = x")), (true, true), "a wire to `z.a`, `n` bound by a node and by a second name");
+}
