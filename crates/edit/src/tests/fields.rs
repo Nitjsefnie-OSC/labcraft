@@ -505,7 +505,7 @@ fn a_delete_of_two_values_asks_once_for_each_callee() {
     assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
 }
 
-/// Nor is it asked again for each argument of one call that reads the value.
+/// A delete asks the judge for the callee of a call as often when four of its arguments read the value as when one does.
 #[test]
 fn a_delete_of_a_value_read_many_times_asks_as_for_one_read() {
     let asked = |reads: &str, left: &str| {
@@ -520,19 +520,22 @@ fn a_delete_of_a_value_read_many_times_asks_as_for_one_read() {
         assert_eq!(edited.texts.get(FILE), Some(&program("", left)));
         judge.0.into_inner()
     };
-    // Once for the arguments that read the value, once for those of them that can be left out.
+    // The first question is which arguments can read a value (a unit or a category reads none), the second which of the
+    // holes that the delete makes can be left out.
     assert_eq!(asked("V", ""), ["string.concat", "string.concat"]);
     assert_eq!(asked("V, V, V, V", "?, ?, ?, ?"), ["string.concat", "string.concat"]);
 }
 
-/// Rule 9.1 in one call: the named argument and the last positional one go, the one before `raw` keeps a hole. Two last
-/// positional arguments both go. `row` gives `err` twice, which `check` refuses and a delete still edits.
+/// What a delete does to each argument that reads the value (commands.md 9.1). In `array.repeat`, the named argument and the
+/// last positional one are left out, and the one before `raw` becomes a hole; both arguments of `core.add` are left out; the
+/// value of the variant `Reading.Value` becomes a hole. `array.repeat` is given `err` twice here, by position and by name:
+/// `check` refuses such a call, and a delete still edits it.
 #[test]
 fn a_delete_leaves_out_what_it_can_of_one_call() {
     gives(
-        "use array\nuse core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(raw)\n    both = core.add(V, V)\n    row, _ = array.repeat(V, raw, V, err: V)\n    y = raw\n}\n",
+        "use array\nuse core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(raw)\n    both = core.add(V, V)\n    r = Reading.Value(V)\n    row, _ = array.repeat(V, raw, V, err: V)\n    y = raw\n}\n",
         delete(&["V"]),
-        "use array\nuse core\n\nfn f(raw: f64) -> (y: f64) {\n    both = core.add()\n    row, _ = array.repeat(?, raw)\n    y = raw\n}\n",
+        "use array\nuse core\n\nfn f(raw: f64) -> (y: f64) {\n    both = core.add()\n    r = Reading.Value(?)\n    row, _ = array.repeat(?, raw)\n    y = raw\n}\n",
     );
 }
 
@@ -565,9 +568,9 @@ fn a_rename_of_many_arguments_of_one_call_is_linear() {
     assert_eq!(after.matches('V').count(), 0);
 }
 
-/// The arguments of a call are not copied again for each one that reads the value: a value of a variadic parameter keeps a
-/// hole (9.1). This test guards against a timeout: with this many, a quadratic cost takes minutes instead of seconds. It
-/// asserts no bound on the cost.
+/// A delete walks the arguments of a call a fixed number of times, however many of them read the value; here each of those
+/// becomes a hole (commands.md 9.1). This test guards against a timeout: with 100,000 arguments, a quadratic cost takes
+/// minutes instead of seconds. It asserts no bound on the cost.
 #[test]
 fn a_delete_of_a_value_read_many_times_by_one_call_is_linear() {
     let many = 100_000;
@@ -580,8 +583,9 @@ fn a_delete_of_a_value_read_many_times_by_one_call_is_linear() {
     gives(&program("    V = core.abs(raw)\n", "V"), delete(&["V"]), &program("", "?"));
 }
 
-/// The same for named arguments, which are left out (9.1). This test guards against a timeout: with this many, a quadratic
-/// cost takes minutes instead of seconds. It asserts no bound on the cost.
+/// A delete leaves out the named arguments that read the deleted value (commands.md 9.1), all of one call in one pass. This
+/// test guards against a timeout: with 100,000 named arguments, a quadratic cost takes minutes instead of seconds. It asserts
+/// no bound on the cost.
 #[test]
 fn a_delete_of_a_value_read_by_many_named_arguments_of_one_call_is_linear() {
     let many = 100_000;
