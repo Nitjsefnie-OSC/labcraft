@@ -1333,8 +1333,9 @@ stay with it.
 
 | Gesture | Commands |
 |---|---|
-| Moving a constant off its terminal | `constant.add` with `name` and `at`, then `wire.connect` with `replace`; "Detach the constant" in the context menu, the same without `at` |
+| Moving a constant off its terminal | `constant.add` with `name` and `at`, then `wire.connect` with `replace` |
 | Enlarging it there | the same, then `node.resize` |
+| "Detach the constant" in the context menu of its input | `constant.add` with `name` and without `at`, then `wire.connect` with `replace` |
 | Making a named constant wider or narrower by its left edge | `node.place`, then `node.resize` |
 | Bringing it back to its terminal, by a drag or by "Attach to its input" in the context menu | `input.set_constant` with `replace`, then `node.delete` |
 | Editing an element of an enlarged array | `input.set_constant` with `replace` on its place (`k.1`) |

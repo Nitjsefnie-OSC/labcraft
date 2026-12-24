@@ -834,19 +834,39 @@ fn a_constant_that_nothing_reads_is_not_attached() {
     );
 }
 
+const TAKES_NONE: &str = "What reads it, such as an output of the function, the header of a structure, an `after:`, an array written in a call \
+                          or a line that gives it a new name, takes no constant";
+
 /// Notation 2.6: what reads the constant takes none from the canvas: an output of the function, the header of a structure
 /// (what a `match` looks at, the end of a range), an `after:`, a line that gives the constant a new name (R-4).
 #[test]
 fn a_constant_whose_reader_takes_none_is_not_attached() {
-    let why = "What reads it, such as an output of the function, the header of a structure or an `after:`, takes no constant";
-    greyed(why, &["    k = 1.5\n    y = k\n", "    k = 1.5\n    y = core.abs(x, after: k)\n", "    k = 1.5\n    d = k\n    y = core.add(x, d)\n"]);
+    greyed(
+        TAKES_NONE,
+        &["    k = 1.5\n    y = k\n", "    k = 1.5\n    y = core.abs(x, after: k)\n", "    k = 1.5\n    d = k\n    y = core.add(x, d)\n"],
+    );
     for (line, body) in [
         ("sel = true", "    sel = true\n    y = match sel {\n        true => yield x\n        false => yield 1.0\n    }\n"),
         ("n = 3", "    n = 3\n    y = for i in 0..n, carry s = 0.5 {\n        next s = x\n    }\n"),
     ] {
         let (hovered, intents) = attach(&function(body), line);
-        assert!(hovered.iter().any(|said| said == why), "{body}\n{hovered:?}");
+        assert!(hovered.iter().any(|said| said == TAKES_NONE), "{body}\n{hovered:?}");
         assert_eq!(intents, Vec::new(), "{body}");
+    }
+}
+
+/// Notation 2.6: an array written in a call or in a `yield` holds the constant, whose value would take the place of the whole
+/// array; also one element alone, and an array whose text is above the limit of a field (`LITERAL_BYTES`, 4096).
+#[test]
+fn a_constant_inside_an_array_written_in_a_call_is_not_attached() {
+    let sum = |values: &str| format!("labcraft 1\n\nuse array\n\nfn main() -> (y: f64) {{\n    k = 1.5\n    y = array.sum({values})\n}}\n");
+    let long = format!("[k{}]", ", 2.0".repeat(1500));
+    let arms = "labcraft 1\n\nfn main(on: bool) -> (y: [f64]) {\n    k = 1.5\n    y = match on {\n        true => yield [k, 2.0]\n        \
+                false => yield [1.0]\n    }\n}\n";
+    for text in [sum("[k, 2.0]"), sum("[k]"), sum(&long), arms.to_owned()] {
+        let (hovered, intents) = attach(&text, "k = 1.5");
+        assert!(hovered.iter().any(|said| said == TAKES_NONE), "{text}\n{hovered:?}");
+        assert_eq!(intents, Vec::new(), "{text}");
     }
 }
 
@@ -919,6 +939,9 @@ fn the_menu_attaches_a_constant_to_the_input_that_reads_it() {
     let body = "        true => {\n            a = core.add(x, k)\n            yield a\n        }\n        false => yield x\n    }\n";
     assert_eq!(attach(&function(&format!("    k = 1.5\n    y = match on {{\n{body}")), "k = 1.5").1, asked("k", "a.b", None, "1.5"));
     assert_eq!(attach(&function(&in_a_loop("t")), "k = 1.5").1, asked("k", "a.b", None, "1.5"));
+    // An array on a line of its own is a node, with an input for each element (notation 3.3).
+    let array = function("    k = 1.5\n    a = [x, k]\n    y = core.add(x, 1.0)\n");
+    assert_eq!(attach(&array, "k = 1.5").1, asked("k", "a.1", None, "1.5"));
 }
 
 /// Notation 2.6: another node than a named constant has no "Attach to its input", nor has the hole of one not written yet.

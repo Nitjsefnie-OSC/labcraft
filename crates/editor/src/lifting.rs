@@ -408,7 +408,8 @@ pub(crate) fn detached(drawing: &Drawing, port: usize) -> Option<crate::Intent> 
 /// Why "Attach to its input" is greyed (notation 2.6).
 const SEVERAL: &str = "Several inputs read it: its value goes back on one alone";
 const NOTHING: &str = "Nothing reads it: it has no input to go back to";
-const TAKES_NONE: &str = "What reads it, such as an output of the function, the header of a structure or an `after:`, takes no constant";
+const TAKES_NONE: &str = "What reads it, such as an output of the function, the header of a structure, an `after:`, an array written in a call \
+                          or a line that gives it a new name, takes no constant";
 
 /// "Attach to its input" of the context menu of the named constant `placed` (notation 2.6): its value written on the input
 /// that reads it, the constant deleted, whatever its name and its size; or why it cannot go back. None for another node.
@@ -434,11 +435,10 @@ fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&
     let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at));
     match (readers.next(), readers.next()) {
         (Some(reader), None) if reads_alone(drawing, node, reader) => {
-            if takes_constant(drawing, reader) {
-                Ok(reader)
-            } else {
-                Err(TAKES_NONE)
-            }
+            // An array written there that holds the constant (`[k, 2.0]`) has its box and its text, which a wire alone has not:
+            // the value would take the place of the whole array.
+            let in_an_array = !reader.literal.is_empty() || reader.constant.is_some();
+            if takes_constant(drawing, reader) && !in_an_array { Ok(reader) } else { Err(TAKES_NONE) }
         }
         (Some(_), _) => Err(SEVERAL),
         (None, _) => {
