@@ -101,9 +101,10 @@ pub struct DeclaredType {
     pub ty: TyId,
     /// What it stands for: `ty` for an opaque type or an alias, which have nothing else to say.
     pub definition: TyId,
-    /// An opaque type or an alias of one, whose name a value can bear (R-1).
+    /// An opaque type or an alias of one (3.2).
     pub opaque: bool,
-    /// Whether R-1 refuses its name to a value: not that of an opaque type, nor of an alias that an error leaves unknown.
+    /// Whether R-1 refuses its name to a value (`LC2014`). Not the reverse of `opaque`: a generic type, and one whose kind an
+    /// error leaves unknown (a cycle, an alias of a type that does not exist), are neither.
     pub refused_to_values: bool,
 }
 

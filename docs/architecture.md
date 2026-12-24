@@ -2108,7 +2108,7 @@ fuzzing looks for (12.10).
 
 ### 12.6 `editor` (L7)
 
-The canvas stays the canvas of D-27: it depends on `diagram`, egui and `craft-keymap`, never on `engine`. It turns gestures into
+The canvas stays the canvas of D-27: it depends on egui, `diagram`, `check`, `format` and `types` (11.4), never on `engine`. It turns gestures into
 **intents**, which the host makes commands, as it did with the tabs of M0v:
 
 ```rust

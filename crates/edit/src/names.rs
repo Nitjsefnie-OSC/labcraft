@@ -48,8 +48,8 @@ pub(crate) fn refused(edit: &Edit, judge: &dyn Judge) -> BTreeSet<String> {
     refused
 }
 
-/// The names that the name of a value given by a command leaves (N-14): those [`taken`] and those [`refused`]. A name that the
-/// caller gives leaves the first alone, which `check` judges for the rest, and so does a label, which is no value.
+/// The names that the name of a value given by a command avoids (N-14): those [`taken`] and those [`refused`]. A name that the
+/// caller types avoids only those [`taken`], and `check` judges it for the rest; so does a label, which is no value.
 pub(crate) fn taken_for_a_value(edit: &Edit, judge: &dyn Judge) -> BTreeSet<String> {
     let mut taken = taken(edit);
     taken.extend(refused(edit, judge));
