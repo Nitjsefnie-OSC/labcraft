@@ -521,6 +521,101 @@ fn a_constant_of_one_reader_knows_its_terminal() {
     assert_eq!((reader.x - x - width_home, reader.y - y, width_home, height_home), (300 + 800, 600, width, height));
 }
 
+/// Where each named constant of `main` goes back, in the order of the nodes: the input, or none. The constructions of
+/// constants are folded, as in the window.
+fn homes(signature: &str, body: &str) -> Vec<Option<String>> {
+    let main = format!("labcraft 1\n\nuse array\nuse time\n\nfn main{signature} {{\n{body}}}\n");
+    let points = "labcraft 1\n\ntype Points = struct { values: [f64] }\n";
+    let (checked, names) = checked(&[("main.lcf", &main), ("Points.lct", points)]);
+    let errors: Vec<_> = checked.report.diagnostics().iter().filter(|diagnostic| diagnostic.severity() == labcraft_types::Severity::Error).collect();
+    assert!(errors.is_empty(), "{main}\n{errors:?}");
+    let view = ViewState { fold_constructions: true, ..ViewState::default() };
+    let Drawn::Drawing(drawing) = draw(&checked, index_of(&checked, "main.lcf"), &names, &view, &DiagramLimits::default()) else { panic!() };
+    drawing.placed.into_iter().filter(|node| !node.literal.is_empty()).map(|node| node.home.map(|home| home.to)).collect()
+}
+
+/// 2.7, "Moving": "the text comes back as it was", so a constant goes back only onto an input that holds it alone, when
+/// nothing else in the text names it. No constant here has a name that somebody chose, which would keep it in its place.
+#[test]
+fn a_constant_goes_back_only_where_the_text_names_it_once() {
+    let of_a_wait = "() -> (err: error)";
+    let in_a_loop = "(delays: [duration]) -> (err: error)";
+    let rows: [(&str, &str, &str, &[Option<&str>]); 14] = [
+        (
+            "a second name that another call reads",
+            of_a_wait,
+            "    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n",
+            &[None],
+        ),
+        ("a second name that nothing reads", of_a_wait, "    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n", &[None]),
+        ("read by its second name alone", of_a_wait, "    duration = 200 ms\n    d = duration\n    err = time.wait(d)\n", &[None]),
+        ("an output of the function", "() -> (n: f64, err: error)", "    item = 1.5\n    n = item\n    _, err = array.repeat(item, 3)\n", &[None]),
+        ("in an array, with another element", of_a_wait, "    item = 1.5\n    _, err = array.repeat([item, 2.0], 3)\n", &[None]),
+        ("in an array, alone", of_a_wait, "    item = 1.5\n    _, err = array.repeat([item], 3)\n", &[None]),
+        (
+            "in an array of a construction folded, which draws no input",
+            of_a_wait,
+            "    item = 1.5\n    p = Points { values: [item, 2.0] }\n    _, err = array.repeat(item, 3)\n",
+            &[None],
+        ),
+        (
+            "in an `after:`",
+            of_a_wait,
+            "    duration = 200 ms\n    e1 = time.wait(duration)\n    err = time.wait(1 s, err: e1, after: duration)\n",
+            &[None],
+        ),
+        (
+            "its label in an `after:`",
+            of_a_wait,
+            "    #pause: duration = 200 ms\n    e1 = time.wait(duration)\n    err = time.wait(1 s, err: e1, after: #pause)\n",
+            &[None],
+        ),
+        (
+            "the selector of a `match`",
+            of_a_wait,
+            "    constant = 2\n    e1 = time.wait(1 s)\n    e2 = time.wait(2 s, err: e1)\n    err = match constant {\n        \
+             1 => yield e1\n        _ => yield e2\n    }\n",
+            &[None],
+        ),
+        (
+            "read by nothing, its name bound again in a loop (R-3)",
+            in_a_loop,
+            "    constant = 200 ms\n    e1 = time.wait(1 s)\n    err = for constant in delays, carry e = e1 {\n        \
+             e2 = time.wait(constant, err: e)\n        next e = e2\n    }\n",
+            &[None],
+        ),
+        (
+            "two of one name, which names neither for a command (commands.md 9.2)",
+            "(armed: bool) -> (err: error)",
+            "    duration = 1 s\n    e1 = time.wait(duration)\n    err = match armed {\n        true => {\n            \
+             duration = 200 ms\n            e2 = time.wait(duration, err: e1)\n            yield e2\n        }\n        \
+             false => yield e1\n    }\n",
+            &[None, None],
+        ),
+        (
+            "read once, its name bound again in a loop (R-3)",
+            in_a_loop,
+            "    duration = 200 ms\n    e1 = time.wait(duration)\n    err = for duration in delays, carry e = e1 {\n        \
+             e2 = time.wait(duration, err: e)\n        next e = e2\n    }\n",
+            &[Some("e1.duration")],
+        ),
+        (
+            "read once, two loops further in",
+            of_a_wait,
+            "    duration = 200 ms\n    e1 = time.wait(1 s)\n    err = for i in 0..3, carry e = e1 {\n        \
+             e2 = for j in 0..2, carry f = e {\n            e3 = time.wait(duration, err: f)\n            next f = e3\n        }\n        \
+             next e = e2\n    }\n",
+            &[Some("e3.duration")],
+        ),
+    ];
+    let wrong: Vec<_> = rows
+        .into_iter()
+        .map(|(why, signature, body, expected)| (why, homes(signature, body), expected))
+        .filter(|(_, found, expected)| !found.iter().map(Option::as_deref).eq(expected.iter().copied()))
+        .collect();
+    assert!(wrong.is_empty(), "why, found, expected: {wrong:#?}");
+}
+
 /// 2.7, "Size": an enlarged array tells each element it shows, a line of 16 each from the top of its box, and the
 /// element as written, and its `+`; 64 high holds 4 lines: 3 elements of 3, or 3 of 6 and `…`.
 #[test]
