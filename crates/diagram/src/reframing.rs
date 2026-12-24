@@ -38,11 +38,13 @@ pub(crate) struct Spot {
     pub node: Option<usize>,
 }
 
-/// What a read takes: a value by the port that gives it, or the node that an order wire waits for.
+/// What a read takes: a value by the port that gives it, the node that an order wire waits for, or, when it waits for a second
+/// name (`n = a`), the body of the line that gives that name, which stays when the node moves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Source {
     Port(usize),
     Node(usize),
+    Line(usize),
 }
 
 /// A read: the port that reads (an input, the `after:` of a node, a part of a frame), and what it reads.
@@ -110,6 +112,7 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     };
     let spot_of_source = |source: Source| match source {
         Source::Node(node) => Some(Spot { body: at(node), node: Some(node) }),
+        Source::Line(body) => Some(Spot { body, node: None }),
         Source::Port(port) => drawing.ports.get(port).map(spot_of_port),
     };
     let moves = |spot: Spot| spot.node.is_some_and(|node| moved.contains(&node));
@@ -251,7 +254,7 @@ impl<'a> Bound<'a> {
 }
 
 /// Every read of the drawing: each input that a wire reaches, by the value it reads; each order wire, by the node it
-/// waits for, or the value when no node makes it.
+/// waits for, the value when no node makes it, or the line of the second name it waits for.
 pub(crate) fn reads(drawing: &Drawing, bound: &Bound<'_>) -> Vec<Read> {
     let mut found: Vec<Read> = drawing
         .ports
@@ -264,29 +267,21 @@ pub(crate) fn reads(drawing: &Drawing, bound: &Bound<'_>) -> Vec<Read> {
         })
         .collect();
     let keys: HashMap<&str, usize> = drawing.placed.iter().enumerate().map(|(at, placed)| (placed.key.as_str(), at)).collect();
-    // The inputs of each node, by their ports.
-    let mut inputs: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (index, port) in drawing.ports.iter().enumerate().filter(|(_, port)| port.input && !port.frame) {
-        if let Some(placed) = port.placed {
-            inputs.entry(placed).or_default().push(index);
-        }
-    }
+    // The `after:` of each node, by its name, at which the entry of an order wire ends: `z.after`, `@6.after` (`command_names`).
+    let orders: HashMap<&str, usize> =
+        drawing.ports.iter().enumerate().filter(|(_, port)| port.order).map(|(index, port)| (port.name.as_str(), index)).collect();
     for wire in drawing.groups.iter().filter_map(|group| group.wire.as_ref()) {
-        for waiter in wire.to_nodes.iter().filter_map(|key| keys.get(key.as_str()).copied()) {
-            let of_waiter = inputs.get(&waiter).map(Vec::as_slice).unwrap_or_default();
-            let port = |index: &usize| drawing.ports.get(*index);
-            // A node that reads the value is wired by it: only an order wire reaches an `after:` alone.
-            let reads_it = of_waiter.iter().filter_map(port).any(|port| !port.order && port.value == wire.value);
-            let Some(&reader) = of_waiter.iter().find(|index| port(index).is_some_and(|port| port.order)) else { continue };
-            if reads_it {
-                continue;
-            }
-            let source = match wire.from_node.as_deref().and_then(|key| keys.get(key).copied()) {
-                Some(node) => Source::Node(node),
-                None => match bound.resolve(drawing, wire.body, &wire.value) {
-                    Some(port) => Source::Port(port),
-                    None => continue,
-                },
+        let node = wire.from_node.as_deref().and_then(|key| keys.get(key).copied());
+        for (value, end) in wire.entries.iter().flatten().filter_map(|entry| entry.split_once(" -> ")) {
+            let Some(&reader) = orders.get(end) else { continue };
+            let source = match (bound.resolve(drawing, wire.body, value), node) {
+                (Some(_), Some(node)) => Source::Node(node),
+                // A label (`after: #mul`) names the node itself.
+                (None, Some(node)) if value.starts_with('#') => Source::Node(node),
+                (Some(port), None) => Source::Port(port),
+                // A second name. When the wire leaves a notch, its line is further out, and is not judged here.
+                (None, _) if wire.starts => Source::Line(wire.body),
+                (None, _) => continue,
             };
             found.push(Read { reader, source, order: true });
         }
