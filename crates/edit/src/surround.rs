@@ -238,7 +238,10 @@ pub(crate) fn surround(
     let is_output_of_function = |name: Name| frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == name);
     let values = scope::values(&function);
     let mut outputs: Vec<Output> = Vec::new();
+    // What a name given in the body that receives the nodes avoids: the names taken, the value of the event, and each name that
+    // the command has given there already.
     let mut chosen: BTreeSet<String> = taken_for_a_value(edit, judge);
+    chosen.extend(event.iter().flat_map(|event| &event.binds).map(|name| edit.text(*name).to_owned()));
     for (rank, loc) in locs.iter().enumerate() {
         let Some(statement) = scope::statement(&function, loc) else { continue };
         let StatementKind::Binding { targets, .. } = &statement.kind else { continue };
@@ -388,7 +391,7 @@ pub(crate) fn surround(
     let over_type = over.as_ref().map(|over| over.array.as_ref().map(&head_type).unwrap_or_default());
     let selector_given = selector_value.as_ref().zip(selector_type);
     let over_given = over.as_ref().zip(over_type);
-    let mut structure = head(edit, given, selector_given, over_given, &chosen)?;
+    let mut structure = head(edit, given, selector_given, over_given, &mut chosen)?;
     let arm = arm_of(edit, &structure, given)?;
     let at = locs.first().map(|loc| loc.index).unwrap_or(0);
     {
@@ -608,10 +611,10 @@ fn empty(edit: &mut Edit, judge: &dyn Judge, within: &Within, given: &Given, edi
         event_of(edit, &function, text, &frame)?;
     }
     let type_of = |value: &Value| type_now(edit, judge, value);
-    let chosen = taken_for_a_value(edit, judge);
+    let mut chosen = taken_for_a_value(edit, judge);
     let selector_type = selector_value.as_ref().map(&type_of);
     let over_type = over.as_ref().map(|over| over.array.as_ref().map(&type_of).unwrap_or_default());
-    let mut structure = head(edit, given, selector_value.as_ref().zip(selector_type), over.as_ref().zip(over_type), &chosen)?;
+    let mut structure = head(edit, given, selector_value.as_ref().zip(selector_type), over.as_ref().zip(over_type), &mut chosen)?;
     arm_of(edit, &structure, given)?;
     fill(edit, &mut structure, 0, Vec::new(), &[], None, None)?;
     crate::add::push(edit, &frame, structure)?;
@@ -803,19 +806,18 @@ fn arms_of(variants: &[VariantShape], chosen: &mut BTreeSet<String>) -> Vec<Stri
 }
 
 /// The structure with its head and its arms, empty, read from its text (`_ = match x { … }`): what the grammar reads is
-/// what the command writes.
+/// what the command writes. A name that it gives joins `chosen`, the names taken.
 fn head(
     edit: &mut Edit,
     given: &Given,
     selector: Option<(&Value, ValueType)>,
     over: Option<(&Over, ValueType)>,
-    chosen: &BTreeSet<String>,
+    chosen: &mut BTreeSet<String>,
 ) -> Result<Statement, EditError> {
-    let mut chosen = chosen.clone();
     let text = match given.kind {
         StructureKind::Match => {
             let Some((name, found)) = given.selector_text(edit, selector) else { return Err(EditError::internal("a `match` without selector")) };
-            let Some(arms) = match_arms(&found.kind, &mut chosen) else {
+            let Some(arms) = match_arms(&found.kind, chosen) else {
                 return Err(EditError::new(
                     "wire.type_mismatch",
                     format!(
@@ -845,13 +847,15 @@ fn head(
                 .of("selector"));
             }
             // Its last arm binds the error, under a name of its own (#828).
-            let other = fresh(OTHER, &chosen);
+            let other = fresh(OTHER, chosen);
+            chosen.insert(other.clone());
             format!("_ = handle {name} {{\n    ok => {{\n    }}\n    _({other}) => {{\n    }}\n}}\n")
         }
         StructureKind::For => {
             let Some((over, found)) = over else { return Err(EditError::internal("a `for` without `over`")) };
             let base = element_base(edit, over, Some(&found))?;
-            let element = fresh(&base, &chosen);
+            let element = fresh(&base, chosen);
+            chosen.insert(element.clone());
             format!("_ = for {element} in {} {{\n}}\n", over.text)
         }
         StructureKind::Loop => "_ = loop {\n    until ?\n}\n".to_owned(),
