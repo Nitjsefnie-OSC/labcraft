@@ -533,3 +533,40 @@ fn the_block_of_a_function_called_is_edited_from_its_caller() {
     resets_the_block(&mut harness);
     assert_eq!(text_of(&harness, CALLED_PATH), CALLED.replace("\nterminals {\n    left 4\n    left 1 x\n}\n", ""));
 }
+
+/// The middle of the box of `2.0`, the constant of `a` in [`MAIN`], on the screen.
+fn constant_of_a(harness: &Harness<'_, State>) -> egui::Pos2 {
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let (x, y, width, height) = drawing.ports.iter().find(|port| port.input && port.name == "a.b").and_then(|port| port.constant).unwrap();
+    screen_of(harness, "a", "a, core.mul")(egui::pos2((x + width / 2) as f32, (y + height / 2) as f32) / 100.0)
+}
+
+/// "Detach the constant" (notation 2.6) writes nothing from a menu opened before the diagram locks, and on a diagram locked
+/// already no menu opens there.
+#[test]
+fn the_menu_detaches_no_constant() {
+    let entry = "Detach the constant";
+    for lock in [Lock::Text, Lock::Kept] {
+        let mut harness = on(MAIN, lock);
+        let at = constant_of_a(&harness);
+        click_with(&mut harness, at, egui::PointerButton::Secondary, Modifiers::NONE);
+        assert!(find_entry(&harness, entry).is_some(), "{lock:?}: the menu is open");
+        breaks(&harness, MAIN, lock);
+        steps(&mut harness, 2);
+        let before = written(&harness);
+        if let Some(found) = find_entry(&harness, entry) {
+            found.click();
+        }
+        steps(&mut harness, 4);
+        assert_eq!(written(&harness), before, "{lock:?}: nothing is written");
+
+        let mut harness = on(MAIN, lock);
+        breaks(&harness, MAIN, lock);
+        steps(&mut harness, 2);
+        let before = written(&harness);
+        let at = constant_of_a(&harness);
+        click_with(&mut harness, at, egui::PointerButton::Secondary, Modifiers::NONE);
+        assert!(find_entry(&harness, "Label…").is_none() && find_entry(&harness, entry).is_none(), "{lock:?}: no menu opens");
+        assert_eq!(written(&harness), before, "{lock:?}: nothing is written");
+    }
+}

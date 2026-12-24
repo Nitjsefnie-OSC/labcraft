@@ -528,3 +528,150 @@ fn a_row_of_edit_is_not_the_command_of_the_same_key() {
         assert_eq!(text_of(&harness, path()), fixed, "{row}");
     }
 }
+
+/// The middle of an area of the drawing, on the screen, from the node `by`: its name, and what the canvas calls it.
+fn middle(harness: &Harness<'_, State>, by: (&str, &str), of: impl Fn(&labcraft_diagram::Drawing) -> Option<labcraft_diagram::Area>) -> egui::Pos2 {
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let (x, y, width, height) = of(&drawing).expect("an area of the drawing");
+    screen_of(harness, by.0, by.1)(egui::pos2((x + width / 2) as f32, (y + height / 2) as f32) / 100.0)
+}
+
+/// The middle of the box of the constant that the input `name` holds.
+fn on_input(harness: &Harness<'_, State>, by: (&str, &str), name: &str) -> egui::Pos2 {
+    middle(harness, by, |drawing| drawing.ports.iter().find(|port| port.input && port.name == name)?.constant)
+}
+
+/// The middle of the box of the named constant whose value is written `literal`.
+fn on_constant(harness: &Harness<'_, State>, by: (&str, &str), literal: &str) -> egui::Pos2 {
+    middle(harness, by, |drawing| drawing.placed.iter().find(|node| node.literal == literal)?.constant)
+}
+
+/// `entry` clicked in the menu of a right-click at `at`, which opened; with `shown`, a picture of that menu.
+fn from_the_menu(harness: &mut Harness<'_, State>, at: egui::Pos2, entry: &str, shown: Option<&str>) {
+    click_with(harness, at, egui::PointerButton::Secondary, Modifiers::NONE);
+    assert!(find_entry(harness, "Label…").is_some(), "the menu is open");
+    if let Some(name) = shown {
+        shot(harness, name);
+    }
+    assert!(find_entry(harness, entry).is_some(), "`{entry}` is in the menu");
+    menu_entry(harness, entry).click();
+    steps(harness, 4);
+}
+
+/// The file is `written`, whole, so that no `layout` came; one undo gives `before` back byte for byte.
+fn in_one_step(harness: &mut Harness<'_, State>, before: &str, written: &str) {
+    assert_eq!(text_of(harness, path()), written);
+    undo(harness);
+    assert_eq!(text_of(harness, path()), before);
+}
+
+const DETACH: &str = "Detach the constant";
+const ATTACH: &str = "Attach to its input";
+const ERR: (&str, &str) = ("err", "err, time.wait");
+
+/// A function of `body`, whose `err` is given by a `time.wait`.
+fn waits(body: &str) -> String {
+    format!("labcraft 1\n\nuse time\n\nfn main() -> (err: error) {{\n{body}}}\n")
+}
+
+/// Notation 2.6: "Detach the constant" names `200 ms` after its input, `duration`, on a line of its own before the call that
+/// reads it (spec 5.2), as the drag does; "Attach to its input" gives the first text back.
+#[test]
+fn the_menu_detaches_a_constant_and_attaches_it_again() {
+    let inline = waits("    err = time.wait(200 ms)\n");
+    let named = waits("    duration = 200 ms\n    err = time.wait(duration)\n");
+    let mut harness = on(&inline);
+    let at = on_input(&harness, ERR, "err.duration");
+    from_the_menu(&mut harness, at, DETACH, Some("constants-menu-detach"));
+    in_one_step(&mut harness, &inline, &named);
+    let mut harness = on(&named);
+    let at = on_constant(&harness, ERR, "200 ms");
+    from_the_menu(&mut harness, at, ATTACH, Some("constants-menu-attach"));
+    in_one_step(&mut harness, &named, &inline);
+}
+
+/// Notation 2.6 and 2.7, "Moving": a name chosen goes back by the menu; the drag to the place that the box would have on its
+/// terminal, its right edge 8 before a dot of 3, only moves the constant: its entry of `layout` changes, no line does.
+#[test]
+fn a_name_chosen_goes_back_by_the_menu_and_not_by_the_drag() {
+    let limit = waits("    limit = 1 s\n    err = time.wait(limit)\n");
+    let mut harness = on(&limit);
+    let at = on_constant(&harness, ERR, "1 s");
+    from_the_menu(&mut harness, at, ATTACH, None);
+    in_one_step(&mut harness, &limit, &waits("    err = time.wait(1 s)\n"));
+    let placed = format!("{limit}\nlayout {{\n    node limit at (0, 80)\n}}\n");
+    let mut harness = on(&placed);
+    let from = on_constant(&harness, ERR, "1 s");
+    let home = middle(&harness, ERR, |drawing| {
+        let (_, _, width, height) = drawing.placed.iter().find(|node| node.name == "limit")?.constant?;
+        let port = drawing.ports.iter().find(|port| port.input && port.name == "err.duration")?;
+        Some((port.x - 300 - 800 - width, port.y - height / 2, width, height))
+    });
+    drag(&mut harness, from, home, Some("constants-name-chosen-dragged"));
+    let moved = text_of(&harness, path());
+    assert_ne!(moved, placed, "the drag moved it");
+    assert!(moved.strip_prefix(limit.as_str()).is_some_and(|layout| layout.starts_with("\nlayout {\n    node limit at (")), "{moved}");
+}
+
+/// Notation 2.6: a constant whose box has a size goes back by the menu, its entry of `layout` with it (commands.md 6.7,
+/// `node.delete`), and undo gives the size back.
+#[test]
+fn an_enlarged_constant_goes_back_by_the_menu() {
+    let text = |body: &str| format!("labcraft 1\n\nuse string\n\nfn main() -> (line: string) {{\n{body}}}\n");
+    let sized = text("    parts = \"MEAS:VOLT:DC?\"\n    line = string.concat(parts, \"A\")\n");
+    let sized = format!("{sized}\nlayout {{\n    node parts at (40, 32) size (120, 32)\n}}\n");
+    let mut harness = on(&sized);
+    let at = on_constant(&harness, ("line", "line, string.concat"), "\"MEAS:VOLT:DC?\"");
+    from_the_menu(&mut harness, at, ATTACH, None);
+    in_one_step(&mut harness, &sized, &text("    line = string.concat(\"MEAS:VOLT:DC?\", \"A\")\n"));
+}
+
+/// A `match` whose arms are `arms`, and `rest`, the lines after it; `z` has a place that the canvas names.
+fn arms(before: &str, arms: &str, rest: &str) -> String {
+    format!("labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (a: f64, z: f64) {{\n{before}    a = match on {{\n{arms}    }}\n{rest}}}\n")
+}
+
+const Z: (&str, &str) = ("z", "z, core.mul");
+
+/// Notation 2.6: a constant detached inside an arm stays in that arm, the frame of its node, named `constant` since `b` says
+/// nothing (2.7, "Moving").
+#[test]
+fn a_constant_detached_in_an_arm_stays_there() {
+    let text = |lines: &str| {
+        let arm = format!("        true => {{\n{lines}            yield s\n        }}\n        false => yield x\n");
+        arms("", &arm, "    z = core.mul(x, 3.0)\n")
+    };
+    let inline = text("            s = core.add(x, 1.5)\n");
+    let mut harness = on(&inline);
+    let at = on_input(&harness, Z, "s.b");
+    from_the_menu(&mut harness, at, DETACH, None);
+    in_one_step(&mut harness, &inline, &text("            constant = 1.5\n            s = core.add(x, constant)\n"));
+}
+
+/// Notation 2.6: a `yield` takes the constant that it alone reads, in its own arm, here the second one.
+#[test]
+fn a_constant_goes_back_on_the_yield_of_its_arm() {
+    let rest = "    z = core.mul(x, 3.0)\n";
+    let named = arms("    gain = 1.5\n", "        true => yield 2.5\n        false => yield gain\n", rest);
+    let mut harness = on(&named);
+    let at = on_constant(&harness, Z, "1.5");
+    from_the_menu(&mut harness, at, ATTACH, None);
+    in_one_step(&mut harness, &named, &arms("", "        true => yield 2.5\n        false => yield 1.5\n", rest));
+}
+
+/// Two constants of one name, one in an arm, which hides the other there (R-3): each goes back on the input that reads it.
+#[test]
+fn a_constant_that_hides_another_goes_back_on_its_own_input() {
+    let text = |lines: &str, rest: &str| {
+        let arm = format!("        true => {{\n{lines}            yield s\n        }}\n        false => yield x\n");
+        arms("", &arm, rest)
+    };
+    let (inner, outer) = ("            gain = 2.5\n            s = core.add(x, gain)\n", "    gain = 1.5\n    z = core.mul(x, gain)\n");
+    let both = text(inner, outer);
+    for (literal, written) in [("2.5", text("            s = core.add(x, 2.5)\n", outer)), ("1.5", text(inner, "    z = core.mul(x, 1.5)\n"))] {
+        let mut harness = on(&both);
+        let at = on_constant(&harness, Z, literal);
+        from_the_menu(&mut harness, at, ATTACH, None);
+        in_one_step(&mut harness, &both, &written);
+    }
+}

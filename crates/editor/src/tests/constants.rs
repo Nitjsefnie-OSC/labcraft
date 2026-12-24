@@ -771,3 +771,83 @@ fn an_element_does_what_its_shape_says() {
     canvas.open_add_element(&drawn, drawn.placed.iter().position(|node| node.name == "k").unwrap(), &mut Vec::new());
     assert_eq!(canvas.field.as_ref().map(|field| field.kind.clone()), open);
 }
+
+/// The entry "Attach to its input" of the menu of a named constant (notation 2.6), hovered then clicked: what the canvas
+/// paints meanwhile, its tooltip among it, and what the click asks for. The constant by the line that writes it.
+fn attach(text: &str, line: &str) -> (Vec<String>, Vec<Intent>) {
+    let drawn = drawing(text, &ViewState::default());
+    let at = text.lines().position(|found| found.trim() == line).map(|before| before + 1);
+    let node = drawn.placed.iter().find(|node| Some(node.line as usize) == at).unwrap_or_else(|| panic!("no node `{line}`:\n{text}"));
+    let boxed = node.constant.map(fields::units).unwrap();
+    let (menu, chosen) = gestures::menu_entry(&drawn, boxed.center(), "Attach to its input");
+    chosen.unwrap_or_else(|| panic!("no entry on `{line}`:\n{text}\n{menu:?}"))
+}
+
+/// A function whose body is `body`: `x` a number and `on` a boolean, `y` a number.
+fn function(body: &str) -> String {
+    format!("labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {{\n{body}}}\n")
+}
+
+/// "Attach to its input" of `k = 1.5` is greyed in each `body`: its tooltip is `why`, and a click asks for nothing.
+fn greyed(why: &str, bodies: &[&str]) {
+    for body in bodies {
+        let (hovered, intents) = attach(&function(body), "k = 1.5");
+        assert!(hovered.iter().any(|said| said == why), "{body}\n{hovered:?}");
+        assert_eq!(intents, Vec::new(), "{body}");
+    }
+}
+
+/// Notation 2.6: two inputs read the constant, or an input and what its going would take away from: the `after:` of a call,
+/// in another arm too, or a line that gives the constant a new name (R-4).
+#[test]
+fn a_constant_that_several_read_is_not_attached() {
+    greyed(
+        "Several inputs read it: its value goes back on one alone",
+        &[
+            "    k = 1.5\n    a = core.add(x, k)\n    y = core.mul(a, k)\n",
+            "    k = 1.5\n    a = core.add(x, k)\n    y = core.abs(a, after: k)\n",
+            "    k = 1.5\n    d = k\n    a = core.add(x, k)\n    y = core.mul(a, d)\n",
+            "    k = 1.5\n    y = match on {\n        true => {\n            a = core.add(x, k)\n            yield a\n        }\n        \
+             false => {\n            b = core.abs(x, after: k)\n            yield b\n        }\n    }\n",
+        ],
+    );
+}
+
+/// Notation 2.6: nothing reads the constant; nor where the `k` that an arm reads is its own (R-3).
+#[test]
+fn a_constant_that_nothing_reads_is_not_attached() {
+    greyed(
+        "Nothing reads it: it has no input to go back to",
+        &[
+            "    k = 1.5\n    y = core.add(x, 1.0)\n",
+            "    k = 1.5\n    y = match on {\n        true => {\n            k = 2.5\n            a = core.add(x, k)\n            yield a\n        \
+             }\n        false => yield x\n    }\n",
+        ],
+    );
+}
+
+/// Notation 2.6: what reads the constant takes none from the canvas: an output of the function, the header of a structure
+/// (what a `match` looks at, the end of a range), an `after:`.
+#[test]
+fn a_constant_whose_reader_takes_none_is_not_attached() {
+    let why = "What reads it takes no constant: an output of the function, the header of a structure, an `after:` or a line that gives it a new name";
+    greyed(why, &["    k = 1.5\n    y = k\n", "    k = 1.5\n    y = core.abs(x, after: k)\n", "    k = 1.5\n    d = k\n    y = core.add(x, d)\n"]);
+    for (line, body) in [
+        ("sel = true", "    sel = true\n    y = match sel {\n        true => yield x\n        false => yield 1.0\n    }\n"),
+        ("n = 3", "    n = 3\n    y = for i in 0..n, carry s = 0.5 {\n        next s = x\n    }\n"),
+    ] {
+        let (hovered, intents) = attach(&function(body), line);
+        assert!(hovered.iter().any(|said| said == why), "{body}\n{hovered:?}");
+        assert_eq!(intents, Vec::new(), "{body}");
+    }
+}
+
+/// A named constant too long for a field (`LITERAL_BYTES`, 4096), whose text the drawing does not give, would be cut.
+#[test]
+fn a_constant_too_long_for_a_field_is_not_attached() {
+    let line = format!("k = \"{}\"", "x".repeat(5000));
+    let text = format!("labcraft 1\n\nuse string\n\nfn main(t: string) -> (y: string) {{\n    {line}\n    y = string.concat(t, k)\n}}\n");
+    let (hovered, intents) = attach(&text, &line);
+    assert!(hovered.iter().any(|said| said == fields::CUT_CONSTANT), "{:?}", hovered.last());
+    assert_eq!(intents, Vec::new());
+}
