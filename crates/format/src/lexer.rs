@@ -205,7 +205,7 @@ pub fn is_name(text: &str) -> bool {
 /// How the editor numbers a name that is taken (N-14): the stem, what goes before the number, and the first number.
 /// `base2`, `base3`…; a base that ends in a digit takes `_` before its number, `e2_2`, so that the number reads apart, and
 /// a base already numbered so goes on with its number, `e2_2` gives `e2_3` (decisions of the owner, 2026-11-18).
-pub fn numbering(base: &str) -> (&str, &'static str, u64) {
+fn numbering(base: &str) -> (&str, &'static str, u64) {
     // `e2_2`: the stem `e2`, numbered from 3.
     let numbered = base.rsplit_once('_').and_then(|(stem, number)| {
         let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) && !number.starts_with('0');
@@ -217,7 +217,7 @@ pub fn numbering(base: &str) -> (&str, &'static str, u64) {
     (stem, gap, first)
 }
 
-/// `base`, or `base2`, `base3`… the first that is free, numbered as [`numbering`] says (N-14).
+/// `base`, or `base2`, `base3`… the first that is free, numbered as `numbering` says (N-14).
 pub fn fresh(base: &str, taken: &BTreeSet<String>) -> String {
     if !taken.contains(base) {
         return base.to_owned();
@@ -227,7 +227,7 @@ pub fn fresh(base: &str, taken: &BTreeSet<String>) -> String {
 }
 
 /// How the editor numbers a copy of `name`, when `name` is one that it gives what feeds an input called `base` (N-14):
-/// `base`, or numbered as [`numbering`] says, `base2`, `e2_2`, and `e2_3` after `e2_2`. The stem, what goes before the
+/// `base`, or numbered as `numbering` says, `base2`, `e2_2`, and `e2_3` after `e2_2`. The stem, what goes before the
 /// number, and the number after its own. None for any other name, which someone chose.
 pub fn numbering_after<'b>(name: &str, base: &'b str) -> Option<(&'b str, &'static str, u64)> {
     if base.is_empty() {

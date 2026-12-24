@@ -950,8 +950,8 @@ layout {
   and is placed automatically. Of the `layout` section, only the `node` and `wire` entries come, and the `frame … size`
   of a structure copied; the signature, the `frame size` of the function, the terminals, `panel` and `icon` do not. A name already taken in the function, a label or the name
   of an output of the function included, gets a suffix (N-14), and its readers in the fragment follow; so does a value, the clause,
-  carry or pattern of a structure included, that has a name that R-1 refuses to it: that of a library that the file then imports, of a type
-  of its library or of an element. A constant whose
+  carry or pattern of a structure included, that has a name that R-1 refuses to it: that of a library that the file or the
+  text pasted imports (`a` for `use a.b`), of a type of the library of the file or of an element. A constant whose
   name nobody chose takes the next number of that name (2.7, "Its name"). The result
   lists the names in `renamed`, and a name that the fragment reads without binding it is left out. A call to a
   library that the project lacks is pasted as written, and `check` says so. One step. Any text that holds a function
