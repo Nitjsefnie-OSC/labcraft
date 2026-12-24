@@ -675,3 +675,21 @@ fn a_constant_that_hides_another_goes_back_on_its_own_input() {
         in_one_step(&mut harness, &both, &written);
     }
 }
+
+/// commands.md 6.7: `node.delete` takes the entry of the node out of `layout`. The clause `duration` of the loop is no node, so
+/// that no node has the name of the entry once the constant is gone.
+#[test]
+fn a_node_deleted_takes_its_entry_though_a_loop_binds_its_name() {
+    let text = |line: &str| {
+        format!(
+            "labcraft 1\n\nuse time\n\nfn main(delays: [duration]) -> (err: error) {{\n{line}    e1 = time.wait(1 s)\n    \
+             err = for duration in delays, carry e = e1 {{\n        e2 = time.wait(duration, err: e)\n        next e = e2\n    }}\n}}\n"
+        )
+    };
+    let harness = on(&format!("{}\nlayout {{\n    node duration at (0, 120)\n}}\n", text("    duration = 200 ms\n")));
+    harness.state().host.send("node.delete", json!({ "file": path(), "nodes": ["duration"] })).take().unwrap().unwrap();
+    let report = harness.state().host.session.borrow_mut().execute("library.check", &json!({})).unwrap();
+    let in_main = |diagnostic: &&Value| diagnostic["file"] == "main.lcf";
+    let said: Vec<_> = report["diagnostics"].as_array().unwrap().iter().filter(in_main).map(|found| found["code"].clone()).collect();
+    assert_eq!((text_of(&harness, path()), said), (text(""), Vec::new()));
+}
