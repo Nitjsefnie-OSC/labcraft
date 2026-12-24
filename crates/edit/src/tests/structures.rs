@@ -780,6 +780,101 @@ fn a_wire_to_the_yield_of_a_structure_that_gives_nothing_adds_an_output() {
     refused_with(&typed(&[]), before, constant, "params.invalid", "to");
 }
 
+/// `m` reads the `a` of its arm, not the line `a` that waits for `m`: the inner `a` hides the outer one (R-3), and the new
+/// structure reads nothing that it gives.
+#[test]
+fn a_structure_that_hides_a_name_is_surrounded() {
+    gives_with(
+        &typed(&[("n", TypeKind::Integer)]),
+        "use core
+
+fn f(n: i32, raw: f64, ok: bool) -> (z: f64) {
+    m = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    a = core.abs(m)
+    z = core.abs(a)
+}
+",
+        with_selector(surround(StructureKind::Match, &["m"]), "n"),
+        "use core
+
+fn f(n: i32, raw: f64, ok: bool) -> (z: f64) {
+    m = match n {
+        _ => {
+            m2 = match ok {
+                true => {
+                    a = core.abs(raw)
+                    b = core.abs(a)
+                    yield b
+                }
+                false => yield raw
+            }
+            yield m2
+        }
+    }
+    a = core.abs(m)
+    z = core.abs(a)
+}
+",
+    );
+}
+
+/// `m` reads the `a` of its arm, not the line `a` that waits for `p`: the inner `a` hides the outer one (R-3), and the call that
+/// takes the place of `p` reads nothing that it gives.
+#[test]
+fn a_node_that_reads_a_structure_that_hides_a_name_is_extracted() {
+    let before = text(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (z: f64) {
+    m = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    p = core.abs(m)
+    a = core.abs(p)
+    z = core.abs(a)
+}
+",
+    );
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let judge = typed(&[("m", TypeKind::Other), ("p", TypeKind::Other)]);
+    let edited =
+        crate::extract(&files, FILE, &["p".to_owned()], "part", "part.lcf", &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = text(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (z: f64) {
+    m = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    p = part(m)
+    a = core.abs(p)
+    z = core.abs(a)
+}
+",
+    );
+    assert_eq!(edited.texts.get(FILE), Some(&after));
+    let made = text("use core\n\nfn part(m: f64) -> (p: f64) {\n    p = core.abs(m)\n}\n");
+    assert_eq!(edited.texts.get("part.lcf"), Some(&made));
+}
+
 // An element parameter (spec 10.1).
 
 #[test]

@@ -815,6 +815,56 @@ fn a_wire_that_closes_a_cycle_is_refused() {
     refused(before, connect("s", "s.b"), "wire.cycle");
 }
 
+/// `y` reads the `a` of its arm, not the line `a` that waits for `c`: the inner `a` hides the outer one (R-3), and `y` waits
+/// for no line.
+#[test]
+fn a_wire_from_a_structure_that_hides_a_name_connects() {
+    let op = Op::WireConnect {
+        file: FILE.to_owned(),
+        from: "y".to_owned(),
+        to: "c.x".to_owned(),
+        replace: true,
+        accept_mismatch: false,
+        arm: None,
+        through: None,
+    };
+    gives(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    c = core.abs(raw)
+    a = core.abs(c)
+    y = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    z = core.abs(a)
+}
+",
+        op,
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    y = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    c = core.abs(y)
+    a = core.abs(c)
+    z = core.abs(a)
+}
+",
+    );
+}
+
 #[test]
 fn a_wire_reaches_only_what_its_input_sees() {
     let before = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = match c {\n        true => {\n            d = core.add(x, 1)\n            yield d\n        }\n        false => yield x\n    }\n    n = for v in [1.0, 2.0] {\n        w = core.abs(v)\n        collect w\n    }\n    s = core.add()\n    y = m\n}\n";

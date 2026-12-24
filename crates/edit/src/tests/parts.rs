@@ -726,6 +726,52 @@ fn add_carry_to(structure: &str, name: &str, initial: Option<&str>) -> Op {
     Op::StructureAddCarry { file: FILE.to_owned(), structure: owned(structure), name: owned(name), initial: initial.map(owned), ty: None }
 }
 
+/// `m` reads the `a` of its arm, not the line `a` that waits for `n`: the inner `a` hides the outer one (R-3), and `m` does not
+/// depend on the loop.
+#[test]
+fn a_loop_collects_a_value_of_a_structure_that_hides_a_name() {
+    gives(
+        "use core
+
+fn f(xs: [f64], raw: f64, ok: bool) -> (z: f64) {
+    m = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    n = for x in xs {
+        last x
+    }
+    a = core.abs(n)
+    z = core.abs(a)
+}
+",
+        Op::StructureAddCollect { file: FILE.to_owned(), structure: owned("n"), value: owned("m"), name: None },
+        "use core
+
+fn f(xs: [f64], raw: f64, ok: bool) -> (z: f64) {
+    m = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    n, m2 = for x in xs {
+        last x
+        collect m
+    }
+    a = core.abs(n)
+    z = core.abs(a)
+}
+",
+    );
+}
+
 #[test]
 fn a_handle_takes_and_loses_arms_as_a_match_does() {
     let before = "fn f(e: error) -> () {\n    #h: _ = handle e {\n        ok => {\n        }\n        _ => {\n        }\n    }\n}\n";

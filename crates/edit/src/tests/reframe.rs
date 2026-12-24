@@ -242,6 +242,47 @@ fn f(x: f64, on: bool) -> (y: f64) {
     );
 }
 
+/// `b` reads the `a` of its arm, not the line `a` that waits for `y`: the inner `a` hides the outer one (R-3), and `y` reads
+/// nothing that it gives.
+#[test]
+fn a_node_moved_into_an_arm_that_hides_a_name_moves() {
+    gives(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    p = core.abs(raw)
+    y = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }
+    a = core.abs(y)
+    z = core.abs(a)
+}
+",
+        reframe(&["p"], Some("y"), Some("true")),
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    y = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            p = core.abs(raw)
+            yield b
+        }
+        false => yield raw
+    }
+    a = core.abs(y)
+    z = core.abs(a)
+}
+",
+    );
+}
+
 /// A name of the new frame that hides what the node reads (R-3).
 #[test]
 fn a_node_moved_where_a_carry_hides_what_it_reads_is_refused() {
