@@ -161,6 +161,15 @@ fn a_paste_leaves_the_name_of_a_type() {
     let libraries = pasted("    v = [1.0, 2.0]\n    #l: t = for dev in v, carry core = 0.0 {\n        next core = core.add(dev, core)\n    }\n");
     let written = &["for dev2 in v, carry core3 = 0.0 {\n", "        next core3 = core.add(dev2, core3)\n"];
     leaves("core2", PLAIN, &[MAKE], "fragment.paste", libraries, written);
+    // The elements `gain` and `level` show an input and an output, which the head of a loop can hide (R-1, R-3): they keep their names.
+    let shown = "fn main(gain: f64) -> (level: f64) {\n    level = gain\n}\n\npanel {\n    control gain: numeric\n    indicator level: numeric\n}\n";
+    let hiding = pasted("    v = [1.0, 2.0]\n    #l: t = for gain in v, carry level = 0.0 {\n        next level = core.add(gain, level)\n    }\n");
+    let written = &["for gain in v, carry level = 0.0 {\n", "        next level = core.add(gain, level)\n"];
+    leaves("x", shown, &[], "fragment.paste", hiding, written);
+    // R-1 refuses to a value the name of an element parameter (spec 10.1), at the head of a loop too.
+    let element = "fn main(stop: element bool) -> () {\n}\n";
+    let named = pasted("    v = [1.0, 2.0]\n    #l: _ = for stop in v {\n        w = core.neg(stop)\n    }\n");
+    leaves("x", element, &[], "fragment.paste", named, &["for stop2 in v {\n", "        w = core.neg(stop2)\n"]);
 }
 
 /// `function.extract`: an error that enters and one that leaves become no `err` where `err` is a type (commands.md 9.8, as when
