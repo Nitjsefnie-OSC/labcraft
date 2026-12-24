@@ -6296,3 +6296,30 @@ fn the_tab_of_the_arm_other_says_other_once() {
     let expected = [Some("other"), Some("other"), Some("other2"), Some("other (err)"), Some("other (other1)"), Some("other (other02)"), None, None];
     assert_eq!(tabs, expected.map(|tab| tab.map(str::to_owned)));
 }
+
+/// The wire that reaches the terminal `input` (`y.x`: cli.md 4.3), which the drawing must have.
+fn drawn_into<'a>(drawing: &'a crate::Drawing, input: &str) -> &'a crate::Group {
+    let into = |group: &&crate::Group| group.wire.as_ref().is_some_and(|wire| wire.to.iter().any(|to| to == input));
+    drawing.groups.iter().find(into).unwrap_or_else(|| panic!("no wire into {input}"))
+}
+
+/// Notation 3.3: a field access is no node; the wire starts at the struct and carries, just before the terminal, the pill of
+/// the field. `m = s.low` is one, and `y` reads it by the name `m`.
+#[test]
+fn the_wire_to_a_reader_of_a_named_field_shows_the_field() {
+    let limits = "labcraft 1\n\ntype Limits = struct { low: f64, high: f64 }\n";
+    let texts = |body: &str| {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(s: Limits) -> (y: f64) {{\n{body}}}\n");
+        let drawing = drawing_with(&[("main.lcf", &main), ("Limits.lct", limits)]);
+        let group = drawn_into(&drawing, "y.x");
+        assert_eq!(group.wire.as_ref().and_then(|wire| wire.from.as_deref()), Some("fn.s"));
+        let runs = group.shapes.iter().filter_map(|shape| match shape {
+            Shape::Text { runs, .. } => Some(runs.iter().map(|run| run.text.as_str()).collect::<String>()),
+            _ => None,
+        });
+        runs.collect::<Vec<_>>()
+    };
+    let has_the_pill = |body: &str| texts(body).iter().any(|text| text == ".low");
+    assert!(has_the_pill("    y = core.abs(s.low)\n"), "read as an argument");
+    assert!(has_the_pill("    m = s.low\n    y = core.abs(m)\n"), "read by its name");
+}

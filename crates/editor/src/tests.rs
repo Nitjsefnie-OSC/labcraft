@@ -1791,6 +1791,23 @@ fn a_drawing_that_comes_while_a_wire_is_drawn_keeps_it() {
     assert!(matches!(intents.as_slice(), [Intent::Select(selection)] if selection.wires.contains(&WireName::new("a -> b.a"))), "{intents:?}");
 }
 
+/// Notation 2.6: Delete on an input of the function takes away every wire of its value, also one that reads it by a second name.
+#[test]
+fn delete_on_an_input_of_the_function_names_the_wire_of_a_second_name() {
+    let wires = |body: &str| {
+        let drawn = drawing(&format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> (z: f64) {{\n{body}}}\n"), &ViewState::default());
+        let from_x = |group: &labcraft_diagram::Group| {
+            group.wire.as_ref().is_some_and(|wire| wire.from.as_deref() == Some("fn.x") && wire.to.iter().any(|to| to == "z.a"))
+        };
+        assert!(drawn.groups.iter().any(from_x), "a wire from `x` to `z.a`");
+        let (_, mut canvas) = canvas_of(&drawn);
+        canvas.port_focus = drawn.ports.iter().position(|port| !port.input && port.name == "x");
+        canvas.wires_of_terminal(None)
+    };
+    assert_eq!(wires("    z = core.add(x, 1.0)\n"), [WireName::new("x -> z.a")]);
+    assert_eq!(wires("    m = x\n    z = core.add(m, 1.0)\n"), [WireName::new("m -> z.a")]);
+}
+
 /// The path of the first reader of the wire of `value`, in hundredths, and the origin of its frame.
 fn path_of(drawing: &Drawing, value: &str) -> (Vec<(i64, i64)>, (i64, i64)) {
     let wire = drawing.groups.iter().find_map(|group| group.wire.as_ref().filter(|wire| wire.value == value)).unwrap();
