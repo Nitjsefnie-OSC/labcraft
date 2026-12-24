@@ -846,6 +846,23 @@ fn a_structure_surrounds_its_nodes_where_they_are() {
     assert!(float.message.contains("`f64`"), "{}", float.message);
 }
 
+/// Two nodes bound to outputs of the function that call the same function: each takes inside the name that inserting it would
+/// give, and the second is numbered (commands.md 9.6, N-14). By hand: `core.abs` gives `abs`, then `abs2`, in the order of the
+/// lines, and the outputs keep `y` and `z`.
+#[test]
+fn two_nodes_of_one_function_surrounded_take_two_names() {
+    let (mut session, memory) = session();
+    memory.put(
+        "/p/h.lcf",
+        "labcraft 1\n\nuse core\n\nfn h(a: f64, b: f64, on: bool) -> (y: f64, z: f64) {\n    y = core.abs(a)\n    z = core.abs(b)\n}\n",
+    );
+    let result = ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "kind": "match", "selector": "on", "nodes": ["y", "z"] }));
+    assert_eq!(result["renamed"], json!([{ "file": "h.lcf", "from": "y", "to": "abs" }, { "file": "h.lcf", "from": "z", "to": "abs2" }]));
+    let after = text(&memory, "/p/h.lcf");
+    let surrounded = "    y, z = match on {\n        true => {\n            abs = core.abs(a)\n            abs2 = core.abs(b)\n            yield (abs, abs2)\n        }\n        false => yield (?, ?)\n    }\n";
+    assert!(after.contains(surrounded), "{after}");
+}
+
 /// A wire out of a loop takes the value out as a carry of its type, which the check gives, or as a `last` (commands.md
 /// 6.7, `through`); a part of a structure is one step, undone at once.
 #[test]
