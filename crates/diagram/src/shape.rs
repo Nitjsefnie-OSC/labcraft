@@ -1052,8 +1052,8 @@ pub struct ElementBox {
     pub opening: Opening,
 }
 
-/// The terminal that a named constant goes back onto (notation 2.7, "Moving"): one with a single reader, of no size, whose
-/// name nobody chose.
+/// The terminal that a named constant goes back onto (notation 2.7, "Moving"): the input of a node that holds the constant
+/// alone, when the text names the constant nowhere else, for a constant of no size whose name nobody chose.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Home {

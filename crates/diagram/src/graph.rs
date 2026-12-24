@@ -177,8 +177,17 @@ pub enum Kind<'a> {
     /// a named constant as the file writes it, escapes kept, for the field of a double-click on its pill (notation 2.6);
     /// none for a construction, and above `LITERAL_BYTES`. `unnamed`: its name is not drawn beside it, since nobody chose
     /// it (2.7). `operand`: what the line writes, none for a construction. `enlarged`: the size that its entry of `layout`
-    /// gives, for a text or an array, and what it shows.
-    Constant { name: String, value: Constant, literal: Option<String>, unnamed: bool, operand: Option<&'a Operand>, enlarged: Option<Enlarged> },
+    /// gives, for a text or an array, and what it shows. `reader`: the input that holds the constant alone, by its node and
+    /// its place there, when the text names the constant nowhere else.
+    Constant {
+        name: String,
+        value: Constant,
+        literal: Option<String>,
+        unnamed: bool,
+        operand: Option<&'a Operand>,
+        enlarged: Option<Enlarged>,
+        reader: Option<(usize, usize)>,
+    },
     /// A `loop`, a `for`, a `match` or a `handle`: a frame around its bodies (notation 5).
     Structure(Structure),
 }
@@ -1057,6 +1066,7 @@ impl<'a> Builder<'a> {
         }
         self.wires(&mut graph, &walked, &mut flow, &mut counts, max_terminals)?;
         self.hide_given_names(&mut graph, &flow);
+        self.find_only_readers(&mut graph, &flow);
         for body in &mut graph.bodies {
             let owner = body.owner.and_then(|owner| graph.nodes.get(owner)).and_then(|node| match &node.kind {
                 Kind::Structure(structure) => Some(structure.kind),
@@ -1117,6 +1127,46 @@ impl<'a> Builder<'a> {
         for (index, node) in graph.nodes.iter_mut().enumerate() {
             if let Kind::Constant { name, unnamed, .. } = &mut node.kind {
                 *unnamed = hidden.contains(&index) || constant::given(name, labcraft_format::NAMELESS);
+            }
+        }
+    }
+
+    /// Finds the `reader` of each named constant. What `check` resolved has every name of the text once, also where the
+    /// graph has no wire: a second name (`d = k`), a label in an `after:`, an array in a construction folded. A read of a second
+    /// name counts for the constant too, beside the line that gives that name.
+    fn find_only_readers(&self, graph: &mut Graph<'_>, flow: &flow::Flow) {
+        let node_of = |def: Id| match flow.defined_at(def) {
+            Some(End::Node { node, .. }) => Some(node),
+            _ => None,
+        };
+        let mut named = vec![0_usize; graph.nodes.len()];
+        for meaning in self.resolved().meanings() {
+            let node = match *meaning {
+                Meaning::Value(def) | Meaning::ArrayOfValue(def) => node_of(def),
+                Meaning::Label(label) => flow.label_node.get(&label).copied(),
+                _ => None,
+            };
+            if let Some(count) = node.and_then(|node| named.get_mut(node)) {
+                *count += 1;
+            }
+        }
+        let mut readers: Vec<(usize, (usize, usize))> = Vec::new();
+        for (index, node) in graph.nodes.iter().enumerate() {
+            for (terminal, input) in node.inputs.iter().enumerate() {
+                // An input that has a constant beside its read holds an array, and a text with a `.` reads a field.
+                if let ([(read, text)], None) = (input.reads.as_slice(), &input.constant)
+                    && !text.contains('.')
+                    && let Meaning::Value(def) = self.resolved().of(*read)
+                    && let Some(constant) = node_of(def)
+                    && named.get(constant) == Some(&1)
+                {
+                    readers.push((constant, (index, terminal)));
+                }
+            }
+        }
+        for (constant, found) in readers {
+            if let Some(Kind::Constant { reader, .. }) = graph.nodes.get_mut(constant).map(|node| &mut node.kind) {
+                *reader = Some(found);
             }
         }
     }
@@ -1470,6 +1520,7 @@ impl<'a> Builder<'a> {
                         unnamed: false,
                         operand: Some(operand),
                         enlarged: None,
+                        reader: None,
                     };
                     (kind, Vec::new(), vec![self.output_of(targets, 0, "value")], false, false)
                 }
@@ -2256,7 +2307,7 @@ impl<'a> Builder<'a> {
         if self.fold && lit.fields.iter().all(|field| is_constant(&field.value, self.resolved())) {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
             let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
-            return (Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None }, Vec::new());
+            return (Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, reader: None }, Vec::new());
         }
         let declared: Vec<Name> = match self.types().get(definition(self.types(), &self.checked.libraries, ty)) {
             Ty::Struct(fields) => fields.iter().map(|(name, _)| *name).collect(),
