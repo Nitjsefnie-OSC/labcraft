@@ -2,7 +2,8 @@
 //! commands.md 9.6 and 9.2, spec 6 and 5.2 (the order of lines: by name among those ready, `collect` and `until` last in a
 //! loop body), and notation 2.4 (a value bound to an output takes the name of its node when it leaves it).
 
-use std::collections::BTreeMap;
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 
 use labcraft_types::{Diagnostic, Limits};
 
@@ -241,6 +242,34 @@ fn the_error_chain_goes_through_the_other_arms_and_through_a_carry() {
         surround(StructureKind::Loop, &["#close"]),
         "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = loop carry err2 = e1 {\n        #close: e2_2 = visa.close(s, err: err2)\n        next err2 = e2_2\n        until ?\n    }\n    err = e2\n}\n",
     );
+}
+
+/// A judge of a library that has a type `abs`, which counts how many times it is asked for the types.
+struct Counted(Cell<usize>);
+
+impl Judge for Counted {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        Table.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        Table.errors(file, text)
+    }
+    fn refused_types(&self, _: &str) -> BTreeSet<String> {
+        self.0.set(self.0.get() + 1);
+        BTreeSet::from(["abs".to_owned()])
+    }
+}
+
+/// A command that gives several names (`abs2`, since `abs` is a type, and `product`: N-14) asks for the types of the library once,
+/// which can hold very many.
+#[test]
+fn the_types_of_the_library_are_asked_once_for_all_the_names_of_a_command() {
+    let judge = Counted(Cell::new(0));
+    let before = "use core\n\nfn f(x: f64) -> (y: f64, z: f64) {\n    y = core.abs(x)\n    z = core.mul(x, x)\n}\n";
+    let edited = run_with(&judge, before, surround(StructureKind::Loop, &["y", "z"])).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+    assert!(after.contains("abs2 = core.abs(x)\n") && after.contains("product = core.mul(x, x)\n"), "{after}");
+    assert_eq!(judge.0.get(), 1);
 }
 
 #[test]

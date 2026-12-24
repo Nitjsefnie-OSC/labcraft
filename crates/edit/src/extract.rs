@@ -101,9 +101,9 @@ pub fn extract(
         }
     }
 
-    // The error chain: exactly one error in and one out, when no other value of the new function bears `err`.
+    // The error chain: exactly one error in and one out, when no other value of the new function bears `err`, nor a type.
     // It goes last on each side (spec 7).
-    let chain = match chain(&clip, &inputs, &outputs)? {
+    let chain = match chain(&clip, judge, &inputs, &outputs)? {
         Some((entering, leaving)) => {
             let input = inputs.remove(entering);
             inputs.push(input);
@@ -125,7 +125,7 @@ pub fn extract(
                 .into_iter()
                 .find(|value| value.name == err && matches!(value.bound, Bound::Line(..)))
                 .ok_or_else(|| EditError::internal("the error that leaves went"))?;
-            let to = crate::names::fresh(ERR, &crate::names::taken(&clip));
+            let to = fresh(ERR, &crate::names::taken_for_a_value(&clip, judge));
             let name = clip.intern(&to);
             crate::names::rename(&mut clip, judge, &value, name)?;
             rename_items(&mut items, err, name);
@@ -342,15 +342,16 @@ fn reads_outside(
 }
 
 /// The places of the error chain among the inputs and the outputs, when exactly one error enters and one leaves, and no
-/// other value of the new function bears `err`.
-fn chain(clip: &Edit, inputs: &[Crossing], outputs: &[Crossing]) -> Result<Option<(usize, usize)>, EditError> {
+/// other value of the new function bears `err`, nor a type of the library, whose name R-1 refuses to a value.
+fn chain(clip: &Edit, judge: &dyn Judge, inputs: &[Crossing], outputs: &[Crossing]) -> Result<Option<(usize, usize)>, EditError> {
     let entering: Vec<usize> = inputs.iter().enumerate().filter(|(_, found)| found.error).map(|(index, _)| index).collect();
     let leaving: Vec<usize> = outputs.iter().enumerate().filter(|(_, found)| found.error).map(|(index, _)| index).collect();
     let ([entering], [leaving]) = (entering.as_slice(), leaving.as_slice()) else { return Ok(None) };
     let is_err = |name: Name| clip.text(name) == ERR;
     let other = |list: &[Crossing], chosen: usize| list.iter().enumerate().any(|(index, found)| index != chosen && is_err(found.name));
     let leaving_name = outputs.get(*leaving).map(|found| found.name);
-    let other_err = other(inputs, *entering)
+    let other_err = clip.refused_types(judge).contains(ERR)
+        || other(inputs, *entering)
         || other(outputs, *leaving)
         || scope::values(clip.body_function()?).iter().any(|value| is_err(value.name) && Some(value.name) != leaving_name);
     Ok((!other_err).then_some((*entering, *leaving)))

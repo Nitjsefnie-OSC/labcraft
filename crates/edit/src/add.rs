@@ -1,7 +1,7 @@
 //! `node.add` and `constant.add` (commands.md 6.7): a new line in the body of the function, named at once (N-14), with
 //! its required inputs unwired (`LC2101`, 9.1), and an entry of `layout` when it is given a place.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_format::{is_name, read};
 use labcraft_graph::{
@@ -10,7 +10,7 @@ use labcraft_graph::{
 use labcraft_types::Name;
 
 use crate::model::Edit;
-use crate::names::{fresh, given, of_output, taken};
+use crate::names::{fresh, given, of_output, refused, taken, taken_for_a_value};
 use crate::refs::NodeName;
 use crate::scope::{self, Step};
 use crate::wire::FORMAT;
@@ -46,6 +46,7 @@ pub(crate) fn node(
     // The `use` that this command adds takes the name of its library too (R-1), as one already in the file does.
     let mut taken = taken(edit);
     taken.extend(callable.library.clone());
+    let for_a_value = |edit: &Edit| -> BTreeSet<String> { taken.union(&refused(edit, judge)).cloned().collect() };
     let path = path_of(edit, &segments);
     let id = edit.id();
     let mut statement = Statement {
@@ -76,7 +77,7 @@ pub(crate) fn node(
             } else {
                 let first = match name {
                     Some(text) => given(text, &taken, "name")?,
-                    None => fresh(&of_output(&callable, call, 0).unwrap_or_else(|| "node".to_owned()), &taken),
+                    None => fresh(&of_output(&callable, call, 0).unwrap_or_else(|| "node".to_owned()), &for_a_value(edit)),
                 };
                 let mut targets = Vec::with_capacity(callable.outputs.len());
                 let first_name = edit.intern(&first);
@@ -91,7 +92,7 @@ pub(crate) fn node(
         Kind::Struct | Kind::Variant => {
             let first = match name {
                 Some(text) => given(text, &taken, "name")?,
-                None => fresh(&of_output(&callable, call, 0).unwrap_or_else(|| "value".to_owned()), &taken),
+                None => fresh(&of_output(&callable, call, 0).unwrap_or_else(|| "value".to_owned()), &for_a_value(edit)),
             };
             let value = if callable.kind == Kind::Struct {
                 let mut fields = Vec::with_capacity(callable.inputs.len());
@@ -137,10 +138,9 @@ pub(crate) fn constant(
 ) -> Result<(), EditError> {
     let operand = read_named_constant(edit, judge, value)?;
     crate::imports::import_operand(edit, judge, &operand, name, edited)?;
-    let taken = taken(edit);
     let named = match name {
-        Some(text) => given(text, &taken, "name")?,
-        None => fresh("constant", &taken),
+        Some(text) => given(text, &taken(edit), "name")?,
+        None => fresh("constant", &taken_for_a_value(edit, judge)),
     };
     let target = edit.intern(&named);
     let id = edit.id();

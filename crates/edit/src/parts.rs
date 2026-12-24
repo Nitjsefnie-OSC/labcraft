@@ -11,7 +11,7 @@ use labcraft_types::Name;
 use crate::delete::{Reader, forget_in_layout, label_readers, readers, refuse_sources, take_out};
 use crate::frame::Source;
 use crate::model::Edit;
-use crate::names::{fresh, given, taken};
+use crate::names::{fresh, given, taken, taken_for_a_value};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, Bound, Loc, Value};
 use crate::wire::unbind_next;
@@ -514,7 +514,7 @@ pub(crate) fn add_carry(
         None => Operand::Hole(edit.id()),
     };
     // The frame around may have the name already, which the carry hides in the body alone: its output is numbered (N-14).
-    let output = fresh(&name, &taken(edit));
+    let output = fresh(&name, &taken_for_a_value(edit, judge));
     let (carry, target) = (edit.intern(&name), edit.intern(&output));
     push_carry(edit, &loc, carry, target, ty, value)?;
     edited.names.insert("output", output);
@@ -618,10 +618,9 @@ pub(crate) fn add_clause(
     }
     let found = over.array.as_ref().map(|array| crate::surround::type_of(edit, judge, array));
     let base = crate::surround::element_base(edit, &over, found.as_ref())?;
-    let chosen = taken(edit);
     let name = match name {
-        Some(text) => given(text.trim(), &chosen, "name")?,
-        None => fresh(&base, &chosen),
+        Some(text) => given(text.trim(), &taken(edit), "name")?,
+        None => fresh(&base, &taken_for_a_value(edit, judge)),
     };
     let clause = match read_one(edit, &format!("    _ = for {name} in {} {{\n    }}\n", over.text)) {
         Ok(Some(Statement { kind: StatementKind::Binding { value: Rhs::For(each), .. }, .. })) => each.clauses.into_iter().next(),
@@ -652,12 +651,11 @@ pub(crate) fn add_gather(
     let collected = operand_of(edit, value, &loc.sub(0), &loc, "value")?;
     // A constant that names a library brings its `use` (commands.md 9.2); a value read, a bare name, names none.
     crate::imports::import_operand(edit, judge, &collected, name.map(str::trim), edited)?;
-    let chosen = taken(edit);
     let name = match name {
-        Some(text) => given(text.trim(), &chosen, "name")?,
+        Some(text) => given(text.trim(), &taken(edit), "name")?,
         None => {
             let base = if is_name(value.trim()) { value.trim().to_owned() } else { "collected".to_owned() };
-            fresh(&base, &chosen)
+            fresh(&base, &taken_for_a_value(edit, judge))
         }
     };
     let output = edit.intern(&name);
@@ -1193,7 +1191,7 @@ fn carry_into_gather(
         ));
     }
     let named = match lines.first() {
-        Some(&(_, false)) => Some(edit.intern(&fresh(edit.text(carry), &taken(edit)))),
+        Some(&(_, false)) => Some(edit.intern(&fresh(edit.text(carry), &taken_for_a_value(edit, judge)))),
         _ => None,
     };
     let (line_id, path_id, hole_id) = (edit.id(), edit.id(), edit.id());

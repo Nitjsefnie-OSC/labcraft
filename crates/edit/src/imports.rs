@@ -9,7 +9,7 @@ use labcraft_graph::{Arg, Arm, Constant, Operand, Path, Pattern, TypeExpr};
 use labcraft_types::Limits;
 
 use crate::model::Edit;
-use crate::names::{fresh, rename_everywhere, taken};
+use crate::names::{fresh, rename_everywhere, taken_for_a_value};
 use crate::scope::{self, Bound};
 use crate::{EditError, Edited, Judge, Renamed};
 
@@ -239,7 +239,7 @@ pub(crate) fn rename_values(
             )
             .of("name"));
         }
-        let mut free = taken(edit);
+        let mut free = taken_for_a_value(edit, judge);
         free.extend(also_taken.iter().cloned());
         // One name for all of them: the values that hid one another (R-3) still do.
         let new = fresh(library, &free);

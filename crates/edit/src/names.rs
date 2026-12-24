@@ -3,7 +3,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use labcraft_format::{is_name, numbering, numbering_after};
+pub(crate) use labcraft_format::fresh;
+use labcraft_format::{is_name, numbering_after};
 use labcraft_graph::{Arg, ClauseKind, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind, Target, Terminal};
 use labcraft_types::Name;
 
@@ -34,13 +35,26 @@ pub(crate) fn taken(edit: &Edit) -> BTreeSet<String> {
     taken
 }
 
-/// `base`, or `base2`, `base3`… the first that is free, numbered as [`numbering`] says (N-14).
-pub(crate) fn fresh(base: &str, taken: &BTreeSet<String>) -> String {
-    if !taken.contains(base) {
-        return base.to_owned();
-    }
-    let (stem, gap, first) = numbering(base);
-    (first..).map(|n| format!("{stem}{gap}{n}")).find(|name| !taken.contains(name)).unwrap_or_else(|| base.to_owned())
+/// The names that R-1 refuses to a value, those of the libraries apart, which [`taken`] has: the types of the library that a path
+/// can name, and the elements that the function can name, but one that shows an input or an output.
+pub(crate) fn refused(edit: &Edit, judge: &dyn Judge) -> BTreeSet<String> {
+    let mut refused = edit.refused_types(judge).clone();
+    let Some(function) = edit.function() else { return refused };
+    let (params, outputs) = (&function.signature.params, &function.signature.outputs);
+    let inputs = params.iter().filter(|param| !param.element).map(|param| param.name);
+    let shown: HashSet<Name> = inputs.chain(outputs.iter().map(|output| output.name)).collect();
+    let items = edit.file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name).filter(|name| !shown.contains(name));
+    let elements = params.iter().filter(|param| param.element).map(|param| param.name).chain(items);
+    refused.extend(elements.map(|name| edit.text(name).to_owned()));
+    refused
+}
+
+/// The names that the name of a value given by a command leaves (N-14): those [`taken`] and those [`refused`]. A name that the
+/// caller gives leaves the first alone, which `check` judges for the rest, and so does a label, which is no value.
+pub(crate) fn taken_for_a_value(edit: &Edit, judge: &dyn Judge) -> BTreeSet<String> {
+    let mut taken = taken(edit);
+    taken.extend(refused(edit, judge));
+    taken
 }
 
 /// The name of a copy of the constant `name`, which nobody chose, given for an input called `base`: the next number after
@@ -412,22 +426,4 @@ pub fn writes_name(text: &str, name: &str) -> bool {
         let after = text.get(at + found.len()..).and_then(|after| after.chars().next());
         !before.into_iter().chain(after).any(labcraft_format::is_name_char)
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::fresh;
-
-    /// N-14, written by hand: `b` gives `b2`, `e2` gives `e2_2`, and `e2_2` goes on to `e2_3`.
-    #[test]
-    fn a_name_numbered_after_a_digit_goes_on_with_its_number() {
-        let taken: BTreeSet<String> = ["b", "b2", "e2", "e2_2", "x_2"].iter().map(|name| (*name).to_owned()).collect();
-        assert_eq!(fresh("b", &taken), "b3");
-        assert_eq!(fresh("e2", &taken), "e2_3");
-        assert_eq!(fresh("e2_2", &taken), "e2_3");
-        assert_eq!(fresh("x_2", &taken), "x_2_2");
-        assert_eq!(fresh("free", &taken), "free");
-    }
 }

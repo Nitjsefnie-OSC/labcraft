@@ -1567,8 +1567,8 @@ pub fn svg_not_drawn(function: &FunctionRef, diagnostics: &[Diagnostic], theme: 
 
 ### 11.4 `editor` (L7)
 
-The canvas that a Craft app can embed (D-27). It depends on `diagram` and on egui only: no engine, no file, no
-window. It embeds Hack, and `editor::install_fonts` adds the family of the notation to the fonts of its host.
+The canvas that a Craft app can embed (D-27). It depends on egui, and on `diagram`, `check`, `format` and `types` below it: no
+engine, no file, no window. It embeds Hack, and `editor::install_fonts` adds the family of the notation to the fonts of its host.
 epaint panics on a family with no face, and fonts that a host sets take effect only at the next pass: so `show`
 looks, at each frame, whether the family is there, and when it is not (a host that never called
 `install_fonts`, or set its fonts again without it), installs it and paints that frame without text.
@@ -2280,7 +2280,8 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   `node.delete` takes them (9.1), a `node … at` entry for each node that has a name (its entry, or where the drawing
   places it), the `wire` entries between them (an order wire from a label too), and the `use` lines whose library the
   text names; the paste reads the text into the names of the file, takes out what the fragment reads without binding it
-  where it reads it (R-3), gives a suffix to each name of a line and each label already taken in the function, free of
+  where it reads it (R-3), gives a suffix to each name of a line and each label already taken in the function, and to each
+  value, bound by a line or by the head of a structure, whose name R-1 refuses to it (a library, a type, an element), free of
   every name of the fragment (N-14), in one pass, moves its `node` and `wire` entries so that the top-left corner of its
   nodes is at `at`, and adds the `use` lines whose library the text names. Both find the nodes through one index of how
   `layout` names them, so that each stays near linear in the size of the function.

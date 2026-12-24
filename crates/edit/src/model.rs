@@ -1,7 +1,7 @@
 //! One file being edited: its model in canonical form, the names it interns, and the way back to text.
 
-use std::cell::RefCell;
-use std::collections::HashMap;
+use std::cell::{OnceCell, RefCell};
+use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
 use labcraft_format::{canonicalize, format, read};
@@ -9,7 +9,7 @@ use labcraft_graph::{Decl, File, Function, Id, SourceMap};
 use labcraft_types::{Interner, Limits, Name, Report};
 
 use crate::scope::{self, Loc};
-use crate::{Callable, EditError, Input};
+use crate::{Callable, EditError, Input, Judge};
 
 #[derive(Clone)]
 pub(crate) struct Edit {
@@ -31,6 +31,8 @@ pub(crate) struct Edit {
     limits: Limits,
     /// What [`Edit::inputs_apart`] was told of each callee.
     apart: RefCell<HashMap<String, Option<Rc<Inputs>>>>,
+    /// What [`Edit::refused_types`] was told.
+    refused_types: OnceCell<BTreeSet<String>>,
 }
 
 /// The inputs of a callee in order, and the place of each by its name, the first of a name.
@@ -106,6 +108,7 @@ impl Edit {
             next,
             limits,
             apart: RefCell::default(),
+            refused_types: OnceCell::new(),
         })
     }
 
@@ -122,6 +125,7 @@ impl Edit {
             next: self.next,
             limits: self.limits.clone(),
             apart: self.apart.clone(),
+            refused_types: self.refused_types.clone(),
         }
     }
 
@@ -141,6 +145,12 @@ impl Edit {
         });
         self.apart.borrow_mut().insert(call, found.clone());
         found
+    }
+
+    /// The types of the library of the file whose name R-1 refuses to a value ([`Judge::refused_types`]), asked once: a command
+    /// can give many names, in a library of many types.
+    pub fn refused_types(&self, judge: &dyn Judge) -> &BTreeSet<String> {
+        self.refused_types.get_or_init(|| judge.refused_types(&self.path))
     }
 
     pub fn function(&self) -> Option<&Function> {

@@ -850,7 +850,8 @@ structure selected:
   field, on the names of the sources, the lines under the titles `Controls`, `Element parameters`, `Notifiers` and `Time`, the arrows, Enter and Escape. A line is the
   arm it writes, with the kind of its control or its type: `gain(x)`, `stop` for a `button` (`stop(x)` when `held`), `quit(x)`, `timeout 1 s`; those
   that have an arm already are not there, nor what an arm cannot wait on: the control of an input or an output of the function (R-23), a
-  notifier that depends on the structure. `x` is numbered when a value, an element or a library that the file imports (`a` for `use a.b`) has that name (N-14, R-1). One
+  notifier that depends on the structure. `x` is numbered when a value, an element, a library that the file imports (`a` for `use a.b`) or a type of its library
+  (except an opaque type or an alias of one) has that name (N-14, R-1). One
   chosen is `structure.add_arm`, one step, and its tab is shown. "Type it…", at the bottom, opens the field above on what was searched, its cursor at the end, the source typed
   as the text writes it, over the list of the sources, chosen as when surrounding. A search that says more than a name, as `timeout 5 s`,
   chooses that line. "With its value", in the context menu, after
@@ -948,7 +949,9 @@ layout {
   each one that has an entry is fixed: what the diagram showed, the file keeps (2.4); a node without a name has none,
   and is placed automatically. Of the `layout` section, only the `node` and `wire` entries come, and the `frame … size`
   of a structure copied; the signature, the `frame size` of the function, the terminals, `panel` and `icon` do not. A name already taken in the function, a label or the name
-  of an output of the function included, gets a suffix (N-14), and its readers in the fragment follow: a constant whose
+  of an output of the function included, gets a suffix (N-14), and its readers in the fragment follow; so does a value, the clause,
+  carry or pattern of a structure included, that has a name that R-1 refuses to it: that of a library that the file then imports, of a type
+  of its library or of an element. A constant whose
   name nobody chose takes the next number of that name (2.7, "Its name"). The result
   lists the names in `renamed`, and a name that the fragment reads without binding it is left out. A call to a
   library that the project lacks is pasted as written, and `check` says so. One step. Any text that holds a function

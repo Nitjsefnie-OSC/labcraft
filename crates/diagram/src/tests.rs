@@ -5892,6 +5892,22 @@ fn the_names_that_the_imports_bind_are_on_the_drawing() {
     assert_eq!(drawing.imported.iter().map(String::as_str).collect::<Vec<_>>(), ["a", "core"]);
 }
 
+/// R-1: the types of the library of the file that show what they hold, not an opaque type, nor an alias of one, nor a type of
+/// another library.
+#[test]
+fn the_types_whose_names_no_value_takes_are_on_the_drawing() {
+    let files = [
+        ("main.lcf", "labcraft 1\n\nuse a\n\nfn main(x: f64) -> (y: f64) {\n    y = x\n}\n"),
+        ("mode.lct", "labcraft 1\n\ntype mode = enum { Fast, Slow }\n"),
+        ("level.lct", "labcraft 1\n\ntype level = f64\n"),
+        ("port.lct", "labcraft 1\n\ntype port = opaque\n"),
+        ("link.lct", "labcraft 1\n\ntype link = port\n"),
+        ("a/gate.lct", "labcraft 1\n\ntype gate = enum { Open, Shut }\n"),
+    ];
+    let drawing = drawing_with(&files);
+    assert_eq!(drawing.refused_types.iter().map(String::as_str).collect::<Vec<_>>(), ["level", "mode"]);
+}
+
 /// A queue made and used by two loops, and a notifier: the program of the tests of the channels (notation 4.1).
 const CHANNELS: &str = "labcraft 1\n\nuse notifier\nuse queue\n\n/// Two channels.\nfn main(x: f64) -> (y: f64, z: f64, err: error) {\n    q, e1 = queue.new<f64>(capacity: 4)\n    e2 = queue.enqueue(q, x, err: e1)\n    y, e3 = queue.dequeue(q, err: e2)\n    err = queue.close(q, err: e3)\n    n = notifier.new(initial: x)\n    z = notifier.latest(n)\n}\n";
 

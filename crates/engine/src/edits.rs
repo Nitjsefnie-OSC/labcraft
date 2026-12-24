@@ -1082,6 +1082,12 @@ impl Judge for SessionJudge<'_> {
             .any(|used| names.resolve(used.path.first) == name)
     }
 
+    fn refused_types(&self, file: &str) -> BTreeSet<String> {
+        let Some((checked, names)) = self.checked() else { return BTreeSet::new() };
+        let library = checked.files.iter().find(|found| found.shown == file).and_then(|found| checked.libraries.get(found.library as usize));
+        library.map(|library| library.refused_types(names)).unwrap_or_default()
+    }
+
     fn library_of_path(&self, file: &str, path: &str, of_a_value: bool) -> Option<String> {
         // The prefixes of the path, the longest first, the whole path left out: `a.b`, then `a`, for `a.b.T.V`. The first
         // that names a library is the library; for the first name of a value, only when the rest of the path is found

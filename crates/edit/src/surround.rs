@@ -14,7 +14,7 @@ use crate::fragment;
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Look, designate, designation, pick_place, point_of, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename, taken};
+use crate::names::{fresh, rename, taken_for_a_value};
 use crate::places::{operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
@@ -238,7 +238,7 @@ pub(crate) fn surround(
     let is_output_of_function = |name: Name| frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == name);
     let values = scope::values(&function);
     let mut outputs: Vec<Output> = Vec::new();
-    let mut chosen: BTreeSet<String> = taken(edit);
+    let mut chosen: BTreeSet<String> = taken_for_a_value(edit, judge);
     for (rank, loc) in locs.iter().enumerate() {
         let Some(statement) = scope::statement(&function, loc) else { continue };
         let StatementKind::Binding { targets, .. } = &statement.kind else { continue };
@@ -608,7 +608,7 @@ fn empty(edit: &mut Edit, judge: &dyn Judge, within: &Within, given: &Given, edi
         event_of(edit, &function, text, &frame)?;
     }
     let type_of = |value: &Value| type_now(edit, judge, value);
-    let chosen = taken(edit);
+    let chosen = taken_for_a_value(edit, judge);
     let selector_type = selector_value.as_ref().map(&type_of);
     let over_type = over.as_ref().map(|over| over.array.as_ref().map(&type_of).unwrap_or_default());
     let mut structure = head(edit, given, selector_value.as_ref().zip(selector_type), over.as_ref().zip(over_type), &chosen)?;
