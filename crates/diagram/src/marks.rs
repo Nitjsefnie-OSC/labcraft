@@ -107,14 +107,16 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
                             }
                             continue;
                         }
-                        if of.value != *value || (wire.to.is_none() && wire.from.is_some() && wire.from != of.from) {
+                        if wire.to.is_none() && wire.from.is_some() && wire.from != of.from {
                             continue;
                         }
-                        let path = match &wire.to {
-                            Some(to) => of.readers.iter().find(|(form, _)| form.as_ref() == Some(to)),
-                            None => of.readers.first(),
-                        };
-                        if let Some((_, points)) = path {
+                        // A group bears one name, and a reader may read its value by another (`m = x`), which its entry says, at the
+                        // same rank as the reader: `m -> z.a`.
+                        let read_as = |rank: usize| of.entries.get(rank)?.as_deref()?.split_once(" -> ").map(|(name, _)| name);
+                        let path = of.readers.iter().enumerate().find(|(rank, (form, _))| {
+                            (wire.to.is_none() || *form == wire.to) && (of.value == *value || read_as(*rank) == Some(value.as_str()))
+                        });
+                        if let Some((_, (_, points))) = path {
                             shapes.push(Shape::Wire { points: points.clone(), style: invalid(group) });
                         }
                     }
