@@ -2156,6 +2156,183 @@ fn a_text_typed_is_written_after_a_pause_when_it_parses() {
     shot(&mut harness, "text-written");
 }
 
+/// Ctrl+S pressed and released, after the events given, in one frame: 0.25 s on the clock of the harness, half of the pause
+/// of the keys. `key_press_modifiers` takes four frames, in which the pause would end. Without the release, egui takes the
+/// next press for a repeat, which runs no command.
+fn ctrl_s_after(harness: &mut Harness<'_, State>, events: impl IntoIterator<Item = egui::Event>) {
+    harness.input_mut().events.extend(events);
+    let modifiers = Modifiers::COMMAND;
+    for pressed in [true, false] {
+        harness.input_mut().events.push(egui::Event::Key { key: Key::S, physical_key: Some(Key::S), pressed, repeat: false, modifiers });
+    }
+    steps(harness, 1);
+}
+
+/// The status bar answers `Save` that nothing waits to be written (ide.md 2).
+fn already_written(harness: &Harness<'_, State>) -> bool {
+    harness.query_by_label("Already written: every change is, as you make it").is_some()
+}
+
+/// The labels of the steps of the history, the last one first.
+fn history_labels(harness: &Harness<'_, State>) -> Vec<String> {
+    let history = harness.state().host.session.borrow_mut().execute("history.list", &json!({})).unwrap();
+    history["steps"].as_array().unwrap().iter().map(|step| step["label"].as_str().unwrap().to_owned()).collect()
+}
+
+/// How many times a text was sent to be written.
+fn texts_sent(harness: &Harness<'_, State>) -> usize {
+    harness.state().host.sent.borrow().iter().filter(|(id, _)| id == "text.save").count()
+}
+
+/// Ctrl+S on the canvas writes nothing, since every change is written as it is made: the status bar says so, then the answer
+/// goes by itself (ide.md 2).
+#[test]
+fn ctrl_s_on_a_diagram_answers_that_all_is_written_and_writes_nothing() {
+    let mut harness = harness(fake());
+    steps(&mut harness, 4);
+    let (on_a, _) = canvas_element(&harness, "a, core.mul");
+    click_at(&mut harness, on_a, Modifiers::NONE);
+    // Each file with the time of its last change, which a write of the same bytes moves too.
+    let files = |harness: &Harness<'_, State>| -> Vec<_> {
+        let memory = &harness.state().host.memory;
+        memory.files("/").into_iter().map(|(path, modified)| (memory.get(&path), path, modified)).collect()
+    };
+    let history = |harness: &Harness<'_, State>| harness.state().host.session.borrow_mut().execute("history.list", &json!({})).unwrap();
+    let before = (files(&harness), history(&harness));
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::S);
+    steps(&mut harness, 3);
+    assert!(already_written(&harness), "the status bar answers");
+    assert_eq!((files(&harness), history(&harness)), before, "no file written, no step");
+    shot(&mut harness, "save-answered");
+    // No key and no pointer comes: the window itself asks for the frame that takes the answer away. Something else asks for
+    // frames too, so the test looks at who asks, not at the delay.
+    let causes = harness.ctx.repaint_causes();
+    assert!(causes.iter().any(|cause| std::path::Path::new(cause.file).ends_with("ide/src/lib.rs")), "asked by {causes:?}");
+    // 10 s later.
+    steps(&mut harness, 40);
+    assert!(!already_written(&harness), "the answer goes");
+}
+
+/// Ctrl+S in the view `Text` writes the text typed before its pause ends, in one step (commands.md 9.1), whether the text
+/// came a frame before the key or in the same one. The pause starts at the frame after the one that takes the text, the
+/// first that sees it: a frame later, 0.25 s of its 0.5 s have gone.
+#[test]
+fn ctrl_s_in_the_text_writes_at_once_what_waits_for_its_pause() {
+    for same_frame in [false, true] {
+        let mut harness = text_of_main();
+        let typed = egui::Event::Text("\n// a note\n".to_owned());
+        if same_frame {
+            ctrl_s_after(&mut harness, [typed]);
+            steps(&mut harness, 1);
+        } else {
+            harness.input_mut().events.push(typed);
+            steps(&mut harness, 1);
+            ctrl_s_after(&mut harness, []);
+            steps(&mut harness, 1);
+        }
+        let expected = format!("{MAIN}\n// a note\n");
+        assert_eq!(file(&harness, "/p/main.lcf").as_ref(), Some(&expected), "before the pause ends, same frame: {same_frame}");
+        assert!(!already_written(&harness), "the text was not written yet, same frame: {same_frame}");
+        // The pause passes: nothing more to write.
+        steps(&mut harness, 8);
+        assert_eq!(file(&harness, "/p/main.lcf"), Some(expected));
+        assert_eq!(history_labels(&harness), ["Edit Text"], "one step, same frame: {same_frame}");
+        assert_eq!(texts_sent(&harness), 1, "sent once, same frame: {same_frame}");
+    }
+}
+
+/// Ctrl+S while a text is on its way to the file: the text typed since is sent as soon as the answer comes, once, and not
+/// before. With a frame that passes while the answer is held, the window could send that text too early, and does not; that
+/// frame uses up the pause, so only without it do the two frames after the answer prove that the text does not wait for its
+/// pause.
+#[test]
+fn ctrl_s_while_a_text_is_being_written_sends_the_next_one_after_it() {
+    for held in [0, 1] {
+        let mut harness = text_of_main();
+        *harness.state().host.hold.borrow_mut() = Some("text.save");
+        ctrl_s_after(&mut harness, [egui::Event::Text("// one".to_owned())]);
+        steps(&mut harness, 1);
+        assert_eq!(texts_sent(&harness), 1, "sent, its answer held");
+        ctrl_s_after(&mut harness, [egui::Event::Text(", two".to_owned())]);
+        steps(&mut harness, held);
+        assert_eq!(texts_sent(&harness), 1, "the second text waits for the answer about the first, frames held: {held}");
+        *harness.state().host.hold.borrow_mut() = None;
+        harness.state().host.release();
+        // A frame takes the answer and reads the file again after its check, the next one writes: 0.25 s of the pause of
+        // 0.5 s, and all of it with the frame held.
+        steps(&mut harness, 2);
+        assert_eq!(file(&harness, "/p/main.lcf"), Some(format!("{MAIN}// one, two")), "after the answer, frames held: {held}");
+        steps(&mut harness, 8);
+        assert_eq!(texts_sent(&harness), 2, "frames held: {held}");
+        assert_eq!(history_labels(&harness), ["Edit Text", "Edit Text"], "a step for each text, frames held: {held}");
+    }
+}
+
+/// Ctrl+S in a view `Text` whose text is written answers as on a diagram, and the text typed after it waits for its pause.
+/// Pressed again on a text to write, it takes the answer away.
+#[test]
+fn ctrl_s_on_a_text_already_written_does_not_hurry_the_next_one() {
+    let mut harness = text_of_main();
+    ctrl_s_after(&mut harness, []);
+    steps(&mut harness, 1);
+    assert!(already_written(&harness), "the status bar answers");
+    harness.get_by_label("Text of main.lcf").type_text("// later");
+    steps(&mut harness, 1);
+    // The frame that sees the text, then 0.25 s of the pause.
+    steps(&mut harness, 2);
+    assert_eq!(file(&harness, "/p/main.lcf").as_deref(), Some(MAIN), "not before the pause");
+    steps(&mut harness, 3);
+    assert_eq!(file(&harness, "/p/main.lcf"), Some(format!("{MAIN}// later")));
+    // The answer is 1.5 s old, and 2 s two frames later: its 4 s have not passed.
+    assert!(already_written(&harness), "the answer is still there");
+    ctrl_s_after(&mut harness, [egui::Event::Text("!".to_owned())]);
+    steps(&mut harness, 1);
+    assert!(!already_written(&harness), "the press on a text to write takes it away");
+}
+
+/// Ctrl+S on a text that does not parse: the banner comes at once and nothing else is said, then or when the key is pressed
+/// again; the file keeps its text.
+#[test]
+fn ctrl_s_on_a_text_that_does_not_parse_leaves_its_banner_alone() {
+    let mut harness = text_of_main();
+    ctrl_s_after(&mut harness, [egui::Event::Text("fn (".to_owned())]);
+    // Sent in a frame, answered in the next one: the pause of 0.5 s has not ended.
+    steps(&mut harness, 2);
+    for press in ["the first press", "a press on the text already sent"] {
+        assert!(harness.query_by_label_contains("The text does not read").is_some(), "{press}: the banner");
+        assert!(!already_written(&harness), "{press}: nothing else is said");
+        assert_eq!(file(&harness, "/p/main.lcf").as_deref(), Some(MAIN), "{press}: the file");
+        ctrl_s_after(&mut harness, []);
+        steps(&mut harness, 2);
+    }
+    assert!(harness.query_by_label_contains("The text does not read").is_some());
+    assert!(!already_written(&harness));
+    assert_eq!(texts_sent(&harness), 1, "sent once");
+}
+
+/// Ctrl+S never writes over a file that changed while the text was typed: the banner offers the file or the text, and what is
+/// typed under it goes to the recovery folder alone.
+#[test]
+fn ctrl_s_does_not_write_over_a_file_changed_while_typing() {
+    let mut harness = text_of_main();
+    harness.get_by_label("Text of main.lcf").type_text("// mine");
+    steps(&mut harness, 1);
+    let changed = MAIN.replace("2.0", "3.0");
+    {
+        let mut session = harness.state().host.session.borrow_mut();
+        session.execute("file.write", &json!({ "path": "main.lcf", "text": changed })).unwrap();
+        session.files_changed();
+    }
+    for (press, typed, mine) in [("while the window reads the file", None, "// mine"), ("under the banner", Some(" again"), "// mine again")] {
+        ctrl_s_after(&mut harness, typed.map(|text| egui::Event::Text(text.to_owned())));
+        steps(&mut harness, 5);
+        assert_eq!(file(&harness, "/p/main.lcf").as_ref(), Some(&changed), "{press}: not written over");
+        assert!(harness.query_by_label_contains("The file changed while you typed").is_some(), "{press}: the banner");
+        assert!(!already_written(&harness), "{press}: the text is not in the file");
+        assert_eq!(file(&harness, "/p/.labcraft/recovery/main.lcf"), Some(format!("{MAIN}{mine}")), "{press}: kept");
+    }
+}
+
 /// A rename typed in the view, its line first: the entries of `layout` take the new name in the field as in the file, one
 /// step (spec 11). Worked out by hand: `a` becomes `volta` in `node a` and `wire a -> y`, nothing else changes.
 #[test]

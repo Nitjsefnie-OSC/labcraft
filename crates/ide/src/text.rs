@@ -1,10 +1,10 @@
 //! The `Text` view (ide.md 7; commands.md 9.1; decisions of the owner, 2026-11-21): the file of the function in the
 //! monospace face, edited by hand. Its colours come from the lexer of `format`, so that they never disagree with
-//! `check`. The text is written when it parses, after a pause of the keys or when the view loses the focus (`text.save`),
-//! one step each; one that does not parse stays here, with a banner, and in the recovery folder, and the diagram of the
-//! function cannot be edited until it parses again. The diagnostics of the check, and the error of a text that does not
-//! parse, are underlined and follow what is typed; completion, hover and definitions come from the language service of
-//! [`crate::service`].
+//! `check`. The text is written when it parses, after a pause of the keys, when the view loses the focus or at `Save`
+//! (`text.save`), one step each; one that does not parse stays here, with a banner, and in the recovery folder, and the
+//! diagram of the function cannot be edited until it parses again. The diagnostics of the check, and the error of a text
+//! that does not parse, are underlined and follow what is typed; completion, hover and definitions come from the language
+//! service of [`crate::service`].
 
 use std::sync::Arc;
 
@@ -228,6 +228,10 @@ pub struct Editing {
     /// When the text last changed, and the revision of the field then.
     changed_at: f64,
     seen: u64,
+    /// `Save` was pressed: taken at the next frame, once the field holds what was typed in the frame of the key.
+    pub save_asked: bool,
+    /// The revision of the field that `Save` writes without its pause: one typed since waits for its own.
+    hurried: Option<u64>,
     pub status: Status,
     /// The text of the file, read while the view held a text of its own.
     outside: Option<String>,
@@ -301,6 +305,8 @@ impl Editing {
             sent: None,
             changed_at: 0.0,
             seen: 0,
+            save_asked: false,
+            hurried: None,
             status: Status::Clean,
             outside: None,
             adopt: false,
@@ -352,6 +358,13 @@ impl Editing {
         self.dirty() || self.saving.is_some()
     }
 
+    /// `Save` (`keys::SAVE`): the text typed is written with no pause, as when the view loses the focus. Whether there is one,
+    /// not written yet.
+    pub fn hurry(&mut self) -> bool {
+        self.hurried = Some(self.code.field.revision());
+        self.dirty()
+    }
+
     /// The diagram of the function cannot be edited: its text does not parse (commands.md 9.1).
     pub fn locks_diagram(&self) -> bool {
         matches!(self.status, Status::Unparsed { .. }) || (self.status == Status::Stale && self.unparsed)
@@ -370,8 +383,9 @@ impl Editing {
             self.checks = Some(checks);
             self.reading = Some(Reading { text: String::new(), reply: host.send("file.read", json!({ "path": self.file })) });
         }
-        let paused = now - self.changed_at >= PAUSE || !focused;
-        let fresh = self.sent != Some(self.code.field.revision());
+        let revision = Some(self.code.field.revision());
+        let paused = now - self.changed_at >= PAUSE || !focused || self.hurried == revision;
+        let fresh = self.sent != revision;
         if self.dirty() && fresh && paused && !self.read_only() && self.status != Status::Stale && self.saving.is_none() && self.reading.is_none() {
             self.save(host, Save::Write);
         }

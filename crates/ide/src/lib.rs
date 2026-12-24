@@ -230,6 +230,9 @@ const UPDATE_MARK: &str = "status.update_mark";
 /// The segment of the status bar that shows the `Run` panel: no command of the program, the window answers it.
 const REVEAL_RUN: &str = "status.reveal_run";
 
+/// How long the status bar says that nothing was left for `Save` to write, in seconds *(proposed)* (ide.md 2).
+const SAVED_SECONDS: f64 = 4.0;
+
 /// Where a detached window opens when no window was detached before.
 const FIRST_PLACE: [f32; 4] = [120.0, 90.0, 960.0, 640.0];
 
@@ -502,8 +505,10 @@ pub struct Ide {
     gesture_said: Option<labcraft_engine::Gesture>,
     /// The agent whose editing command waits for the end of the gesture, as the session last published it.
     waiting: Option<String>,
-    /// The file whose view `Text` has the keyboard: its keys act on it (F12, Shift+Alt+F).
+    /// The file whose view `Text` has the keyboard: its keys act on it (F12, Shift+Alt+F, Ctrl+S).
     text_focus: Option<String>,
+    /// When `Save` found nothing to write: the status bar says so for [`SAVED_SECONDS`].
+    saved_at: Option<f64>,
     /// Where the pointer was last, on the screen: quick insertion opens under it (notation 2.6).
     pointer: Option<egui::Pos2>,
     /// The list of quick insertion, while it is open (notation 2.6).
@@ -666,6 +671,7 @@ impl Ide {
             gesture_said: None,
             waiting: None,
             text_focus: None,
+            saved_at: None,
             pointer: None,
             quick: None,
             arms: None,
@@ -1353,6 +1359,11 @@ impl Ide {
                 self.failures.clear();
             }
         }
+        self.saved_at = self.saved_at.filter(|at| self.now - at < SAVED_SECONDS);
+        if let Some(at) = self.saved_at {
+            // No key nor pointer may come: the answer of `Save` goes when its time is up.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((at + SAVED_SECONDS - self.now).max(0.0)));
+        }
         let status = self.status(&view);
         // The canvases that this frame draws say their hint again; one that is not drawn (another view) leaves none.
         for drawn in self.drawn.values_mut() {
@@ -1607,6 +1618,9 @@ impl Ide {
         }
         let mut waiting = false;
         for editing in self.texts.values_mut() {
+            if std::mem::take(&mut editing.save_asked) && !editing.hurry() {
+                self.saved_at = Some(self.now);
+            }
             let focused = editing.field_id.is_some_and(|id| ctx.memory(|memory| memory.has_focus(id)));
             waiting |= editing.update(host, view.checks, view.report.as_ref(), self.now, focused);
         }
@@ -2660,6 +2674,9 @@ impl Ide {
             } else {
                 Segment::new(format!("{file} · saved")).hover("The window writes every change to the file at once")
             });
+        }
+        if self.saved_at.is_some() {
+            left.push(Segment::new("Already written: every change is, as you make it"));
         }
         if let Some(last) = &self.history.last {
             left.push(Segment::new(last.clone()).hover("The last step of the history"));
@@ -4206,6 +4223,15 @@ impl Ide {
                 };
                 if let Some(why) = self.texts.get_mut(&file).and_then(|editing| editing.format(host)) {
                     self.say(why);
+                }
+            }
+            // Every change is written already, but a text typed in the view `Text` that waits for its pause: its view takes
+            // `Save` at the next frame, once its field holds what was typed in this one.
+            keys::SAVE => {
+                self.saved_at = None;
+                match self.text_file(view, shown.as_deref()).and_then(|file| self.texts.get_mut(&file)) {
+                    Some(editing) => editing.save_asked = true,
+                    None => self.saved_at = Some(self.now),
                 }
             }
             // F2 (notation 2.6): the name of the node selected, or its label, in a field in place.

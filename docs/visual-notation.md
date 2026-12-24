@@ -752,6 +752,7 @@ second after; `always` keeps them whenever the drawing goes past the view (decis
 | Delete, Backspace | Deletes the selection: `node.delete` for nodes, `wire.disconnect` for wires, `input.clear_constant` for a constant on its terminal, one step. On a terminal, it removes what the terminal holds (its wires, its constant; the element that the argument of an element parameter names, which leaves the hole `?`, `input.set_element`, #525); on a value of a variadic parameter or an element of an array (but the only one) in focus, the value itself, with its wire or its constant (`input.remove_value`, #419); an input or an output of the function itself is removed only from its context menu (`signature.remove`) |
 | Ctrl+C, Ctrl+X, Ctrl+V, Ctrl+D | Copy, cut, paste, duplicate (below) |
 | Ctrl+Z; Ctrl+Y, Ctrl+Shift+Z | Undo; redo ([commands.md](commands.md), 9.1) |
+| Ctrl+S | `Save`: every change is written as it is made, so it writes nothing, and the status bar says so for a few seconds *(proposed)*; in the view `Text`, it writes the text typed at once, without waiting for the pause ([ide.md](ide.md) 2) |
 | Ctrl+A | Selects every node of the frame that holds the focus |
 | Ctrl+0; Ctrl+1 | `Fit`: the whole function in the view, at 100 % at most; `Actual size`: 100 %, around the centre of the view; in the window that has focus, as the menu of the zoom of the status bar ([ide.md](ide.md) 2) |
 | Shift+Alt+F | Arrange (2.4): the selection, or the whole function when nothing is selected, as Format Document in VS Code |
@@ -766,8 +767,9 @@ second after; `always` keeps them whenever the drawing goes past the view (decis
 Shift+[ and Shift+] were set aside for upstream and downstream: on an AZERTY keyboard, `[` and `]` need AltGr.
 The editor of M1 is the desktop application; in a browser, some of these keys (Ctrl+Shift+P in Firefox, Alt+Left and
 Alt+Right for Back and Forward, Ctrl+P to print, Ctrl+Tab between the tabs of the browser, Ctrl+D for a bookmark,
-Ctrl+1 for the first tab, Alt and a letter) belong to the browser, and F1 is there for the palette, the arrows of the
-top bar for Back and Forward, the menu of the zoom for 100 %.
+Ctrl+1 for the first tab, Ctrl+S to save the page, Alt and a letter) belong to the browser, and F1 is there for the
+palette, the arrows of the top bar for Back and Forward, the menu of the zoom for 100 %, `Download` for a copy of the
+project.
 
 **A field in place** writes on Enter, and on a click elsewhere: what was typed is never lost; Escape writes nothing. A command that refuses leaves the field open with its text, a border in `mark.invalid` and the message under it (decisions of the owner, 2026-11-17). Enter on a text unchanged writes nothing, but in a text that holds nothing yet (2.7). The field of a template shows it
 between its quotes, which the IDE writes back, a `"` typed escaped; a label is unique among the labels (R-17), and may
