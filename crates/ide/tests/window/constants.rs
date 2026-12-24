@@ -156,21 +156,21 @@ fn dragged_onto(function: &str, (name, entry): (&str, &str), to: &str, by: (&str
 }
 
 /// A function of `body`, whose `err` is given by a `time.wait`.
-fn waits(body: &str) -> String {
+fn calling_wait(body: &str) -> String {
     format!("labcraft 1\n\nuse time\n\nfn main() -> (err: error) {{\n{body}}}\n")
 }
 
 /// One call reads `duration`, another reads `d`, its second name (spec R-4): two readers.
 #[test]
 fn a_constant_read_under_a_second_name_is_not_put_back() {
-    let function = waits("    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n");
+    let function = calling_wait("    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n");
     dragged_onto(&function, ("duration", "duration"), "e1.duration", ("err", "err, time.wait"));
 }
 
 /// Nothing reads `d`, the second name of `duration`; the line stays in the text, and reads `duration`.
 #[test]
 fn a_constant_with_a_second_name_that_nothing_reads_is_not_put_back() {
-    let function = waits("    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n");
+    let function = calling_wait("    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n");
     dragged_onto(&function, ("duration", "duration"), "err.duration", ("err", "err, time.wait"));
 }
 
@@ -186,7 +186,7 @@ fn a_constant_inside_an_array_written_in_a_call_is_not_put_back() {
 /// A call waits for the line of the constant by its label (spec 5.3, R-15): without that line, it would wait for nothing.
 #[test]
 fn a_constant_whose_label_an_after_names_is_not_put_back() {
-    let function = waits("    #pause: duration = 200 ms\n    e1 = time.wait(duration)\n    err = time.wait(1 s, err: e1, after: #pause)\n");
+    let function = calling_wait("    #pause: duration = 200 ms\n    e1 = time.wait(duration)\n    err = time.wait(1 s, err: e1, after: #pause)\n");
     dragged_onto(&function, ("duration", "#pause"), "e1.duration", ("err", "err, time.wait"));
 }
 

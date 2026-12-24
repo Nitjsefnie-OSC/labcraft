@@ -540,7 +540,7 @@ fn homes(signature: &str, body: &str) -> Vec<Option<String>> {
 fn a_constant_goes_back_only_where_the_text_names_it_once() {
     let of_a_wait = "() -> (err: error)";
     let in_a_loop = "(delays: [duration]) -> (err: error)";
-    let rows: [(&str, &str, &str, &[Option<&str>]); 14] = [
+    let rows: [(&str, &str, &str, &[Option<&str>]); 15] = [
         (
             "a second name that another call reads",
             of_a_wait,
@@ -553,7 +553,13 @@ fn a_constant_goes_back_only_where_the_text_names_it_once() {
         ("in an array, with another element", of_a_wait, "    item = 1.5\n    _, err = array.repeat([item, 2.0], 3)\n", &[None]),
         ("in an array, alone", of_a_wait, "    item = 1.5\n    _, err = array.repeat([item], 3)\n", &[None]),
         (
-            "in an array of a construction folded, which draws no input",
+            "alone in an array of one call, whole in another",
+            of_a_wait,
+            "    item = 1.5\n    _, e1 = array.repeat([item], 3)\n    _, err = array.repeat(item, 3, err: e1)\n",
+            &[None],
+        ),
+        (
+            "in an array of a folded construction, which draws no input",
             of_a_wait,
             "    item = 1.5\n    p = Points { values: [item, 2.0] }\n    _, err = array.repeat(item, 3)\n",
             &[None],
@@ -614,6 +620,18 @@ fn a_constant_goes_back_only_where_the_text_names_it_once() {
         .filter(|(_, found, expected)| !found.iter().map(Option::as_deref).eq(expected.iter().copied()))
         .collect();
     assert!(wrong.is_empty(), "why, found, expected: {wrong:#?}");
+}
+
+/// An input that reads a field of a constant, which has none (`LC2006`), does not hold the constant: its value written there
+/// would take the field out of the text. The same input that reads the constant whole takes it back.
+#[test]
+fn a_constant_does_not_go_back_onto_an_input_that_reads_a_field_of_it() {
+    let home = |read: &str| {
+        let main = format!("labcraft 1\n\nuse time\n\nfn main() -> (err: error) {{\n    constant = 200 ms\n    err = time.wait({read})\n}}\n");
+        let drawing = drawing_that_says(&[("main.lcf", &main)], &["LC2006"]);
+        drawing.placed.into_iter().find(|node| node.name == "constant").unwrap().home.map(|home| home.to)
+    };
+    assert_eq!((home("constant.x"), home("constant")), (None, Some("err.duration".to_owned())));
 }
 
 /// 2.7, "Size": an enlarged array tells each element it shows, a line of 16 each from the top of its box, and the
