@@ -505,6 +505,37 @@ fn a_delete_of_two_values_asks_once_for_each_callee() {
     assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
 }
 
+/// Nor is it asked again for each argument of one call that reads the value.
+#[test]
+fn a_delete_of_a_value_read_many_times_asks_as_for_one_read() {
+    let asked = |reads: &str, left: &str| {
+        let program = |value: &str, parts: &str| {
+            super::text(&format!("use core\nuse string\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = string.concat({parts})\n    y = raw\n}}\n"))
+        };
+        let before = program("    V = core.abs(raw)\n", reads);
+        let mut files = Files::new();
+        files.insert(FILE, &before);
+        let judge = Asked(RefCell::default());
+        let edited = apply(&files, &delete(&["V"]), &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+        assert_eq!(edited.texts.get(FILE), Some(&program("", left)));
+        judge.0.into_inner()
+    };
+    // Once for the arguments that read the value, once for those of them that can be left out.
+    assert_eq!(asked("V", ""), ["string.concat", "string.concat"]);
+    assert_eq!(asked("V, V, V, V", "?, ?, ?, ?"), ["string.concat", "string.concat"]);
+}
+
+/// Rule 9.1 in one call: the named argument and the last positional one go, the one before `raw` keeps a hole. Two last
+/// positional arguments both go. `row` gives `err` twice, which `check` refuses and a delete still edits.
+#[test]
+fn a_delete_leaves_out_what_it_can_of_one_call() {
+    gives(
+        "use array\nuse core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(raw)\n    both = core.add(V, V)\n    row, _ = array.repeat(V, raw, V, err: V)\n    y = raw\n}\n",
+        delete(&["V"]),
+        "use array\nuse core\n\nfn f(raw: f64) -> (y: f64) {\n    both = core.add()\n    row, _ = array.repeat(?, raw)\n    y = raw\n}\n",
+    );
+}
+
 /// The places that keep the name are looked up in a set, not in a list. This test guards against a timeout: with this many,
 /// a quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
@@ -532,6 +563,36 @@ fn a_rename_of_many_arguments_of_one_call_is_linear() {
     // The arguments, and the line that gives the value.
     assert_eq!(after.matches("level").count(), many + 1);
     assert_eq!(after.matches('V').count(), 0);
+}
+
+/// The arguments of a call are not copied again for each one that reads the value: a value of a variadic parameter keeps a
+/// hole (9.1). This test guards against a timeout: with this many, a quadratic cost takes minutes instead of seconds. It
+/// asserts no bound on the cost.
+#[test]
+fn a_delete_of_a_value_read_many_times_by_one_call_is_linear() {
+    let many = 100_000;
+    let program = |value: &str, part: &str| {
+        let half = vec![part; many / 2].join(", ");
+        format!(
+            "use core\nuse string\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = string.concat({half}, raw, {half})\n    t = core.abs(raw)\n    y = raw\n}}\n"
+        )
+    };
+    gives(&program("    V = core.abs(raw)\n", "V"), delete(&["V"]), &program("", "?"));
+}
+
+/// The same for named arguments, which are left out (9.1). This test guards against a timeout: with this many, a quadratic
+/// cost takes minutes instead of seconds. It asserts no bound on the cost.
+#[test]
+fn a_delete_of_a_value_read_by_many_named_arguments_of_one_call_is_linear() {
+    let many = 100_000;
+    let reads = |from: usize, to: usize| -> String { (from..to).map(|at| format!(", f{at:06}: V")).collect() };
+    let program = |value: &str, before: &str, after: &str| {
+        format!(
+            "use core\nuse string\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = string.format(\"ok\"{before}, kept: raw{after})\n    t = core.abs(raw)\n    y = raw\n}}\n"
+        )
+    };
+    let before = program("    V = core.abs(raw)\n", &reads(0, many / 2), &reads(many / 2, many));
+    gives(&before, delete(&["V"]), &program("", "", ""));
 }
 
 #[test]
