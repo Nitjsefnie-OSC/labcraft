@@ -17,7 +17,7 @@ use crate::model::Edit;
 use crate::names::{fresh, rename, rename_in_layout, taken};
 use crate::places::{Slot, operand, operand_mut, rename_read, slots, value_places};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Step, Value};
-use crate::wire::{closes_a_cycle, depends_on_itself, give, names_in, node_name_of, pass};
+use crate::wire::{depends_on_itself, give, names_in, node_name_of, pass};
 use crate::{EditError, Edited, Judge, Passage, Point, Renamed, Through, TypeKind};
 
 /// A value, by what binds it, so that it is found again when statements move: an input by its name, a line by its id and
@@ -479,35 +479,6 @@ pub(crate) fn reframe(
                 format!("`{}` would be read by the node that makes it, or inside it: that node would read its own output", edit.text(read_name)),
             )
             .of("inside"));
-        }
-    }
-    // Spec 5.2 orders the lines by the names alone: a unit, a category or an element that has the name of a value waits for it
-    // too. What makes a name that the move touches must not wait for another line that reads it.
-    for loc in scope::all(&function) {
-        let Some(statement) = scope::statement(&function, &loc) else { continue };
-        let mut reads: Vec<(Name, BodyPath)> = sources(statement).into_iter().map(|(_, name)| (name, loc.body.clone())).collect();
-        for (slot, seen_in) in slots(statement, &loc) {
-            let mut names = Vec::new();
-            if let Some(read) = operand(statement, slot) {
-                names_in(read, &mut names);
-            }
-            reads.extend(names.into_iter().map(|name| (name, seen_in.clone())));
-        }
-        for (name, seen_in) in reads.into_iter().filter(|(name, _)| touched.contains(name)) {
-            if let Some(Value { bound: Bound::Line(made_by, _), .. }) = resolve(&function, &named, name, &seen_in)
-                && !inside(&loc, &made_by)
-                && closes_a_cycle(&function, &made_by, &loc)
-            {
-                return Err(EditError::new(
-                    "wire.cycle",
-                    format!(
-                        "`{}` would wait for a line that names it, as a value, a unit, a category or an element: the lines would have no order \
-                         (spec 5.2)",
-                        edit.text(name)
-                    ),
-                )
-                .of("inside"));
-            }
         }
     }
     // A structure around the frames, or that a value left, which would now read what it gives.

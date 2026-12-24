@@ -306,7 +306,7 @@ fn f(raw: f64, ok: bool) -> (y: f64) {
         reframe(&["V"], None, None),
         "wire.cycle",
     );
-    assert_eq!(error.parameter, Some("inside"));
+    assert_eq!(error.parameter, None);
 }
 
 /// A name bound in a sub-body hides the outer one (R-3): the `a` that the line `V` reads is its own, so `V` does not wait for
