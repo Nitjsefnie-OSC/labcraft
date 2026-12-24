@@ -2286,9 +2286,10 @@ fn a_routed_wire_keeps_its_name_and_its_group_beside_a_reader_of_its_output() {
     assert_eq!(group.and_then(|wire| wire.from.as_deref()), Some("fn.x"));
 }
 
-/// The wires of one value are one group, which bears the name of its first wire: they are in the canonical order of their lines (spec
-/// 5.2), whatever the order of the text, and one that the file routes comes last. A wire to what reads an output bound by a second
-/// name (`n = x`), or a further name of it (`j = n`), names the group only when every wire of the group is one.
+/// The wires of one value are one group, which bears the name of its first wire: first those to a node or to an output, in the
+/// canonical order of their lines (spec 5.2), whatever the order of the text, then those into a structure for what is read inside,
+/// then those that go back, then those that the file routes. A wire to what reads an output bound by a second name (`n = x`), or a
+/// further name of it (`j = n`), names the group only when every wire of the group is one.
 #[test]
 fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
     let routed = "    wire x -> n via (100, 40)\n";
@@ -2821,7 +2822,7 @@ fn marks_both_wires(outputs: &str, body: &str, node: &str) -> bool {
 }
 
 /// `docs/cli.md` 7.2: the mark of an error is each wire that it names, by the name that the reader at fault reads, which the group need
-/// not bear: it bears that of its first wire, by the canonical order of the lines (spec 5.2).
+/// not bear: it bears that of its first wire, here that to the first node that reads the value, in canonical order (spec 5.2).
 #[test]
 fn an_error_marks_the_wire_by_the_name_that_its_reader_reads() {
     assert!(
