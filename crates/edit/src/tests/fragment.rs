@@ -44,8 +44,8 @@ fn a_copy_of_a_structure_holds_what_it_holds() {
     assert_eq!(copy(STRUCTURE, &["m"]).as_deref(), Ok(copied));
 }
 
-/// Of a call that waits for a value outside and reads it, the `after:` and the argument that read it go; the other one stays
-/// (commands.md 9.1).
+/// The `after:` that names a value outside the copy goes, and so does the argument that reads the value. The argument that does
+/// not read the value stays (commands.md 9.1).
 #[test]
 fn a_copy_keeps_the_argument_that_does_not_read_a_value_outside() {
     let before = "use core\n\nfn f(x: f64) -> (y: f64) {\n    k = core.abs(x)\n    s = core.add(after: k, b: k, a: 1)\n    y = s\n}\n";

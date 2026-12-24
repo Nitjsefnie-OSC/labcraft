@@ -665,8 +665,8 @@ fn a_part_goes_with_what_it_holds() {
     refused("fn f(xs: [f64]) -> () {\n    #l: _ = for v in xs {}\n}\n", remove("#l", "in v"), "params.invalid", "part");
 }
 
-/// Of a call that waits for the output removed and reads it, the `after:` and the argument that read it go; the other one
-/// stays (commands.md 9.1).
+/// The `after:` that names the removed output goes, and so does the argument that reads the output. The argument that does not
+/// read the output stays (commands.md 9.1).
 #[test]
 fn a_part_removed_leaves_the_argument_that_does_not_read_it() {
     gives(
