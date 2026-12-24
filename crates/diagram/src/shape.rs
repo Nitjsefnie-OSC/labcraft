@@ -1166,6 +1166,11 @@ pub struct Drawing {
     /// SVG.
     #[cfg_attr(feature = "serde", serde(default))]
     pub refused_types: BTreeSet<String>,
+    /// The names that the lines of the function bind, in every body, and that no port and no node of the drawing has: a new
+    /// name for a value (`d = k`) that no input reads, the names of a line with an error, the label of a line that has a name
+    /// too. A value or a label of one of these names is refused (`name.taken`). Not in the SVG.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unshown_names: BTreeSet<String>,
     /// The inputs that name an element (spec 10.1): the argument of each element parameter of a call, and the element of
     /// each `ui.get` and `ui.set`, which `input.set_element` writes. Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]

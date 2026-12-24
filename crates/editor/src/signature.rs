@@ -92,8 +92,9 @@ pub(crate) fn constant_base(caption: &str) -> &str {
 }
 
 /// The names that a value made by a gesture cannot take, or would hide: those that the drawing shows (the terminals of the
-/// frame of the function, the values on the wires and the nodes), the elements that the function can name, the names that the
-/// imports of its file bind, and the types of its library but the opaque ones (R-1).
+/// frame of the function, the values on the wires and the nodes), those that a line binds and the drawing does not show, the
+/// elements that the function can name, the names that the imports of its file bind, and the types of its library but the
+/// opaque ones (R-1).
 pub(crate) fn names_taken(drawing: &Drawing) -> BTreeSet<String> {
     let mut taken = BTreeSet::new();
     for port in &drawing.ports {
@@ -109,6 +110,7 @@ pub(crate) fn names_taken(drawing: &Drawing) -> BTreeSet<String> {
             taken.insert(placed.name.trim_start_matches('#').to_owned());
         }
     }
+    taken.extend(drawing.unshown_names.iter().cloned());
     taken.extend(drawing.nameable.iter().map(|element| element.name.clone()));
     taken.extend(drawing.imported.iter().cloned());
     taken.extend(drawing.refused_types.iter().cloned());

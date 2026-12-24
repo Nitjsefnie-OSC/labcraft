@@ -688,6 +688,23 @@ pub fn count_nodes(function: &Function, orders: &BodyOrders, resolved: &Resolved
     nodes
 }
 
+/// The names that the lines of a function bind, in every body: its values and its labels (spec 5.1).
+pub fn bound_names<'n>(function: &Function, orders: &BodyOrders, names: &'n Interner) -> Vec<&'n str> {
+    let mut bound = Vec::new();
+    for (_, _, body, _) in bodies(function, orders) {
+        for statement in &body.statements {
+            bound.extend(statement.label.map(|label| names.resolve(label.name)));
+            if let StatementKind::Binding { targets, .. } = &statement.kind {
+                bound.extend(targets.iter().filter_map(|target| match target {
+                    Target::Name(_, name) => Some(names.resolve(*name)),
+                    Target::Next(..) | Target::Skip(_) => None,
+                }));
+            }
+        }
+    }
+    bound
+}
+
 /// Whether a line is a node of the drawing: not a new name for a wire (`err = e3`), not `collect` or `until`.
 fn draws_a_node(statement: &Statement, resolved: &Resolved) -> bool {
     match &statement.kind {

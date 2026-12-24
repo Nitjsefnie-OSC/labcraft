@@ -189,6 +189,7 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
             drawn.imported = checked_file.file.uses.iter().map(|used| names.resolve(used.path.first).to_owned()).collect();
             let library = checked.libraries.get(checked_file.library as usize);
             drawn.refused_types = library.map(|library| library.refused_types(names)).unwrap_or_default();
+            drawn.unshown_names = unshown_names(&drawn, graph::bound_names(function, &orders, names));
             for warning in &mut drawn.warnings {
                 warning.file.clone_from(&checked_file.shown);
             }
@@ -200,6 +201,13 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
             counts.nodes, limits.max_nodes
         )),
     }
+}
+
+/// The names of `bound` that no port and no node of the drawing has.
+fn unshown_names(drawing: &Drawing, bound: Vec<&str>) -> BTreeSet<String> {
+    let on_ports = drawing.ports.iter().map(|port| port.value.as_str());
+    let shown: HashSet<&str> = on_ports.chain(drawing.placed.iter().map(|node| node.name.trim_start_matches('#'))).collect();
+    bound.into_iter().filter(|name| !shown.contains(name)).map(str::to_owned).collect()
 }
 
 /// The block of the function of `checked.files[file]`, alone, as its callers see it, for the view `Block` (ide.md 3): what
