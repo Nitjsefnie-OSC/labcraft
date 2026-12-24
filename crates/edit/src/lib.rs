@@ -21,7 +21,7 @@
 )]
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use labcraft_check::MemberPlaces;
 use labcraft_types::{Diagnostic, Limits, WireName};
@@ -941,6 +941,13 @@ pub trait Judge {
     fn imports_library(&self, file: &str, name: &str) -> bool {
         let _ = (file, name);
         false
+    }
+
+    /// The types of the library of `file` whose name R-1 refuses to a value (`LC2014`), as the check judges it: neither an
+    /// opaque type nor an alias of one (spec 3.2). What the name that a command gives to a value leaves (N-14).
+    fn refused_types(&self, file: &str) -> BTreeSet<String> {
+        let _ = file;
+        BTreeSet::new()
     }
 
     /// The library that a path of a constant names, seen from `file` (commands.md 9.2): the longest of its prefixes, the

@@ -343,6 +343,34 @@ fn a_value_cannot_bear_the_name_of_a_plain_type_of_its_library() {
     assert_eq!(codes(&[("V.lct", "type V = f64"), ("f.lcf", "fn f() -> (V: V) {}")]), ["LC2014"]);
 }
 
+/// `refused_types` gives exactly the types whose name gives its `LC2014` to a value, whatever is wrong with the type: an error of
+/// its own, a cycle, a type variable, a declaration twice. By hand from R-1 and spec 3.2.
+#[test]
+fn the_types_refused_to_a_value_are_those_that_check_refuses() {
+    let refused = |types: &[(&str, &str)], expected: bool| {
+        let files = [types, &[("f.lcf", "fn f(x: i32) -> () {}")][..]].concat();
+        let mut root = source("", &files);
+        root.sub_libraries.push(source("lib", &[("lib/session.lct", "type session = opaque")]));
+        let (mut checked, names) = run(root);
+        checked.report.finish();
+        let library = checked.libraries.iter().find(|library| library.name.is_empty()).unwrap();
+        assert_eq!(library.refused_types(&names).contains("x"), expected, "{types:?}");
+        assert_eq!(!only(&checked.report, Code::Lc2014).is_empty(), expected, "{types:?}");
+    };
+    refused(&[("x.lct", "type x = enum { A }")], true);
+    refused(&[("x.lct", "type x = [f64]")], true);
+    refused(&[("x.lct", "type x = y"), ("y.lct", "type y = struct { a: i32 }")], true);
+    refused(&[("x.lct", "type x = struct { a: nowhere }")], true);
+    refused(&[("x.lct", "type x = opaque")], false);
+    refused(&[("x.lct", "use lib\n\ntype x = lib.session")], false);
+    refused(&[("x.lct", "type x = nowhere")], false);
+    refused(&[("x.lct", "type x = y"), ("y.lct", "type y = x")], false);
+    refused(&[("x.lct", "type x<T> = [T]")], false);
+    // The first of two in the order of the files that bear the name of what they declare, then of the paths.
+    refused(&[("x.lct", "type x = opaque"), ("z.lct", "type x = f64")], false);
+    refused(&[("x.lct", "type x = f64"), ("z.lct", "type x = opaque")], true);
+}
+
 #[test]
 fn a_value_can_bear_a_base_type_or_an_opaque_type() {
     assert_eq!(function("(duration: duration, error: error, i32: i32) -> (timestamp: timestamp)"), NOTHING);

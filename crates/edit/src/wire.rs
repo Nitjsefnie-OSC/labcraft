@@ -9,7 +9,7 @@ use labcraft_types::{Bound as TypeBound, Code, Diagnostic, Name};
 
 use crate::delete::{Reader, callee, sources, take_out};
 use crate::model::Edit;
-use crate::names::{fresh, of_output, rename, taken};
+use crate::names::{fresh, of_output, rename, taken, taken_for_a_value};
 use crate::places::{Slot, args, operand, operand_mut, reads, slots, slots_apart, value_slots};
 use crate::refs::{InputName, NodeName, Part, node, split_wire};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Value};
@@ -446,7 +446,7 @@ pub(crate) fn connect(
         }
         End::NewYield { loc, arm } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a `yield`")) };
-            let output = give(edit, loc, *arm, value.name)?;
+            let output = give(edit, judge, loc, *arm, value.name)?;
             edited.names.insert("output", edit.text(output).to_owned());
         }
         End::NextBound { loc, carry } => {
@@ -588,10 +588,9 @@ pub(crate) fn add_yield(
         }
         (constant, "value".to_owned())
     };
-    let chosen = taken(edit);
     let output = match name {
-        Some(text) => crate::names::given(text.trim(), &chosen, "name")?,
-        None => fresh(&base, &chosen),
+        Some(text) => crate::names::given(text.trim(), &taken(edit), "name")?,
+        None => fresh(&base, &taken_for_a_value(edit, judge)),
     };
     let output_name = edit.intern(&output);
     give_as(edit, loc, arm, output_name, operand)?;
@@ -707,10 +706,10 @@ fn lift(
         let Some(step) = path.pop() else { break };
         let loc = Loc { body: path.clone(), index: step.stmt };
         current = match frames.get(depth) {
-            Some(Frame::Arm) => give(edit, &loc, step.sub, current)?,
+            Some(Frame::Arm) => give(edit, judge, &loc, step.sub, current)?,
             Some(Frame::Loop) => {
                 let passage = passages.next().ok_or_else(|| EditError::internal("a loop without its passage"))?;
-                let taken_out = pass(edit, &loc, current, passage, ty.as_deref())?;
+                let taken_out = pass(edit, judge, &loc, current, passage, ty.as_deref())?;
                 if passage == Passage::Collect {
                     ty = ty.map(|inner| format!("[{inner}]"));
                 }
@@ -748,8 +747,8 @@ pub(crate) fn type_now(edit: &Edit, judge: &dyn Judge, value: &Value) -> crate::
 /// The loop at `loc` takes `value` out: a carry of its type that holds its last value (`carry v2: T = ?`, `next v2 = v`,
 /// or `carry e2 = none` for an `error`), the carry and its output named after it (N-14), or a `collect` or a `last`, its
 /// output named after it. The name of the output.
-pub(crate) fn pass(edit: &mut Edit, loc: &Loc, value: Name, passage: Passage, ty: Option<&str>) -> Result<Name, EditError> {
-    let output = fresh(edit.text(value), &taken(edit));
+pub(crate) fn pass(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, value: Name, passage: Passage, ty: Option<&str>) -> Result<Name, EditError> {
+    let output = fresh(edit.text(value), &taken_for_a_value(edit, judge));
     let output = edit.intern(&output);
     let statement = scope::statement(edit.body_function()?, loc).ok_or_else(|| EditError::internal("a loop that went"))?;
     let parallel = matches!(&statement.kind, StatementKind::Binding { value: Rhs::For(each), .. } if each.parallel);
@@ -787,8 +786,8 @@ pub(crate) fn pass(edit: &mut Edit, loc: &Loc, value: Name, passage: Passage, ty
 
 /// The `match` or `handle` at `loc` gives `value` from its arm `arm`, as a new output named after it (N-14): the other
 /// arms yield a hole for it (9.1). The name of the output.
-pub(crate) fn give(edit: &mut Edit, loc: &Loc, arm: usize, value: Name) -> Result<Name, EditError> {
-    let output = fresh(edit.text(value), &taken(edit));
+pub(crate) fn give(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, arm: usize, value: Name) -> Result<Name, EditError> {
+    let output = fresh(edit.text(value), &taken_for_a_value(edit, judge));
     let output = edit.intern(&output);
     let id = edit.id();
     give_as(edit, loc, arm, output, Operand::Path(Path { id, first: value, rest: Box::new([]) }))?;
@@ -1284,7 +1283,7 @@ fn bound_by_name(edit: &Edit, function: &Function, output: &str) -> Option<Value
 
 /// The name that a node would have had, had it not been bound to an output (N-14).
 pub(crate) fn node_name_of(edit: &Edit, judge: &dyn Judge, function: &Function, value: &Value) -> String {
-    let taken = taken(edit);
+    let taken = taken_for_a_value(edit, judge);
     let Bound::Line(loc, index) = &value.bound else { return fresh("value", &taken) };
     let base = scope::statement(function, loc)
         .and_then(|statement| {
@@ -2003,7 +2002,7 @@ pub(crate) fn resolve_start(
             Some(Target::Skip(_)) => {
                 let text = edit_node_text(edit, call);
                 let base = of_output(&callable, &text, index).unwrap_or_else(|| output.to_owned());
-                let given = fresh(&base, &taken(edit));
+                let given = fresh(&base, &taken_for_a_value(edit, judge));
                 let name = edit.intern(&given);
                 let id = edit.id();
                 let function_mut = edit.body_function_mut()?;

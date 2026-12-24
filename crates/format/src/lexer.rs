@@ -2,6 +2,8 @@
 //! are significant by context (14.1), so they are tokens, and comments are tokens too, since `fmt`
 //! must keep them all. Numbers, strings and comments keep their text, borrowed from the file.
 
+use std::collections::BTreeSet;
+
 use labcraft_types::{Code, Diagnostic, Interner, Name, Position, Report, Span, normalize};
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 
@@ -203,7 +205,7 @@ pub fn is_name(text: &str) -> bool {
 /// How the editor numbers a name that is taken (N-14): the stem, what goes before the number, and the first number.
 /// `base2`, `base3`…; a base that ends in a digit takes `_` before its number, `e2_2`, so that the number reads apart, and
 /// a base already numbered so goes on with its number, `e2_2` gives `e2_3` (decisions of the owner, 2026-11-18).
-pub fn numbering(base: &str) -> (&str, &'static str, u64) {
+fn numbering(base: &str) -> (&str, &'static str, u64) {
     // `e2_2`: the stem `e2`, numbered from 3.
     let numbered = base.rsplit_once('_').and_then(|(stem, number)| {
         let digits = !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()) && !number.starts_with('0');
@@ -215,8 +217,17 @@ pub fn numbering(base: &str) -> (&str, &'static str, u64) {
     (stem, gap, first)
 }
 
+/// `base`, or `base2`, `base3`… the first that is free, numbered as `numbering` says (N-14).
+pub fn fresh(base: &str, taken: &BTreeSet<String>) -> String {
+    if !taken.contains(base) {
+        return base.to_owned();
+    }
+    let (stem, gap, first) = numbering(base);
+    (first..).map(|n| format!("{stem}{gap}{n}")).find(|name| !taken.contains(name)).unwrap_or_else(|| base.to_owned())
+}
+
 /// How the editor numbers a copy of `name`, when `name` is one that it gives what feeds an input called `base` (N-14):
-/// `base`, or numbered as [`numbering`] says, `base2`, `e2_2`, and `e2_3` after `e2_2`. The stem, what goes before the
+/// `base`, or numbered as `numbering` says, `base2`, `e2_2`, and `e2_3` after `e2_2`. The stem, what goes before the
 /// number, and the number after its own. None for any other name, which someone chose.
 pub fn numbering_after<'b>(name: &str, base: &'b str) -> Option<(&'b str, &'static str, u64)> {
     if base.is_empty() {
@@ -569,6 +580,18 @@ impl<'a> Iterator for Lexer<'a, '_> {
 mod tests {
     use super::TokenKind as T;
     use super::*;
+
+    /// N-14, written by hand: `b` gives `b2`, `e2` gives `e2_2`, and `e2_2` goes on to `e2_3`.
+    #[test]
+    fn a_name_taken_is_numbered() {
+        let taken: BTreeSet<String> = ["b", "b2", "e2", "e2_2", "x_2"].iter().map(|name| (*name).to_owned()).collect();
+        assert_eq!(fresh("b", &taken), "b3");
+        assert_eq!(fresh("e2", &["e2".to_owned()].into()), "e2_2");
+        assert_eq!(fresh("e2", &taken), "e2_3");
+        assert_eq!(fresh("e2_2", &taken), "e2_3");
+        assert_eq!(fresh("x_2", &taken), "x_2_2");
+        assert_eq!(fresh("free", &taken), "free");
+    }
 
     struct Lexed {
         report: Report,

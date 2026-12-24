@@ -9,7 +9,7 @@ use labcraft_types::Name;
 use crate::add::in_range;
 use crate::layout::{point_of, written};
 use crate::model::Edit;
-use crate::names::{fresh, rename_in_bodies, taken};
+use crate::names::{fresh, rename_in_bodies, taken_for_a_value};
 use crate::refs::{self, NodeName};
 use crate::route::check_via;
 use crate::scope::{self, BodyPath, Bound, Value};
@@ -310,7 +310,7 @@ fn own_names(
     edited: &mut Edited,
 ) -> Result<HashMap<BodyPath, Name>, EditError> {
     let path = edit.path.clone();
-    let mut all = taken(edit);
+    let mut all = taken_for_a_value(edit, judge);
     fresh_names(edit, judge, name, bodies, &mut all, edited, &path)
 }
 
@@ -338,25 +338,28 @@ fn fresh_names(
 
 /// In a fragment, the names that its structures bind at their heads (an `in`, a carry, a pattern) may be those of the function
 /// that takes it (`taken`), but for those that an open wire names, of the fragment or of that function (`left_open`): two
-/// bodies would bind it, and its wire would have no frame (spec 11). Each takes a name of its own.
+/// bodies would bind it, and its wire would have no frame (spec 11). Nor may they be one of `refused`, which no value of that
+/// function can bear (R-1). Each takes a name of its own.
 pub(crate) fn heads_alone(
     edit: &mut Edit,
     judge: &dyn Judge,
-    taken: &BTreeSet<String>,
+    (taken, refused): (&BTreeSet<String>, &BTreeSet<String>),
     left_open: &HashSet<Name>,
     edited: &mut Edited,
     file: &str,
 ) -> Result<(), EditError> {
     let function = edit.body_function()?;
     let owned = owners(edit, function);
-    if owned.is_empty() && left_open.is_empty() {
+    if owned.is_empty() && left_open.is_empty() && refused.is_empty() {
         return Ok(());
     }
     // In the order of the function, for the names that they take.
     let mut heads: Vec<(Name, Vec<BodyPath>)> = Vec::new();
     for value in scope::values(function) {
         let opened = owned.contains_key(&value.name) || left_open.contains(&value.name);
-        if !opened || !matches!(value.bound, Bound::Head(..)) || !taken.contains(edit.text(value.name)) {
+        let name = edit.text(value.name);
+        let gives_way = refused.contains(name) || (opened && taken.contains(name));
+        if !gives_way || !matches!(value.bound, Bound::Head(..)) {
             continue;
         }
         match heads.iter_mut().find(|(name, _)| *name == value.name) {
@@ -364,7 +367,7 @@ pub(crate) fn heads_alone(
             None => heads.push((value.name, vec![value.seen_in])),
         }
     }
-    let mut all = taken.clone();
+    let mut all: BTreeSet<String> = taken.union(refused).cloned().collect();
     all.extend(crate::names::taken(edit));
     for (name, bodies) in heads {
         let given = fresh_names(edit, judge, name, bodies, &mut all, edited, file)?;

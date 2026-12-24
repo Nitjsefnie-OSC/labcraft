@@ -5,7 +5,7 @@
 //! from a type to another never does, since a chain of `.lct` files is as long as the program wants.
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use labcraft_format::is_name;
@@ -63,6 +63,13 @@ pub struct DeclaredLibrary {
     pub broken_names: Broken,
 }
 
+impl DeclaredLibrary {
+    /// The names of its types that no value of its functions can bear (R-1, `LC2014`).
+    pub fn refused_types(&self, names: &Interner) -> BTreeSet<String> {
+        self.types.iter().filter(|(_, declared)| declared.refused_to_values).map(|(name, _)| names.resolve(*name).to_owned()).collect()
+    }
+}
+
 /// The names that the files of a library that did not read may declare, by the name of each file (R-22): `bad.lcf` declares
 /// `bad`, or is misnamed (`LC2023`). Any name, when a bug stopped a file. A name it has not, which none of them may declare,
 /// is told unknown, so that a file that does not read hides nothing else (scenario 4, point 2).
@@ -94,8 +101,11 @@ pub struct DeclaredType {
     pub ty: TyId,
     /// What it stands for: `ty` for an opaque type or an alias, which have nothing else to say.
     pub definition: TyId,
-    /// An opaque type or an alias of one, whose name a value can bear (R-1).
+    /// An opaque type or an alias of one (3.2).
     pub opaque: bool,
+    /// Whether R-1 refuses its name to a value (`LC2014`). Not the reverse of `opaque`: a generic type, and one whose kind an
+    /// error leaves unknown (a cycle, an alias of a type that does not exist), are neither.
+    pub refused_to_values: bool,
 }
 
 #[derive(Debug)]
@@ -1021,8 +1031,9 @@ impl<'a> Pass<'a> {
                 }
                 Err(payload) => {
                     self.report_a_panic(scope.library, &scope.file.shown, payload);
+                    let refused_to_values = self.refused_to_values(index);
                     if let Some(slot) = self.resolved.get_mut(index) {
-                        *slot = Some(DeclaredType { ty: TyId::ERROR, definition: TyId::ERROR, opaque: false });
+                        *slot = Some(DeclaredType { ty: TyId::ERROR, definition: TyId::ERROR, opaque: false, refused_to_values });
                     }
                 }
             }
@@ -1147,7 +1158,7 @@ impl<'a> Pass<'a> {
             // `type session = opaque` has its name as its definition, and an alias has the type that it names.
             TypeExpr::Named(_) | TypeExpr::Array(_) | TypeExpr::Fn(_) => definition,
         };
-        Some(DeclaredType { ty, definition, opaque: matches!(kind, Some(Kind::Opaque(_))) })
+        Some(DeclaredType { ty, definition, opaque: matches!(kind, Some(Kind::Opaque(_))), refused_to_values: self.refused_to_values(index) })
     }
 
     fn is_the_word_opaque(&self, named: &NamedType, scope: &Scope<'_>) -> bool {
@@ -1321,6 +1332,11 @@ impl<'a> Pass<'a> {
         }
     }
 
+    /// Whether R-1 refuses the name of the type `index` to a value: a path can name something of it (3.2).
+    fn refused_to_values(&self, index: usize) -> bool {
+        self.kinds.get(index).copied().flatten() == Some(Kind::Plain)
+    }
+
     /// What a value of this name is in conflict with, apart from a panel element: a `use` of this file, or a type of its
     /// library that has something a path can name (R-1).
     fn value_name_conflict(&self, name: Name, scope: &Scope<'_>) -> Option<(String, Related)> {
@@ -1331,7 +1347,7 @@ impl<'a> Pass<'a> {
             return Some((format!("a value cannot bear the name `{text}`: this file imports a library of that name (R-1)"), related));
         }
         let index = self.index.get(scope.library)?.get(&name).copied()?;
-        if self.kinds.get(index).copied().flatten() != Some(Kind::Plain) {
+        if !self.refused_to_values(index) {
             return None;
         }
         let info = self.types.get(index)?;

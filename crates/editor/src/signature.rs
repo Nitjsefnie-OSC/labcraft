@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 
 use egui::{Pos2, Vec2};
 use labcraft_diagram::{Drawing, Holds, Port, Shape};
+// For a value, `taken` comes from `names_taken`; `signature.add` and `constant.add` judge the name again.
+pub use labcraft_format::fresh;
 
 use crate::Intent;
 use crate::fields::FieldKind;
@@ -75,16 +77,6 @@ pub(crate) fn edge_field_at(drawing: &Drawing, input: bool, y: f32) -> Pos2 {
     }
 }
 
-/// `base`, or `base2`, `base3`… the first that is free (N-14); a base that ends in a digit takes `_` before its number.
-/// For a value, `taken` comes from `names_taken`; `signature.add` and `constant.add` judge the name again.
-pub fn fresh(base: &str, taken: &BTreeSet<String>) -> String {
-    if !taken.contains(base) {
-        return base.to_owned();
-    }
-    let gap = if base.ends_with(|c: char| c.is_ascii_digit()) { "_" } else { "" };
-    (2..).map(|n| format!("{base}{gap}{n}")).find(|name| !taken.contains(name)).unwrap_or_else(|| base.to_owned())
-}
-
 /// The name that a value made from the terminal `caption` takes before its number (N-14): a variadic value or a field of
 /// a template is named `parts.2`, and its name is what follows the last dot; `otherwise` when that is no name.
 pub(crate) fn base_name<'a>(caption: &'a str, otherwise: &'a str) -> &'a str {
@@ -100,8 +92,8 @@ pub(crate) fn constant_base(caption: &str) -> &str {
 }
 
 /// The names that a value made by a gesture cannot take, or would hide: those that the drawing shows (the terminals of the
-/// frame of the function, the values on the wires and the nodes), the elements that the function can name, and the names
-/// that the imports of its file bind (R-1). Not the types of its library, which the drawing does not hold.
+/// frame of the function, the values on the wires and the nodes), the elements that the function can name, the names that the
+/// imports of its file bind, and the types of its library but the opaque ones (R-1).
 pub(crate) fn names_taken(drawing: &Drawing) -> BTreeSet<String> {
     let mut taken = BTreeSet::new();
     for port in &drawing.ports {
@@ -119,6 +111,7 @@ pub(crate) fn names_taken(drawing: &Drawing) -> BTreeSet<String> {
     }
     taken.extend(drawing.nameable.iter().map(|element| element.name.clone()));
     taken.extend(drawing.imported.iter().cloned());
+    taken.extend(drawing.refused_types.iter().cloned());
     taken
 }
 
@@ -331,20 +324,4 @@ pub fn frame_default(drawing: &Drawing, terminal: &str) -> String {
 /// The field of a terminal of the frame, from its menu: where it opens, by its terminal.
 pub(crate) fn field_by(drawing: &Drawing, at: usize) -> Pos2 {
     drawing.ports.get(at).map_or(Pos2::ZERO, |port| Pos2::new(port.x as f32, port.y as f32) / 100.0 + Vec2::new(8.0, -8.0))
-}
-
-#[cfg(test)]
-mod tests {
-    use std::collections::BTreeSet;
-
-    use super::fresh;
-
-    /// N-14, written by hand: `gain` gives `gain2`, `e2` gives `e2_2`.
-    #[test]
-    fn a_name_taken_is_numbered() {
-        let taken: BTreeSet<String> = ["gain", "gain2", "e2"].iter().map(|name| (*name).to_owned()).collect();
-        assert_eq!(fresh("gain", &taken), "gain3");
-        assert_eq!(fresh("e2", &taken), "e2_2");
-        assert_eq!(fresh("free", &taken), "free");
-    }
 }

@@ -2457,6 +2457,32 @@ fn a_name_that_an_import_binds_is_numbered() {
     assert_eq!(given("a/b/g.lcf", "a.b", "y.b"), ("input b".to_owned(), "b".to_owned()));
 }
 
+/// The input that "Make an input of the function" makes of the terminal `x` of a call, in a library of these other files.
+fn input_made_of_x(types: &[(&str, &str)]) -> String {
+    let main = "labcraft 1\n\nuse dev\n\nfn main() -> (y: f64) {\n    y = dev.get()\n}\n";
+    let get = "labcraft 1\n\nfn get(x: f64 = 1.0) -> (r: f64) {\n    r = x\n}\n";
+    let drawing = drawing_of(&[&[("main.lcf", main), ("dev/get.lcf", get)][..], types].concat(), &ViewState::default());
+    match signature::make(&drawing, port_named(&drawing, "y.x", true)) {
+        Some(Intent::MakeTerminal { terminal, .. }) => terminal,
+        other => panic!("no input made: {other:?}"),
+    }
+}
+
+/// R-1: no value takes the name of a type of the library whose variants a path can name; that name is numbered (N-14).
+#[test]
+fn an_input_made_leaves_the_name_of_a_type_of_the_library() {
+    assert_eq!(input_made_of_x(&[("x.lct", "labcraft 1\n\ntype x = enum { Fast, Slow }\n")]), "input x2");
+}
+
+/// R-1, spec 3.2: a value can take the name of an opaque type and of an alias of one, and that of a type of another library.
+#[test]
+fn an_input_made_takes_the_name_of_an_opaque_type_or_of_a_type_of_another_library() {
+    let conn = ("conn.lct", "labcraft 1\n\ntype conn = opaque\n");
+    assert_eq!(input_made_of_x(&[("x.lct", "labcraft 1\n\ntype x = opaque\n")]), "input x");
+    assert_eq!(input_made_of_x(&[conn, ("x.lct", "labcraft 1\n\ntype x = conn\n")]), "input x");
+    assert_eq!(input_made_of_x(&[("other/x.lct", "labcraft 1\n\ntype x = enum { Fast, Slow }\n")]), "input x");
+}
+
 #[test]
 fn a_wired_terminal_is_not_made_one_of_the_function() {
     let drawing = scaled();

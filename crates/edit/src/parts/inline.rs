@@ -9,7 +9,7 @@ use labcraft_types::Name;
 use super::{carry_param, clauses_of, follow_name, line_name_at, put_back, remove_target, structure_at, take_values_out};
 use crate::delete::{Reader, forget_in_layout, label_readers, readers, take_out};
 use crate::model::Edit;
-use crate::names::{fresh, rename_after, rename_sources, taken};
+use crate::names::{fresh, rename_after, rename_sources, taken_for_a_value};
 use crate::places::{args_mut, operand_mut, reads, rename_read, slots};
 use crate::scope::{self, Bound, Loc, Value};
 use crate::{EditError, Edited, Judge};
@@ -81,7 +81,7 @@ pub(crate) fn inline_carry(edit: &mut Edit, judge: &dyn Judge, structure: &str, 
     }
     put_back(edit, &loc, now)?;
     // What its readers read now: the outer value, or the line of the constant.
-    let mut names = taken(edit);
+    let mut names = taken_for_a_value(edit, judge);
     let (read, line) = match &outer {
         Some(path) => (path.clone(), None),
         None => {

@@ -14,7 +14,7 @@ use crate::fragment::loop_only;
 use crate::frame::{Within, target};
 use crate::layout::{designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename, rename_in_layout, taken};
+use crate::names::{fresh, rename, rename_in_layout, taken, taken_for_a_value};
 use crate::places::{Slot, operand, operand_mut, rename_read, slots, value_places};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Step, Value};
 use crate::wire::{depends_on_itself, give, names_in, node_name_of, pass};
@@ -641,7 +641,7 @@ fn lift(
     // Inside, a value of a line takes another name, and the readers that see it there follow.
     let mut current = original;
     if let Bound::Line(..) = &value.bound {
-        let inner = if bound_to_output { node_name_of(edit, judge, &function, value) } else { fresh(&shown_name, &taken(edit)) };
+        let inner = if bound_to_output { node_name_of(edit, judge, &function, value) } else { fresh(&shown_name, &taken_for_a_value(edit, judge)) };
         let inner_name = edit.intern(&inner);
         rename(edit, judge, value, inner_name)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: shown_name.clone(), to: inner });
@@ -656,10 +656,10 @@ fn lift(
         let Some(step) = path.pop() else { break };
         let loc = Loc { body: path.clone(), index: step.stmt };
         current = match frames.get(level) {
-            Some(Frame::Arm) => give(edit, &loc, step.sub, current)?,
+            Some(Frame::Arm) => give(edit, judge, &loc, step.sub, current)?,
             Some(Frame::Loop) => {
                 let passage = passages.next().ok_or_else(|| EditError::internal("a loop without its passage"))?;
-                let out = pass(edit, &loc, current, passage, ty.as_deref())?;
+                let out = pass(edit, judge, &loc, current, passage, ty.as_deref())?;
                 if passage == Passage::Collect {
                     ty = ty.map(|inner| format!("[{inner}]"));
                 }

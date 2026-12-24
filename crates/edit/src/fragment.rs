@@ -666,12 +666,14 @@ fn unchosen(edit: &Edit, judge: &dyn Judge, among: &HashSet<Name>) -> Result<Has
 }
 
 /// The fragment, in `edit` in place of the file: what it reads from outside taken out, its names free in the function
-/// (`taken`, with those of its open wires, `left_open`; `unchosen`, its constants whose name nobody chose there), and the entries of its `layout` that come, moved so that its top-left corner is at `at`; with the `use`
-/// lines it needs.
+/// (`taken`, with those of its open wires, `left_open`; `unchosen`, its constants whose name nobody chose there) and, but for its
+/// labels, none that R-1 refuses there (`refused`), and the entries of its `layout` that come, moved so that its top-left corner
+/// is at `at`; with the `use` lines it needs.
 fn prepare(
     edit: &mut Edit,
     judge: &dyn Judge,
-    (taken, left_open, unchosen_there): (&BTreeSet<String>, &HashSet<Name>, &HashMap<Name, String>),
+    (taken, refused): (&BTreeSet<String>, &BTreeSet<String>),
+    (left_open, unchosen_there): (&HashSet<Name>, &HashMap<Name, String>),
     at: Point,
     edited: &mut Edited,
     file: &str,
@@ -680,10 +682,11 @@ fn prepare(
     let unchosen_here = unchosen(edit, judge, &held)?;
     let (values, waited) = unbound(edit.body_function()?);
     take_out_all(edit, judge, values, waited)?;
-    crate::open::heads_alone(edit, judge, taken, left_open, edited, file)?;
+    crate::open::heads_alone(edit, judge, (taken, refused), left_open, edited, file)?;
 
     // A name of a line or a label already taken in the function gets a suffix, and its readers in the fragment follow
-    // (N-14); a suffix is free in the function and in the fragment, the names its structures bind included.
+    // (N-14); a suffix is free in the function and in the fragment, the names its structures bind included. So does a line, which
+    // is a value, that bears a name that R-1 refuses in the function.
     let function = edit.body_function()?.clone();
     let mut names: Vec<(Name, bool)> =
         scope::values(&function).into_iter().filter(|value| matches!(value.bound, Bound::Line(..))).map(|value| (value.name, false)).collect();
@@ -693,16 +696,19 @@ fn prepare(
     let mut all: BTreeSet<String> = taken.clone();
     all.extend(scope::values(&function).into_iter().map(|value| edit.text(value.name).to_owned()));
     all.extend(names.iter().map(|(name, _)| edit.text(*name).to_owned()));
+    let mut all_for_a_value: BTreeSet<String> = all.union(refused).cloned().collect();
     let (mut value_map, mut label_map) = (HashMap::new(), HashMap::new());
     for (name, is_label) in names {
         let from = edit.text(name).to_owned();
-        if !taken.contains(&from) {
+        if !taken.contains(&from) && (is_label || !refused.contains(&from)) {
             continue;
         }
         // A constant whose name nobody chose takes the next one of the same base, and its name stays hidden (notation 2.7).
         let base = unchosen_here.get(&name).or_else(|| unchosen_there.get(&name)).filter(|_| !is_label);
-        let to = base.and_then(|base| fresh_copy(&from, base, &all)).unwrap_or_else(|| fresh(&from, &all));
+        let all_here = if is_label { &all } else { &all_for_a_value };
+        let to = base.and_then(|base| fresh_copy(&from, base, all_here)).unwrap_or_else(|| fresh(&from, all_here));
         all.insert(to.clone());
+        all_for_a_value.insert(to.clone());
         let to_name = edit.intern(&to);
         if is_label {
             label_map.insert(name, to_name);
@@ -802,6 +808,8 @@ pub(crate) fn paste(edit: &mut Edit, judge: &dyn Judge, text: &str, at: Point, f
     // A library that the paste may import takes its name too (R-1, `a` for `use a.b`), as one already in the file does.
     let mut taken = taken(edit);
     taken.extend(fragment.uses.iter().map(|used| edit.text(used.path.first).to_owned()));
+    let mut refused = crate::names::refused(edit, judge);
+    refused.extend(edit.file.uses.iter().chain(&fragment.uses).map(|used| edit.text(used.path.first).to_owned()));
     let path = edit.path.clone();
     let left_open: HashSet<Name> = crate::open::names(edit).collect();
     // A constant copied alone feeds nothing in the text: what it is named after is in the function that it came from, when
@@ -811,7 +819,7 @@ pub(crate) fn paste(edit: &mut Edit, judge: &dyn Judge, text: &str, at: Point, f
     // The fragment is edited as the file of `edit`, in the names of the file, then the file comes back whatever happens.
     let own = std::mem::replace(&mut edit.file, fragment);
     let own_lines = std::mem::take(&mut edit.lines);
-    let prepared = prepare(edit, judge, (&taken, &left_open, &unchosen), at, edited, &path);
+    let prepared = prepare(edit, judge, (&taken, &refused), (&left_open, &unchosen), at, edited, &path);
     let fragment = std::mem::replace(&mut edit.file, own);
     edit.lines = own_lines;
     let (items, uses) = prepared?;

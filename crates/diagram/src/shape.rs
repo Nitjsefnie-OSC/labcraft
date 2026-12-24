@@ -1162,6 +1162,10 @@ pub struct Drawing {
     /// take (R-1). Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]
     pub imported: BTreeSet<String>,
+    /// The types of its library whose name no value can take (R-1): neither an opaque type nor an alias of one. Not in the
+    /// SVG.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub refused_types: BTreeSet<String>,
     /// The inputs that name an element (spec 10.1): the argument of each element parameter of a call, and the element of
     /// each `ui.get` and `ui.set`, which `input.set_element` writes. Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]
