@@ -5908,6 +5908,20 @@ fn the_types_whose_names_no_value_takes_are_on_the_drawing() {
     assert_eq!(drawing.refused_types.iter().map(String::as_str).collect::<Vec<_>>(), ["level", "mode"]);
 }
 
+/// N-14: the names that a line binds and that the drawing does not show, in any body: a new name for a value that nothing
+/// reads (`alone`, `inner`) or that only an `after:` reads (`waited`), the name of a line with an error (`wrong`), a label
+/// beside a name (`pause`). An input shows the name that it reads (`seen`), and a node the label of a line without a name
+/// (`last_one`).
+#[test]
+fn the_names_that_the_drawing_does_not_show_are_on_it() {
+    let main = "labcraft 1\n\nuse time\n\nfn main(on: bool, w: duration) -> (err: error) {\n    alone = w\n    seen = w\n    waited = w\n    \
+                wrong = nowhere\n    #pause: e1 = time.wait(seen, after: waited)\n    err = match on {\n        true => {\n            \
+                inner = w\n            e2 = time.wait(1 s, err: e1)\n            #last_one: time.wait(1 s, err: e2)\n            \
+                yield e2\n        }\n        false => yield e1\n    }\n}\n";
+    let drawing = drawing_that_says(&[("main.lcf", main)], &["LC2001", "LC4101"]);
+    assert_eq!(drawing.unshown_names.iter().map(String::as_str).collect::<Vec<_>>(), ["alone", "inner", "pause", "waited", "wrong"]);
+}
+
 /// A queue made and used by two loops, and a notifier: the program of the tests of the channels (notation 4.1).
 const CHANNELS: &str = "labcraft 1\n\nuse notifier\nuse queue\n\n/// Two channels.\nfn main(x: f64) -> (y: f64, z: f64, err: error) {\n    q, e1 = queue.new<f64>(capacity: 4)\n    e2 = queue.enqueue(q, x, err: e1)\n    y, e3 = queue.dequeue(q, err: e2)\n    err = queue.close(q, err: e3)\n    n = notifier.new(initial: x)\n    z = notifier.latest(n)\n}\n";
 

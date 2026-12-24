@@ -124,6 +124,108 @@ fn a_constant_goes_off_its_terminal_and_back() {
     assert_eq!(text_of(&harness, path()), WAIT);
 }
 
+/// The errors that `check` finds in `main.lcf` (the project of the window tests holds a broken file of its own).
+fn errors(harness: &Harness<'_, State>) -> Vec<String> {
+    let report = harness.state().host.session.borrow_mut().execute("library.check", &json!({})).unwrap();
+    let diagnostics = report["diagnostics"].as_array().cloned().unwrap_or_default();
+    let in_main = |diagnostic: &&Value| diagnostic["severity"] == "error" && diagnostic["file"] == "main.lcf";
+    diagnostics.iter().filter(in_main).map(ToString::to_string).collect()
+}
+
+/// The window once the constant `name` of `function`, which `check` accepts, is dragged onto the place that its box would
+/// have on the input `to` of the node `by`, given by its name and what the canvas calls it. The name of the constant is that
+/// of the input, which nobody chose, and an entry of `layout` puts the constant away from there: `entry` is what that entry
+/// calls the constant, its name or its label (spec 11), or empty to leave the constant where the automatic placement puts it.
+fn dropped_on(function: &str, (name, entry): (&str, &str), to: &str, by: (&str, &str)) -> Harness<'static, State> {
+    let layout = format!("\nlayout {{\n    node {entry} at (0, 120)\n}}\n");
+    let text = if entry.is_empty() { function.to_owned() } else { format!("{function}{layout}") };
+    let mut harness = on(&text);
+    assert_eq!(errors(&harness), Vec::<String>::new(), "`check` accepts it");
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let (x, y, width, height) = drawing.placed.iter().find(|node| node.name == name).and_then(|node| node.constant).unwrap();
+    let input = drawing.ports.iter().find(|port| port.input && port.name == to).unwrap();
+    let unit = |x: i64, y: i64| egui::pos2(x as f32, y as f32) / 100.0;
+    // The right edge of a box on a terminal is 8 before its dot, whose radius is 3 (3.2).
+    let (from, home) = (unit(x + width / 2, y + height / 2), unit(input.x - 300 - 800 - width / 2, input.y));
+    let to_screen = screen_of(&harness, by.0, by.1);
+    drag(&mut harness, to_screen(from), to_screen(home), None);
+    assert_ne!(text_of(&harness, path()), text, "the drag did something");
+    harness
+}
+
+/// The drag of [`dropped_on`] for a constant that stays named (notation 2.7, "Moving"): the drop moves the node of the
+/// constant, in `layout`, and no line of the body changes.
+fn dragged_onto(function: &str, constant: (&str, &str), to: &str, by: (&str, &str)) {
+    let harness = dropped_on(function, constant, to, by);
+    let written = text_of(&harness, path());
+    assert!(!written.contains('?'), "the drag wrote a hole:\n{written}");
+    assert_eq!(body(&harness), function, "the drag changed a line of the body:\n{written}");
+}
+
+/// One call reads `duration`, another reads `d`, its second name (spec R-4): two readers.
+#[test]
+fn a_constant_read_under_a_second_name_is_not_put_back() {
+    let function = waits("    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n");
+    dragged_onto(&function, ("duration", "duration"), "e1.duration", ERR);
+}
+
+/// Nothing reads `d`, the second name of `duration`; the line stays in the text, and reads `duration`.
+#[test]
+fn a_constant_with_a_second_name_that_nothing_reads_is_not_put_back() {
+    let function = waits("    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n");
+    dragged_onto(&function, ("duration", "duration"), "err.duration", ERR);
+}
+
+/// The input `item` of `array.repeat` takes any type (spec A.2), and holds an array with the constant and another element:
+/// the constant alone is not what it holds.
+#[test]
+fn a_constant_inside_an_array_written_in_a_call_is_not_put_back() {
+    let function = "labcraft 1\n\nuse array\n\nfn main() -> (n: i32, err: error) {\n    item = 1.5\n    r, err = array.repeat([item, 2.0], 3)\n    \
+                    n = array.len(r)\n}\n";
+    dragged_onto(function, ("item", "item"), "r.item", ("r", "r, array.repeat"));
+}
+
+/// A call waits for the line of the constant by its label (spec 5.3, R-15): without that line, it would wait for nothing.
+#[test]
+fn a_constant_whose_label_an_after_names_is_not_put_back() {
+    let function = waits("    #pause: duration = 200 ms\n    e1 = time.wait(duration)\n    err = time.wait(1 s, err: e1, after: #pause)\n");
+    dragged_onto(&function, ("duration", "#pause"), "e1.duration", ERR);
+}
+
+/// A loop binds the name of the constant again (R-3), so that `e1` alone reads the constant: the drop writes its value there,
+/// and the call in the loop still reads the `duration` of the loop.
+#[test]
+fn a_constant_whose_name_a_loop_binds_again_is_put_back() {
+    let text = |line: &str, read: &str| {
+        format!(
+            "labcraft 1\n\nuse time\n\nfn main(delays: [duration]) -> (err: error) {{\n{line}    e1 = time.wait({read})\n    \
+             err = for duration in delays, carry e = e1 {{\n        e2 = time.wait(duration, err: e)\n        next e = e2\n    }}\n}}\n"
+        )
+    };
+    let named = text("    duration = 200 ms\n", "duration");
+    let harness = dropped_on(&named, ("duration", "duration"), "e1.duration", ("e1", "e1, time.wait"));
+    assert_eq!(body(&harness), text("", "200 ms"));
+}
+
+/// Two constants of one name, one in an arm where it hides the other (R-3): a command names each by its line, `@6` and `@10`
+/// (commands.md 9.2), and the drop writes the value of each on the input that reads it.
+#[test]
+fn a_constant_that_hides_another_is_put_back_on_its_own_input() {
+    let text = |outer: (&str, &str), inner: (&str, &str)| {
+        format!(
+            "labcraft 1\n\nuse time\n\nfn main(armed: bool) -> (err: error) {{\n{}    e1 = time.wait({})\n    err = match armed {{\n        \
+             true => {{\n{}            e2 = time.wait({}, err: e1)\n            yield e2\n        }}\n        false => yield e1\n    }}\n}}\n",
+            outer.0, outer.1, inner.0, inner.1
+        )
+    };
+    let (outer, inner) = (("    duration = 1 s\n", "duration"), ("            duration = 200 ms\n", "duration"));
+    let both = text(outer, inner);
+    for (name, to, written) in [("@6", "e1.duration", text(("", "1 s"), inner)), ("@10", "e2.duration", text(outer, ("", "200 ms")))] {
+        let harness = dropped_on(&both, (name, ""), to, ("e1", "e1, time.wait"));
+        assert_eq!(text_of(&harness, path()), written, "{name}");
+    }
+}
+
 /// Point 5 of scenario 4 (notation 2.7, "What stays in its place"): the category of an `errors.make` dragged moves nothing,
 /// and the status bar says why.
 #[test]
@@ -588,6 +690,27 @@ fn the_menu_detaches_a_constant_and_attaches_it_again() {
     let at = on_constant(&harness, ERR, "200 ms");
     from_the_menu(&mut harness, at, ATTACH, Some("constants-menu-attach"));
     in_one_step(&mut harness, &named, &inline);
+}
+
+/// Nothing reads the line `duration = w`, so the drawing does not show its name, which is taken all the same (N-14). The
+/// constant detached by the menu, or by the drag of its box, takes the next name, on the line that this name gives it (spec
+/// 5.2); the drag alone gives the constant a place, in `layout`.
+#[test]
+fn a_constant_detached_leaves_the_name_of_a_line_that_nothing_reads() {
+    let text = |line: &str, read: &str| {
+        format!("labcraft 1\n\nuse time\n\nfn main(w: duration) -> (err: error) {{\n    duration = w\n{line}    err = time.wait({read})\n}}\n")
+    };
+    let (inline, named) = (text("", "200 ms"), text("    duration2 = 200 ms\n", "duration2"));
+    let mut harness = on(&inline);
+    let at = on_input(&harness, ERR, "err.duration");
+    from_the_menu(&mut harness, at, DETACH, None);
+    in_one_step(&mut harness, &inline, &named);
+    let mut harness = on(&inline);
+    let (from, to_screen) = (on_input(&harness, ERR, "err.duration"), screen_of(&harness, ERR.0, ERR.1));
+    drag(&mut harness, from, from + (to_screen(egui::pos2(0.0, 48.0)) - to_screen(egui::pos2(0.0, 0.0))), None);
+    let dropped = text_of(&harness, path());
+    let layout = dropped.strip_prefix(named.as_str()).unwrap_or_else(|| panic!("the body:\n{dropped}"));
+    assert!(layout.starts_with("\nlayout {\n    node duration2 at (") && layout.lines().count() == 4, "{dropped}");
 }
 
 /// Notation 2.6 and 2.7, "Moving": a name chosen goes back by the menu; the drag to the place that the box would have on its

@@ -189,6 +189,7 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
             drawn.imported = checked_file.file.uses.iter().map(|used| names.resolve(used.path.first).to_owned()).collect();
             let library = checked.libraries.get(checked_file.library as usize);
             drawn.refused_types = library.map(|library| library.refused_types(names)).unwrap_or_default();
+            drawn.unshown_names = unshown_names(&drawn, graph::bound_names(function, &orders, names));
             for warning in &mut drawn.warnings {
                 warning.file.clone_from(&checked_file.shown);
             }
@@ -200,6 +201,13 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
             counts.nodes, limits.max_nodes
         )),
     }
+}
+
+/// The names of `bound` that no port and no node of the drawing has.
+fn unshown_names(drawing: &Drawing, bound: Vec<&str>) -> BTreeSet<String> {
+    let on_ports = drawing.ports.iter().map(|port| port.value.as_str());
+    let shown: HashSet<&str> = on_ports.chain(drawing.placed.iter().map(|node| node.name.trim_start_matches('#'))).collect();
+    bound.into_iter().filter(|name| !shown.contains(name)).map(str::to_owned).collect()
 }
 
 /// The block of the function of `checked.files[file]`, alone, as its callers see it, for the view `Block` (ide.md 3): what
@@ -367,7 +375,7 @@ fn drawing_in_mode(graph: &Graph<'_>, names: &Interner, view: &ViewState, types:
     drawing.warnings = overlapping(graph, &sized, &placement);
     // Taken out of the placement: freed once drawn, before the ports (#744).
     let routes = std::mem::take(&mut placement.routes);
-    let (owners, homes) = shapes(graph, &titles, (&placement, routes), sized, types, &mut drawing);
+    let owners = shapes(graph, &titles, (&placement, routes), sized, types, &mut drawing);
     extent_and_margin(&placement, &mut drawing);
     for ((body, walls), leaves) in drawing.bodies.iter_mut().zip(walls).zip(leaves) {
         body.walls = walls;
@@ -378,8 +386,6 @@ fn drawing_in_mode(graph: &Graph<'_>, names: &Interner, view: &ViewState, types:
         (body.owner, body.looping, body.each, body.parallel) = (owner.owner, owner.looping, owner.each, owner.parallel);
         (body.continue_on_error, body.events, body.handle) = (owner.continue_on_error, owner.events, owner.handle);
     }
-    // After the owners of the bodies, which say what a body is within.
-    ports::homes(&mut drawing, &homes);
     drawing
 }
 
@@ -459,9 +465,8 @@ fn sizes(
 }
 
 /// The shapes of the drawing, each node where `placement` puts it, with the routes of the wires of each body: the frame
-/// of the function, the wires, the nodes, the frames of the structures and what they hold, the hints and the tabs. The
-/// owners of the bodies, and the named constants that could go back onto their terminal, by their index in `placed`, with
-/// the size of their box there, for [`ports::homes`].
+/// of the function, the wires, the nodes, the frames of the structures and what they hold, the hints and the tabs. Gives
+/// the owners of the bodies.
 fn shapes(
     graph: &Graph<'_>,
     titles: &place::Titles,
@@ -469,7 +474,7 @@ fn shapes(
     sized: Vec<size::Sized>,
     types: Option<&labcraft_types::TypeTable>,
     drawing: &mut Drawing,
-) -> (Vec<ports::Owner>, ports::Homes) {
+) -> Vec<ports::Owner> {
     // The arms in tabs, outermost first, and the innermost arm in tabs that holds each body.
     let mut inside: Vec<Option<usize>> = vec![None; graph.bodies.len()];
     // The rank of each body among the arms of its structure.
@@ -599,17 +604,7 @@ fn shapes(
             })
         })
         .collect();
-    // The named constants that could go back onto their terminal, by their index in `placed`, with the size of their box
-    // there.
-    let mut homes: ports::Homes = Vec::new();
-    // The values that an `after:` waits for: a constant one of them goes back onto no terminal, which would drop the order.
-    let ordered: HashSet<&str> = graph
-        .bodies
-        .iter()
-        .flat_map(|body| &body.wires)
-        .filter(|wire| matches!(wire.to, graph::End::Order(_)) || matches!(wire.from, graph::End::Order(_)))
-        .map(|wire| wire.name.as_str())
-        .collect();
+    let mut homes = ports::Homes::new();
     for (index, (node, sized)) in graph.nodes.iter().zip(sized).enumerate() {
         let Some(Some(at)) = placement.nodes.get(index) else { continue };
         let rows: Vec<Vec<Shape>> = sized.rows.into_iter().map(|row| row.into_iter().map(|shape| moved(shape, at.x, at.y)).collect()).collect();
@@ -724,6 +719,10 @@ fn shapes(
                 }
             },
             home: None,
+            times_named: match &node.kind {
+                Kind::Constant { times_named, .. } => *times_named,
+                _ => 0,
+            },
             category: match (&node.kind, sized.category, command_names.get(index).and_then(Option::as_deref)) {
                 (Kind::Call { category: Some((param, category)), .. }, Some((x, y, width, height)), Some(name)) if !name.is_empty() => {
                     let text = if category.form == crate::constant::Form::Hole { String::new() } else { category.text.clone() };
@@ -756,11 +755,9 @@ fn shapes(
         });
         let placed = Some(drawing.placed.len() - 1);
         // A named constant that a drag could bring back onto its terminal: its box as it would be there (notation 2.7).
-        if let Kind::Constant { name, value, literal: Some(_), unnamed: true, enlarged: None, .. } = &node.kind
-            && !ordered.contains(name.as_str())
-        {
+        if let Kind::Constant { value, literal: Some(_), unnamed: true, enlarged: None, reader: Some(reader), .. } = &node.kind {
             let boxed = constant::ConstantBox::of(value, family_of(node));
-            homes.push((drawing.placed.len() - 1, (boxed.width, boxed.height)));
+            homes.insert(*reader, (drawing.placed.len() - 1, (boxed.width, boxed.height)));
         }
         let half = style::terminal() / 2;
         let first_hint = drawing.hints.len();
@@ -826,9 +823,10 @@ fn shapes(
         within: &within,
         types,
         field_pills: &field_pills,
+        homes: &homes,
     };
     ports::build(&context, drawing);
-    (ports::owners(graph, &placed_of), homes)
+    ports::owners(graph, &placed_of)
 }
 
 /// A group of the wires of a value, with its wires in their order, the style of each, whether it is an order and the stub

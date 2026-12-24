@@ -507,7 +507,7 @@ pub fn gives(quick: &Quick, picked: &Picked, catalog: &Catalog) -> Option<Wanted
 }
 
 /// The names that inserting `picked` may give to the values of the new node (N-14), beside `taken`, those that the
-/// drawing shows: the arms that come with it take none of them.
+/// drawing shows or that a line binds without being shown: the arms that come with it take none of them.
 pub fn names_with(picked: &Picked, mut taken: BTreeSet<String>) -> BTreeSet<String> {
     if let Picked::Entry(entry) = picked {
         let call = entry.call.rsplit('.').next().unwrap_or_default();

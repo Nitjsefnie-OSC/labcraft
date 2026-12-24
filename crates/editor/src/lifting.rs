@@ -5,7 +5,7 @@
 //! "Detach the constant" and "Attach to its input", in the context menu, move a constant without a drag (notation 2.6).
 
 use egui::{Pos2, Rect, Vec2};
-use labcraft_diagram::{Drawing, Holds, NODE_HEIGHT, Placed, Port, WireOf, below_corner};
+use labcraft_diagram::{Drawing, Holds, NODE_HEIGHT, Placed, Port, below_corner};
 
 use crate::Gesture;
 use crate::fields::{CUT_CONSTANT, arm_of, lifts_constant, takes_constant, units};
@@ -406,7 +406,7 @@ pub(crate) fn detached(drawing: &Drawing, port: usize) -> Option<crate::Intent> 
 }
 
 /// Why "Attach to its input" is greyed (notation 2.6).
-const SEVERAL: &str = "Several inputs read it: its value goes back on one alone";
+const SEVERAL: &str = "Several places read it: its value goes back on one alone";
 const NOTHING: &str = "Nothing reads it: it has no input to go back to";
 const TAKES_NONE: &str = "What reads it, such as an output of the function, the header of a structure, an `after:`, an array written in a call \
                           or a line that gives it a new name, takes no constant";
@@ -430,51 +430,21 @@ pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate:
     }))
 }
 
-/// The input that alone reads the named constant `node`, whose output is `from`, when it takes a constant from the canvas.
+/// The input that alone reads the named constant `node`, whose output is `from`, when it takes a constant from the canvas. The
+/// drawing counts every place that names the constant, also those that no input shows: an `after:`, a line that gives it a
+/// second name.
 fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&'d Port, &'static str> {
     let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at));
     match (readers.next(), readers.next()) {
-        (Some(reader), None) if reads_alone(drawing, node, reader) => {
+        (Some(reader), None) if node.times_named == 1 => {
             // An array written there that holds the constant (`[k, 2.0]`) has its box and its text, which a wire alone has not:
             // the value would take the place of the whole array.
             let in_an_array = !reader.literal.is_empty() || reader.constant.is_some();
             if takes_constant(drawing, reader) && !in_an_array { Ok(reader) } else { Err(TAKES_NONE) }
         }
         (Some(_), _) => Err(SEVERAL),
-        (None, _) => {
-            let mut wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref());
-            Err(if wires.any(|wire| wire.from_node.as_deref() == Some(node.key.as_str())) { TAKES_NONE } else { NOTHING })
-        }
+        (None, _) => Err(if node.times_named > 0 { TAKES_NONE } else { NOTHING }),
     }
-}
-
-/// Whether nothing but the input `reader` reads the named constant `node`: from the input out to the constant, its wire has
-/// one branch in each body, and it enters no other body. The wires, not the ports, tell of an `after:` that waits for the
-/// constant, and of a line that gives it a new name (`d = k`), which counts only when something reads that name.
-fn reads_alone(drawing: &Drawing, node: &Placed, reader: &Port) -> bool {
-    let value = reader.value.as_str();
-    let branches = |body: usize| -> usize {
-        let wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).filter(|wire| wire.body == body);
-        // In the body of the constant, its wires are those that leave its node, whatever their name; in a body inside, those
-        // that have the name of its value, which start at a notch.
-        let its_own = |wire: &&WireOf| if body == node.body { wire.from_node.as_deref() == Some(node.key.as_str()) } else { wire.value == value };
-        wires.filter(its_own).map(|wire| wire.readers.len()).sum()
-    };
-    let notches = drawing.ports.iter().filter(|port| port.notch && port.body == node.body && port.name == value).count();
-    let mut body = reader.body;
-    for entered in 0..=drawing.bodies.len() {
-        if branches(body) != 1 {
-            return false;
-        }
-        if body == node.body {
-            return entered == notches;
-        }
-        match drawing.bodies.get(body).and_then(|found| found.owner).and_then(|owner| drawing.placed.get(owner)) {
-            Some(around) => body = around.body,
-            None => return false,
-        }
-    }
-    false
 }
 
 /// The named constant that the constant of `input` becomes at `at` in the frame `within`, of `size` when its corner made it

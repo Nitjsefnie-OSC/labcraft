@@ -1052,8 +1052,8 @@ pub struct ElementBox {
     pub opening: Opening,
 }
 
-/// The terminal that a named constant goes back onto (notation 2.7, "Moving"): one with a single reader, of no size, whose
-/// name nobody chose.
+/// The terminal that a named constant goes back onto (notation 2.7, "Moving"): the input of a node that holds the constant
+/// alone, when the text names the constant nowhere else, for a constant of no size whose name nobody chose.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Home {
@@ -1166,6 +1166,11 @@ pub struct Drawing {
     /// SVG.
     #[cfg_attr(feature = "serde", serde(default))]
     pub refused_types: BTreeSet<String>,
+    /// The names that the lines of the function bind, in every body, and that no port and no node of the drawing has: a new
+    /// name for a value (`d = k`) that no input reads, the names of a line with an error, the label of a line that has a name
+    /// too. A value or a label of one of these names is refused (`name.taken`). Not in the SVG.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub unshown_names: BTreeSet<String>,
     /// The inputs that name an element (spec 10.1): the argument of each element parameter of a call, and the element of
     /// each `ui.get` and `ui.set`, which `input.set_element` writes. Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -1420,6 +1425,11 @@ pub struct Placed {
     /// would have there; none for another node.
     #[cfg_attr(feature = "serde", serde(default))]
     pub home: Option<Home>,
+    /// For a named constant or a folded construction, how many places of the text name it: an input, an array, a `yield`, an
+    /// `after:`, a line that gives it a second name, each read of that name, and its own line when that line binds an output of
+    /// the function. 0 for another node.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub times_named: usize,
     /// For an `errors.make` or an `errors.raise_if` that a command names, its category, which a double-click opens the list
     /// of (notation 2.7); none for another node.
     #[cfg_attr(feature = "serde", serde(default))]
