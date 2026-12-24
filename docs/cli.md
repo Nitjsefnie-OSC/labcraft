@@ -151,8 +151,8 @@ file is checked once, under the outermost folder given.
    project (spec, 14.1, new words);
 2. a sub-folder `lib` of the `FOLDER` given to `check` (`use a.b`: the folder `a/b`);
 3. `DIR/lib`, for each `--lib-path DIR`, in the order given;
-4. the libraries shipped with LabCraft (`visa`, `scpi`, `net`, `serial`, `file`, and the primitive
-   `bytes`, added after M0: rule 1), whose declarations are built into the tool, so that `check` works in any folder
+4. the libraries shipped with LabCraft (`visa`, `scpi`, `net`, `serial`, `file`, `console`, and the primitives
+   `bytes`, `queue` and `notifier`, added after M0: rule 1), whose declarations are built into the tool, so that `check` works in any folder
    and in the WASM build.
 
 A library shipped with LabCraft follows only rules 1 and 4: a folder `visa` in a project replaces
@@ -541,8 +541,8 @@ section 3), not a diagnostic.
 
 ## 6. `run`
 
-Runs one function of a library, against simulated instruments, and reports what it did. It is the
-command line of `run.start` ([commands.md](commands.md), section 6.4): the same parameters, the same
+Runs one function of a library, against the simulated instruments of `--sim`, or without it against real ones, in real
+time only ([io.md](io.md) 3), and reports what it did. It is the command line of `run.start` ([commands.md](commands.md), section 6.4): the same parameters, the same
 report (`labcraft-run/1`, commands.md, section 7) and the same trace (`labcraft-trace/1`, section 8).
 
 ```text
@@ -653,8 +653,8 @@ convert) is a diagnostic, and the status `refused`: a value is data, as a path i
 **Ctrl-C before the run starts**, during the check, ends with the status `aborted`, at 0 ms, nothing run; but a
 check that refuses the run still gives `refused`, exit 1, whose diagnostics say what to fix: nothing ran either way.
 
-`run` is not part of the WASM build (D-22; [acceptance-m0.md](acceptance-m0.md), common conditions),
-so its limits are those of the native process.
+`run` is a command of the native tool: its limits are those of the native process. Running a program in the web page,
+on the simulated instruments (D-22), is planned (#599).
 
 ### 6.3 Arguments
 
