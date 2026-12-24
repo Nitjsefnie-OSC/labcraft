@@ -2,6 +2,8 @@
 //! place when the value it reads goes: the place is left out where the text can leave it out and no position moves,
 //! and gets a hole `?` everywhere else (commands.md 9.1).
 
+use std::collections::HashSet;
+
 use labcraft_graph::{Arg, ClauseKind, Function, Id, Operand, OrderRef, Rhs, Statement, StatementKind, UnitTerm};
 use labcraft_types::Name;
 
@@ -284,27 +286,35 @@ pub(crate) fn rename_read(operand: &mut Operand, from: Name, to: Name) -> bool {
     }
 }
 
-/// Whether the argument at `index`, a hole now, can be left out with no other argument moving: a named argument, or the
-/// last positional one of a parameter that is not variadic. A value of a variant, and the place of an unknown callee, keep
-/// their hole.
-pub(crate) fn can_leave_out(args: &[Arg], index: usize, callee: Option<&Callable>) -> bool {
-    let Some(Arg::Value { name, .. }) = args.get(index) else { return false };
-    if name.is_some() {
-        return true;
-    }
-    let later_positional = args.iter().skip(index + 1).any(|arg| matches!(arg, Arg::Value { name: None, .. }));
-    if later_positional {
-        return false;
-    }
-    match callee {
-        Some(callable) if callable.kind == Kind::Function => {
-            // Positional arguments fill the parameters in order; the variadic one takes the rest.
-            let position = args.iter().take(index).filter(|arg| matches!(arg, Arg::Value { name: None, .. })).count();
-            let variadic_at = callable.inputs.iter().position(|input| input.variadic);
-            !matches!(variadic_at, Some(at) if position >= at)
+/// Leaves out each argument whose index is in `holes`, a hole now, that can go with no other argument moving: a named
+/// argument, or the last positional ones of parameters that are not variadic. A value of a variant, and the place of an
+/// unknown callee, keep their hole. The last argument is judged first, and each on what the later ones left.
+pub(crate) fn leave_out_args(args: &mut Box<[Arg]>, holes: &HashSet<usize>, callee: Option<&Callable>) {
+    // Positional arguments fill the parameters in order; the variadic one takes the rest.
+    let before_variadic = match callee {
+        Some(callable) if callable.kind == Kind::Function => callable.inputs.iter().position(|input| input.variadic).unwrap_or(usize::MAX),
+        _ => 0,
+    };
+    let mut position = args.iter().filter(|arg| matches!(arg, Arg::Value { name: None, .. })).count();
+    let mut later_stays = false;
+    let mut kept: Vec<Arg> = Vec::with_capacity(args.len());
+    for (index, arg) in std::mem::take(args).into_vec().into_iter().enumerate().rev() {
+        let goes = match &arg {
+            Arg::Value { name: Some(_), .. } => holes.contains(&index),
+            Arg::Value { name: None, .. } => {
+                position -= 1;
+                let goes = holes.contains(&index) && !later_stays && position < before_variadic;
+                later_stays |= !goes;
+                goes
+            }
+            Arg::After { .. } => false,
+        };
+        if !goes {
+            kept.push(arg);
         }
-        _ => false,
     }
+    kept.reverse();
+    *args = kept.into_boxed_slice();
 }
 
 /// Takes `name` out of the `after:` of the arguments (R-15): its value or its label. An empty `after:` goes. Whether it

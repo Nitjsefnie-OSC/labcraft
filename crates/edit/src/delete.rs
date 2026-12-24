@@ -3,13 +3,13 @@
 //! a hole where the text cannot leave it out (9.1); an `after:` loses it, and goes when it is empty.
 
 use std::cell::LazyCell;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 use labcraft_graph::{Arg, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind};
 use labcraft_types::Name;
 
 use crate::model::Edit;
-use crate::places::{Slot, args, args_mut, can_leave_out, hole_where_read, operand_mut, out_of_after, reads, slots_apart};
+use crate::places::{Slot, args, args_mut, hole_where_read, leave_out_args, operand_mut, out_of_after, reads, slots_apart};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, Bound, Loc, Value};
 use crate::{Callable, EditError, Input, Judge, Lookup};
@@ -179,22 +179,20 @@ pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bo
     leave_out_holes(edit, judge, leave_out)
 }
 
-/// Leaves out each argument at these places, a hole now, where the text can leave it out (9.1).
-pub(crate) fn leave_out_holes(edit: &mut Edit, judge: &dyn Judge, mut leave_out: Vec<(Loc, usize)>) -> Result<(), EditError> {
-    // Last first, so that the indices of the others hold; the rule reads the arguments as the holes left them.
-    leave_out.sort();
-    leave_out.dedup();
-    for (loc, index) in leave_out.into_iter().rev() {
-        let Some(statement) = scope::statement(edit.body_function()?, &loc).cloned() else { continue };
-        let callable = callee(edit, judge, &statement);
+/// Leaves out each argument at these places, a hole now, where the text can leave it out (9.1). Those of one call go
+/// together: the judge is asked for its callee once, and its arguments are walked a fixed number of times, however many of
+/// them are holes.
+pub(crate) fn leave_out_holes(edit: &mut Edit, judge: &dyn Judge, leave_out: Vec<(Loc, usize)>) -> Result<(), EditError> {
+    let mut calls: BTreeMap<Loc, HashSet<usize>> = BTreeMap::new();
+    for (loc, index) in leave_out {
+        calls.entry(loc).or_default().insert(index);
+    }
+    for (loc, holes) in calls {
+        let Some(statement) = scope::statement(edit.body_function()?, &loc) else { continue };
+        let callable = callee(edit, judge, statement);
         let function = edit.body_function_mut()?;
-        let Some(args) = scope::statement_mut(function, &loc).and_then(args_mut) else { continue };
-        if can_leave_out(args, index, callable.as_ref()) {
-            let mut kept = std::mem::take(args).into_vec();
-            if index < kept.len() {
-                kept.remove(index);
-            }
-            *args = kept.into_boxed_slice();
+        if let Some(args) = scope::statement_mut(function, &loc).and_then(args_mut) {
+            leave_out_args(args, &holes, callable.as_ref());
         }
     }
     Ok(())
