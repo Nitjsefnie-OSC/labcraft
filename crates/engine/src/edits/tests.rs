@@ -2968,3 +2968,209 @@ fn the_session_gives_the_fields_of_a_value_and_names_those_that_fit() {
     assert_eq!(error.code, "wire.type_mismatch");
     assert!(error.message.contains("`.voltage`, `.low`, `.high`"), "{error:?}");
 }
+
+/// A command beside a body that hides an outer name (R-3), with `f.lcf` before and after it, and the file it makes.
+struct Beside {
+    id: &'static str,
+    params: Value,
+    before: String,
+    after: String,
+    made: Option<String>,
+}
+
+/// The commands of the tests of `labcraft-edit` on an arm whose `a` hides the line `a` outside (R-3), with the same texts, worked
+/// out by hand. `HIDES` stands for the structure with that arm.
+fn beside_a_hidden_name() -> [Beside; 5] {
+    const HIDES: &str = "match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            yield b
+        }
+        false => yield raw
+    }";
+    let whole = |rest: &str| format!("labcraft 1\n\nuse core\n\n{}", rest.replace("HIDES", HIDES));
+    [
+        Beside {
+            id: "node.reframe",
+            params: json!({ "file": "f.lcf", "nodes": ["p"], "inside": "y", "arm": "true" }),
+            before: whole(
+                "fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    p = core.abs(raw)
+    y = HIDES
+    a = core.abs(y)
+    z = core.abs(a)
+}
+",
+            ),
+            after: whole(
+                "fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    y = match ok {
+        true => {
+            a = core.abs(raw)
+            b = core.abs(a)
+            p = core.abs(raw)
+            yield b
+        }
+        false => yield raw
+    }
+    a = core.abs(y)
+    z = core.abs(a)
+}
+",
+            ),
+            made: None,
+        },
+        Beside {
+            id: "wire.connect",
+            params: json!({ "file": "f.lcf", "from": "y", "to": "c.x", "replace": true }),
+            before: whole(
+                "fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    c = core.abs(raw)
+    a = core.abs(c)
+    y = HIDES
+    z = core.abs(a)
+}
+",
+            ),
+            after: whole(
+                "fn f(raw: f64, ok: bool) -> (y: f64, z: f64) {
+    y = HIDES
+    c = core.abs(y)
+    a = core.abs(c)
+    z = core.abs(a)
+}
+",
+            ),
+            made: None,
+        },
+        Beside {
+            id: "structure.add_collect",
+            params: json!({ "file": "f.lcf", "structure": "n", "value": "m" }),
+            before: whole(
+                "fn f(xs: [f64], raw: f64, ok: bool) -> (z: f64) {
+    m = HIDES
+    n = for x in xs {
+        last x
+    }
+    a = core.abs(n)
+    z = core.abs(a)
+}
+",
+            ),
+            after: whole(
+                "fn f(xs: [f64], raw: f64, ok: bool) -> (z: f64) {
+    m = HIDES
+    n, m2 = for x in xs {
+        last x
+        collect m
+    }
+    a = core.abs(n)
+    z = core.abs(a)
+}
+",
+            ),
+            made: None,
+        },
+        Beside {
+            id: "structure.surround",
+            params: json!({ "file": "f.lcf", "kind": "match", "selector": "n", "nodes": ["m"] }),
+            before: whole(
+                "fn f(n: i32, raw: f64, ok: bool) -> (z: f64) {
+    m = HIDES
+    a = core.abs(m)
+    z = core.abs(a)
+}
+",
+            ),
+            after: whole(
+                "fn f(n: i32, raw: f64, ok: bool) -> (z: f64) {
+    m = match n {
+        _ => {
+            m2 = match ok {
+                true => {
+                    a = core.abs(raw)
+                    b = core.abs(a)
+                    yield b
+                }
+                false => yield raw
+            }
+            yield m2
+        }
+    }
+    a = core.abs(m)
+    z = core.abs(a)
+}
+",
+            ),
+            made: None,
+        },
+        Beside {
+            id: "function.extract",
+            params: json!({ "file": "f.lcf", "nodes": ["p"], "name": "part" }),
+            before: whole(
+                "fn f(raw: f64, ok: bool) -> (z: f64) {
+    m = HIDES
+    p = core.abs(m)
+    a = core.abs(p)
+    z = core.abs(a)
+}
+",
+            ),
+            after: whole(
+                "fn f(raw: f64, ok: bool) -> (z: f64) {
+    m = HIDES
+    p = part(m)
+    a = core.abs(p)
+    z = core.abs(a)
+}
+",
+            ),
+            made: Some(whole("fn part(m: f64) -> (p: f64) {\n    p = core.abs(m)\n}\n")),
+        },
+    ]
+}
+
+/// Before and after each command, the project checks with no diagnostic, a warning included, and each text is in canonical form,
+/// which the formatter gives back as it is and says nothing about: a body in a cycle would be `LC6002`.
+#[test]
+fn the_texts_beside_a_hidden_name_are_sound_programs() {
+    for Beside { id, before, after, made, .. } in beside_a_hidden_name() {
+        for (when, f, part) in [("before", &before, None), ("after", &after, made.as_ref())] {
+            let (mut session, memory) = session();
+            memory.put("/p/f.lcf", f.as_str());
+            if let Some(part) = part {
+                memory.put("/p/part.lcf", part.as_str());
+            }
+            let checked = ok(&mut session, "library.check", json!({}));
+            assert_eq!(checked["diagnostics"], json!([]), "{id}, {when}: {checked}");
+            assert_eq!((&checked["summary"]["errors"], &checked["summary"]["warnings"]), (&json!(0), &json!(0)), "{id}, {when}: {checked}");
+            for text in [Some(f), part].into_iter().flatten() {
+                let formatted = labcraft_format::format(text.as_bytes(), &mut labcraft_types::Interner::default(), &Limits::default());
+                assert_eq!(formatted.text.as_deref(), Some(text.as_str()), "{id}, {when}");
+                assert!(formatted.report.diagnostics().is_empty(), "{id}, {when}: {:?}", formatted.report.diagnostics());
+            }
+        }
+    }
+}
+
+/// Each command goes through a session and writes those texts, a `layout` after them aside. All that do not are listed.
+#[test]
+fn the_commands_beside_a_hidden_name_go_through() {
+    let mut wrong = Vec::new();
+    for Beside { id, params, before, after, made } in beside_a_hidden_name() {
+        let (mut session, memory) = session();
+        memory.put("/p/f.lcf", before.as_str());
+        if let Err(error) = session.execute(id, &params) {
+            wrong.push(format!("{id}: {}: {}", error.code, error.message));
+            continue;
+        }
+        for (path, expected) in [("/p/f.lcf", Some(&after)), ("/p/part.lcf", made.as_ref())] {
+            let written = text(&memory, path);
+            if expected.is_some_and(|expected| !written.starts_with(expected.as_str())) {
+                wrong.push(format!("{id}: another text in {path}:\n{written}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
