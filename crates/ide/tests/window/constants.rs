@@ -529,38 +529,60 @@ fn a_row_of_edit_is_not_the_command_of_the_same_key() {
     }
 }
 
-/// `duration` in the function `body`, which `check` accepts, dragged onto the place that its box would have on the input
-/// `to`. The line `d = duration` reads it too, so that it has more than one reader and stays a named constant (notation
-/// 2.7, "Moving"; a new name for a value, spec R-4): the drop moves its node, in `layout`, and no line of the body changes.
-/// Its name is that of its input, which nobody chose, and its entry of `layout` puts it away from there.
-fn dragged_onto(to: &str, body: &str) {
-    let function = format!("labcraft 1\n\nuse time\n\nfn main() -> (err: error) {{\n{body}}}\n");
-    let text = format!("{function}\nlayout {{\n    node duration at (0, 120)\n}}\n");
+/// The errors that `check` finds in `main.lcf` (the project of the window tests holds a broken file of its own).
+fn errors(harness: &Harness<'_, State>) -> Vec<String> {
+    let report = harness.state().host.session.borrow_mut().execute("library.check", &json!({})).unwrap();
+    let diagnostics = report["diagnostics"].as_array().cloned().unwrap_or_default();
+    let in_main = |diagnostic: &&Value| diagnostic["severity"] == "error" && diagnostic["file"] == "main.lcf";
+    diagnostics.iter().filter(in_main).map(ToString::to_string).collect()
+}
+
+/// The constant `name` of `function`, which `check` accepts, dragged onto the place that its box would have on the input `to`
+/// of the node `by`, given by its name and what the canvas calls it. The value of that constant does not go back there alone:
+/// it stays a named constant (notation 2.7, "Moving"), the drop moves its node, in `layout`, and no line of the body changes.
+/// Its name is that of the input, which nobody chose, and its entry of `layout` puts it away from there.
+fn dragged_onto(function: &str, name: &str, to: &str, by: (&str, &str)) {
+    let text = format!("{function}\nlayout {{\n    node {name} at (0, 120)\n}}\n");
     let mut harness = on(&text);
-    let report = harness.state().host.snapshot().view.report.clone().unwrap();
-    assert_eq!(report.errors(), 0, "`check` accepts it: {:?}", report.diagnostics());
+    assert_eq!(errors(&harness), Vec::<String>::new(), "`check` accepts it");
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
-    let (x, y, width, height) = drawing.placed.iter().find(|node| node.name == "duration").and_then(|node| node.constant).unwrap();
+    let (x, y, width, height) = drawing.placed.iter().find(|node| node.name == name).and_then(|node| node.constant).unwrap();
     let input = drawing.ports.iter().find(|port| port.input && port.name == to).unwrap();
     let unit = |x: i64, y: i64| egui::pos2(x as f32, y as f32) / 100.0;
     // The right edge of a box on a terminal is 8 before its dot, whose radius is 3 (3.2).
     let (from, home) = (unit(x + width / 2, y + height / 2), unit(input.x - 300 - 800 - width / 2, input.y));
-    let to_screen = screen_of(&harness, "err", "err, time.wait");
+    let to_screen = screen_of(&harness, by.0, by.1);
     drag(&mut harness, to_screen(from), to_screen(home), None);
     let written = text_of(&harness, path());
     assert_ne!(written, text, "the drag did something");
     assert!(!written.contains('?'), "the drag wrote a hole:\n{written}");
-    assert_eq!(self::body(&harness), function, "the drag changed a line of the body:\n{written}");
+    assert_eq!(body(&harness), function, "the drag changed a line of the body:\n{written}");
 }
 
-/// One call reads `duration`, another reads `d`, its second name.
+/// A function of `body`, whose `err` is given by a `time.wait`.
+fn waits(body: &str) -> String {
+    format!("labcraft 1\n\nuse time\n\nfn main() -> (err: error) {{\n{body}}}\n")
+}
+
+/// One call reads `duration`, another reads `d`, its second name (spec R-4): two readers.
 #[test]
 fn a_constant_read_under_a_second_name_is_not_put_back() {
-    dragged_onto("e1.duration", "    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n");
+    let function = waits("    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n");
+    dragged_onto(&function, "duration", "e1.duration", ("err", "err, time.wait"));
 }
 
 /// Nothing reads `d`, the second name of `duration`; the line stays in the text, and reads `duration`.
 #[test]
 fn a_constant_with_a_second_name_that_nothing_reads_is_not_put_back() {
-    dragged_onto("err.duration", "    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n");
+    let function = waits("    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n");
+    dragged_onto(&function, "duration", "err.duration", ("err", "err, time.wait"));
+}
+
+/// The input `item` of `array.repeat` takes any type (spec A.2), and holds an array with the constant and another element:
+/// the constant alone is not what it holds.
+#[test]
+fn a_constant_inside_an_array_written_in_a_call_is_not_put_back() {
+    let function = "labcraft 1\n\nuse array\n\nfn main() -> (n: i32, err: error) {\n    item = 1.5\n    r, err = array.repeat([item, 2.0], 3)\n    \
+                    n = array.len(r)\n}\n";
+    dragged_onto(function, "item", "r.item", ("r", "r, array.repeat"));
 }
