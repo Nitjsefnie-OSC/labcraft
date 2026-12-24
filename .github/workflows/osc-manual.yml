@@ -297,3 +297,5 @@ jobs:
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Command line and viewer tests
       run: cargo test --locked -p labcraft-cli -p labcraft-libs -p labcraft -- --include-ignored
+    - name: The stack at the ceiling of nesting, without optimization
+      run: cargo xtask stack
