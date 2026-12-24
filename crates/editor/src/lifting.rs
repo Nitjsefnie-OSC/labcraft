@@ -445,7 +445,9 @@ fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&
         (Some(_), _) => Err(SEVERAL),
         (None, _) => {
             let mut wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref());
-            Err(if wires.any(|wire| wire.from_node.as_deref() == Some(node.key.as_str())) { TAKES_NONE } else { NOTHING })
+            // No wire leaves the constant for a line that gives it a new name which nothing reads, nor for a folded construction.
+            let read = node.named_once || wires.any(|wire| wire.from_node.as_deref() == Some(node.key.as_str()));
+            Err(if read { TAKES_NONE } else { NOTHING })
         }
     }
 }

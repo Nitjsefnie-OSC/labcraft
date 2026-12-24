@@ -840,12 +840,17 @@ const TAKES_NONE: &str = "What reads it, such as an output of the function, the 
                           or a line that gives it a new name, takes no constant";
 
 /// Notation 2.6: what reads the constant takes none from the canvas: an output of the function, the header of a structure
-/// (what a `match` looks at, the end of a range), an `after:`, a line that gives the constant a new name (R-4).
+/// (what a `match` looks at, the end of a range), an `after:`, a line that gives the constant a new name (R-4), read or not.
 #[test]
 fn a_constant_whose_reader_takes_none_is_not_attached() {
     greyed(
         TAKES_NONE,
-        &["    k = 1.5\n    y = k\n", "    k = 1.5\n    y = core.abs(x, after: k)\n", "    k = 1.5\n    d = k\n    y = core.add(x, d)\n"],
+        &[
+            "    k = 1.5\n    y = k\n",
+            "    k = 1.5\n    y = core.abs(x, after: k)\n",
+            "    k = 1.5\n    d = k\n    y = core.add(x, d)\n",
+            "    k = 1.5\n    d = k\n    y = core.add(x, 1.0)\n",
+        ],
     );
     for (line, body) in [
         ("sel = true", "    sel = true\n    y = match sel {\n        true => yield x\n        false => yield 1.0\n    }\n"),
