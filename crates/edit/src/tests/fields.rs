@@ -583,9 +583,9 @@ fn a_delete_of_a_value_read_many_times_by_one_call_is_linear() {
     gives(&program("    V = core.abs(raw)\n", "V"), delete(&["V"]), &program("", "?"));
 }
 
-/// A delete leaves out the named arguments that read the deleted value (commands.md 9.1), all of one call in one pass. This
-/// test guards against a timeout: with 100,000 named arguments, a quadratic cost takes minutes instead of seconds. It asserts
-/// no bound on the cost.
+/// A delete leaves out the named arguments that read the deleted value (commands.md 9.1), and walks the arguments of their
+/// call a fixed number of times, however many go. This test guards against a timeout: with 100,000 named arguments, a
+/// quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
 fn a_delete_of_a_value_read_by_many_named_arguments_of_one_call_is_linear() {
     let many = 100_000;

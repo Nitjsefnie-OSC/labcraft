@@ -180,7 +180,8 @@ pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bo
 }
 
 /// Leaves out each argument at these places, a hole now, where the text can leave it out (9.1). Those of one call go
-/// together: the judge is asked for its callee once, and its arguments are walked once.
+/// together: the judge is asked for its callee once, and its arguments are walked a fixed number of times, however many of
+/// them are holes.
 pub(crate) fn leave_out_holes(edit: &mut Edit, judge: &dyn Judge, leave_out: Vec<(Loc, usize)>) -> Result<(), EditError> {
     let mut calls: BTreeMap<Loc, HashSet<usize>> = BTreeMap::new();
     for (loc, index) in leave_out {

@@ -288,7 +288,7 @@ pub(crate) fn rename_read(operand: &mut Operand, from: Name, to: Name) -> bool {
 
 /// Leaves out each argument whose index is in `holes`, a hole now, that can go with no other argument moving: a named
 /// argument, or the last positional ones of parameters that are not variadic. A value of a variant, and the place of an
-/// unknown callee, keep their hole. In one pass, the last argument first: each is judged on what the later ones left.
+/// unknown callee, keep their hole. The last argument is judged first, and each on what the later ones left.
 pub(crate) fn leave_out_args(args: &mut Box<[Arg]>, holes: &HashSet<usize>, callee: Option<&Callable>) {
     // Positional arguments fill the parameters in order; the variadic one takes the rest.
     let before_variadic = match callee {
