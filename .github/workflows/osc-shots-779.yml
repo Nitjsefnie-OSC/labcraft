@@ -21,7 +21,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: osc-manual-${{ github.repository }}-${{ inputs.target_ref }}
+  group: osc-shots-${{ github.repository }}-${{ inputs.target_ref }}
   cancel-in-progress: true
 jobs:
   shots:
