@@ -309,6 +309,59 @@ fn f(raw: f64, ok: bool) -> (y: f64) {
     assert_eq!(error.parameter, Some("inside"));
 }
 
+/// A name bound in a sub-body hides the outer one (R-3): the `a` that the line `V` reads is its own, so `V` does not wait for
+/// the line `a` beside it, and naming the unit `V` in the node moved closes no cycle.
+#[test]
+fn a_node_moved_beside_a_body_that_hides_a_name_it_waits_for_moves() {
+    gives(
+        "use core
+
+fn f(raw: f64 = 2.0, xs: [f64] = [1.0, 2.0], flag: bool = true) -> (o: f64, y: f64) {
+    o = for x in xs {
+        V = for z in xs {
+            a = core.abs(z)
+            last a
+        }
+        a = core.with_unit(V, [V])
+        b = core.unitless(a, [V])
+        last b
+    }
+    y = match flag {
+        true => {
+            s = core.with_unit(raw, [V])
+            t = core.unitless(s, [V])
+            yield t
+        }
+        false => yield raw
+    }
+}
+",
+        reframe(&["s"], None, None),
+        "use core
+
+fn f(raw: f64 = 2.0, xs: [f64] = [1.0, 2.0], flag: bool = true) -> (o: f64, y: f64) {
+    o = for x in xs {
+        V = for z in xs {
+            a = core.abs(z)
+            last a
+        }
+        a = core.with_unit(V, [V])
+        b = core.unitless(a, [V])
+        last b
+    }
+    s = core.with_unit(raw, [V])
+    y = match flag {
+        true => {
+            t = core.unitless(s, [V])
+            yield t
+        }
+        false => yield raw
+    }
+}
+",
+    );
+}
+
 /// A line waits for the others alone (spec 5.2): `V` names itself by its unit, and moves.
 #[test]
 fn a_node_that_has_the_name_of_its_unit_moves() {
