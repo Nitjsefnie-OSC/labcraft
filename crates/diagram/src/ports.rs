@@ -174,8 +174,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 literal_type: terminal.seldom().literal_type.clone(),
             };
             // A constant never goes back onto the header of a structure.
-            if let Some(&(constant, size)) = context.homes.get(&(index, input)).filter(|_| !structure)
-                && let Some(constant) = drawing.placed.get_mut(constant)
+            if !structure
+                && let Some(&(goes_back, size)) = context.homes.get(&(index, input))
+                && let Some(constant) = drawing.placed.get_mut(goes_back)
             {
                 constant.home = home(&port, size);
             }
