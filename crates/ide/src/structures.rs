@@ -267,6 +267,15 @@ mod tests {
         );
     }
 
+    /// The title of a `for` chosen from a wire is the one that `structure.surround` writes (notation 2.7, "The preview is the frame
+    /// itself"). By hand from commands.md 9.6 and N-14: `readings` gives `reading`, numbered when taken, `reading2`.
+    #[test]
+    fn a_for_chosen_from_a_wire_numbers_its_element_when_taken() {
+        let title = |taken: &BTreeSet<String>| on_a_wire(StructureKind::For, "readings", &wire(None, "[f64]"), &catalog(), "", taken).head.title;
+        assert_eq!(title(&BTreeSet::new()), "for reading in readings");
+        assert_eq!(title(&BTreeSet::from(["reading".to_owned()])), "for reading2 in readings");
+    }
+
     #[test]
     fn the_two_corners_send_the_place_the_size_and_the_frame() {
         let hole = NewStructure::of_a_hole;

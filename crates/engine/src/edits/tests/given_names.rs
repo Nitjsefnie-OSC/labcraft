@@ -83,6 +83,16 @@ fn a_new_structure_leaves_the_name_of_a_type() {
     leaves("err", chain, &[], surround, json!({ "kind": "loop", "nodes": ["e2"] }), &["loop carry err2 = e1", "time.wait(1 s, err: err2)\n"]);
 }
 
+/// `structure.surround` with no node: the element of an empty `for` leaves the name of an input. By hand (commands.md 9.6, N-14):
+/// `readings` gives `reading`, taken, so `reading2`.
+#[test]
+fn the_element_of_an_empty_for_is_numbered_when_taken() {
+    let main = "fn main(readings: [f64], reading: f64) -> () {\n}\n";
+    let done = run(main, &[], "structure.surround", json!({ "kind": "for", "over": "readings" }));
+    assert!(done.main.contains("    #for_node: _ = for reading2 in readings {"), "{}", done.main);
+    assert_eq!(done.result["summary"]["errors"], 0, "{:?}\n{}", done.codes, done.main);
+}
+
 /// `structure.surround` around two nodes bound to outputs of the function that call the same function: each takes inside the name
 /// that inserting the node would give, and the name of the second node is numbered (commands.md 9.6, N-14). By hand: `core.abs`
 /// gives `abs`, then `abs2`, in the order of the lines, and the outputs keep `y` and `z`.

@@ -2488,6 +2488,51 @@ fn a_structure_drawn_on_a_wire_is_written_as_previewed() {
     }
 }
 
+/// The title of a `for` that starts from a hole, previewed as the tool of two points previews it, is the head that the command
+/// writes (notation 2.7, "The preview is the frame itself"). By hand from commands.md 9.6 and N-14: the clause is named `item`,
+/// numbered when taken, `item2` in a function that has an input `item`.
+#[test]
+fn a_for_drawn_on_a_hole_has_the_title_previewed() {
+    let taken = GAINED.replace("offset: f64)", "offset: f64, item: f64)");
+    for (before, title) in [(GAINED, "for item in ?"), (taken.as_str(), "for item2 in ?")] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", before);
+        let drawing = drawn(&mut session, "h.lcf", before);
+        let head = labcraft_diagram::Head::of_a_hole(labcraft_diagram::StructureKind::For);
+        let (ox, oy) = drawing.bodies[0].origin;
+        let corner = (ox + 80_000, oy + 40_000);
+        let seen = labcraft_diagram::surrounding(&drawing, &head, 0, corner, corner).unwrap();
+        let (at, size) = (seen.at(), seen.size());
+        let params = json!({ "file": "h.lcf", "kind": "for", "over": "?", "at": [at.0, at.1], "size": [size.0, size.1] });
+        ok(&mut session, "structure.surround", params);
+        let after = text(&memory, "/p/h.lcf");
+        assert!(after.contains(&format!("    #for_node: _ = {title} {{")), "written, {title}: {after}");
+        assert_eq!(head.title, title, "previewed, beside what is written: {after}");
+    }
+}
+
+/// The size of a `for` chosen from a wire, previewed from a corner to itself with the title that the window gives it, is the one
+/// written where the name of its element is taken. By hand from commands.md 9.6 and N-14: `reading` is taken, so the title written
+/// is `for reading2 in readings`, a character longer than the title previewed. The title alone sets the width: 12 on each side and
+/// 6.02 a character at the size of 10 (1233 / 2048 of it), so 162.5 for 23 characters, 168 on the grid of 8, and 168.5 for 24, 176.
+#[test]
+fn a_for_drawn_on_a_wire_has_the_size_previewed_when_its_element_is_numbered() {
+    let before = GAINED.replace("offset: f64)", "offset: f64, reading: f64, readings: [f64])");
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", before.as_str());
+    let drawing = drawn(&mut session, "h.lcf", &before);
+    // What `on_a_wire` of the window makes of the wire of `readings`.
+    let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "reading in readings", &[]);
+    let (ox, oy) = drawing.bodies[0].origin;
+    let corner = (ox + 80_000, oy + 40_000);
+    let seen = labcraft_diagram::surrounding(&drawing, &head, 0, corner, corner).unwrap();
+    let (at, size) = (seen.at(), seen.size());
+    let params = json!({ "file": "h.lcf", "kind": "for", "over": "readings", "at": [at.0, at.1], "size": [size.0, size.1] });
+    let result = ok(&mut session, "structure.surround", params);
+    let written = (&result["names"]["at"], &result["names"]["size"]);
+    assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "{}", text(&memory, "/p/h.lcf"));
+}
+
 /// A structure chosen from a wire and drawn around nodes with open wires: it holds their ends as previewed, and they go with
 /// their nodes (commands.md 9.11); the open wire of the value that its head reads, an input, stays outside.
 #[test]
