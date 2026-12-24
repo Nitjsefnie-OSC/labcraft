@@ -417,7 +417,7 @@ pub struct Wire {
     /// Where a line reads it, for a wire into a node.
     pub read: Option<Id>,
     /// Whether what it reaches reads an output of the function that a line binds by a second name (`n = x`), by its name or by a
-    /// further one (`j = n`): it names no wire that another one names.
+    /// further one (`j = n`). Such a wire names its group only when every wire of the group is one.
     pub by_output: bool,
 }
 

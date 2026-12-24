@@ -1993,7 +1993,7 @@ fn wire_groups(
             for wire in &routed.wires {
                 shapes.extend(pills.remove(wire).unwrap_or_default());
             }
-            // Its name is that of its first wire, but for a reader of an output bound by a second name (`n = x`) when it has another.
+            // The name of the first wire that does not read an output bound by a second name (`n = x`), else that of the first one.
             let namer = routed.wires.iter().filter_map(|&wire| of.wires.get(wire)).find(|wire| !wire.by_output).unwrap_or(first);
             let value = namer.name.split('.').next().unwrap_or_default().to_owned();
             // A wire that leaves a terminal of the frame already named the same has no name at its start, nor one that

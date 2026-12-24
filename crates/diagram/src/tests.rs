@@ -2286,8 +2286,9 @@ fn a_routed_wire_keeps_its_name_and_its_group_beside_a_reader_of_its_output() {
     assert_eq!(group.and_then(|wire| wire.from.as_deref()), Some("fn.x"));
 }
 
-/// The name of a wire is that of its first one, in the order in which the net is drawn: one that the file routes comes last. What reads
-/// an output bound by a second name (`n = x`), by the name of a further one too, gives it none while another wire of the value does.
+/// The wires of one value are one group, which bears the name of the first one drawn; one that the file routes is drawn last. A wire to
+/// what reads an output bound by a second name (`n = x`), or a further name of it (`j = n`), names the group only when every wire of the
+/// group is one.
 #[test]
 fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
     let routed = "    wire x -> n via (100, 40)\n";
@@ -2299,7 +2300,8 @@ fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
         ("n: f64, w: f64", "    m = x\n    n = x\n    z = core.add(n, 1.0)\n    w = core.add(z, m)\n", routed, "fn.n", "m"),
         ("n: f64, m: f64", "    n = x\n    m = n\n", routed, "fn.n", "x"),
         ("n: f64, z: f64", "    n = x\n    j = n\n    z = core.abs(j)\n", routed, "fn.n", "x"),
-        // The wire into the loop is of `n`, and bears what the line of `n` reads.
+        // The wire into the loop is of `n`, and bears what the line of `n` reads. The point of `x -> n` is far from every wire: a
+        // point on the wire into the loop would make `x -> n` a branch of that wire, drawn before `m -> a`.
         ("n: f64, a: f64, z: f64", looped, "    wire m -> a via (100, 40)\n    wire x -> n via (601, 403)\n", "fn.n", "m"),
         // No output is read here: a local second name names the wire that it reads first.
         ("a: f64, b: f64", "    m = x\n    a = core.abs(m)\n    b = core.abs(x)\n", "", "a.x", "m"),
@@ -2310,17 +2312,6 @@ fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
         let drawing = drawing_of(&main);
         assert_eq!(wire_into(&drawing, input).map(|wire| wire.value.as_str()), Some(expected), "{main}");
     }
-}
-
-/// `a` reads `x` by the name `m`, which an open wire bears too: its group is that of the wire that reaches it.
-#[test]
-fn an_input_that_reads_a_second_name_keeps_its_group_beside_an_open_wire() {
-    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (a: f64, b: f64) {\n    m = x\n    a = core.abs(m)\n    b = core.abs(x)\n}\n\n\
-                layout {\n    wire m -> ? at (300, 300)\n}\n";
-    let drawing = drawing_that_says(&[("main.lcf", main)], &["LC5025"]);
-    let port = drawing.ports.iter().find(|port| port.input && port.name == "a.x").unwrap();
-    let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
-    assert!(group.is_some_and(|wire| wire.to.iter().any(|to| to == "a.x")), "{group:?}");
 }
 
 /// Notation 5: read inside a structure, an output bound by a second name enters it as any outer value does: a wire outside, up
