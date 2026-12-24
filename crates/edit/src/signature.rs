@@ -12,7 +12,7 @@ use labcraft_types::{Code, Limits, Name};
 
 use crate::delete::{readers, take_out};
 use crate::model::Edit;
-use crate::names::{rename, rename_reads};
+use crate::names::{rename, rename_reads, taken_for_a_value};
 use crate::places::args_mut;
 use crate::scope::{self, Bound, Value};
 use crate::wire::{edit_node_text, node_name_of, statement_node};
@@ -482,7 +482,7 @@ pub(crate) fn remove(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, ed
                         body.statements.remove(loc.index);
                     }
                 } else {
-                    let back = node_name_of(edit, judge, &function, &value);
+                    let back = node_name_of(edit, judge, &function, &value, &taken_for_a_value(edit, judge));
                     let back_name = edit.intern(&back);
                     // Beside the input of the same name, what reads `err` reads the input: only the line changes.
                     if shared {

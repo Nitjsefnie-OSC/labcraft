@@ -892,7 +892,7 @@ pub(crate) fn disconnect(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Op
             Ok(())
         }
         Found::Bound { output, value } => {
-            let back = node_name_of(edit, judge, &function, &value);
+            let back = node_name_of(edit, judge, &function, &value, &taken_for_a_value(edit, judge));
             let back_name = edit.intern(&back);
             rename(edit, judge, &value, back_name)?;
             edited.renamed.push(Renamed { file: edit.path.clone(), from: output, to: back });
@@ -1281,10 +1281,9 @@ fn bound_by_name(edit: &Edit, function: &Function, output: &str) -> Option<Value
     })
 }
 
-/// The name that a node would have had, had it not been bound to an output (N-14).
-pub(crate) fn node_name_of(edit: &Edit, judge: &dyn Judge, function: &Function, value: &Value) -> String {
-    let taken = taken_for_a_value(edit, judge);
-    let Bound::Line(loc, index) = &value.bound else { return fresh("value", &taken) };
+/// The name that a node would have had, had it not been bound to an output (N-14), numbered against the names `taken`.
+pub(crate) fn node_name_of(edit: &Edit, judge: &dyn Judge, function: &Function, value: &Value, taken: &BTreeSet<String>) -> String {
+    let Bound::Line(loc, index) = &value.bound else { return fresh("value", taken) };
     let base = scope::statement(function, loc)
         .and_then(|statement| {
             let callable = callee(edit, judge, statement)?;
@@ -1302,7 +1301,7 @@ pub(crate) fn node_name_of(edit: &Edit, judge: &dyn Judge, function: &Function, 
             })
         })
         .unwrap_or_else(|| "value".to_owned());
-    fresh(&base, &taken)
+    fresh(&base, taken)
 }
 
 /// Wires a value to an output of the function (visual notation 2.4).
@@ -1343,7 +1342,7 @@ fn to_output(edit: &mut Edit, judge: &dyn Judge, value: &Value, output: Name, re
             .of("to"));
         }
         // The old node takes back the name that inserting it would have given (2.4).
-        let back = node_name_of(edit, judge, &function, &bound);
+        let back = node_name_of(edit, judge, &function, &bound, &taken_for_a_value(edit, judge));
         let back_name = edit.intern(&back);
         rename(edit, judge, &bound, back_name)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: output_text.clone(), to: back });

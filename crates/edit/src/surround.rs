@@ -251,7 +251,7 @@ pub(crate) fn surround(
                 continue;
             }
             // The value inside: a suffix, or the name of its node when it was bound to an output (notation 2.4).
-            let inner = if bound_to_output { node_name_of(edit, judge, &function, &value) } else { fresh(edit.text(*name), &chosen) };
+            let inner = if bound_to_output { node_name_of(edit, judge, &function, &value, &chosen) } else { fresh(edit.text(*name), &chosen) };
             chosen.insert(inner.clone());
             outputs.push(Output { name: *name, rank, target, inner, chain: false });
         }

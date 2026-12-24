@@ -1,7 +1,7 @@
 //! The names that the commands give to values by themselves (visual notation N-14): never one that R-1 refuses, that of a
-//! type of the library whose variants or fields a path can name, or that of an element of the panel. The names expected are
-//! worked out by hand: the name that the row of the command gives (commands.md 6.7), numbered once more than without the
-//! type (`x` gives `x2`, `v2` gives `v3`).
+//! type of the library whose variants or fields a path can name, or that of an element of the panel, and never one name for two
+//! nodes surrounded together. The names expected are worked out by hand: the name that the row of the command gives
+//! (commands.md 6.7), which a test of a type numbers once more than without the type (`x` gives `x2`, `v2` gives `v3`).
 
 use std::sync::Arc;
 
@@ -83,6 +83,35 @@ fn a_new_structure_leaves_the_name_of_a_type() {
     leaves("err", chain, &[], surround, json!({ "kind": "loop", "nodes": ["e2"] }), &["loop carry err2 = e1", "time.wait(1 s, err: err2)\n"]);
 }
 
+/// `structure.surround` around two nodes bound to outputs of the function that call the same function: each takes inside the name
+/// that inserting the node would give, and the name of the second node is numbered (commands.md 9.6, N-14). By hand: `core.abs`
+/// gives `abs`, then `abs2`, in the order of the lines, and the outputs keep `y` and `z`.
+#[test]
+fn two_nodes_of_one_function_surrounded_take_two_names() {
+    let nodes = "use core\n\nfn main(a: f64, b: f64, on: bool) -> (y: f64, z: f64) {\n    y = core.abs(a)\n    z = core.abs(b)\n}\n";
+    let done = run(nodes, &[], "structure.surround", json!({ "kind": "match", "selector": "on", "nodes": ["y", "z"] }));
+    let renamed = json!([{ "file": "main.lcf", "from": "y", "to": "abs" }, { "file": "main.lcf", "from": "z", "to": "abs2" }]);
+    assert_eq!(done.result["renamed"], renamed, "{}", done.main);
+    let surrounded = "    y, z = match on {\n        true => {\n            abs = core.abs(a)\n            abs2 = core.abs(b)\n            yield (abs, abs2)\n        }\n        false => yield (?, ?)\n    }\n}\n";
+    assert!(done.main.contains(surrounded), "{}", done.main);
+    assert!(!done.codes.iter().any(|code| code == "LC2012"), "{:?}\n{}", done.codes, done.main);
+}
+
+/// `structure.surround` around a value `abs` read outside, then a node of `core.abs` bound to an output of the function. By hand
+/// (commands.md 9.6, N-14): `abs` takes a suffix inside, `abs2`; inserting the node gives `abs`, which the output of the structure
+/// keeps, then `abs2`, which the first value has taken, so `abs3`.
+#[test]
+fn a_node_of_an_output_surrounded_leaves_the_name_that_a_value_before_it_takes() {
+    let nodes =
+        "use core\n\nfn main(a: f64, b: f64, on: bool) -> (y: f64, z: f64) {\n    abs = core.abs(a)\n    y = core.abs(b)\n    z = core.neg(abs)\n}\n";
+    let done = run(nodes, &[], "structure.surround", json!({ "kind": "match", "selector": "on", "nodes": ["abs", "y"] }));
+    let renamed = json!([{ "file": "main.lcf", "from": "abs", "to": "abs2" }, { "file": "main.lcf", "from": "y", "to": "abs3" }]);
+    assert_eq!(done.result["renamed"], renamed, "{}", done.main);
+    let surrounded = "    abs, y = match on {\n        true => {\n            abs2 = core.abs(a)\n            abs3 = core.abs(b)\n            yield (abs2, abs3)\n        }\n        false => yield (?, ?)\n    }\n    z = core.neg(abs)\n}\n";
+    assert!(done.main.contains(surrounded), "{}", done.main);
+    assert!(!done.codes.iter().any(|code| code == "LC2012"), "{:?}\n{}", done.codes, done.main);
+}
+
 /// The commands of a part of a structure: the clause and the outputs that they name after a value, `collected` or `value`, the
 /// output of a carry, and what stands in place of a carry that goes.
 #[test]
@@ -134,8 +163,9 @@ fn a_wire_leaves_the_name_of_a_type() {
     );
 }
 
-/// A node moved into an arm keeps the name of its value outside and takes a suffix inside; the node of an output that goes takes
-/// back the name that inserting it would have given; a value named after a library that a command imports takes a suffix.
+/// A node moved into an arm keeps the name of its value outside and takes a suffix inside; the node of an output takes the name
+/// that inserting the node would have given, when the output or its wire goes, and inside an arm that the node moves into; a value
+/// named after a library that a command imports takes a suffix.
 #[test]
 fn a_value_renamed_by_a_command_leaves_the_name_of_a_type() {
     let moved = "use core\n\nfn main(on: bool, x: f64) -> (y: f64) {\n    a = core.abs(x)\n    #m: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n    y = core.neg(a)\n}\n";
@@ -143,6 +173,10 @@ fn a_value_renamed_by_a_command_leaves_the_name_of_a_type() {
     leaves("a2", moved, &[], "node.reframe", into, &["    #m: a = match on", "            a3 = core.abs(x)\n", "            yield a3\n"]);
     let given = "use dev\n\nfn main() -> (y: f64) {\n    y = dev.make()\n}\n";
     leaves("x", given, &[MAKE], "signature.remove", json!({ "terminal": "output y" }), &["    x2 = dev.make()\n"]);
+    leaves("x", given, &[MAKE], "wire.disconnect", json!({ "wire": "y -> output y" }), &["    x2 = dev.make()\n"]);
+    let beside = "use dev\n\nfn main(on: bool) -> (y: f64) {\n    #m: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n    y = dev.make()\n}\n";
+    let into = json!({ "nodes": ["y"], "inside": "#m", "arm": "true" });
+    leaves("x", beside, &[MAKE], "node.reframe", into, &["    #m: y = match on", "            x2 = dev.make()\n", "            yield x2\n"]);
     let named = "fn main() -> () {\n    dev = 1.0\n}\n";
     leaves("dev2", named, &[MAKE], "node.add", json!({ "call": "dev.make", "name": "made" }), &["    dev3 = 1.0\n", "    made = dev.make()\n"]);
 }
