@@ -1,7 +1,7 @@
 //! The names that the commands give to values by themselves (visual notation N-14): never one that R-1 refuses, that of a
-//! type of the library whose variants or fields a path can name, or that of an element of the panel. The names expected are
-//! worked out by hand: the name that the row of the command gives (commands.md 6.7), numbered once more than without the
-//! type (`x` gives `x2`, `v2` gives `v3`).
+//! type of the library whose variants or fields a path can name, or that of an element of the panel, and never one name for two
+//! values of one body. The names expected are worked out by hand: the name that the row of the command gives (commands.md
+//! 6.7), which a test of a type numbers once more than without the type (`x` gives `x2`, `v2` gives `v3`).
 
 use std::sync::Arc;
 
@@ -81,6 +81,35 @@ fn a_new_structure_leaves_the_name_of_a_type() {
     leaves("abs", nodes, &[], surround, around("y"), &["    y = match on", "abs2 = core.abs(b)\n", "yield abs2\n"]);
     let chain = "use time\n\nfn main() -> (done: error) {\n    e1 = time.wait(1 s)\n    e2 = time.wait(1 s, err: e1)\n    done = time.wait(1 s, err: e2)\n}\n";
     leaves("err", chain, &[], surround, json!({ "kind": "loop", "nodes": ["e2"] }), &["loop carry err2 = e1", "time.wait(1 s, err: err2)\n"]);
+}
+
+/// `structure.surround` around two nodes bound to outputs of the function that call the same function: each takes inside the name
+/// that inserting the node would give, and the name of the second node is numbered (commands.md 9.6, N-14). By hand: `core.abs`
+/// gives `abs`, then `abs2`, in the order of the lines, and the outputs keep `y` and `z`.
+#[test]
+fn two_nodes_of_one_function_surrounded_take_two_names() {
+    let nodes = "use core\n\nfn main(a: f64, b: f64, on: bool) -> (y: f64, z: f64) {\n    y = core.abs(a)\n    z = core.abs(b)\n}\n";
+    let done = run(nodes, &[], "structure.surround", json!({ "kind": "match", "selector": "on", "nodes": ["y", "z"] }));
+    let renamed = json!([{ "file": "main.lcf", "from": "y", "to": "abs" }, { "file": "main.lcf", "from": "z", "to": "abs2" }]);
+    assert_eq!(done.result["renamed"], renamed, "{}", done.main);
+    let surrounded = "    y, z = match on {\n        true => {\n            abs = core.abs(a)\n            abs2 = core.abs(b)\n            yield (abs, abs2)\n        }\n        false => yield (?, ?)\n    }\n}\n";
+    assert!(done.main.contains(surrounded), "{}", done.main);
+    assert!(!done.codes.iter().any(|code| code == "LC2012"), "{:?}\n{}", done.codes, done.main);
+}
+
+/// `structure.surround` around a value `abs` read outside, then a node of `core.abs` bound to an output of the function. By hand
+/// (commands.md 9.6, N-14): `abs` takes a suffix inside, `abs2`; inserting the node gives `abs`, which the output of the structure
+/// keeps, then `abs2`, which the first value has taken, so `abs3`.
+#[test]
+fn a_node_of_an_output_surrounded_leaves_the_name_that_a_value_before_it_takes() {
+    let nodes =
+        "use core\n\nfn main(a: f64, b: f64, on: bool) -> (y: f64, z: f64) {\n    abs = core.abs(a)\n    y = core.abs(b)\n    z = core.neg(abs)\n}\n";
+    let done = run(nodes, &[], "structure.surround", json!({ "kind": "match", "selector": "on", "nodes": ["abs", "y"] }));
+    let renamed = json!([{ "file": "main.lcf", "from": "abs", "to": "abs2" }, { "file": "main.lcf", "from": "y", "to": "abs3" }]);
+    assert_eq!(done.result["renamed"], renamed, "{}", done.main);
+    let surrounded = "    abs, y = match on {\n        true => {\n            abs2 = core.abs(a)\n            abs3 = core.abs(b)\n            yield (abs2, abs3)\n        }\n        false => yield (?, ?)\n    }\n    z = core.neg(abs)\n}\n";
+    assert!(done.main.contains(surrounded), "{}", done.main);
+    assert!(!done.codes.iter().any(|code| code == "LC2012"), "{:?}\n{}", done.codes, done.main);
 }
 
 /// The commands of a part of a structure: the clause and the outputs that they name after a value, `collected` or `value`, the
