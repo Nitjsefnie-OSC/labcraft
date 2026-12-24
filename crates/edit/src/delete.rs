@@ -154,6 +154,7 @@ pub(crate) fn callee(edit: &Edit, judge: &dyn Judge, statement: &Statement) -> O
 /// and a fragment keeps the name for where it is pasted.
 pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bool, readers: &[Reader]) -> Result<(), EditError> {
     let mut leave_out: Vec<(Loc, usize)> = Vec::new();
+    let mut waiting: Vec<&Loc> = Vec::new();
     for reader in readers {
         match reader {
             Reader::Slot(loc, slot) => {
@@ -167,16 +168,19 @@ pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bo
                     leave_out.push((loc.clone(), *index));
                 }
             }
-            Reader::After(loc) => {
-                let function = edit.body_function_mut()?;
-                if let Some(args) = scope::statement_mut(function, loc).and_then(args_mut) {
-                    out_of_after(args, name, label);
-                }
-            }
+            Reader::After(loc) => waiting.push(loc),
             Reader::Source(..) => {}
         }
     }
-    leave_out_holes(edit, judge, leave_out)
+    // Before any `after:` goes: that would move the arguments behind it, and `leave_out` names them by their index.
+    leave_out_holes(edit, judge, leave_out)?;
+    for loc in waiting {
+        let function = edit.body_function_mut()?;
+        if let Some(args) = scope::statement_mut(function, loc).and_then(args_mut) {
+            out_of_after(args, name, label);
+        }
+    }
+    Ok(())
 }
 
 /// Leaves out each argument at these places, a hole now, where the text can leave it out (9.1). Those of one call go

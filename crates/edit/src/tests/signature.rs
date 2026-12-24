@@ -192,6 +192,17 @@ fn an_input_removed_leaves_its_readers_unwired_or_with_a_hole() {
     gives(SIMPLE, remove(input("x")), "fn f() -> (y: f64) {\n    y = ?\n}\n");
 }
 
+/// The `after:` that names the removed input goes, and so does the argument that reads the input. The argument that does not
+/// read the input stays (commands.md 9.1).
+#[test]
+fn an_input_removed_leaves_the_argument_that_does_not_read_it() {
+    gives(
+        "use core\n\nfn f(x: f64, k: f64) -> (y: f64) {\n    s = core.add(after: k, b: k, a: x)\n    y = s\n}\n",
+        remove(input("k")),
+        "use core\n\nfn f(x: f64) -> (y: f64) {\n    s = core.add(a: x)\n    y = s\n}\n",
+    );
+}
+
 /// An input that an arm waits on is refused, as `node.delete` refuses the node of such a notifier (#665).
 #[test]
 fn an_input_that_an_arm_waits_on_is_not_removed() {

@@ -546,6 +546,17 @@ fn a_deleted_node_leaves_the_after_of_the_others() {
     gives(before, delete(&["a", "#beep"]), "use sound\nuse time\n\nfn f(x: f64) -> (t: timestamp) {\n    t = time.now()\n}\n");
 }
 
+/// In every call, not only the first, the `after:` that names the deleted value goes, and so does the argument that reads the
+/// value.
+#[test]
+fn a_deleted_node_leaves_the_after_of_every_call() {
+    gives(
+        "use core\n\nfn f(x: f64) -> (y: f64, z: f64) {\n    v = core.abs(x)\n    s = core.add(after: v, b: v, a: x)\n    t = core.mul(after: v, b: v, a: x)\n    y = s\n    z = t\n}\n",
+        delete(&["v"]),
+        "use core\n\nfn f(x: f64) -> (y: f64, z: f64) {\n    s = core.add(a: x)\n    t = core.mul(a: x)\n    y = s\n    z = t\n}\n",
+    );
+}
+
 /// The notifier that an arm waits on (spec 6.5): its source has no hole, and the arm is not deleted with it, so the delete
 /// is refused (decision of the owner, 2026-12-09, #665); deleted with its `events`, it goes.
 #[test]

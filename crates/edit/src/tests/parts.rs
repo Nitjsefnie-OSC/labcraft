@@ -665,6 +665,17 @@ fn a_part_goes_with_what_it_holds() {
     refused("fn f(xs: [f64]) -> () {\n    #l: _ = for v in xs {}\n}\n", remove("#l", "in v"), "params.invalid", "part");
 }
 
+/// The `after:` that names the removed output goes, and so does the argument that reads the output. The argument that does not
+/// read the output stays (commands.md 9.1).
+#[test]
+fn a_part_removed_leaves_the_argument_that_does_not_read_it() {
+    gives(
+        "use core\n\nfn f(xs: [f64], x: f64) -> (n: [f64], y: f64) {\n    n, top = for v in xs {\n        w = core.abs(v)\n        collect w\n        last w\n    }\n    s = core.add(after: top, b: top, a: x)\n    y = s\n}\n",
+        remove("n", "last top"),
+        "use core\n\nfn f(xs: [f64], x: f64) -> (n: [f64], y: f64) {\n    n = for v in xs {\n        w = core.abs(v)\n        collect w\n    }\n    s = core.add(a: x)\n    y = s\n}\n",
+    );
+}
+
 /// An error category is no value (R-1): the output `power` goes with its `collect`, and `power.overload` stays. Nothing binds
 /// `power` any more, so `made` waits for no line (spec 5.2).
 #[test]
