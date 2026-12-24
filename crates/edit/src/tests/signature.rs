@@ -231,6 +231,99 @@ fn an_output_removed_takes_its_wire_with_it() {
     assert_eq!(edited.renamed.first().map(|renamed| (renamed.from.as_str(), renamed.to.as_str())), Some(("y", "abs")));
 }
 
+/// An error category and an element of the panel read no value (R-1), nor does the source of an arm that names an element
+/// (R-23): an input or an output removed leaves them, and what reads it loses it.
+#[test]
+fn an_input_removed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64, power: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(raw, power)
+}
+",
+        remove(input("power")),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(raw)
+}
+",
+    );
+}
+
+#[test]
+fn an_input_removed_leaves_the_element_of_its_name() {
+    gives(
+        "use ui
+
+fn f(gain: f64, x: f64) -> (seen: f64, y: f64, z: f64) {
+    seen = ui.get(gain)
+    y = events {
+        gain(v) => yield v
+    }
+    z = g(x, gain)
+}
+
+panel {
+    control gain: numeric
+}
+",
+        remove(input("gain")),
+        "use ui
+
+fn f(x: f64) -> (seen: f64, y: f64, z: f64) {
+    seen = ui.get(gain)
+    y = events {
+        gain(v) => yield v
+    }
+    z = g(x)
+}
+
+panel {
+    control gain: numeric
+}
+",
+    );
+}
+
+/// While `V` is an input too, `[V]` reads no line (R-2, spec 5.2). With the input gone, it reads the line that gives the output
+/// `V`, which waits for `b`.
+#[test]
+fn an_input_removed_from_beside_the_output_of_its_name_can_close_a_cycle() {
+    let before = "use core\n\nfn f(V: f64, raw: f64) -> (V: f64[V]) {\n    b = core.with_unit(raw, [V])\n    V = core.abs(b)\n}\n";
+    assert_eq!(refused(before, remove(input("V")), "wire.cycle").parameter, None);
+}
+
+#[test]
+fn an_output_removed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64) -> (power: f64, made: error, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(power, raw)
+}
+",
+        remove(output("power")),
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, y: f64) {
+    abs = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(abs, raw)
+}
+",
+    );
+}
+
 #[test]
 fn a_terminal_that_is_not_there_is_unknown() {
     let error = refused(SIMPLE, remove(input("w")), "edit.unknown");
@@ -268,6 +361,76 @@ fn an_output_renamed_takes_its_line_with_it() {
     gives(bound, rename(output("y"), "size"), "use core\n\nfn f(x: f64) -> (size: f64, z: f64) {\n    size = core.abs(x)\n    z = size\n}\n");
 }
 
+/// Neither a unit nor an error category reads a value (R-5, R-1): a terminal renamed leaves those of its name.
+#[test]
+fn an_input_renamed_leaves_the_unit_of_its_name() {
+    gives(
+        "use core
+
+fn f(raw: f64, V: f64) -> (v: f64[V], y: f64) {
+    v = core.with_unit(raw, [V])
+    y = core.add(V, raw)
+}
+",
+        rename(input("V"), "level"),
+        "use core
+
+fn f(raw: f64, level: f64) -> (v: f64[V], y: f64) {
+    v = core.with_unit(raw, [V])
+    y = core.add(level, raw)
+}
+",
+    );
+}
+
+#[test]
+fn an_input_renamed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64, power: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(power, raw)
+}
+",
+        rename(input("power"), "supply"),
+        "use core
+use errors
+
+fn f(raw: f64, supply: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    y = core.add(supply, raw)
+}
+",
+    );
+}
+
+#[test]
+fn an_output_renamed_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(raw: f64) -> (power: f64, made: error, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(power, raw)
+}
+",
+        rename(output("power"), "amps"),
+        "use core
+use errors
+
+fn f(raw: f64) -> (amps: f64, made: error, y: f64) {
+    amps = core.abs(raw)
+    made = errors.make(power.overload)
+    y = core.add(amps, raw)
+}
+",
+    );
+}
+
 #[test]
 fn an_output_that_shares_the_name_of_an_input_is_renamed_alone() {
     let shared = "use core\n\nfn f(x: f64, err: error = none) -> (y: f64, err: error) {\n    y, e2 = core.check(x, err: err)\n    err = e2\n}\n";
@@ -286,6 +449,13 @@ fn a_rename_needs_a_free_name() {
     let read = "fn f(x: f64, k: f64) -> (y: f64, z: f64) {\n    y = x\n    z = y\n}\n";
     refused(read, rename(input("x"), "y"), "name.taken");
     refused(two, rename(input("x"), "fn"), "name.invalid");
+}
+
+/// By the names alone, `[V]` reads `V` (spec 5.2): the output of a line that depends on that one does not take that name.
+#[test]
+fn a_rename_of_an_output_that_closes_a_cycle_by_its_name_is_refused() {
+    let before = "use core\n\nfn f(raw: f64) -> (y: f64[V]) {\n    b = core.with_unit(raw, [V])\n    y = core.abs(b)\n}\n";
+    assert_eq!(refused(before, rename(output("y"), "V"), "wire.cycle").parameter, None);
 }
 
 // signature.rename, in the callers
@@ -470,6 +640,13 @@ const READS_X: &str = "use ui\n\nfn f(x: bool) -> (y: bool) {\n    y = ui.get(x)
 fn signature_add_with_element_t_adds_an_element_parameter() {
     gives(SIMPLE, add(input("stop"), "element bool", None, None), "fn f(x: f64, stop: element bool) -> (y: f64) {\n    y = x\n}\n");
     gives(SIMPLE, add(input("stop"), "element bool", None, Some(0)), "fn f(stop: element bool, x: f64) -> (y: f64) {\n    y = x\n}\n");
+}
+
+/// `ui.get(stop)` reads the element parameter `stop` (spec 10.1), which is no value: a rename and a removal reach it.
+#[test]
+fn an_element_parameter_renamed_or_removed_is_followed_where_an_element_is_named() {
+    gives(WITH_STOP, rename(input("stop"), "halt"), &WITH_STOP.replace("stop", "halt"));
+    gives(WITH_STOP, remove(input("stop")), "use ui\n\nfn f() -> (x: bool) {\n    x = ui.get()\n}\n");
 }
 
 /// Rule: an element parameter is never an output and never has a default: `params.invalid` (spec 10.1, 14.2).

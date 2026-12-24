@@ -169,7 +169,7 @@ fn disconnect(wire: &str) -> Op {
     Op::WireDisconnect { file: FILE.to_owned(), wire: wire.to_owned(), arm: None, at: None }
 }
 
-fn delete(nodes: &[&str]) -> Op {
+pub(super) fn delete(nodes: &[&str]) -> Op {
     Op::NodeDelete { file: FILE.to_owned(), nodes: nodes.iter().map(|node| (*node).to_owned()).collect() }
 }
 
@@ -234,6 +234,34 @@ fn a_value_named_after_the_library_whose_use_the_command_adds_is_renamed() {
         "use array\n\nfn f(x: f64) -> (y: f64) {\n    array2, _ = array.repeat()\n    y = x\n}\n",
     );
     assert!(edited.renamed.is_empty());
+}
+
+/// An error category is no value (R-1): `visa.timeout` stays when the value `visa` gives its name up to the library.
+#[test]
+fn a_value_renamed_for_a_library_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(x: f64) -> (made: error, y: f64) {
+    visa = core.abs(x)
+    made = errors.make(visa.timeout)
+    y = core.abs(visa)
+}
+",
+        add("visa.open"),
+        "use core
+use errors
+use visa
+
+fn f(x: f64) -> (made: error, y: f64) {
+    made = errors.make(visa.timeout)
+    session, _ = visa.open()
+    visa2 = core.abs(x)
+    y = core.abs(visa2)
+}
+",
+    );
 }
 
 #[test]
@@ -750,6 +778,40 @@ fn f(raw: f64) -> (y: f64) {
     );
 }
 
+/// R-1: `ui.get(y)` names the element `y`, even though the output `y` has the same name, so the node that gave the output
+/// feeds nothing there. The node fed `z`, which loses it (9.1).
+#[test]
+fn a_deleted_node_leaves_the_element_of_its_name() {
+    gives(
+        "use core
+use ui
+
+fn f(x: f64) -> (y: f64, seen: f64, z: f64) {
+    y = core.abs(x)
+    seen = ui.get(y)
+    z = core.add(x, y)
+}
+
+panel {
+    indicator y: numeric
+}
+",
+        delete(&["y"]),
+        "use core
+use ui
+
+fn f(x: f64) -> (y: f64, seen: f64, z: f64) {
+    seen = ui.get(y)
+    z = core.add(x)
+}
+
+panel {
+    indicator y: numeric
+}
+",
+    );
+}
+
 // wire.connect
 
 pub(super) const OPEN: &str = "use core\n\nfn f(x: f64, z: f64) -> (y: f64) {\n    s = core.add()\n    y = x\n}\n";
@@ -855,6 +917,59 @@ fn a_value_wired_to_an_output_takes_its_name() {
     gives("fn f(x: f64) -> (y: f64) {}\n", connect("x", "output y"), "fn f(x: f64) -> (y: f64) {\n    y = x\n}\n");
 }
 
+/// The value takes the name of the output with its readers, and an error category is none (R-1).
+#[test]
+fn a_value_wired_to_an_output_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(x: f64) -> (made: error, y: f64, z: f64) {
+    power = core.abs(x)
+    made = errors.make(power.overload)
+    z = core.abs(power)
+}
+",
+        connect("power", "y"),
+        "use core
+use errors
+
+fn f(x: f64) -> (made: error, y: f64, z: f64) {
+    made = errors.make(power.overload)
+    y = core.abs(x)
+    z = core.abs(y)
+}
+",
+    );
+}
+
+/// Spec 5.2 orders the lines from the syntax alone: `[V]` reads `V`, though it is a unit (R-5). With `v` wired into `V`, the
+/// two lines would wait for one another, and the body would have no canonical order.
+#[test]
+fn a_wire_that_closes_a_cycle_through_the_unit_of_its_name_is_refused() {
+    let error = refused(
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    V = core.abs()
+    v = core.with_unit(raw, [V])
+    y = raw
+}
+",
+        connect("v", "V.x"),
+        "wire.cycle",
+    );
+    assert_eq!(error.parameter, Some("to"));
+}
+
+/// A wire to an output gives the value its name, and by the names alone `[V]` reads `V` (spec 5.2): `V` would wait for `b`,
+/// which would wait for it. The refusal is of the text written, so it names no parameter.
+#[test]
+fn a_wire_to_an_output_that_closes_a_cycle_by_its_name_is_refused() {
+    let before = "use core\n\nfn f(raw: f64) -> (V: f64[V], y: f64) {\n    b = core.with_unit(raw, [V])\n    a = core.abs(b)\n    y = core.unitless(a, [V])\n}\n";
+    assert_eq!(refused(before, connect("a", "V"), "wire.cycle").parameter, None);
+}
+
 #[test]
 fn an_output_given_already_is_replaced_only_when_asked() {
     let before = "use core\n\nfn f(x: f64) -> (y: f64) {\n    s = core.abs(x)\n    y = core.add(x, x)\n}\n";
@@ -945,6 +1060,95 @@ fn a_value_unwired_from_an_output_takes_back_the_name_of_its_node() {
     let edited = gives(before, disconnect("y -> y"), "use core\n\nfn f(x: f64) -> (y: f64) {\n    sum = core.add(x, x)\n}\n");
     assert_eq!(edited.renamed.first().map(|renamed| (renamed.from.as_str(), renamed.to.as_str())), Some(("y", "sum")));
     gives("fn f(x: f64) -> (y: f64) {\n    y = x\n}\n", disconnect("x -> output y"), "fn f(x: f64) -> (y: f64) {}\n");
+}
+
+/// The node takes back its name with the readers of the value; a unit (R-5) and an element of the panel (R-1) are none.
+#[test]
+fn a_value_unwired_from_an_output_leaves_the_unit_of_its_name() {
+    gives(
+        "use core
+
+fn f(raw: f64) -> (V: f64, v: f64[V], z: f64) {
+    V = core.abs(raw)
+    v = core.with_unit(raw, [V])
+    z = core.abs(V)
+}
+",
+        disconnect("V -> V"),
+        "use core
+
+fn f(raw: f64) -> (V: f64, v: f64[V], z: f64) {
+    abs = core.abs(raw)
+    v = core.with_unit(raw, [V])
+    z = core.abs(abs)
+}
+",
+    );
+}
+
+#[test]
+fn a_value_unwired_from_an_output_leaves_the_element_of_its_name() {
+    gives(
+        "use core
+use ui
+
+fn f(raw: f64) -> (y: f64, seen: f64, z: f64) {
+    y = core.abs(raw)
+    seen = ui.get(y)
+    z = core.abs(y)
+}
+
+panel {
+    indicator y: numeric
+}
+",
+        disconnect("y -> y"),
+        "use core
+use ui
+
+fn f(raw: f64) -> (y: f64, seen: f64, z: f64) {
+    abs = core.abs(raw)
+    seen = ui.get(y)
+    z = core.abs(abs)
+}
+
+panel {
+    indicator y: numeric
+}
+",
+    );
+}
+
+/// A unit takes no wire (R-5): `V -> v` is the wire to `x`, and no wire reaches `unit`.
+#[test]
+fn a_wire_beside_the_unit_of_its_name_is_the_one_that_is_unwired() {
+    let before = "use core\n\nfn f(V: f64) -> (v: f64[V]) {\n    v = core.with_unit(V, [V])\n}\n";
+    gives(before, disconnect("V -> v"), "use core\n\nfn f(V: f64) -> (v: f64[V]) {\n    v = core.with_unit(?, [V])\n}\n");
+    refused(before, disconnect("V -> v.unit"), "edit.unknown");
+}
+
+/// An entry that names no input goes with the last wire of its value to the node (spec 11): a category is no wire (R-1).
+#[test]
+fn a_wire_unwired_beside_the_category_of_its_name_takes_its_entry() {
+    gives(
+        "use errors
+
+fn f(power: i32) -> (made: error) {
+    made = errors.make(power.overload, power)
+}
+
+layout {
+    wire power -> made via (10, 10)
+}
+",
+        disconnect("power -> made.code"),
+        "use errors
+
+fn f(power: i32) -> (made: error) {
+    made = errors.make(power.overload)
+}
+",
+    );
 }
 
 #[test]

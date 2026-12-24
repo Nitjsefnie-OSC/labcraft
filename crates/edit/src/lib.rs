@@ -29,6 +29,7 @@ use labcraft_types::{Diagnostic, Limits, WireName};
 mod add;
 mod block;
 mod constant;
+mod cycle;
 mod default;
 mod delete;
 mod extract;
@@ -826,6 +827,13 @@ pub struct Input {
     pub literal: Option<Literal>,
 }
 
+impl Input {
+    /// Whether what a call gives it reads no value, whatever values have that name: a unit, a category or an element (R-1, R-5).
+    pub(crate) fn takes_no_value(&self) -> bool {
+        self.literal.is_some() || self.element
+    }
+}
+
 /// The text that a parameter takes in place of a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Literal {
@@ -1074,8 +1082,14 @@ pub fn copy(files: &Files, path: &str, nodes: &[String], judge: &dyn Judge, limi
 }
 
 /// Applies one operation to the texts, under the limits of the session (`--max-file-size`, `--max-nesting`). It never
-/// writes a text that does not parse (commands.md 9.1).
+/// writes a text that does not parse (commands.md 9.1), nor one with the lines of a body in a cycle when every body of the
+/// text before had a canonical order (spec 5.2).
 pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result<Edited, EditError> {
+    cycle::refuse(files, applied(files, op, judge, limits)?, limits)
+}
+
+/// What the operation gives, whichever way it goes, before [`apply`] looks for a cycle in it.
+fn applied(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result<Edited, EditError> {
     let path = op.file();
     let Some(text) = files.get(path) else {
         return Err(EditError::new("path.not_found", format!("`{path}` is not a file of the project")).of("file"));
@@ -1246,7 +1260,7 @@ pub fn apply(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Resu
         | Op::StructureAddYield { name, .. } => name.as_deref(),
         _ => None,
     };
-    imports::follow(&mut edit, &imported, given, &mut edited)?;
+    imports::follow(&mut edit, judge, &imported, given, &mut edited)?;
     layout::drop_sizes(&mut edit)?;
     let new_text = keep::finish(edit, text, judge, limits, &edited.renamed)?;
     if new_text != text {

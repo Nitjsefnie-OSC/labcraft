@@ -1120,6 +1120,10 @@ fn canonical_orders_gives_each_body_what_canonical_order_gives_it() {
     assert_eq!(orders.of_function(), Some(canonical_order(&model.body, Some(&model.signature), &names).as_deref().map_err(|fault| *fault)));
     let inner = every_body(&model.body);
     assert_eq!(inner.len(), 4);
+    // `u = f(t)`, the first line of the one cycle, in the last arm.
+    let first = inner.iter().find(|(owner, _)| orders.of(*owner) == Some(Err(Unorderable::Cycle(0)))).and_then(|(_, body)| body.statements.first());
+    assert!(first.is_some());
+    assert_eq!(orders.cycle(&model.body), first);
     for (owner, body) in inner {
         let alone = canonical_order(body, None, &names);
         assert_eq!(orders.of(owner), Some(alone.as_deref().map_err(|fault| *fault)), "{owner:?}");

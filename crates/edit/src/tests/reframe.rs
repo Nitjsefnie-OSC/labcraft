@@ -140,6 +140,46 @@ fn f(x: f64, on: bool) -> (y: f64, z: f64) {
     assert!(edited.renamed.iter().any(|renamed| renamed.from == "o" && renamed.to == "o2"), "{:?}", edited.renamed);
 }
 
+/// An error category is no value (R-1): inside the arm the value takes a suffix with its readers, and `power.overload` stays.
+#[test]
+fn a_value_moved_into_an_arm_leaves_the_category_of_its_name() {
+    gives(
+        "use core
+use errors
+
+fn f(x: f64, on: bool) -> (made: error, y: f64, z: f64) {
+    power = core.mul(x, 2)
+    made, y = match on {
+        true => {
+            e = errors.make(power.overload)
+            s = core.add(x, power)
+            yield (e, s)
+        }
+        false => yield (none, x)
+    }
+    z = core.add(y, power)
+}
+",
+        reframe(&["power"], Some("made"), Some("true")),
+        "use core
+use errors
+
+fn f(x: f64, on: bool) -> (made: error, y: f64, z: f64) {
+    made, y, power = match on {
+        true => {
+            e = errors.make(power.overload)
+            power2 = core.mul(x, 2)
+            s = core.add(x, power2)
+            yield (e, s, power2)
+        }
+        false => yield (none, x, ?)
+    }
+    z = core.add(y, power)
+}
+",
+    );
+}
+
 /// Case D: inside the arm, `z` would read `y`, the output of its own structure.
 #[test]
 fn a_node_moved_into_the_structure_whose_output_it_reads_is_a_cycle() {
@@ -239,6 +279,120 @@ fn f(x: f64, on: bool) -> (y: f64) {
 ",
         reframe(&["b"], None, None),
         "wire.cycle",
+    );
+}
+
+/// Spec 5.2 orders the lines from the syntax alone, so `[A]` reads `A` and `[V]` reads `V`, though they are units (R-5). In one
+/// body, `A` and `V` would wait for one another, and the body would have no canonical order.
+#[test]
+fn a_node_moved_beside_one_that_waits_for_it_by_a_unit_alone_is_a_cycle() {
+    let error = refused(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    A = core.with_unit(raw, [V])
+    m = match ok {
+        true => {
+            V = core.with_unit(raw, [A])
+            r = core.unitless(V, [A])
+            yield r
+        }
+        false => yield raw
+    }
+    p = core.unitless(A, [V])
+    y = core.add(m, p)
+}
+",
+        reframe(&["V"], None, None),
+        "wire.cycle",
+    );
+    assert_eq!(error.parameter, None);
+}
+
+/// A name bound in a sub-body hides the outer one (R-3): the `a` that the line `V` reads is its own, so `V` does not wait for
+/// the line `a` beside it, and naming the unit `V` in the node moved closes no cycle.
+#[test]
+fn a_node_moved_beside_a_body_that_hides_a_name_it_waits_for_moves() {
+    gives(
+        "use core
+
+fn f(raw: f64 = 2.0, xs: [f64] = [1.0, 2.0], flag: bool = true) -> (o: f64, y: f64) {
+    o = for x in xs {
+        V = for z in xs {
+            a = core.abs(z)
+            last a
+        }
+        a = core.with_unit(V, [V])
+        b = core.unitless(a, [V])
+        last b
+    }
+    y = match flag {
+        true => {
+            s = core.with_unit(raw, [V])
+            t = core.unitless(s, [V])
+            yield t
+        }
+        false => yield raw
+    }
+}
+",
+        reframe(&["s"], None, None),
+        "use core
+
+fn f(raw: f64 = 2.0, xs: [f64] = [1.0, 2.0], flag: bool = true) -> (o: f64, y: f64) {
+    o = for x in xs {
+        V = for z in xs {
+            a = core.abs(z)
+            last a
+        }
+        a = core.with_unit(V, [V])
+        b = core.unitless(a, [V])
+        last b
+    }
+    s = core.with_unit(raw, [V])
+    y = match flag {
+        true => {
+            t = core.unitless(s, [V])
+            yield t
+        }
+        false => yield raw
+    }
+}
+",
+    );
+}
+
+/// A line waits for the others alone (spec 5.2): `V` names itself by its unit, and moves.
+#[test]
+fn a_node_that_has_the_name_of_its_unit_moves() {
+    gives(
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    V = core.with_unit(raw, [V])
+    y = match ok {
+        true => {
+            s = core.unitless(V, [V])
+            yield s
+        }
+        false => yield raw
+    }
+}
+",
+        reframe(&["V"], Some("y"), Some("true")),
+        "use core
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    y = match ok {
+        true => {
+            V = core.with_unit(raw, [V])
+            s = core.unitless(V, [V])
+            yield s
+        }
+        false => yield raw
+    }
+}
+",
     );
 }
 

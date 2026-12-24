@@ -179,7 +179,7 @@ pub(crate) fn leave(
             start(edit, judge, from.trim(), edited)?
         }
     };
-    let name = name_alone(edit, &value, edited)?;
+    let name = name_alone(edit, judge, &value, edited)?;
     let points: Vec<labcraft_graph::Point> = via.iter().map(|point| written(edit, *point)).collect();
     let kind = LayoutKind::OpenWire { id: edit.id(), from: name, via: points, at: written(edit, at) };
     let same: Vec<usize> = edit
@@ -280,7 +280,7 @@ fn constant(shown: &str) -> EditError {
 /// The name of `value` once no other body binds it, so that `layout` can name it (spec 11): a value that a structure holds
 /// takes a name of its own (N-14); one of the body of the function, whose name can be that of a terminal, keeps it, and
 /// the values of that name in the structures take one each.
-fn name_alone(edit: &mut Edit, value: &Value, edited: &mut Edited) -> Result<Name, EditError> {
+fn name_alone(edit: &mut Edit, judge: &dyn Judge, value: &Value, edited: &mut Edited) -> Result<Name, EditError> {
     let function = edit.body_function()?.clone();
     let name = value.name;
     if scope::binds_the_output_of_an_input(&function, value) {
@@ -294,28 +294,30 @@ fn name_alone(edit: &mut Edit, value: &Value, edited: &mut Edited) -> Result<Nam
         return Ok(name);
     }
     if !value.seen_in.is_empty() {
-        let given = own_names(edit, name, [value.seen_in.clone()], edited)?;
+        let given = own_names(edit, judge, name, [value.seen_in.clone()], edited)?;
         return given.get(&value.seen_in).copied().ok_or_else(|| EditError::internal("a value that took no name"));
     }
-    own_names(edit, name, bodies.into_iter().filter(|body| !body.is_empty()), edited)?;
+    own_names(edit, judge, name, bodies.into_iter().filter(|body| !body.is_empty()), edited)?;
     Ok(name)
 }
 
 /// Gives the value `name` of each of these bodies a name that nothing of the function bears, its readers following.
 fn own_names(
     edit: &mut Edit,
+    judge: &dyn Judge,
     name: Name,
     bodies: impl IntoIterator<Item = BodyPath>,
     edited: &mut Edited,
 ) -> Result<HashMap<BodyPath, Name>, EditError> {
     let path = edit.path.clone();
     let mut all = taken(edit);
-    fresh_names(edit, name, bodies, &mut all, edited, &path)
+    fresh_names(edit, judge, name, bodies, &mut all, edited, &path)
 }
 
 /// [`own_names`], each name free among `all`, which takes it.
 fn fresh_names(
     edit: &mut Edit,
+    judge: &dyn Judge,
     name: Name,
     bodies: impl IntoIterator<Item = BodyPath>,
     all: &mut BTreeSet<String>,
@@ -330,7 +332,7 @@ fn fresh_names(
         given.insert(body, edit.intern(&to));
         edited.renamed.push(Renamed { file: file.to_owned(), from: from.clone(), to });
     }
-    rename_in_bodies(edit, name, &given)?;
+    rename_in_bodies(edit, judge, name, &given)?;
     Ok(given)
 }
 
@@ -339,6 +341,7 @@ fn fresh_names(
 /// bodies would bind it, and its wire would have no frame (spec 11). Each takes a name of its own.
 pub(crate) fn heads_alone(
     edit: &mut Edit,
+    judge: &dyn Judge,
     taken: &BTreeSet<String>,
     left_open: &HashSet<Name>,
     edited: &mut Edited,
@@ -364,7 +367,7 @@ pub(crate) fn heads_alone(
     let mut all = taken.clone();
     all.extend(crate::names::taken(edit));
     for (name, bodies) in heads {
-        let given = fresh_names(edit, name, bodies, &mut all, edited, file)?;
+        let given = fresh_names(edit, judge, name, bodies, &mut all, edited, file)?;
         let Some(to) = owned.get(&name).and_then(|value| given.get(&value.seen_in)).copied() else { continue };
         for item in edit.file.layout.iter_mut().flat_map(|layout| &mut layout.items) {
             if let LayoutKind::OpenWire { from, .. } = &mut item.kind

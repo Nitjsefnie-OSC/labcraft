@@ -5,13 +5,13 @@ use std::collections::{HashMap, HashSet};
 use labcraft_graph::{Arg, Function, Operand, OrderRef, Rhs, StatementKind, Target};
 use labcraft_types::Name;
 
-use crate::Judge;
-use crate::constant::{names_an_element, parameter_places};
-use crate::delete::{Reader, sources};
+use crate::constant::args_that_fill;
+use crate::delete::sources;
 use crate::fragment::Index;
 use crate::model::Edit;
 use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, Bound, Loc, Step};
+use crate::{Input, Judge};
 
 /// All names of the wires reaching a destination with the layout name of `node`. The index in `values` identifies
 /// a binding: a second name in an arm can hide one of the same spelling in the outer body. Layout can name either
@@ -48,9 +48,7 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
 
     let mut found = HashSet::new();
     let mut pending = Vec::new();
-    let locations: Vec<_> = scope::all(function).into_iter().filter_map(|loc| Some((enclosing(&destinations, &loc)?, loc))).collect();
-    let non_values = parameter_places(edit, judge, function, locations.iter().map(|(_, loc)| loc), |input| input.literal.is_some() || input.element);
-    for (depth, loc) in locations {
+    for (depth, loc) in scope::all(function).into_iter().filter_map(|loc| Some((enclosing(&destinations, &loc)?, loc))) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
         // The inside ends of a loop reach the loop itself. Other nodes inside take a wire through its edge only
         // for values defined outside it; reading a local value elsewhere in the body does not reach the loop.
@@ -68,9 +66,11 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
                 found.insert(name);
             }
         };
+        // Not `value_slots`: it reads no name in a compound bracket such as `[V/s]`, where `names_in` reads the first.
+        let non_values = args_that_fill(edit, judge, statement, Input::takes_no_value);
         for (slot, frame) in slots(statement, &loc) {
             let direct = at_node || (child && (matches!(slot, Slot::Collect | Slot::Until) || (next && slot == Slot::Value)));
-            if !non_values.contains(&(loc.clone(), slot))
+            if !matches!(slot, Slot::Arg(index) if non_values.contains(&index))
                 && let Some(value) = operand(statement, slot)
             {
                 let mut names = Vec::new();
@@ -89,8 +89,8 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
                 }
             }
         }
-        for (arm, name) in sources(statement) {
-            if !names_an_element(edit, judge, function, &Reader::Source(loc.clone(), arm)) {
+        for (_, name) in sources(statement) {
+            if crate::panel::exists(edit, edit.text(name)).is_err() {
                 read(name, &loc.body, at_node);
             }
         }

@@ -44,6 +44,22 @@ fn a_copy_of_a_structure_holds_what_it_holds() {
     assert_eq!(copy(STRUCTURE, &["m"]).as_deref(), Ok(copied));
 }
 
+/// An error category is no value (R-1): the copy reads nothing from outside.
+#[test]
+fn a_copy_keeps_the_category_that_has_the_name_of_a_value_outside() {
+    let before = "use core\nuse errors\n\nfn f(raw: f64) -> (made: error, y: f64) {\n    power = core.abs(raw)\n    made = errors.make(power.overload)\n    y = core.abs(power)\n}\n";
+    let copied = "labcraft 1\n\nuse errors\n\nfn clipboard() -> () {\n    made = errors.make(power.overload)\n}\n";
+    assert_eq!(copy(before, &["made"]).as_deref(), Ok(copied));
+}
+
+/// `ui.get(stop)` names an element parameter of the function (spec 10.1), which is no value that the copy reads from outside.
+#[test]
+fn a_copy_keeps_the_element_parameter_that_a_node_names() {
+    let before = "use ui\n\nfn f(stop: element bool) -> (x: bool) {\n    x = ui.get(stop)\n}\n";
+    let copied = "labcraft 1\n\nuse ui\n\nfn clipboard() -> () {\n    x = ui.get(stop)\n}\n";
+    assert_eq!(copy(before, &["x"]).as_deref(), Ok(copied));
+}
+
 #[test]
 fn a_copy_takes_the_nodes_of_one_frame() {
     let refused = copy(STRUCTURE, &["m", "d"]);
@@ -77,6 +93,46 @@ fn a_paste_takes_any_function_and_leaves_what_it_does_not_bind() {
     );
     assert_eq!(edited.renamed, renamed(&[("e", "e2"), ("#close", "#close2")]));
     assert_eq!(edited.lists.get("nodes"), Some(&vec!["s".to_owned(), "#close2".to_owned()]));
+}
+
+/// The input `power` of the fragment is not pasted, so what reads it loses it (9.1); the error category `power.overload` is no
+/// value (R-1), and stays.
+#[test]
+fn a_paste_keeps_the_category_that_has_the_name_of_an_input() {
+    gives(
+        TWO,
+        paste(
+            "labcraft 1\n\nuse core\nuse errors\n\nfn g(power: f64) -> (made: error, s: f64) {\n    made = errors.make(power.overload)\n    s = core.abs(power)\n}\n",
+            0,
+            0,
+        ),
+        "use core\nuse errors\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    made = errors.make(power.overload)\n    s = core.abs()\n    y = b\n}\n",
+    );
+}
+
+/// `a` is taken in the function, so that of the fragment is `a2` with its readers (N-14); the category `a.overload` is no
+/// reader (R-1).
+#[test]
+fn a_paste_renames_a_value_beside_the_category_of_its_name() {
+    gives(
+        TWO,
+        paste(
+            "labcraft 1\n\nuse core\nuse errors\n\nfn clipboard() -> () {\n    a = core.abs(1.0)\n    made = errors.make(a.overload)\n    s = core.abs(a)\n}\n",
+            0,
+            0,
+        ),
+        "use core\nuse errors\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    a2 = core.abs(1.0)\n    b = core.mul(a, 2)\n    made = errors.make(a.overload)\n    s = core.abs(a2)\n    y = b\n}\n",
+    );
+}
+
+/// `ui.get(halt)` names an element of the panel (R-1), which is nothing that the fragment reads without binding it (9.1).
+#[test]
+fn a_paste_keeps_the_element_that_a_node_names() {
+    gives(
+        TWO,
+        paste("labcraft 1\n\nuse core\nuse ui\n\nfn clipboard() -> () {\n    s = core.abs(halt)\n    seen = ui.get(halt)\n}\n", 0, 0),
+        "use core\nuse ui\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    s = core.abs()\n    seen = ui.get(halt)\n    y = b\n}\n",
+    );
 }
 
 #[test]

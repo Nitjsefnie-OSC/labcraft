@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use labcraft_types::{Diagnostic, Limits};
 
-use super::{FILE, Table, text};
+use super::{FILE, Table, delete, refused, text};
 use crate::{EditError, Edited, Files, Judge, Lookup, Op, Point, StructureKind, TypeKind, ValueType, VariantShape, Within, apply};
 
 /// The judge of the table, with the types of some values by their name.
@@ -778,6 +778,360 @@ fn a_wire_to_the_yield_of_a_structure_that_gives_nothing_adds_an_output() {
         accept_mismatch: false,
     };
     refused_with(&typed(&[]), before, constant, "params.invalid", "to");
+}
+
+/// An error category is no value (R-1): inside the structure `power` takes a suffix with its readers, and `power.overload`
+/// stays, read by nothing outside either.
+#[test]
+fn a_value_surrounded_leaves_the_category_of_its_name() {
+    let judge = typed(&[("ok", TypeKind::Bool)]);
+    gives_with(
+        &judge,
+        "use core
+use errors
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    power = core.abs(raw)
+    e = errors.make(power.overload)
+    s = core.abs(power)
+    y = core.abs(power)
+}
+",
+        with_selector(surround(StructureKind::Match, &["power", "e", "s"]), "ok"),
+        "use core
+use errors
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    power = match ok {
+        true => {
+            e = errors.make(power.overload)
+            power2 = core.abs(raw)
+            s = core.abs(power2)
+            yield power2
+        }
+        false => yield ?
+    }
+    y = core.abs(power)
+}
+",
+    );
+}
+
+#[test]
+fn a_category_outside_takes_no_value_out_of_the_nodes_surrounded() {
+    let judge = typed(&[("ok", TypeKind::Bool)]);
+    gives_with(
+        &judge,
+        "use core
+use errors
+
+fn f(raw: f64, ok: bool) -> (made: error, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    s = core.abs(power)
+    y = core.abs(s)
+}
+",
+        with_selector(surround(StructureKind::Match, &["power", "s"]), "ok"),
+        "use core
+use errors
+
+fn f(raw: f64, ok: bool) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    s = match ok {
+        true => {
+            power = core.abs(raw)
+            s2 = core.abs(power)
+            yield s2
+        }
+        false => yield ?
+    }
+    y = core.abs(s)
+}
+",
+    );
+}
+
+/// Spec 5.2 orders the lines from the syntax alone: `power.overload` reads `power`, though it is a category (R-1). The
+/// structure would give `a`, which `power` reads, and wait for `power`: the body would have no canonical order.
+#[test]
+fn nodes_surrounded_with_a_category_that_closes_a_cycle_by_its_name_are_refused() {
+    let judge = typed(&[("ok", TypeKind::Bool)]);
+    refused_with(
+        &judge,
+        "use core
+use errors
+
+fn f(raw: f64, ok: bool) -> (y: f64) {
+    a = core.abs(raw)
+    power = core.abs(a)
+    e = errors.make(power.overload)
+    y = core.abs(power)
+}
+",
+        with_selector(surround(StructureKind::Match, &["a", "e"]), "ok"),
+        "wire.cycle",
+        "nodes",
+    );
+}
+
+/// The error chain (commands.md 9.6): the category `err.trip` does not bring the error `err` in, so the other arm has none
+/// to yield; and where `e1` does come in, the carry takes its readers alone.
+#[test]
+fn a_category_brings_no_error_into_the_structure() {
+    let judge = typed(&[("ok", TypeKind::Bool), ("err", TypeKind::Error), ("e", TypeKind::Error)]);
+    gives_with(
+        &judge,
+        "use errors
+use time
+
+fn f(err: error, ok: bool) -> (y: f64) {
+    e = time.wait(1 s)
+    m = errors.make(err.trip)
+    y = g(e)
+}
+",
+        with_selector(surround(StructureKind::Match, &["e", "m"]), "ok"),
+        "use errors
+use time
+
+fn f(err: error, ok: bool) -> (y: f64) {
+    e = match ok {
+        true => {
+            e2 = time.wait(1 s)
+            m = errors.make(err.trip)
+            yield e2
+        }
+        false => yield ?
+    }
+    y = g(e)
+}
+",
+    );
+}
+
+#[test]
+fn the_carry_of_an_error_leaves_the_category_of_its_name() {
+    let judge = typed(&[("e1", TypeKind::Error), ("e2", TypeKind::Error)]);
+    gives_with(
+        &judge,
+        "use errors
+use time
+
+fn f(e1: error) -> (err: error) {
+    e2 = time.wait(1 s, err: e1)
+    m = errors.make(e1.trip)
+    err = e2
+}
+",
+        surround(StructureKind::Loop, &["e2", "m"]),
+        "use errors
+use time
+
+fn f(e1: error) -> (err: error) {
+    e2 = loop carry err2 = e1 {
+        e2_2 = time.wait(1 s, err: err2)
+        m = errors.make(e1.trip)
+        next err2 = e2_2
+        until ?
+    }
+    err = e2
+}
+",
+    );
+}
+
+fn extracted(judge: &dyn Judge, before: &str, nodes: &[&str], name: &str, new_file: &str) -> Edited {
+    let before = text(before);
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let nodes: Vec<String> = nodes.iter().map(|node| (*node).to_owned()).collect();
+    crate::extract(&files, FILE, &nodes, name, new_file, judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"))
+}
+
+/// An error category is no value (R-1): the nodes extracted read `raw` alone, which is the one input.
+#[test]
+fn a_category_extracted_makes_no_input() {
+    let judge = typed(&[("raw", TypeKind::Other), ("power", TypeKind::Other), ("s", TypeKind::Other), ("made", TypeKind::Error)]);
+    let edited = extracted(
+        &judge,
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, s: f64, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    s = core.abs(raw)
+    y = core.abs(power)
+}
+",
+        &["made", "s"],
+        "both",
+        "both.lcf",
+    );
+    let after = text(
+        "use core
+use errors
+
+fn both(raw: f64) -> (made: error, s: f64) {
+    made = errors.make(power.overload)
+    s = core.abs(raw)
+}
+",
+    );
+    assert_eq!(edited.texts.get("both.lcf"), Some(&after));
+}
+
+/// Nor does a category outside read what the nodes extracted make: `s` alone leaves them.
+#[test]
+fn a_category_beside_the_nodes_extracted_makes_no_output() {
+    let judge = typed(&[("raw", TypeKind::Other), ("power", TypeKind::Other), ("s", TypeKind::Other)]);
+    let edited = extracted(
+        &judge,
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, y: f64) {
+    power = core.abs(raw)
+    made = errors.make(power.overload)
+    s = core.abs(power)
+    y = core.abs(s)
+}
+",
+        &["power", "s"],
+        "twice",
+        "twice.lcf",
+    );
+    let after = text(
+        "use core
+use errors
+
+fn f(raw: f64) -> (made: error, y: f64) {
+    made = errors.make(power.overload)
+    s = twice(raw)
+    y = core.abs(s)
+}
+",
+    );
+    assert_eq!(edited.texts.get(FILE), Some(&after));
+    let made = text(
+        "use core
+
+fn twice(raw: f64) -> (s: f64) {
+    power = core.abs(raw)
+    s = core.abs(power)
+}
+",
+    );
+    assert_eq!(edited.texts.get("twice.lcf"), Some(&made));
+}
+
+/// Commands.md 9.8: beside the input `err`, the error that leaves with an open wire takes a name of its own, `err2` (N-14),
+/// which `err = err2` gives. The error category `err.trip` is no value (R-1), and stays.
+#[test]
+fn an_extracted_error_leaves_the_category_of_its_name() {
+    let before = text(
+        "use errors\nuse time\n\nfn f(e1: error) -> (err: error) {\n    err = time.wait(1 s, err: e1)\n    made = errors.make(err.trip)\n}\n\nlayout {\n    wire err -> ? at (220, 96)\n}\n",
+    );
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let judge = typed(&[("e1", TypeKind::Error), ("err", TypeKind::Error)]);
+    let nodes = ["err".to_owned(), "made".to_owned()];
+    let edited = crate::extract(&files, FILE, &nodes, "waits", "waits.lcf", &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = text(
+        "use errors\nuse time\n\nfn waits(err: error = none) -> (err: error) {\n    err2 = time.wait(1 s, err: err)\n    made = errors.make(err.trip)\n    err = err2\n}\n",
+    );
+    assert_eq!(edited.texts.get("waits.lcf"), Some(&after));
+}
+
+/// `V` in the loop hides the outer `V` from the unit `[V]` (R-3), and the outer one waits for the loop. `OUTER` is its name.
+const HIDDEN_BY_A_VALUE: &str = "use core
+
+fn f(xs: [f64], ok: bool) -> (w: f64) {
+    y = for x in xs {
+        V = core.abs(x)
+        s = core.abs(V)
+        u = core.with_unit(x, [V])
+        t = core.unitless(u, [V])
+        r = core.add(s, t)
+        last r
+    }
+    OUTER = core.abs(y)
+    w = core.abs(OUTER)
+}
+";
+
+/// Once the inner `V` is in another body, `[V]` names the outer line (spec 5.2): the loop and that line would wait for one
+/// another.
+#[test]
+fn a_value_taken_out_of_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
+    let judge = typed(&[("ok", TypeKind::Bool), ("s", TypeKind::Other), ("x", TypeKind::Other)]);
+    let before = HIDDEN_BY_A_VALUE.replace("OUTER", "V");
+    // The inner `V`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, the loop, then it.
+    let nodes = ["@7", "s"];
+    let cycle = Err(("wire.cycle", None));
+    let surrounded = run_with(&judge, &before, with_selector(surround(StructureKind::Match, &nodes), "ok"));
+    assert_eq!(surrounded.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
+    let whole = text(&before);
+    let mut files = Files::new();
+    files.insert(FILE, &whole);
+    let extracted = crate::extract(&files, FILE, &nodes.map(str::to_owned), "part", "part.lcf", &judge, &Limits::default());
+    assert_eq!(extracted.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), cycle);
+}
+
+/// In `f`, `[V]` reads the input `V` (R-2). The new function has no such input, so its lines `b` and `V` would wait for one
+/// another: the cycle is in the new file alone, as `f` keeps one line.
+#[test]
+fn an_output_extracted_without_the_input_of_its_name_can_close_a_cycle() {
+    let judge = typed(&[("V", TypeKind::Other), ("raw", TypeKind::Other)]);
+    let before = text("use core\n\nfn f(V: f64, raw: f64) -> (V: f64[V]) {\n    b = core.with_unit(raw, [V])\n    V = core.abs(b)\n}\n");
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let nodes = ["b".to_owned(), "V".to_owned()];
+    let error = crate::extract(&files, FILE, &nodes, "part", "part.lcf", &judge, &Limits::default()).unwrap_err();
+    assert_eq!((error.code, error.parameter), ("wire.cycle", None), "{error:?}");
+    // Only the new file has a line `b`.
+    assert!(error.message.starts_with("`b` "), "{}", error.message);
+}
+
+/// With the inner `V` deleted, `[V]` names the outer line (spec 5.2): the loop and that line would wait for one another.
+#[test]
+fn a_value_deleted_from_the_body_of_a_unit_of_its_name_can_close_a_cycle() {
+    let before = HIDDEN_BY_A_VALUE.replace("OUTER", "V");
+    assert_eq!(refused(&before, delete(&["@7"]), "wire.cycle").parameter, None);
+}
+
+/// With no outer `V`, the unit names nothing, and the inner `V` still goes with `s`: it is no output, as `[V]` reads no value.
+#[test]
+fn a_value_beside_a_unit_of_its_name_is_extracted_and_makes_no_output() {
+    let judge = typed(&[("s", TypeKind::Other), ("x", TypeKind::Other)]);
+    let edited = extracted(&judge, &HIDDEN_BY_A_VALUE.replace("OUTER", "W"), &["V", "s"], "part", "part.lcf");
+    let after = text(
+        "use core
+
+fn f(xs: [f64], ok: bool) -> (w: f64) {
+    y = for x in xs {
+        s = part(x)
+        u = core.with_unit(x, [V])
+        t = core.unitless(u, [V])
+        r = core.add(s, t)
+        last r
+    }
+    W = core.abs(y)
+    w = core.abs(W)
+}
+",
+    );
+    let made = text(
+        "use core
+
+fn part(x: f64) -> (s: f64) {
+    V = core.abs(x)
+    s = core.abs(V)
+}
+",
+    );
+    assert_eq!(edited.texts, BTreeMap::from([(FILE.to_owned(), after), ("part.lcf".to_owned(), made)]));
 }
 
 // An element parameter (spec 10.1).

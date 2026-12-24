@@ -119,7 +119,7 @@ pub(crate) fn node(
             }
             // The wires are judged with the names as the caller gave them; a value named after the library goes last.
             if imports_a_library {
-                return crate::imports::follow_text(path, &text, &imported, limits, edited);
+                return crate::imports::follow_text(path, &text, judge, &imported, limits, edited);
             }
             return Ok(text);
         }

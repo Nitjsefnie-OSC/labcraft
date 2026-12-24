@@ -43,7 +43,8 @@ pub(crate) fn inline_carry(edit: &mut Edit, judge: &dyn Judge, structure: &str, 
         _ => None,
     };
     let is_the_carry = |value: &Value| value.name == name && matches!(&value.bound, Bound::Head(at, _) if *at == loc);
-    let found = scope::values(&function).into_iter().find(is_the_carry).map(|carried| readers(&function, &carried, &[])).unwrap_or_default();
+    let found =
+        scope::values(&function).into_iter().find(is_the_carry).map(|carried| readers(edit, judge, &function, &carried, &[])).unwrap_or_default();
     if let Some(path) = &outer {
         refuse_hidden(edit, &function, &loc, &found, path, name, &is_the_carry)?;
     }
@@ -212,14 +213,14 @@ fn read_instead(edit: &mut Edit, found: &[Reader], name: Name, to: &Path) -> Res
     Err(EditError::invalid(
         "carry",
         format!(
-            "`{}` is read where only a name goes (a unit, the source of an arm): `{}` cannot stand there",
+            "`{}` is read where only a name goes (alone in brackets, the source of an arm): `{}` cannot stand there",
             crate::cut(edit.text(name)),
             crate::cut(&shown.join("."))
         ),
     ))
 }
 
-/// Makes the operand read `to` where it reads `from`. False where only a name goes (the unit of a bracket) and `to` is a
+/// Makes the operand read `to` where it reads `from`. False where only a name goes (alone in brackets) and `to` is a
 /// path of several segments.
 fn instead(operand: &mut Operand, from: Name, to: &Path) -> bool {
     match operand {
@@ -245,7 +246,8 @@ fn instead(operand: &mut Operand, from: Name, to: &Path) -> bool {
 }
 
 /// The `next` of the carry `name` of the loop at `loc` goes: a line `next x = v`, with its label, which the `after:` that
-/// name it lose (R-15); a node that binds `next x` binds a value named after the carry (N-14), one name of `names`.
+/// name it lose (R-15); a node that binds `next x` binds a value named after the carry (N-14), a name that is neither in
+/// `names` nor written in the body.
 fn drop_next(
     edit: &mut Edit,
     judge: &dyn Judge,
@@ -256,6 +258,8 @@ fn drop_next(
 ) -> Result<(), EditError> {
     let body_path = loc.sub(0);
     let lines = scope::body(edit.body_function()?, &body_path).map(|body| body.statements.clone()).unwrap_or_default();
+    // A unit, a category or an element that stays would wait for a line of its name (spec 5.2).
+    names.extend(lines.iter().flat_map(crate::wire::deep_reads).map(|read| edit.text(read).to_owned()));
     let mut dropped = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let StatementKind::Binding { targets, value } = &line.kind else { continue };

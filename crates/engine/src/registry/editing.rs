@@ -40,6 +40,7 @@ pub(super) const EDIT_ERRORS: &[&str] = &[
     "file.stale",
     "edit.unknown",
     "edit.ambiguous",
+    "wire.cycle",
     "internal",
 ];
 
@@ -63,6 +64,7 @@ const NAMING_ERRORS: &[&str] = &[
     "edit.ambiguous",
     "name.taken",
     "name.invalid",
+    "wire.cycle",
     "internal",
 ];
 
@@ -147,6 +149,7 @@ const TYPES_ERRORS: &[&str] = &[
     "edit.unknown",
     "edit.ambiguous",
     "name.taken",
+    "wire.cycle",
     "internal",
 ];
 
@@ -207,6 +210,7 @@ const CONSTANT_ERRORS: &[&str] = &[
     "edit.ambiguous",
     "wire.occupied",
     "wire.type_mismatch",
+    "wire.cycle",
     "internal",
 ];
 

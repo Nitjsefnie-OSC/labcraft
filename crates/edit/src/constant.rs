@@ -3,16 +3,16 @@
 //! removes a value of a variadic parameter or an element of an array, and the values after it move up one place;
 //! `input.set_element` names the element passed to an element parameter (spec 10.1), which no wire and no constant gives.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use labcraft_graph::{Arg, LayoutKind, Operand, Rhs, StatementKind, Terminal};
 use labcraft_types::Code;
 
-use crate::delete::{Reader, callee, leave_out_holes, sources};
+use crate::delete::{callee, leave_out_holes};
 use crate::model::Edit;
 use crate::places::{Slot, args_mut, operand, operand_mut};
 use crate::refs::{InputName, Part};
-use crate::scope::{self, Loc};
+use crate::scope;
 use crate::wire::{
     End, add_arg, add_field, call_args, edit_node_text, forget_wire, format_call, input_name, judge_types, occupied, resolve_end, statement_node,
 };
@@ -36,7 +36,7 @@ pub(crate) fn values_read(function: &labcraft_graph::Function, held: &Operand) -
 fn forget_read(edit: &mut Edit, judge: &dyn Judge, statement: &labcraft_graph::Statement, slot: Slot, read: &[labcraft_types::Name]) {
     let input = input_name(edit, judge, statement, slot);
     for name in read {
-        forget_wire(edit, *name, statement_node(statement), input.as_deref());
+        forget_wire(edit, judge, *name, statement_node(statement), input.as_deref());
     }
 }
 
@@ -157,7 +157,7 @@ pub(crate) fn set_element(edit: &mut Edit, judge: &dyn Judge, to: &str, element:
             // Once the place no longer reads them: an entry that names no input goes when no other place of the node reads
             // the value (`wire.route`).
             for name in read {
-                forget_wire(edit, name, node, input.as_deref());
+                forget_wire(edit, judge, name, node, input.as_deref());
             }
         }
         End::NewArg { loc, param, .. } => {
@@ -207,57 +207,27 @@ pub(crate) fn refuse_literal(edit: &Edit, judge: &dyn Judge, function: &labcraft
     Err(EditError::invalid("to", format!("`{}` takes {takes}", cut(&input.name))))
 }
 
-/// Whether what `reader` reads is the name of an element of the panel, even if a value has that name (R-1, R-23): the
-/// argument of an element parameter, the source of an arm of an `events`.
-pub(crate) fn names_an_element(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, reader: &Reader) -> bool {
-    match reader {
-        Reader::Slot(loc, slot) => element_parameter(edit, judge, function, &End::Slot(loc.clone(), *slot)).is_some(),
-        Reader::Source(loc, arm) => scope::statement(function, loc)
-            .and_then(|statement| sources(statement).into_iter().find(|(index, _)| index == arm))
-            .is_some_and(|(_, source)| crate::panel::exists(edit, edit.text(source)).is_ok()),
-        Reader::After(_) => false,
-    }
-}
-
-/// The arguments that name no value, even if a value has that name (R-1, R-5): those of the parameters of kind unit or
-/// category, in every call where one of `readers` is. The judge is asked once for each callee, and a call is walked once for
-/// each value that it reads, since `readers` holds the places of one statement that read a value side by side.
-pub(crate) fn literal_places(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, readers: &[Reader]) -> HashSet<(Loc, Slot)> {
-    let statements = readers.chunk_by(|a, b| a.loc() == b.loc()).filter_map(|group| group.first().map(Reader::loc));
-    parameter_places(edit, judge, function, statements, |input| input.literal.is_some())
-}
-
-/// The slots supplied to matching parameters. Both route cleanup and removal of a value must distinguish
-/// names read as data from names written for a unit, category or panel element.
-pub(crate) fn parameter_places<'a>(
+/// The arguments of the call of a statement, by their index, that fill a parameter that `wanted` takes, one of those of kind
+/// unit, category or element ([`Edit::inputs_apart`]).
+pub(crate) fn args_that_fill(
     edit: &Edit,
     judge: &dyn Judge,
-    function: &labcraft_graph::Function,
-    statements: impl Iterator<Item = &'a Loc>,
-    matches: fn(&Input) -> bool,
-) -> HashSet<(Loc, Slot)> {
-    // The parameters of each callee; `None` when the judge does not know it, or when none of its inputs match.
-    let mut known: HashMap<String, Option<Vec<Input>>> = HashMap::new();
+    statement: &labcraft_graph::Statement,
+    wanted: impl Fn(&Input) -> bool,
+) -> HashSet<usize> {
+    let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { return HashSet::new() };
+    let Some(inputs) = edit.inputs_apart(edit_node_text(edit, call), || callee(edit, judge, statement)) else { return HashSet::new() };
+    // Unlike `input_name`, the values of a variadic parameter fill none here.
+    let mut in_order = inputs.list.iter().take_while(|input| !input.variadic);
     let mut found = HashSet::new();
-    for loc in statements {
-        let Some(statement) = scope::statement(function, loc) else { continue };
-        let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { continue };
-        let inputs = known.entry(edit_node_text(edit, call)).or_insert_with(|| {
-            let inputs = callee(edit, judge, statement)?.inputs;
-            inputs.iter().any(matches).then_some(inputs)
-        });
-        let Some(inputs) = inputs else { continue };
-        // Positional arguments fill the parameters in order; the variadic one takes the rest.
-        let mut in_order = inputs.iter().take_while(|input| !input.variadic);
-        for (index, arg) in call.args.iter().enumerate() {
-            let Arg::Value { name, .. } = arg else { continue };
-            let input = match name {
-                Some(name) => inputs.iter().find(|input| input.name == edit.text(*name)),
-                None => in_order.next(),
-            };
-            if input.is_some_and(matches) {
-                found.insert((loc.clone(), Slot::Arg(index)));
-            }
+    for (index, arg) in call.args.iter().enumerate() {
+        let Arg::Value { name, .. } = arg else { continue };
+        let input = match name {
+            Some(name) => inputs.places.get(edit.text(*name)).and_then(|at| inputs.list.get(*at)),
+            None => in_order.next(),
+        };
+        if input.is_some_and(&wanted) {
+            found.insert(index);
         }
     }
     found
@@ -317,11 +287,13 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
     let no_constant = || EditError::invalid("to", format!("`{}` holds no constant", cut(to)));
     refuse_template(edit, &function, &end)?;
     refuse_element(edit, judge, &function, &end, "to")?;
+    // A unit or a category is a constant, even if it starts with the name of a value (R-1, R-5).
+    let literal = parameter_at(edit, judge, &function, &end).is_some_and(|input| input.literal.is_some());
     let End::Slot(loc, slot) = end else { return Err(no_constant()) };
     let statement = scope::statement(&function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
     match operand(statement, slot) {
         // A wire, `p.volts` included, is unwired by `wire.disconnect`.
-        Some(held) if !values_read(&function, held).is_empty() => return Err(no_constant()),
+        Some(held) if !literal && !values_read(&function, held).is_empty() => return Err(no_constant()),
         Some(Operand::Hole(_)) | None => return Err(no_constant()),
         Some(_) => {}
     }
@@ -390,7 +362,7 @@ pub(crate) fn remove_value(edit: &mut Edit, judge: &dyn Judge, to: &str) -> Resu
     }
     if let Some(held) = &held {
         for name in values_read(&function, held) {
-            forget_wire(edit, name, statement_node(&statement), Some(&named));
+            forget_wire(edit, judge, name, statement_node(&statement), Some(&named));
         }
     }
     move_up(edit, &statement, &prefix, removed_at);

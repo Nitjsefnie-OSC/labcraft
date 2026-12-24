@@ -2,17 +2,17 @@
 //! it. No other node is deleted (decision of the owner, 2026-11-15): an input that a deleted node fed is left out, or gets
 //! a hole where the text cannot leave it out (9.1); an `after:` loses it, and goes when it is empty.
 
+use std::cell::LazyCell;
 use std::collections::HashSet;
 
 use labcraft_graph::{Arg, Function, LayoutKind, OrderRef, Pattern, Rhs, Statement, StatementKind};
 use labcraft_types::Name;
 
-use crate::constant::literal_places;
 use crate::model::Edit;
-use crate::places::{Slot, args, args_mut, can_leave_out, hole_where_read, operand, operand_mut, out_of_after, reads, slots};
+use crate::places::{Slot, args, args_mut, can_leave_out, hole_where_read, operand_mut, out_of_after, reads, slots_apart};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, Bound, Loc, Value};
-use crate::{Callable, EditError, Judge, Lookup};
+use crate::{Callable, EditError, Input, Judge, Lookup};
 
 /// A place that reads a value: a slot, the `after:` of a call, or the arm of an `events` at this place among its arms,
 /// whose source names it (spec 6.5).
@@ -32,26 +32,32 @@ impl Reader {
     }
 }
 
-/// The places that read a value, outside the statements of `skip`.
-pub(crate) fn readers(function: &Function, value: &Value, skip: &[Loc]) -> Vec<Reader> {
+/// The places that read a value, outside the statements of `skip`. A name that the text gives to a unit, an error category or
+/// an element of the panel is none of them, whatever values have it (R-1, R-5, R-23).
+pub(crate) fn readers(edit: &Edit, judge: &dyn Judge, function: &Function, value: &Value, skip: &[Loc]) -> Vec<Reader> {
+    let name = value.name;
+    // An element parameter of the function is no value: it is read where an element is named (spec 10.1). Looked for once, and
+    // only where an element is named: a paste asks for each input of a fragment.
+    let element = LazyCell::new(|| value.bound == Bound::Input && function.signature.params.iter().any(|param| param.element && param.name == name));
+    let apart = |input: &Input| input.takes_no_value() && !(input.element && *element);
+    let names_an_element = LazyCell::new(|| !*element && crate::panel::exists(edit, edit.text(name)).is_ok());
     let mut found = Vec::new();
     for loc in scope::all(function) {
         if skip.iter().any(|skipped| inside(&loc, skipped)) {
             continue;
         }
         let Some(statement) = scope::statement(function, &loc) else { continue };
-        for (slot, seen_in) in slots(statement, &loc) {
-            if scope::sees(function, value, &seen_in) && operand(statement, slot).is_some_and(|operand| reads(operand, value.name)) {
-                found.push(Reader::Slot(loc.clone(), slot));
-            }
-        }
-        if scope::sees(function, value, &loc.body) && after_reads(statement, value.name, false) {
+        let read = slots_apart(edit, judge, statement, &loc, apart, |read, seen_in| read == name && scope::sees(function, value, seen_in));
+        found.extend(read.into_iter().map(|(slot, _)| Reader::Slot(loc.clone(), slot)));
+        if scope::sees(function, value, &loc.body) && after_reads(statement, name, false) {
             found.push(Reader::After(loc.clone()));
         }
         // The source of an arm is read in the frame of its `events`, which no operand holds.
         if scope::sees(function, value, &loc.body) {
-            for (arm, _) in sources(statement).into_iter().filter(|(_, source)| *source == value.name) {
-                found.push(Reader::Source(loc.clone(), arm));
+            for (arm, _) in sources(statement).into_iter().filter(|(_, source)| *source == name) {
+                if !*names_an_element {
+                    found.push(Reader::Source(loc.clone(), arm));
+                }
             }
         }
     }
@@ -224,9 +230,7 @@ pub(crate) fn nodes(edit: &mut Edit, judge: &dyn Judge, nodes: &[String]) -> Res
     // places of the others in that call. No statement goes before all are taken out, so the places of statements hold.
     for value in &gone_values {
         let now = edit.body_function()?.clone();
-        let mut found = readers(&now, value, &outer);
-        let literals = literal_places(edit, judge, &now, &found);
-        found.retain(|reader| !matches!(reader, Reader::Slot(loc, slot) if literals.contains(&(loc.clone(), *slot))));
+        let found = readers(edit, judge, &now, value, &outer);
         refuse_sources(edit, value.name, &found, "nodes")?;
         take_out(edit, judge, value.name, false, &found)?;
     }

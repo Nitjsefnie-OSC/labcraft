@@ -13,7 +13,7 @@ use crate::fragment::{self, Clipped};
 use crate::layout::{Look, designate, shown};
 use crate::model::Edit;
 use crate::names::fresh;
-use crate::places::{args, operand, slots};
+use crate::places::{args, operand, value_slots};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::surround::{push_entry, type_of};
 use crate::wire::{depends_on_itself, names_in};
@@ -85,7 +85,8 @@ pub fn extract(
     }
 
     // What leaves: each value that a node selected binds and that is read outside, or that is an output of the function.
-    let reads_outside = reads_outside(&function, &held);
+    let made: HashSet<Name> = outer.iter().filter_map(|loc| scope::statement(&function, loc)).flat_map(scope::targets).collect();
+    let reads_outside = reads_outside(&edit, judge, &function, &held, |name| made.contains(&name));
     let mut outputs: Vec<Crossing> = Vec::new();
     for loc in &outer {
         let Some(StatementKind::Binding { targets, .. }) = scope::statement(&function, loc).map(|statement| &statement.kind) else { continue };
@@ -126,18 +127,18 @@ pub fn extract(
                 .ok_or_else(|| EditError::internal("the error that leaves went"))?;
             let to = crate::names::fresh(ERR, &crate::names::taken(&clip));
             let name = clip.intern(&to);
-            crate::names::rename(&mut clip, &value, name)?;
+            crate::names::rename(&mut clip, judge, &value, name)?;
             rename_items(&mut items, err, name);
             edited.renamed.push(Renamed { file: new_file.to_owned(), from: ERR.to_owned(), to });
             from_out = Some(name);
         }
         if let Some(from) = from_in.filter(|from| *from != err) {
-            crate::names::rename_everywhere(&mut clip, from, err)?;
+            crate::names::rename_everywhere(&mut clip, judge, from, err)?;
             edited.renamed.push(Renamed { file: new_file.to_owned(), from: clip.text(from).to_owned(), to: ERR.to_owned() });
         }
         if let Some(from) = from_out.filter(|from| *from != err) {
             let open = starts_open(&items, from);
-            if give_err(&mut clip, from, err, open)? {
+            if give_err(&mut clip, judge, from, err, open)? {
                 rename_items(&mut items, from, err);
             }
         }
@@ -212,7 +213,8 @@ pub fn extract(
     let caller = crate::keep::finish(edit, text, judge, limits, &edited.renamed)?;
     edited.texts.insert(path.to_owned(), caller);
     edited.texts.insert(new_file.to_owned(), new_text);
-    Ok(edited)
+    // A body around the call can be in a cycle too: a unit that the nodes leave behind names a line there now.
+    crate::cycle::refuse(files, edited, limits)
 }
 
 /// Whether one of these entries is an open wire from `name`.
@@ -303,14 +305,20 @@ fn crossing(edit: &Edit, judge: &dyn Judge, value: &Value) -> Result<Crossing, E
     Ok(Crossing { name: value.name, ty: found.shown, error: found.kind == TypeKind::Error })
 }
 
-/// Each name read outside the statements `held`, with the bodies where it is read: the operands of a node, and its
-/// `after:`.
-fn reads_outside(function: &labcraft_graph::Function, held: &HashSet<Loc>) -> HashMap<Name, Vec<BodyPath>> {
+/// Each name read outside the statements `held`, with the bodies where it is read: by the operands of a node, for the names
+/// that `wanted` takes, and by its `after:`.
+fn reads_outside(
+    edit: &Edit,
+    judge: &dyn Judge,
+    function: &labcraft_graph::Function,
+    held: &HashSet<Loc>,
+    wanted: impl Fn(Name) -> bool,
+) -> HashMap<Name, Vec<BodyPath>> {
     let mut found: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     for loc in scope::all(function).into_iter().filter(|loc| !held.contains(loc)) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
         let mut names = Vec::new();
-        for (slot, seen_in) in slots(statement, &loc) {
+        for (slot, seen_in) in value_slots(edit, judge, statement, &loc, |name, _| wanted(name)) {
             if let Some(read) = operand(statement, slot) {
                 names_in(read, &mut names);
             }
@@ -351,10 +359,10 @@ fn chain(clip: &Edit, inputs: &[Crossing], outputs: &[Crossing]) -> Result<Optio
 /// The error `from` that leaves becomes the output `err`: renamed, when the new function does not read it, else given
 /// by a line `err = from`, since a reader of `err` reads the input (R-2), where an open wire from it would start (`open`).
 /// Whether it was renamed.
-fn give_err(clip: &mut Edit, from: Name, err: Name, open: bool) -> Result<bool, EditError> {
+fn give_err(clip: &mut Edit, judge: &dyn Judge, from: Name, err: Name, open: bool) -> Result<bool, EditError> {
     let (read_inside, value) = {
         let function = clip.body_function()?;
-        let read_inside = open || reads_outside(function, &HashSet::new()).contains_key(&from);
+        let read_inside = open || reads_outside(clip, judge, function, &HashSet::new(), |name| name == from).contains_key(&from);
         let value = scope::values(function)
             .into_iter()
             .find(|value| value.name == from && matches!(&value.bound, Bound::Line(loc, _) if loc.body.is_empty()));
@@ -367,7 +375,7 @@ fn give_err(clip: &mut Edit, from: Name, err: Name, open: bool) -> Result<bool, 
         return Ok(false);
     }
     let value = value.ok_or_else(|| EditError::internal("the error that leaves went"))?;
-    crate::names::rename(clip, &value, err)?;
+    crate::names::rename(clip, judge, &value, err)?;
     Ok(true)
 }
 

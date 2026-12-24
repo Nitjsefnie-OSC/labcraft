@@ -10,7 +10,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_format::{Lexer, NAMELESS, TokenKind, canonicalize, read};
 use labcraft_graph::{
-    Arg, Attached, Body, Decl, File, Function, Layout, LayoutItem, LayoutKind, NodeRef, Operand, OrderRef, Rhs, Signature, StatementKind, Target, Use,
+    Arg, Attached, Body, Decl, File, Function, Layout, LayoutItem, LayoutKind, NodeRef, Operand, OrderRef, Rhs, Signature, Statement, StatementKind,
+    Target, Use,
 };
 use labcraft_types::{Name, Report};
 
@@ -19,9 +20,9 @@ use crate::delete::{label_readers, readers, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
 use crate::names::{fresh, fresh_copy, taken};
-use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots};
+use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots, value_places, value_slots};
 use crate::refs::{NodeName, node};
-use crate::scope::{self, Bound, Loc, Step, Value};
+use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::{EditError, Edited, Judge, MAX_COORDINATE, Point, Renamed};
 
 /// The largest text of a fragment, copied or pasted *(proposed)*: above it, `file.too_large`, never cut.
@@ -148,13 +149,13 @@ fn read_names(operand: &Operand, bare: bool, found: &mut Vec<Name>) {
     }
 }
 
-/// Every name that the function reads, in its operands and its `after:`, and every label that an `after:` waits for,
-/// each once, in the order of the text.
-fn reads_of(function: &Function, bare: bool) -> (Vec<Name>, Vec<Name>) {
+/// Every name that the function reads, in the operands at the slots that `places` gives of a statement and in its `after:`,
+/// and every label that an `after:` waits for, each once, in the order of the text.
+fn reads_of(function: &Function, bare: bool, places: impl Fn(&Statement, &Loc) -> Vec<(Slot, BodyPath)>) -> (Vec<Name>, Vec<Name>) {
     let (mut values, mut labels) = (Vec::new(), Vec::new());
     for loc in scope::all(function) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
-        for (slot, _) in slots(statement, &loc) {
+        for (slot, _) in places(statement, &loc) {
             if let Some(read) = operand(statement, slot) {
                 read_names(read, bare, &mut values);
             }
@@ -391,8 +392,6 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
     clip.body_function_mut()?.name = name;
 
     // What the selection reads from outside, in the order of the text.
-    let (read, waited) = reads_of(clip.body_function()?, false);
-    let waited: HashSet<Name> = waited.into_iter().collect();
     let top: HashSet<Name> = clip.body_function()?.body.statements.iter().flat_map(scope::targets).collect();
     let bound_outside: HashSet<Name> = values
         .iter()
@@ -403,8 +402,10 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
         .map(|value| value.name)
         .collect();
     let inputs: HashSet<Name> = if frame == 0 { function.signature.params.iter().map(|param| param.name).collect() } else { HashSet::new() };
-    let entering: Vec<Name> =
-        read.into_iter().filter(|name| bound_outside.contains(name) && (!top.contains(name) || inputs.contains(name))).collect();
+    let enters = |name: &Name| bound_outside.contains(name) && (!top.contains(name) || inputs.contains(name));
+    let (read, waited) = reads_of(clip.body_function()?, false, |statement, loc| value_slots(&clip, judge, statement, loc, |name, _| enters(&name)));
+    let waited: HashSet<Name> = waited.into_iter().collect();
+    let entering: Vec<Name> = read.into_iter().filter(enters).collect();
     let outside: Vec<Name> = entering.iter().copied().filter(|name| !top.contains(name)).collect();
     let labels: Vec<Name> =
         scope::labels(function).into_iter().filter(|(label, loc)| !held.contains(loc) && waited.contains(label)).map(|(label, _)| label).collect();
@@ -475,7 +476,7 @@ pub(crate) fn shift_entry(edit: &mut Edit, item: &mut LayoutItem, by: Point, par
 /// hole (9.1), as `node.delete` takes out what a node gave. Each on the function as the ones before left it.
 pub(crate) fn take_out_all(edit: &mut Edit, judge: &dyn Judge, values: Vec<Name>, labels: Vec<Name>) -> Result<(), EditError> {
     for name in values {
-        let found = readers(edit.body_function()?, &Value { name, bound: Bound::Input, seen_in: Vec::new() }, &[]);
+        let found = readers(edit, judge, edit.body_function()?, &Value { name, bound: Bound::Input, seen_in: Vec::new() }, &[]);
         take_out(edit, judge, name, false, &found)?;
     }
     for label in labels {
@@ -497,7 +498,7 @@ fn once(names: &mut Vec<Name>) {
 fn unbound(function: &Function) -> (Vec<Name>, Vec<Name>) {
     let at_top: HashSet<Name> = function.body.statements.iter().flat_map(scope::targets).collect();
     let labels: HashSet<Name> = scope::labels(function).into_iter().map(|(label, _)| label).collect();
-    let (read, waited) = reads_of(function, true);
+    let (read, waited) = reads_of(function, true, slots);
     let mut values: Vec<Name> = function.signature.params.iter().map(|param| param.name).collect();
     values.extend(read.into_iter().filter(|name| !at_top.contains(name)));
     once(&mut values);
@@ -507,12 +508,11 @@ fn unbound(function: &Function) -> (Vec<Name>, Vec<Name>) {
 /// Renames, in one pass, each line of the function of `edit` whose name `values` maps, with each reader that sees one
 /// of these lines (not the carry, the pattern or the clause of a structure that hides it, R-3), each label that
 /// `labels` maps with the `after:` that wait for it, and their entries of `layout`.
-fn rename_all(edit: &mut Edit, values: &HashMap<Name, Name>, labels: &HashMap<Name, Name>) -> Result<(), EditError> {
+fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, labels: &HashMap<Name, Name>) -> Result<(), EditError> {
     let function = edit.body_function()?.clone();
-    let all = scope::all(&function);
     // The names that the lines of each body bind.
     let mut bound: HashMap<Vec<Step>, HashSet<Name>> = HashMap::new();
-    for loc in &all {
+    for loc in &scope::all(&function) {
         if let Some(statement) = scope::statement(&function, loc) {
             bound.entry(loc.body.clone()).or_default().extend(scope::targets(statement));
         }
@@ -543,10 +543,9 @@ fn rename_all(edit: &mut Edit, values: &HashMap<Name, Name>, labels: &HashMap<Na
             }
         }
     };
+    let places = value_places(edit, judge, &function, |name, _| values.contains_key(&name));
     let target = edit.body_function_mut()?;
-    for loc in &all {
-        let Some(before) = scope::statement(&function, loc) else { continue };
-        let slots_of = slots(before, loc);
+    for (loc, slots_of) in &places {
         let Some(statement) = scope::statement_mut(target, loc) else { continue };
         if let Some(label) = &mut statement.label
             && let Some(to) = labels.get(&label.name)
@@ -563,8 +562,8 @@ fn rename_all(edit: &mut Edit, values: &HashMap<Name, Name>, labels: &HashMap<Na
             }
         }
         for (slot, seen_in) in slots_of {
-            if let Some(read) = operand_mut(statement, slot) {
-                rename_reads(read, &seen_in);
+            if let Some(read) = operand_mut(statement, *slot) {
+                rename_reads(read, seen_in);
             }
         }
         for arg in args_mut(statement).into_iter().flat_map(|args| args.iter_mut()) {
@@ -681,7 +680,7 @@ fn prepare(
     let unchosen_here = unchosen(edit, judge, &held)?;
     let (values, waited) = unbound(edit.body_function()?);
     take_out_all(edit, judge, values, waited)?;
-    crate::open::heads_alone(edit, taken, left_open, edited, file)?;
+    crate::open::heads_alone(edit, judge, taken, left_open, edited, file)?;
 
     // A name of a line or a label already taken in the function gets a suffix, and its readers in the fragment follow
     // (N-14); a suffix is free in the function and in the fragment, the names its structures bind included.
@@ -713,7 +712,7 @@ fn prepare(
             edited.renamed.push(Renamed { file: file.to_owned(), from, to });
         }
     }
-    rename_all(edit, &value_map, &label_map)?;
+    rename_all(edit, judge, &value_map, &label_map)?;
 
     // Of its `layout`, the `node` entries of its nodes and the `wire` entries between them (an order wire from one of
     // its labels too); the rest stays behind.
@@ -828,7 +827,7 @@ pub(crate) fn paste(edit: &mut Edit, judge: &dyn Judge, text: &str, at: Point, f
         .chain(scope::labels(&pasted).into_iter().map(|(label, _)| label))
         .map(|name| edit.text(name).to_owned())
         .collect();
-    crate::imports::rename_values(edit, &imports, None, &brought, edited)?;
+    crate::imports::rename_values(edit, judge, &imports, None, &brought, edited)?;
     for used in uses {
         let same = |other: &Use| other.path.first == used.path.first && other.path.rest == used.path.rest;
         if !edit.file.uses.iter().any(same) {

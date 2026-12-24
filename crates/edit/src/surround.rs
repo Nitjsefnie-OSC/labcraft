@@ -15,7 +15,7 @@ use crate::frame::{Within, target};
 use crate::layout::{Designation, Look, designate, designation, pick_place, point_of, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, taken};
-use crate::places::{operand_mut, rename_read, slots};
+use crate::places::{operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, names_in, node_name_of, type_now};
@@ -174,6 +174,7 @@ pub(crate) fn surround(
                 None => loc.body.len() == frame.len() && selected.contains(&loc.index),
             }
     };
+    let made: HashSet<Name> = statements.iter().flat_map(scope::targets).collect();
     let mut read_inside: HashSet<Name> = HashSet::new();
     let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     let mut held_values: HashSet<Name> = HashSet::new();
@@ -191,7 +192,8 @@ pub(crate) fn surround(
         }
         let inside_it = in_selection(&loc);
         let mut reads: Vec<(Name, BodyPath)> = Vec::new();
-        for (slot, seen_in) in slots(statement, &loc) {
+        // Outside, only what the nodes make matters.
+        for (slot, seen_in) in value_slots(edit, judge, statement, &loc, |name, _| inside_it || made.contains(&name)) {
             let mut names = Vec::new();
             if let Some(operand) = crate::places::operand(statement, slot) {
                 names_in(operand, &mut names);
@@ -413,14 +415,14 @@ pub(crate) fn surround(
             seen_in: inner_body.clone(),
         };
         let inner = edit.intern(&output.inner);
-        rename(edit, &value, inner)?;
+        rename(edit, judge, &value, inner)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(output.name).to_owned(), to: output.inner.clone() });
     }
     if let (Some(error), Some(carry)) = (chain_in, carry_name.as_deref())
         && matches!(given.kind, StructureKind::For | StructureKind::Loop)
     {
         let carry = edit.intern(carry);
-        read_carry(edit, &inner_body, error, carry)?;
+        read_carry(edit, judge, &inner_body, error, carry)?;
     }
     // A structure that reads what its own nodes make would close a cycle (spec 5.2).
     let function_now = edit.body_function()?.clone();
@@ -983,16 +985,11 @@ fn fill(
 }
 
 /// In the body `inner` of a loop, the nodes that read the error that came in read the carry.
-fn read_carry(edit: &mut Edit, inner: &[scope::Step], error: Name, carry: Name) -> Result<(), EditError> {
-    let function = edit.body_function()?.clone();
-    let places: Vec<(Loc, crate::places::Slot)> = scope::all(&function)
+fn read_carry(edit: &mut Edit, judge: &dyn Judge, inner: &[scope::Step], error: Name, carry: Name) -> Result<(), EditError> {
+    let places: Vec<(Loc, crate::places::Slot)> = value_places(edit, judge, edit.body_function()?, |name, _| name == error)
         .into_iter()
-        .filter(|loc| loc.body.starts_with(inner))
-        .flat_map(|loc| {
-            scope::statement(&function, &loc)
-                .map(|statement| slots(statement, &loc).into_iter().map(|(slot, _)| (loc.clone(), slot)).collect::<Vec<_>>())
-                .unwrap_or_default()
-        })
+        .filter(|(loc, _)| loc.body.starts_with(inner))
+        .flat_map(|(loc, read)| read.into_iter().map(move |(slot, _)| (loc.clone(), slot)))
         .collect();
     let function = edit.body_function_mut()?;
     for (loc, slot) in places {

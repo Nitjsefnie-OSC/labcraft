@@ -261,7 +261,7 @@ pub(crate) fn set_patterns(
     let values = scope::values(&function);
     let bound_here = |value: &Value| matches!(&value.bound, Bound::Head(at, sub) if *at == loc && *sub == index);
     let read_in_arm = |value: &Value| {
-        readers(&function, value, &[]).iter().any(|reader| match reader {
+        readers(edit, judge, &function, value, &[]).iter().any(|reader| match reader {
             // The `yield` of the arm is read by the structure.
             Reader::Slot(at, crate::places::Slot::Yield { arm, .. }) if *at == loc => *arm == index,
             Reader::Slot(at, _) | Reader::After(at) | Reader::Source(at, _) => at.body.starts_with(&arm_path),
@@ -549,11 +549,7 @@ fn carry_name(edit: &Edit, judge: &dyn Judge, loc: &Loc, name: &str, initial: Op
     }
     let Some(seen) = seen else { return Ok(name) };
     let same = initial.is_some_and(|initial| edit.names.find(initial) == Some(found));
-    let read = || {
-        readers(function, &seen, &[])
-            .iter()
-            .any(|reader| reader.loc().body.starts_with(&body) && !crate::constant::names_an_element(edit, judge, function, reader))
-    };
+    let read = || readers(edit, judge, function, &seen, &[]).iter().any(|reader| reader.loc().body.starts_with(&body));
     if !same && read() {
         return taken(format!(
             "the body of the loop reads the `{name}` from outside, and would read the carry instead (R-3): start the carry from `{name}`, or take \
@@ -749,7 +745,7 @@ fn part_of(text: &str) -> Part {
 fn take_values_out(edit: &mut Edit, judge: &dyn Judge, values: &[Value], skip: &[Loc], parameter: &'static str) -> Result<(), EditError> {
     for value in values {
         let now = edit.body_function()?.clone();
-        let found = readers(&now, value, skip);
+        let found = readers(edit, judge, &now, value, skip);
         refuse_sources(edit, value.name, &found, parameter)?;
         take_out(edit, judge, value.name, false, &found)?;
     }
@@ -914,7 +910,7 @@ pub(crate) fn remove_part(edit: &mut Edit, judge: &dyn Judge, structure: &str, p
             };
             put_back(edit, &loc, now)?;
             if let Some(name) = read {
-                forget_until_routes(edit, &function, &loc, holder, name)?;
+                forget_until_routes(edit, judge, &function, &loc, holder, name)?;
             }
         }
     }
@@ -1018,6 +1014,7 @@ fn move_target(statement: &mut Statement, from: usize, to: usize) -> Result<(), 
 /// outside that nothing in the body reads now, its part outside, `wire stop -> k.stop`. `before` is the function before.
 fn forget_until_routes(
     edit: &mut Edit,
+    judge: &dyn Judge,
     before: &labcraft_graph::Function,
     loc: &Loc,
     holder: Option<(Name, bool)>,
@@ -1028,8 +1025,10 @@ fn forget_until_routes(
         return Ok(());
     };
     let now = edit.body_function()?.clone();
-    let inside: Vec<Reader> =
-        readers(&now, &value, &[]).into_iter().filter(|reader| matches!(reader, Reader::Slot(at, _) if at.body.starts_with(&body_path))).collect();
+    let inside: Vec<Reader> = readers(edit, judge, &now, &value, &[])
+        .into_iter()
+        .filter(|reader| matches!(reader, Reader::Slot(at, _) if at.body.starts_with(&body_path)))
+        .collect();
     let unnamed = inside.iter().any(|reader| matches!(reader, Reader::Slot(_, crate::places::Slot::Collect | crate::places::Slot::Until)));
     if !unnamed {
         forget_routes(edit, holder, None, Some(name));
@@ -1148,7 +1147,7 @@ fn carry_into_gather(
     let read_inside = scope::values(&function)
         .into_iter()
         .filter(|value| value.name == carry && matches!(&value.bound, Bound::Head(at, _) if at == loc))
-        .any(|value| !readers(&function, &value, &[]).is_empty());
+        .any(|value| !readers(edit, judge, &function, &value, &[]).is_empty());
     if read_inside {
         let name = crate::cut(edit.text(carry));
         return Err(EditError::invalid(

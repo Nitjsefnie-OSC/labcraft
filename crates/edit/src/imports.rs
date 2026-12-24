@@ -20,15 +20,28 @@ pub(crate) fn imported(edit: &Edit) -> BTreeSet<String> {
 
 /// After a command: the values named after a library that it imported, and that `before` did not, renamed. `given` is
 /// the name that the caller gave to what the command makes, if any.
-pub(crate) fn follow(edit: &mut Edit, before: &BTreeSet<String>, given: Option<&str>, edited: &mut Edited) -> Result<(), EditError> {
+pub(crate) fn follow(
+    edit: &mut Edit,
+    judge: &dyn Judge,
+    before: &BTreeSet<String>,
+    given: Option<&str>,
+    edited: &mut Edited,
+) -> Result<(), EditError> {
     let new: Vec<String> = imported(edit).into_iter().filter(|library| !before.contains(library)).collect();
-    rename_values(edit, &new, given, &BTreeSet::new(), edited)
+    rename_values(edit, judge, &new, given, &BTreeSet::new(), edited)
 }
 
 /// `follow` on a text that a command has made, read again: what `node.add` with `into` gives, when it imported a library.
-pub(crate) fn follow_text(path: &str, text: &str, before: &BTreeSet<String>, limits: &Limits, edited: &mut Edited) -> Result<String, EditError> {
+pub(crate) fn follow_text(
+    path: &str,
+    text: &str,
+    judge: &dyn Judge,
+    before: &BTreeSet<String>,
+    limits: &Limits,
+    edited: &mut Edited,
+) -> Result<String, EditError> {
     let mut edit = Edit::read(path, text, limits)?;
-    follow(&mut edit, before, None, edited)?;
+    follow(&mut edit, judge, before, None, edited)?;
     edit.finish()
 }
 
@@ -184,13 +197,14 @@ fn import(
             new.push(first);
         }
     }
-    rename_values(edit, &new, given, coming, edited)
+    rename_values(edit, judge, &new, given, coming, edited)
 }
 
 /// Renames the values of the function named after one of `libraries`, each to a name free in the function and outside
 /// `also_taken`: the names that a paste is about to bring.
 pub(crate) fn rename_values(
     edit: &mut Edit,
+    judge: &dyn Judge,
     libraries: &[String],
     given: Option<&str>,
     also_taken: &BTreeSet<String>,
@@ -231,7 +245,7 @@ pub(crate) fn rename_values(
         let new = fresh(library, &free);
         let from = edit.intern(library);
         let to = edit.intern(&new);
-        rename_everywhere(edit, from, to)?;
+        rename_everywhere(edit, judge, from, to)?;
         // What the command named after the library, before it imported it, bears the new name too.
         for name in edited.names.values_mut().chain(edited.lists.values_mut().flatten()).filter(|name| *name == library) {
             name.clone_from(&new);

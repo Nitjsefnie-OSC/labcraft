@@ -280,6 +280,18 @@ fn a_category_is_written_and_cleared_as_a_constant() {
     gives(&with, Op::InputClearConstant { file: FILE.to_owned(), to: "e.category".to_owned(), arm: None }, &without);
 }
 
+/// The category stays a constant beside a value of the name that it starts with (R-1).
+#[test]
+fn a_category_that_starts_with_the_name_of_a_value_is_cleared() {
+    let program = |category: &str| {
+        format!(
+            "use core\nuse errors\n\nfn f(power: f64) -> (made: error, y: f64) {{\n    made = errors.make({category})\n    y = core.abs(power)\n}}\n"
+        )
+    };
+    let clear = Op::InputClearConstant { file: FILE.to_owned(), to: "made.category".to_owned(), arm: None };
+    gives(&program("power.overload"), clear, &program(""));
+}
+
 /// The other parameters of the same calls take values: a wire by position when those before it are given so, by name
 /// otherwise (R-11).
 #[test]

@@ -10,7 +10,7 @@ use labcraft_types::{Bound as TypeBound, Code, Diagnostic, Name};
 use crate::delete::{Reader, callee, sources, take_out};
 use crate::model::Edit;
 use crate::names::{fresh, of_output, rename, taken};
-use crate::places::{Slot, args, operand, operand_mut, reads, slots};
+use crate::places::{Slot, args, operand, operand_mut, reads, slots, slots_apart, value_slots};
 use crate::refs::{InputName, NodeName, Part, node, split_wire};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Value};
 use crate::{Callable, EditError, Edited, FieldList, FieldShape, Judge, Kind, Passage, Renamed, Through};
@@ -417,7 +417,7 @@ pub(crate) fn connect(
                 if let Operand::Path(path) = held
                     && !(path.first == value.name && (!path.rest.is_empty() || !fields.is_empty()))
                 {
-                    forget_wire(edit, path.first, statement_node(statement), input_name(edit, judge, statement, *slot).as_deref());
+                    forget_wire(edit, judge, path.first, statement_node(statement), input_name(edit, judge, statement, *slot).as_deref());
                 }
             }
             let read = read_of(edit, value.name, &fields);
@@ -861,7 +861,7 @@ pub(crate) fn disconnect(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Op
         let holder = loop_of(loc).ok().and_then(|outer| scope::statement(&function, &outer)).and_then(statement_node);
         if let Some(from) = from {
             let carry = edit.text(carry).to_owned();
-            forget_wire(edit, from, holder, Some(&carry));
+            forget_wire(edit, judge, from, holder, Some(&carry));
         }
     };
     match find_in_arm(edit, judge, &function, wire, arm)? {
@@ -895,7 +895,7 @@ pub(crate) fn disconnect(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Op
         Found::Bound { output, value } => {
             let back = node_name_of(edit, judge, &function, &value);
             let back_name = edit.intern(&back);
-            rename(edit, &value, back_name)?;
+            rename(edit, judge, &value, back_name)?;
             edited.renamed.push(Renamed { file: edit.path.clone(), from: output, to: back });
             Ok(())
         }
@@ -907,7 +907,7 @@ pub(crate) fn disconnect(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Op
             }
             take_out(edit, judge, name, label, std::slice::from_ref(&reader))?;
             let input = (!input.is_empty()).then_some(input.as_str());
-            forget_wire(edit, name, node, input);
+            forget_wire(edit, judge, name, node, input);
             Ok(())
         }
     }
@@ -1003,10 +1003,9 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
             found.push((Reader::After(loc.clone()), "after".to_owned()));
         }
     } else {
-        for (slot, _) in slots(&statement, &loc) {
-            if operand(&statement, slot).is_some_and(|operand| reads(operand, name)) {
-                found.push((Reader::Slot(loc.clone(), slot), input_name(edit, judge, &statement, slot).unwrap_or_default()));
-            }
+        // No wire gives a unit or a category (R-5, R-1). An element is found, for the message that says what writes it.
+        for (slot, _) in slots_apart(edit, judge, &statement, &loc, |input| input.literal.is_some(), |read, _| read == name) {
+            found.push((Reader::Slot(loc.clone(), slot), input_name(edit, judge, &statement, slot).unwrap_or_default()));
         }
         if after_holds(&statement, name, false) {
             found.push((Reader::After(loc.clone()), "after".to_owned()));
@@ -1347,7 +1346,7 @@ fn to_output(edit: &mut Edit, judge: &dyn Judge, value: &Value, output: Name, re
         // The old node takes back the name that inserting it would have given (2.4).
         let back = node_name_of(edit, judge, &function, &bound);
         let back_name = edit.intern(&back);
-        rename(edit, &bound, back_name)?;
+        rename(edit, judge, &bound, back_name)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: output_text.clone(), to: back });
     }
     let function = edit.body_function()?.clone();
@@ -1356,13 +1355,13 @@ fn to_output(edit: &mut Edit, judge: &dyn Judge, value: &Value, output: Name, re
     let is_input = |name: Name| function.signature.params.iter().any(|param| param.name == name);
     let other_output = function.signature.outputs.iter().any(|other| other.name == value.name);
     // An open wire from the value would start at the input (spec 11).
-    let has_readers = !crate::delete::readers(&function, &value, &[]).is_empty() || crate::open::leaves(edit, value.name);
+    let has_readers = !crate::delete::readers(edit, judge, &function, &value, &[]).is_empty() || crate::open::leaves(edit, value.name);
     let line_of_body = matches!(&value.bound, Bound::Line(loc, _) if loc.body.is_empty());
     // A body inside that binds the name of the output for itself would read its own value instead (R-3).
     let hidden = scope::values(&function).iter().any(|other| other.name == output);
     let fold = line_of_body && !other_output && !hidden && !(is_input(output) && has_readers);
     if fold {
-        rename(edit, &value, output)?;
+        rename(edit, judge, &value, output)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(value.name).to_owned(), to: output_text });
     } else {
         let id = edit.id();
@@ -1404,7 +1403,7 @@ fn from_output(edit: &Edit, function: &Function, from: &str, output: &str) -> Re
 /// Removes the entries of `layout` for the wire of `value` to a node: the one that names the input, and the one that
 /// names none, or the selector by its place, when the value no longer reaches the node, the `until`, the `collect`, the `last` and
 /// the `next` of a loop included, whose wires end at the loop (spec 11).
-pub(crate) fn forget_wire(edit: &mut Edit, value: Name, node: Option<(Name, bool)>, input: Option<&str>) {
+pub(crate) fn forget_wire(edit: &mut Edit, judge: &dyn Judge, value: Name, node: Option<(Name, bool)>, input: Option<&str>) {
     let Some((node, is_label)) = node else { return };
     // Read once, as the file reads the end of an entry.
     let input = input.map(|text| crate::refs::entry_of(edit, text));
@@ -1421,8 +1420,7 @@ pub(crate) fn forget_wire(edit: &mut Edit, value: Name, node: Option<(Name, bool
                 let here = is_node(statement);
                 selects |= here && operand(statement, Slot::Selector).is_some();
                 (here || (ends_at_the_loop && loop_of(&loc).ok().and_then(|outer| scope::statement(function, &outer)).is_some_and(is_node)))
-                    && (slots(statement, &loc).into_iter().any(|(slot, _)| operand(statement, slot).is_some_and(|operand| reads(operand, value)))
-                        || after_holds(statement, value, false))
+                    && (!value_slots(edit, judge, statement, &loc, |name, _| name == value).is_empty() || after_holds(statement, value, false))
             })
         })
     });
@@ -2155,7 +2153,7 @@ fn reaches(function: &Function, body_path: &[scope::Step], starts: Vec<usize>, h
 }
 
 /// Every name that a statement reads, in its sub-bodies too, the labels of its `after:` and the notifiers of an `events`.
-fn deep_reads(statement: &Statement) -> Vec<Name> {
+pub(crate) fn deep_reads(statement: &Statement) -> Vec<Name> {
     let mut found = Vec::new();
     let loc = Loc { body: Vec::new(), index: 0 };
     for (slot, _) in slots(statement, &loc) {

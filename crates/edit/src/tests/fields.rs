@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use super::FILE;
-use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, Table, connect, gives, refused};
+use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, Table, connect, delete, gives, refused};
 use crate::{Files, Judge, Limits, Lookup, Op, apply};
 
 fn set(to: &str, value: &str) -> Op {
@@ -271,6 +271,41 @@ fn f(raw: f64) -> (made: error, v: f64[V], y: f64) {
     );
 }
 
+/// R-1: `ui.get(y)` names the element `y`, not the value. A value cannot have the name of such an element (`LC2014`), and
+/// this rename is what repairs the program.
+#[test]
+fn a_rename_leaves_the_element_of_the_name() {
+    gives(
+        "use core
+use ui
+
+fn f(x: f64) -> (seen: f64, z: f64) {
+    y = core.abs(x)
+    seen = ui.get(y)
+    z = core.add(y, 1.0)
+}
+
+panel {
+    control y: numeric(default: 0.5)
+}
+",
+        rename("y", "level"),
+        "use core
+use ui
+
+fn f(x: f64) -> (seen: f64, z: f64) {
+    level = core.abs(x)
+    seen = ui.get(y)
+    z = core.add(level, 1.0)
+}
+
+panel {
+    control y: numeric(default: 0.5)
+}
+",
+    );
+}
+
 #[test]
 fn a_rename_leaves_the_category_and_the_unit_of_the_name_in_an_arm() {
     gives(
@@ -399,6 +434,18 @@ fn f(raw: f64) -> (y: f64) {
     );
 }
 
+/// A named argument fills the parameter of its name, wherever it stands (spec 4).
+#[test]
+fn a_rename_leaves_the_unit_and_the_category_given_by_name_in_another_order() {
+    let program = |unit: &str, power: &str| {
+        format!(
+            "use core\nuse errors\n\nfn f(raw: f64) -> (made: error, v: f64[V]) {{\n    {unit} = core.abs(raw)\n    {power} = core.abs(raw)\n    made = errors.make(code: {power}, category: power.overload)\n    v = core.with_unit(unit: [V], x: {unit})\n}}\n"
+        )
+    };
+    gives(&program("V", "power"), rename("V", "level"), &program("level", "power"));
+    gives(&program("V", "power"), rename("power", "supply"), &program("V", "supply"));
+}
+
 /// The judge of the table, with a record of each call that `callable` is asked about.
 struct Asked(RefCell<Vec<String>>);
 
@@ -444,8 +491,22 @@ fn f(raw: f64) -> (y: f64) {{
     assert_eq!(asked, ["core.with_unit", "string.concat"]);
 }
 
-/// The places that keep the name are looked up in a set, not in a list: with this many, a quadratic cost shows as a test that
-/// takes minutes instead of seconds.
+/// Nor is it asked again for each value that goes: `V` and `W`, each beside the unit of its name.
+#[test]
+fn a_delete_of_two_values_asks_once_for_each_callee() {
+    let units = "    u = core.with_unit(raw, [V])\n    w = core.with_unit(raw, [W])\n    y = raw\n}\n";
+    let before = super::text(&format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n    V = core.abs(raw)\n    W = core.abs(raw)\n{units}"));
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let judge = Asked(RefCell::default());
+    let delete = Op::NodeDelete { file: FILE.to_owned(), nodes: vec!["V".to_owned(), "W".to_owned()] };
+    let edited = apply(&files, &delete, &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&super::text(&format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n{units}"))));
+    assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
+}
+
+/// The places that keep the name are looked up in a set, not in a list. This test guards against a timeout: with this many,
+/// a quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
 fn a_rename_beside_many_units_of_the_name_is_linear() {
     let many = 100_000;
@@ -458,8 +519,8 @@ fn a_rename_beside_many_units_of_the_name_is_linear() {
     assert_eq!(after.matches("[level]").count(), 0);
 }
 
-/// The arguments of a call are not counted again for each one that reads the value: with this many, a quadratic cost shows as
-/// a test that takes minutes instead of seconds.
+/// The arguments of a call are not counted again for each one that reads the value. This test guards against a timeout:
+/// with this many, a quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
 fn a_rename_of_many_arguments_of_one_call_is_linear() {
     let many = 200_000;
@@ -484,6 +545,121 @@ fn a_rename_refuses_a_name_taken_or_not_a_name() {
     refused(TWO, rename("x", "z"), "params.invalid");
     refused(TWO, rename("y", "z"), "params.invalid");
     refused(TWO, rename("q", "z"), "edit.unknown");
+}
+
+/// By the names alone, `[V]` reads `V` and `power.overload` reads `power` (spec 5.2): a value that depends on such a line does
+/// not take that name.
+#[test]
+fn a_rename_that_closes_a_cycle_by_a_unit_or_a_category_is_refused() {
+    let unit = "use core\n\nfn f(raw: f64) -> (y: f64) {\n    b = core.with_unit(raw, [V])\n    a = core.abs(b)\n    y = core.unitless(a, [V])\n}\n";
+    assert_eq!(refused(unit, rename("a", "V"), "wire.cycle").parameter, None);
+    let category = "use core\nuse errors\n\nfn f(raw: f64) -> (y: f64, err: error) {\n    e = errors.make(power.overload)\n    a = errors.merge(e)\n    y = core.abs(raw)\n    err = a\n}\n";
+    refused(category, rename("a", "power"), "wire.cycle");
+}
+
+/// A body whose lines wait for one another keeps its written order (spec 5.2). It is still edited: a rename that leaves the
+/// cycle, and one that takes it away.
+#[test]
+fn a_body_in_a_cycle_already_is_still_edited() {
+    let before =
+        "use core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(b)\n    b = core.with_unit(raw, [V])\n    y = core.unitless(V, [V])\n}\n";
+    gives(
+        before,
+        rename("b", "c"),
+        "use core\n\nfn f(raw: f64) -> (y: f64) {\n    V = core.abs(c)\n    c = core.with_unit(raw, [V])\n    y = core.unitless(V, [V])\n}\n",
+    );
+    gives(
+        before,
+        rename("V", "level"),
+        "use core\n\nfn f(raw: f64) -> (y: f64) {\n    b = core.with_unit(raw, [V])\n    level = core.abs(b)\n    y = core.unitless(level, [V])\n}\n",
+    );
+}
+
+/// A body with a name defined twice keeps its written order too (spec 5.2). Its second `c` is deleted, though the cycle of `a`
+/// and `b` stays.
+#[test]
+fn a_name_defined_twice_is_deleted_beside_a_cycle() {
+    // The second `c`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, `a`, `b`, `c`, then it.
+    gives(
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    c = core.abs(raw)
+    c = core.abs(raw)
+    y = raw
+}
+",
+        delete(&["@9"]),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    c = core.abs(raw)
+    y = raw
+}
+",
+    );
+}
+
+/// A second `c` is deleted beside a cycle in the body of a loop too, where the body of the function has an order.
+#[test]
+fn a_name_defined_twice_in_a_loop_is_deleted_beside_a_cycle() {
+    gives(
+        "use core
+
+fn f(xs: [f64]) -> (y: f64) {
+    y = for x in xs {
+        a = core.abs(b)
+        b = core.abs(a)
+        c = core.abs(x)
+        c = core.abs(x)
+        last x
+    }
+}
+",
+        delete(&["@10"]),
+        "use core
+
+fn f(xs: [f64]) -> (y: f64) {
+    y = for x in xs {
+        a = core.abs(b)
+        b = core.abs(a)
+        c = core.abs(x)
+        last x
+    }
+}
+",
+    );
+}
+
+/// The line that defines a label a second time (R-17) is deleted beside a cycle too.
+#[test]
+fn a_label_defined_twice_is_deleted_beside_a_cycle() {
+    gives(
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    #l: c = core.abs(raw)
+    #l: d = core.abs(raw)
+    y = raw
+}
+",
+        delete(&["@9"]),
+        "use core
+
+fn f(raw: f64) -> (y: f64) {
+    a = core.abs(b)
+    b = core.abs(a)
+    #l: c = core.abs(raw)
+    y = raw
+}
+",
+    );
 }
 
 #[test]
