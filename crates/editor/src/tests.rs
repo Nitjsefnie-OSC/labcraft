@@ -291,6 +291,7 @@ fn the_glide_eases_from_the_old_place() {
             box_size: None,
             array: None,
             home: None,
+            named_once: false,
             category: None,
             values: String::new(),
             held: Vec::new(),

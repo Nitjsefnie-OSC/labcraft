@@ -719,6 +719,7 @@ fn shapes(
                 }
             },
             home: None,
+            named_once: matches!(&node.kind, Kind::Constant { named_at: Some(_), .. }),
             category: match (&node.kind, sized.category, command_names.get(index).and_then(Option::as_deref)) {
                 (Kind::Call { category: Some((param, category)), .. }, Some((x, y, width, height)), Some(name)) if !name.is_empty() => {
                     let text = if category.form == crate::constant::Form::Hole { String::new() } else { category.text.clone() };
@@ -751,12 +752,14 @@ fn shapes(
         });
         let placed = Some(drawing.placed.len() - 1);
         // A named constant that a drag could bring back onto its terminal: its box as it would be there (notation 2.7). A
-        // command names a constant by its line (`@12`) when another node has its name, and writing the value can move that line.
-        if let Kind::Constant { name, value, literal: Some(_), unnamed: true, enlarged: None, reader: Some(reader), .. } = &node.kind
+        // command names a constant by its line (`@12`) when another node has its name, and writing the value can move that line,
+        // so that `@12` then names another line.
+        if let Kind::Constant { name, value, literal: Some(_), unnamed: true, enlarged: None, named_at, .. } = &node.kind
+            && let Some(graph::NamedAt::Input { node: reader, terminal }) = *named_at
             && command_names.get(index).and_then(Option::as_ref) == Some(name)
         {
             let boxed = constant::ConstantBox::of(value, family_of(node));
-            homes.insert(*reader, (drawing.placed.len() - 1, (boxed.width, boxed.height)));
+            homes.insert((reader, terminal), (drawing.placed.len() - 1, (boxed.width, boxed.height)));
         }
         let half = style::terminal() / 2;
         let first_hint = drawing.hints.len();

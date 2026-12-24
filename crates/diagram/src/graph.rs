@@ -177,8 +177,8 @@ pub enum Kind<'a> {
     /// a named constant as the file writes it, escapes kept, for the field of a double-click on its pill (notation 2.6);
     /// none for a construction, and above `LITERAL_BYTES`. `unnamed`: its name is not drawn beside it, since nobody chose
     /// it (2.7). `operand`: what the line writes, none for a construction. `enlarged`: the size that its entry of `layout`
-    /// gives, for a text or an array, and what it shows. `reader`: the input that holds the constant alone, by its node and
-    /// its place there, when the text names the constant nowhere else.
+    /// gives, for a text or an array, and what it shows. `named_at`: where the text names the constant outside its own line,
+    /// when only one place does.
     Constant {
         name: String,
         value: Constant,
@@ -186,10 +186,20 @@ pub enum Kind<'a> {
         unnamed: bool,
         operand: Option<&'a Operand>,
         enlarged: Option<Enlarged>,
-        reader: Option<(usize, usize)>,
+        named_at: Option<NamedAt>,
     },
     /// A `loop`, a `for`, a `match` or a `handle`: a frame around its bodies (notation 5).
     Structure(Structure),
+}
+
+/// A place of the text that names a constant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedAt {
+    /// An input that holds the constant alone, by its node, a structure too, and its place there.
+    Input { node: usize, terminal: usize },
+    /// Any other place: an array, a `yield`, an output of the function, an `after:`, a line that gives the constant a second
+    /// name.
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1083,7 +1093,7 @@ impl<'a> Builder<'a> {
         }
         self.wires(&mut graph, &walked, &mut flow, &mut counts, max_terminals)?;
         self.hide_given_names(&mut graph, &flow);
-        self.find_only_readers(&mut graph, &flow);
+        self.find_names_of_constants(&mut graph, &flow);
         for body in &mut graph.bodies {
             let owner = body.owner.and_then(|owner| graph.nodes.get(owner)).and_then(|node| match &node.kind {
                 Kind::Structure(structure) => Some(structure.kind),
@@ -1148,10 +1158,10 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Finds the `reader` of each named constant. What `check` resolved has every name of the text once, also where the
-    /// graph has no wire: a second name (`d = k`), a label in an `after:`, an array in a folded construction. A read of a second
-    /// name counts for the constant too, beside the line that gives that name.
-    fn find_only_readers(&self, graph: &mut Graph<'_>, flow: &flow::Flow) {
+    /// Finds where the text names each named constant (`named_at`). What `check` resolved has every name of the text once,
+    /// also where the graph has no wire: a second name (`d = k`), a label in an `after:`, an array in a folded construction. A
+    /// read of a second name counts for the constant too, beside the line that gives that name.
+    fn find_names_of_constants(&self, graph: &mut Graph<'_>, flow: &flow::Flow) {
         let node_of = |def: Id| match flow.defined_at(def) {
             Some(End::Node { node, .. }) => Some(node),
             _ => None,
@@ -1167,7 +1177,7 @@ impl<'a> Builder<'a> {
                 *count += 1;
             }
         }
-        let mut readers: Vec<(usize, (usize, usize))> = Vec::new();
+        let mut inputs: Vec<(usize, NamedAt)> = Vec::new();
         for (index, node) in graph.nodes.iter().enumerate() {
             for (terminal, input) in node.inputs.iter().enumerate() {
                 // An input that has a constant beside its read holds an array, and a text with a `.` reads a field.
@@ -1175,15 +1185,15 @@ impl<'a> Builder<'a> {
                     && !text.contains('.')
                     && let Meaning::Value(def) = self.resolved().of(*read)
                     && let Some(constant) = node_of(def)
-                    && named.get(constant) == Some(&1)
                 {
-                    readers.push((constant, (index, terminal)));
+                    inputs.push((constant, NamedAt::Input { node: index, terminal }));
                 }
             }
         }
-        for (constant, found) in readers {
-            if let Some(Kind::Constant { reader, .. }) = graph.nodes.get_mut(constant).map(|node| &mut node.kind) {
-                *reader = Some(found);
+        let others = (0..graph.nodes.len()).map(|constant| (constant, NamedAt::Other));
+        for (constant, place) in others.chain(inputs).filter(|(constant, _)| named.get(*constant) == Some(&1)) {
+            if let Some(Kind::Constant { named_at, .. }) = graph.nodes.get_mut(constant).map(|node| &mut node.kind) {
+                *named_at = Some(place);
             }
         }
     }
@@ -1537,7 +1547,7 @@ impl<'a> Builder<'a> {
                         unnamed: false,
                         operand: Some(operand),
                         enlarged: None,
-                        reader: None,
+                        named_at: None,
                     };
                     (kind, Vec::new(), vec![self.output_of(targets, 0, "value")], false, false)
                 }
@@ -2324,7 +2334,7 @@ impl<'a> Builder<'a> {
         if self.fold && lit.fields.iter().all(|field| is_constant(&field.value, self.resolved())) {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
             let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
-            return (Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, reader: None }, Vec::new());
+            return (Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, named_at: None }, Vec::new());
         }
         let declared: Vec<Name> = match self.types().get(definition(self.types(), &self.checked.libraries, ty)) {
             Ty::Struct(fields) => fields.iter().map(|(name, _)| *name).collect(),
