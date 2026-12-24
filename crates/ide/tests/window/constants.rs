@@ -528,3 +528,39 @@ fn a_row_of_edit_is_not_the_command_of_the_same_key() {
         assert_eq!(text_of(&harness, path()), fixed, "{row}");
     }
 }
+
+/// `duration` in the function `body`, which `check` accepts, dragged onto the place that its box would have on the input
+/// `to`. The line `d = duration` reads it too, so that it has more than one reader and stays a named constant (notation
+/// 2.7, "Moving"; a new name for a value, spec R-4): the drop moves its node, in `layout`, and no line of the body changes.
+/// Its name is that of its input, which nobody chose, and its entry of `layout` puts it away from there.
+fn dragged_onto(to: &str, body: &str) {
+    let function = format!("labcraft 1\n\nuse time\n\nfn main() -> (err: error) {{\n{body}}}\n");
+    let text = format!("{function}\nlayout {{\n    node duration at (0, 120)\n}}\n");
+    let mut harness = on(&text);
+    let report = harness.state().host.snapshot().view.report.clone().unwrap();
+    assert_eq!(report.errors(), 0, "`check` accepts it: {:?}", report.diagnostics());
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let (x, y, width, height) = drawing.placed.iter().find(|node| node.name == "duration").and_then(|node| node.constant).unwrap();
+    let input = drawing.ports.iter().find(|port| port.input && port.name == to).unwrap();
+    let unit = |x: i64, y: i64| egui::pos2(x as f32, y as f32) / 100.0;
+    // The right edge of a box on a terminal is 8 before its dot, whose radius is 3 (3.2).
+    let (from, home) = (unit(x + width / 2, y + height / 2), unit(input.x - 300 - 800 - width / 2, input.y));
+    let to_screen = screen_of(&harness, "err", "err, time.wait");
+    drag(&mut harness, to_screen(from), to_screen(home), None);
+    let written = text_of(&harness, path());
+    assert_ne!(written, text, "the drag did something");
+    assert!(!written.contains('?'), "the drag wrote a hole:\n{written}");
+    assert_eq!(self::body(&harness), function, "the drag changed a line of the body:\n{written}");
+}
+
+/// One call reads `duration`, another reads `d`, its second name.
+#[test]
+fn a_constant_read_under_a_second_name_is_not_put_back() {
+    dragged_onto("e1.duration", "    duration = 200 ms\n    d = duration\n    e1 = time.wait(duration)\n    err = time.wait(d, err: e1)\n");
+}
+
+/// Nothing reads `d`, the second name of `duration`; the line stays in the text, and reads `duration`.
+#[test]
+fn a_constant_with_a_second_name_that_nothing_reads_is_not_put_back() {
+    dragged_onto("err.duration", "    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n");
+}
