@@ -65,6 +65,7 @@ jobs:
     - name: Build the tests
       run: |
         cargo test --locked -p labcraft-diagram --lib --no-run
+        cargo test --locked -p labcraft-editor --lib --no-run
         cargo test --locked -p labcraft-ide --test window --no-run
     - name: Constants tests
       shell: bash
@@ -72,10 +73,12 @@ jobs:
         set +e
         timeout -k 10 480 cargo test --locked -p labcraft-diagram --lib
         diagram=$?
+        timeout -k 10 480 cargo test --locked -p labcraft-editor --lib
+        editor=$?
         timeout -k 10 600 cargo test --locked -p labcraft-ide --test window --no-fail-fast constants::
         window=$?
-        echo "diagram=$diagram window=$window (124: stopped at its limit)"
-        exit $((diagram | window))
+        echo "diagram=$diagram editor=$editor window=$window (124: stopped at its limit)"
+        exit $((diagram | editor | window))
       id: osc_test_run
     - name: Mutant verdict (killed)
       if: always() && steps.osc_test_run.outcome == 'failure'
