@@ -112,7 +112,7 @@ fn a_node_whose_value_an_output_names_goes_into_an_arm_beside_what_waits_for_tha
 }
 
 /// `z` waits for `a` itself: an order wire, which does not leave an arm (R-17), also when `z` reads `a` by the name `n`, and
-/// when `n` reads `a` by the name `m` first.
+/// when `n` reads `a` by the name `m`, which the group of the wire then bears.
 #[test]
 fn a_node_that_another_waits_for_stays_out_of_an_arm_whatever_names_its_value() {
     let read_too = NAMED_BY_AN_OUTPUT.replace("core.abs(n)", "core.abs(n, after: a)");

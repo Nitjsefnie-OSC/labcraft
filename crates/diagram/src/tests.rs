@@ -2286,9 +2286,9 @@ fn a_routed_wire_keeps_its_name_and_its_group_beside_a_reader_of_its_output() {
     assert_eq!(group.and_then(|wire| wire.from.as_deref()), Some("fn.x"));
 }
 
-/// The wires of one value are one group, which bears the name of the first one drawn; one that the file routes is drawn last. A wire to
-/// what reads an output bound by a second name (`n = x`), or a further name of it (`j = n`), names the group only when every wire of the
-/// group is one.
+/// The wires of one value are one group, which bears the name of its first wire: they are in the canonical order of their lines (spec
+/// 5.2), whatever the order of the text, and one that the file routes comes last. A wire to what reads an output bound by a second
+/// name (`n = x`), or a further name of it (`j = n`), names the group only when every wire of the group is one.
 #[test]
 fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
     let routed = "    wire x -> n via (100, 40)\n";
@@ -2301,11 +2301,11 @@ fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
         ("n: f64, m: f64", "    n = x\n    m = n\n", routed, "fn.n", "x"),
         ("n: f64, z: f64", "    n = x\n    j = n\n    z = core.abs(j)\n", routed, "fn.n", "x"),
         // The wire into the loop is of `n`, and bears what the line of `n` reads. The point of `x -> n` is far from every wire: a
-        // point on the wire into the loop would make `x -> n` a branch of that wire, drawn before `m -> a`.
+        // point on the wire into the loop would make `x -> n` a branch of that wire, put before `m -> a`.
         ("n: f64, a: f64, z: f64", looped, "    wire m -> a via (100, 40)\n    wire x -> n via (601, 403)\n", "fn.n", "m"),
-        // No output is read here: a local second name names the wire that it reads first.
-        ("a: f64, b: f64", "    m = x\n    a = core.abs(m)\n    b = core.abs(x)\n", "", "a.x", "m"),
-        ("a: f64, b: f64", "    m = x\n    a = core.abs(x)\n    b = core.abs(m)\n", "", "a.x", "x"),
+        // No output is read here. In canonical order, `m`, `p`, `q`: the first reader reads `m`. Then `b`, `m`, `a`: it reads `x`.
+        ("p: f64, q: f64", "    m = x\n    p = core.abs(m)\n    q = core.abs(x)\n", "", "p.x", "m"),
+        ("a: f64, b: f64", "    m = x\n    a = core.abs(m)\n    b = core.abs(x)\n", "", "a.x", "x"),
     ] {
         let layout = if layout.is_empty() { String::new() } else { format!("\nlayout {{\n{layout}}}\n") };
         let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> ({outputs}) {{\n{body}}}\n{layout}");
@@ -2820,19 +2820,27 @@ fn marks_both_wires(outputs: &str, body: &str, node: &str) -> bool {
     mark.shapes.len() == wires.len() && mark.shapes.iter().zip(&wires).all(again)
 }
 
-/// `docs/cli.md` 7.2: the mark of an error is each wire that it names, by the name that the reader at fault reads: an output bound
-/// by a second name (`n = x`), the own name of the value beside a second one, a second one beside the own name.
+/// `docs/cli.md` 7.2: the mark of an error is each wire that it names, by the name that the reader at fault reads, which the group need
+/// not bear: it bears that of its first wire, by the canonical order of the lines (spec 5.2).
 #[test]
 fn an_error_marks_the_wire_by_the_name_that_its_reader_reads() {
-    assert!(marks_both_wires("n: f64[V], z: f64[V]", "    n = x\n    z = core.add(n, c)\n", "z"), "an output");
-    assert!(marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.abs(m)\n    b = core.add(x, c)\n", "b"), "the own name");
-    assert!(marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.abs(x)\n    b = core.add(m, c)\n", "b"), "a second name");
-}
-
-/// The same where the reader at fault is the first of its value, and reads it by the second name.
-#[test]
-fn an_error_marks_the_wire_of_the_first_reader_by_a_second_name() {
-    assert!(marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.add(m, c)\n    b = core.abs(x)\n", "a"));
+    assert!(
+        marks_both_wires("n: f64[V], z: f64[V]", "    n = x\n    z = core.add(n, c)\n", "z"),
+        "the group is `x`, the reader reads the output `n`"
+    );
+    // In canonical order, `m`, `p`, `q`; then `a`, `m`, `b`; then `b`, `m`, `a`.
+    assert!(
+        marks_both_wires("p: f64[V], q: f64[V]", "    m = x\n    p = core.abs(m)\n    q = core.add(x, c)\n", "q"),
+        "the group is `m`, `q` reads `x`"
+    );
+    assert!(
+        marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.abs(x)\n    b = core.add(m, c)\n", "b"),
+        "the group is `x`, `b` reads `m`"
+    );
+    assert!(
+        marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.add(m, c)\n    b = core.abs(x)\n", "a"),
+        "the group is `x`, `a` reads `m`"
+    );
 }
 
 /// Notation 3.3, 5.2: a value of an enumeration shows its variant alone, in the title of an arm, on the pill of a
