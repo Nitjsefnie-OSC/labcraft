@@ -2146,6 +2146,11 @@ fn wire_of<'a>(drawing: &'a crate::Drawing, value: &str) -> &'a crate::Group {
     drawing.groups.iter().find(|group| group.wire.as_ref().is_some_and(|wire| wire.value == value)).unwrap()
 }
 
+/// The wire that reaches the terminal `input`, as the reports write it (`y.a`, `fn.y`: cli.md 4.3); none when none does.
+fn wire_into<'a>(drawing: &'a crate::Drawing, input: &str) -> Option<&'a crate::WireOf> {
+    drawing.groups.iter().filter_map(|group| group.wire.as_ref()).find(|wire| wire.to.iter().any(|to| to == input))
+}
+
 fn branches(group: &crate::Group) -> Vec<&Vec<(i64, i64)>> {
     group
         .shapes
@@ -2228,6 +2233,120 @@ fn a_value_read_twice_is_one_wire_with_a_junction() {
     assert_eq!(Some(found[1][0]), junction);
     let svg = crate::svg(&drawing, crate::Theme::Light);
     assert!(svg.contains("<g data-wire=\"x\" data-from=\"fn.x\" data-to=\""), "{svg}");
+}
+
+/// R-2: an output of the function can be read back. Bound by a second name (`n = x`), it gives each of its readers, a second
+/// output too, the wire of `x`, as a second name that is no output does.
+#[test]
+fn an_output_bound_by_a_second_name_is_wired_to_what_reads_it() {
+    for (signature, body, input, expected) in [
+        ("(x: f64) -> (z: f64)", "    n = x\n    z = core.add(n, 1.0)\n", "z.a", "fn.x"),
+        ("(x: f64) -> (n: f64, z: f64)", "    n = x\n    z = core.add(n, 1.0)\n", "z.a", "fn.x"),
+        ("() -> (n: f64, z: f64)", "    k = 1.5\n    n = k\n    z = core.add(n, 1.0)\n", "z.a", "k.value"),
+        ("(x: f64) -> (n: f64, m: f64)", "    n = x\n    m = n\n", "fn.m", "fn.x"),
+        ("(x: f64) -> (n: f64, m: f64, z: f64)", "    n = x\n    m = n\n    z = core.add(m, 1.0)\n", "z.a", "fn.x"),
+    ] {
+        let drawing = drawing_of(&format!("labcraft 1\n\nuse core\n\nfn main{signature} {{\n{body}}}\n"));
+        let start = wire_into(&drawing, input).and_then(|wire| wire.from.as_deref());
+        assert_eq!(start, Some(expected), "{input} of {signature}\n{body}");
+    }
+}
+
+/// `Port::group`: an input that a wire reaches has the group that draws that wire, by whatever name it reads the value: an
+/// output of the function, a second output, a local second name beside its source (`y` reads `x` itself), in a structure too.
+#[test]
+fn an_input_that_reads_a_second_name_has_the_group_of_its_wire() {
+    let of_an_output = "    n = x\n    z = core.add(n, 1.0)\n";
+    let beside_its_source = "    m = x\n    y = core.abs(x)\n    z = core.add(m, 1.0)\n";
+    let in_a_loop = "    n = x\n    z = loop carry s = 0.0 {\n        m = n\n        t = core.add(n, m)\n        next s = t\n        \
+                     until true\n    }\n";
+    for (outputs, body, name, terminal) in [
+        ("n: f64, z: f64", of_an_output, "z.a", "z.a"),
+        ("n: f64, m: f64", "    n = x\n    m = n\n", "output m", "fn.m"),
+        ("y: f64, z: f64", beside_its_source, "z.a", "z.a"),
+        ("n: f64, z: f64", in_a_loop, "t.b", "t.b"),
+    ] {
+        let drawing = drawing_of(&format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> ({outputs}) {{\n{body}}}\n"));
+        let port = drawing.ports.iter().find(|port| port.input && port.name == name).unwrap();
+        let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
+        assert!(group.is_some_and(|wire| wire.to.iter().any(|to| to == terminal)), "{name} of\n{body}{group:?}");
+    }
+}
+
+/// `docs/cli.md` 7.2, notation 4: the wire of `x` bears the name `x`, and the input `x` has its group, also when the entry of `layout`
+/// that routes `x -> n` has it drawn after the wire of what reads `n`.
+#[test]
+fn a_routed_wire_keeps_its_name_and_its_group_beside_a_reader_of_its_output() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (n: f64, z: f64) {\n    n = x\n    z = core.add(n, 1.0)\n}\n\n\
+                layout {\n    wire x -> n via (100, 40)\n}\n";
+    let drawing = drawing_of(main);
+    assert_eq!(wire_into(&drawing, "fn.n").map(|wire| (wire.from.as_deref(), wire.value.as_str())), Some((Some("fn.x"), "x")));
+    let port = drawing.ports.iter().find(|port| !port.input && port.name == "x").unwrap();
+    let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
+    assert_eq!(group.and_then(|wire| wire.from.as_deref()), Some("fn.x"));
+}
+
+/// The name of a wire is that of its first one, in the order in which the net is drawn: one that the file routes comes last. What reads
+/// an output bound by a second name (`n = x`), by the name of a further one too, gives it none while another wire of the value does.
+#[test]
+fn a_reader_of_an_output_gives_no_name_to_a_wire_that_another_names() {
+    let routed = "    wire x -> n via (100, 40)\n";
+    let looped = "    m = x\n    a = core.abs(m)\n    n = x\n    z = loop carry s = 0.0 {\n        t = core.add(s, n)\n        next s = t\n        \
+                  until true\n    }\n";
+    for (outputs, body, layout, input, expected) in [
+        ("n: f64, z: f64", "    n = x\n    z = core.add(n, 1.0)\n", "", "fn.n", "x"),
+        ("n: f64, z: f64", "    n = x\n    z = core.add(n, 1.0)\n", routed, "fn.n", "x"),
+        ("n: f64, w: f64", "    m = x\n    n = x\n    z = core.add(n, 1.0)\n    w = core.add(z, m)\n", routed, "fn.n", "m"),
+        ("n: f64, m: f64", "    n = x\n    m = n\n", routed, "fn.n", "x"),
+        ("n: f64, z: f64", "    n = x\n    j = n\n    z = core.abs(j)\n", routed, "fn.n", "x"),
+        // The wire into the loop is of `n`, and bears what the line of `n` reads.
+        ("n: f64, a: f64, z: f64", looped, "    wire m -> a via (100, 40)\n    wire x -> n via (601, 403)\n", "fn.n", "m"),
+        // No output is read here: a local second name names the wire that it reads first.
+        ("a: f64, b: f64", "    m = x\n    a = core.abs(m)\n    b = core.abs(x)\n", "", "a.x", "m"),
+        ("a: f64, b: f64", "    m = x\n    a = core.abs(x)\n    b = core.abs(m)\n", "", "a.x", "x"),
+    ] {
+        let layout = if layout.is_empty() { String::new() } else { format!("\nlayout {{\n{layout}}}\n") };
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> ({outputs}) {{\n{body}}}\n{layout}");
+        let drawing = drawing_of(&main);
+        assert_eq!(wire_into(&drawing, input).map(|wire| wire.value.as_str()), Some(expected), "{main}");
+    }
+}
+
+/// `a` reads `x` by the name `m`, which an open wire bears too: its group is that of the wire that reaches it.
+#[test]
+fn an_input_that_reads_a_second_name_keeps_its_group_beside_an_open_wire() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (a: f64, b: f64) {\n    m = x\n    a = core.abs(m)\n    b = core.abs(x)\n}\n\n\
+                layout {\n    wire m -> ? at (300, 300)\n}\n";
+    let drawing = drawing_that_says(&[("main.lcf", main)], &["LC5025"]);
+    let port = drawing.ports.iter().find(|port| port.input && port.name == "a.x").unwrap();
+    let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
+    assert!(group.is_some_and(|wire| wire.to.iter().any(|to| to == "a.x")), "{group:?}");
+}
+
+/// Notation 5: read inside a structure, an output bound by a second name enters it as any outer value does: a wire outside, up
+/// to the structure, and one inside, from the notch to the reader, a `yield` too.
+#[test]
+fn an_output_bound_by_a_second_name_enters_a_structure_by_a_notch() {
+    let looped = "loop carry s = 0.0 {\n        t = core.add(s, n)\n        next s = t\n        until true\n    }";
+    let chosen = "match on {\n        true => yield n\n        false => yield 0.0\n    }";
+    for (structure, reader) in [(looped, "t.b"), (chosen, "yield.0")] {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (n: f64, z: f64) {{\n    n = x\n    z = {structure}\n}}\n");
+        let drawing = drawing_of(&main);
+        assert_eq!(wire_into(&drawing, "z.x").and_then(|wire| wire.from.as_deref()), Some("fn.x"), "{main}");
+        // A wire that leaves a notch does not start its value.
+        assert_eq!(wire_into(&drawing, reader).map(|wire| wire.starts), Some(false), "{main}");
+    }
+}
+
+/// R-2, the exception: `err` is an input and an output, so what reads it reads the input, also where a second name binds the
+/// output.
+#[test]
+fn a_name_that_is_an_input_and_an_output_is_wired_from_the_input() {
+    let main = "labcraft 1\n\nuse time\n\nfn main(err: error = none) -> (late: error, err: error) {\n    e1 = time.wait(1 s, err: err)\n    \
+                late = time.wait(2 s, err: err)\n    err = e1\n}\n";
+    let drawing = drawing_of(main);
+    let start = |input: &str| wire_into(&drawing, input).and_then(|wire| wire.from.as_deref());
+    assert_eq!((start("late.err"), start("fn.err")), (Some("fn.err"), Some("e1.err")));
 }
 
 /// The waypoints of a `via` are kept, in the frame of the wire (spec 11).
@@ -2689,6 +2808,40 @@ fn a_mark_outlines_its_own_node_and_the_svg_has_no_unnamed_node() {
     assert!(!svg.contains("data-node=\"\""), "{svg}");
     // The terminals of the arms are in their `data-arm`: each arm has its frame and its terminals.
     assert_eq!(svg.matches("data-arm=\"0\"").count(), 2);
+}
+
+/// Whether the mark of the unit error of `node`, which adds a volt that it reads from `x` and the ampere `c`, is its two wires drawn
+/// again up to it, and nothing else (`docs/cli.md`, 7.2).
+fn marks_both_wires(outputs: &str, body: &str, node: &str) -> bool {
+    let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64[V], c: f64[A]) -> ({outputs}) {{\n{body}}}\n");
+    let (checked, _) = checked(&[("main.lcf", &main)]);
+    let mut drawing = drawing_that_says(&[("main.lcf", &main)], &["LC3002"]);
+    let wires = [("a", "fn.x"), ("b", "fn.c")].map(|(input, from)| {
+        let form = format!("{node}.{input}");
+        let wire = wire_into(&drawing, &form).unwrap_or_else(|| panic!("no wire into {form}"));
+        assert_eq!(wire.from.as_deref(), Some(from), "{main}");
+        wire.readers.iter().find(|(to, _)| to.as_ref() == Some(&form)).unwrap().1.clone()
+    });
+    crate::mark(&mut drawing, checked.report.diagnostics());
+    let [mark] = &drawing.marks[..] else { panic!("{:?}", drawing.marks) };
+    let again =
+        |(shape, path): (&Shape, &Vec<(i64, i64)>)| matches!(shape, Shape::Wire { points, style } if points == path && style.token == "mark.invalid");
+    mark.shapes.len() == wires.len() && mark.shapes.iter().zip(&wires).all(again)
+}
+
+/// `docs/cli.md` 7.2: the mark of an error is each wire that it names, by the name that the reader at fault reads: an output bound
+/// by a second name (`n = x`), the own name of the value beside a second one, a second one beside the own name.
+#[test]
+fn an_error_marks_the_wire_by_the_name_that_its_reader_reads() {
+    assert!(marks_both_wires("n: f64[V], z: f64[V]", "    n = x\n    z = core.add(n, c)\n", "z"), "an output");
+    assert!(marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.abs(m)\n    b = core.add(x, c)\n", "b"), "the own name");
+    assert!(marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.abs(x)\n    b = core.add(m, c)\n", "b"), "a second name");
+}
+
+/// The same where the reader at fault is the first of its value, and reads it by the second name.
+#[test]
+fn an_error_marks_the_wire_of_the_first_reader_by_a_second_name() {
+    assert!(marks_both_wires("a: f64[V], b: f64[V]", "    m = x\n    a = core.add(m, c)\n    b = core.abs(x)\n", "a"));
 }
 
 /// Notation 3.3, 5.2: a value of an enumeration shows its variant alone, in the title of an arm, on the pill of a

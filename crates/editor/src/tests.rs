@@ -1791,6 +1791,29 @@ fn a_drawing_that_comes_while_a_wire_is_drawn_keeps_it() {
     assert!(matches!(intents.as_slice(), [Intent::Select(selection)] if selection.wires.contains(&WireName::new("a -> b.a"))), "{intents:?}");
 }
 
+/// Notation 2.6: Delete on an input in focus takes away its wire, also one that reads an output of the function bound by a
+/// second name (`n = x`), named as `wire.disconnect` takes it (commands.md 9.2).
+#[test]
+fn delete_on_an_input_that_reads_an_output_names_its_wire() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (n: f64, z: f64) {\n    n = x\n    z = core.add(n, 1.0)\n}\n";
+    let drawn = drawing(text, &ViewState::default());
+    let (_, mut canvas) = canvas_of(&drawn);
+    canvas.port_focus = drawn.ports.iter().position(|port| port.input && port.name == "z.a");
+    assert_eq!(canvas.wires_of_terminal(None), [WireName::new("n -> z.a")]);
+}
+
+/// Notation 2.5: a function goes into the wire `x -> n` that the file routes, whose value is `x`, of `f64[mV]`, also beside a
+/// reader of the output `n`, which the same wire reaches under that name.
+#[test]
+fn a_routed_wire_to_an_output_takes_a_function_beside_a_reader_of_that_output() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64[mV]) -> (n: f64[V], z: f64[V]) {\n    n = x\n    z = core.add(n, 1 V)\n}\n\n\
+                layout {\n    wire x -> n via (100, 40)\n}\n";
+    let drawn = drawing(text, &ViewState::default());
+    let reaches_n = |group: &labcraft_diagram::Group| group.wire.as_ref().is_some_and(|wire| wire.to.iter().any(|to| to == "fn.n"));
+    let group = drawn.groups.iter().position(reaches_n).unwrap();
+    assert_eq!(insertion::Wanted::of_wire(&drawn, group).map(|wanted| wanted.text), Some("f64[mV]".to_owned()));
+}
+
 /// The path of the first reader of the wire of `value`, in hundredths, and the origin of its frame.
 fn path_of(drawing: &Drawing, value: &str) -> (Vec<(i64, i64)>, (i64, i64)) {
     let wire = drawing.groups.iter().find_map(|group| group.wire.as_ref().filter(|wire| wire.value == value)).unwrap();
