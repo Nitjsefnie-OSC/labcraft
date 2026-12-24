@@ -69,18 +69,18 @@ fn a_node_added_leaves_the_name_of_a_type() {
 fn a_new_structure_leaves_the_name_of_a_type() {
     let surround = "structure.surround";
     let handled = "fn main(e: error) -> () {\n}\n";
-    leaves("other", handled, &[], surround, json!({ "kind": "handle", "selector": "e" }), &["        _(other2) => {\n"]);
+    leaves("other", handled, &[], surround, json!({ "kind": "handle", "selector": "e" }), &["        _(other2) =>"]);
     let readings = "fn main(readings: [f64]) -> () {\n}\n";
-    leaves("reading", readings, &[], surround, json!({ "kind": "for", "over": "readings" }), &["for reading2 in readings {\n"]);
+    leaves("reading", readings, &[], surround, json!({ "kind": "for", "over": "readings" }), &["for reading2 in readings"]);
     let state = ("State.lct", "type State = enum { Value(f64), Missing }\n");
     let matched = "fn main(state: State) -> () {\n}\n";
-    leaves("value", matched, &[state], surround, json!({ "kind": "match", "selector": "state" }), &["        State.Value(value2) => {\n"]);
+    leaves("value", matched, &[state], surround, json!({ "kind": "match", "selector": "state" }), &["        State.Value(value2) =>"]);
     let nodes = "use core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    b = core.neg(x)\n    y = core.abs(b)\n}\n";
     let around = |node: &str| json!({ "kind": "match", "selector": "on", "nodes": [node] });
-    leaves("b2", nodes, &[], surround, around("b"), &["    b = match on {\n", "b3 = core.neg(x)\n", "yield b3\n"]);
-    leaves("abs", nodes, &[], surround, around("y"), &["    y = match on {\n", "abs2 = core.abs(b)\n", "yield abs2\n"]);
+    leaves("b2", nodes, &[], surround, around("b"), &["    b = match on", "b3 = core.neg(x)\n", "yield b3\n"]);
+    leaves("abs", nodes, &[], surround, around("y"), &["    y = match on", "abs2 = core.abs(b)\n", "yield abs2\n"]);
     let chain = "use time\n\nfn main() -> (done: error) {\n    e1 = time.wait(1 s)\n    e2 = time.wait(1 s, err: e1)\n    done = time.wait(1 s, err: e2)\n}\n";
-    leaves("err", chain, &[], surround, json!({ "kind": "loop", "nodes": ["e2"] }), &["loop carry err2 = e1 {\n", "time.wait(1 s, err: err2)\n"]);
+    leaves("err", chain, &[], surround, json!({ "kind": "loop", "nodes": ["e2"] }), &["loop carry err2 = e1", "time.wait(1 s, err: err2)\n"]);
 }
 
 /// The commands of a part of a structure: the clause and the outputs that they name after a value, `collected` or `value`, the
@@ -92,11 +92,11 @@ fn a_part_of_a_structure_leaves_the_name_of_a_type() {
         params
     };
     let repeated = "fn main(xs: [f64], readings: [f64], k: f64) -> () {\n    #l: _ = for x in xs {\n    }\n}\n";
-    leaves("reading", repeated, &[], "structure.add_clause", on(json!({ "over": "readings" })), &["for x in xs, reading2 in readings {\n"]);
-    leaves("collected", repeated, &[], "structure.add_collect", on(json!({ "value": "2.5" })), &["    #l: collected2 = for x in xs {\n"]);
-    leaves("k2", repeated, &[], "structure.add_carry", on(json!({ "name": "k", "initial": "k" })), &["    #l: k3 = for x in xs, carry k = k {\n"]);
+    leaves("reading", repeated, &[], "structure.add_clause", on(json!({ "over": "readings" })), &["for x in xs, reading2 in readings"]);
+    leaves("collected", repeated, &[], "structure.add_collect", on(json!({ "value": "2.5" })), &["    #l: collected2 = for x in xs"]);
+    leaves("k2", repeated, &[], "structure.add_carry", on(json!({ "name": "k", "initial": "k" })), &["    #l: k3 = for x in xs, carry k = k"]);
     let matched = "fn main(on: bool) -> () {\n    #l: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n}\n";
-    leaves("value", matched, &[], "structure.add_yield", on(json!({ "arm": "true", "value": "2.5" })), &["    #l: value2 = match on {\n"]);
+    leaves("value", matched, &[], "structure.add_yield", on(json!({ "arm": "true", "value": "2.5" })), &["    #l: value2 = match on"]);
     // A node that binds the `next` of the carry binds a value named after it, while the carry has its name.
     let carried =
         "use core\n\nfn main() -> () {\n    #l: t = loop carry acc = 0.0 {\n        next acc = core.add(1.0, 2.0)\n        until true\n    }\n}\n";
@@ -114,11 +114,11 @@ fn a_part_of_a_structure_leaves_the_name_of_a_type() {
 #[test]
 fn a_wire_leaves_the_name_of_a_type() {
     let arm = "use core\n\nfn main(on: bool, x: f64) -> (y: f64) {\n    #m: _ = match on {\n        true => {\n            v = core.abs(x)\n        }\n        false => {\n        }\n    }\n    y = core.neg(?)\n}\n";
-    let done = leaves("v2", arm, &[], "wire.connect", json!({ "from": "v", "to": "y.x" }), &["    #m: v3 = match on {\n", "    y = core.neg(v3)\n"]);
+    let done = leaves("v2", arm, &[], "wire.connect", json!({ "from": "v", "to": "y.x" }), &["    #m: v3 = match on", "    y = core.neg(v3)\n"]);
     assert_eq!(done.result["names"]["output"], "v3");
     let looped = "use core\n\nfn main(xs: [f64]) -> (y: f64) {\n    #l: _ = for x in xs {\n        v = core.abs(x)\n    }\n    y = core.neg(?)\n}\n";
     let last = json!({ "from": "v", "to": "y.x", "through": "last" });
-    leaves("v2", looped, &[], "wire.connect", last, &["    #l: v3 = for x in xs {\n", "    y = core.neg(v3)\n"]);
+    leaves("v2", looped, &[], "wire.connect", last, &["    #l: v3 = for x in xs", "    y = core.neg(v3)\n"]);
     let two = ("dev/two.lcf", "fn two() -> (a: f64, x: f64) {\n    a = 1.0\n    x = 2.0\n}\n");
     let unnamed = "use core\nuse dev\n\nfn main() -> (y: f64) {\n    a, _ = dev.two()\n    y = core.neg(?)\n}\n";
     leaves("x", unnamed, &[two], "wire.connect", json!({ "from": "a.x", "to": "y.x" }), &["    a, x2 = dev.two()\n", "    y = core.neg(x2)\n"]);
@@ -140,7 +140,7 @@ fn a_wire_leaves_the_name_of_a_type() {
 fn a_value_renamed_by_a_command_leaves_the_name_of_a_type() {
     let moved = "use core\n\nfn main(on: bool, x: f64) -> (y: f64) {\n    a = core.abs(x)\n    #m: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n    y = core.neg(a)\n}\n";
     let into = json!({ "nodes": ["a"], "inside": "#m", "arm": "true" });
-    leaves("a2", moved, &[], "node.reframe", into, &["    #m: a = match on {\n", "            a3 = core.abs(x)\n", "            yield a3\n"]);
+    leaves("a2", moved, &[], "node.reframe", into, &["    #m: a = match on", "            a3 = core.abs(x)\n", "            yield a3\n"]);
     let given = "use dev\n\nfn main() -> (y: f64) {\n    y = dev.make()\n}\n";
     leaves("x", given, &[MAKE], "signature.remove", json!({ "terminal": "output y" }), &["    x2 = dev.make()\n"]);
     let named = "fn main() -> () {\n    dev = 1.0\n}\n";
@@ -156,20 +156,20 @@ fn a_paste_leaves_the_name_of_a_type() {
         leaves("x", PLAIN, &[MAKE], "fragment.paste", pasted("    x = 1.0\n    z = core.neg(x)\n"), &["    x2 = 1.0\n", "    z = core.neg(x2)\n"]);
     assert_eq!(done.result["renamed"], json!([{ "file": "main.lcf", "from": "x", "to": "x2" }]));
     let each = pasted("    v = [1.0, 2.0]\n    #l: _ = for x in v {\n        w = core.neg(x)\n    }\n");
-    leaves("x", PLAIN, &[MAKE], "fragment.paste", each, &["for x2 in v {\n", "        w = core.neg(x2)\n"]);
+    leaves("x", PLAIN, &[MAKE], "fragment.paste", each, &["for x2 in v", "        w = core.neg(x2)\n"]);
     // The file imports `dev` and the paste brings `use core`: neither names a value. `core2` is a type, so `core3`.
     let libraries = pasted("    v = [1.0, 2.0]\n    #l: t = for dev in v, carry core = 0.0 {\n        next core = core.add(dev, core)\n    }\n");
-    let written = &["for dev2 in v, carry core3 = 0.0 {\n", "        next core3 = core.add(dev2, core3)\n"];
+    let written = &["for dev2 in v, carry core3 = 0.0", "        next core3 = core.add(dev2, core3)\n"];
     leaves("core2", PLAIN, &[MAKE], "fragment.paste", libraries, written);
     // The elements `gain` and `level` show an input and an output, which the head of a loop can hide (R-1, R-3): they keep their names.
     let shown = "fn main(gain: f64) -> (level: f64) {\n    level = gain\n}\n\npanel {\n    control gain: numeric\n    indicator level: numeric\n}\n";
     let hiding = pasted("    v = [1.0, 2.0]\n    #l: t = for gain in v, carry level = 0.0 {\n        next level = core.add(gain, level)\n    }\n");
-    let written = &["for gain in v, carry level = 0.0 {\n", "        next level = core.add(gain, level)\n"];
+    let written = &["for gain in v, carry level = 0.0", "        next level = core.add(gain, level)\n"];
     leaves("x", shown, &[], "fragment.paste", hiding, written);
     // R-1 refuses to a value the name of an element parameter (spec 10.1), at the head of a loop too.
     let element = "fn main(stop: element bool) -> () {\n}\n";
     let named = pasted("    v = [1.0, 2.0]\n    #l: _ = for stop in v {\n        w = core.neg(stop)\n    }\n");
-    leaves("x", element, &[], "fragment.paste", named, &["for stop2 in v {\n", "        w = core.neg(stop2)\n"]);
+    leaves("x", element, &[], "fragment.paste", named, &["for stop2 in v", "        w = core.neg(stop2)\n"]);
 }
 
 /// `function.extract`: an error that enters and one that leaves become no `err` where `err` is a type (commands.md 9.8, as when
