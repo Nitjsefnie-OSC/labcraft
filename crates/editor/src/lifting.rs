@@ -431,24 +431,19 @@ pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate:
 }
 
 /// The input that alone reads the named constant `node`, whose output is `from`, when it takes a constant from the canvas. The
-/// drawing says whether the text names the constant elsewhere too, where no input shows it: an `after:`, a line that gives it
-/// a second name.
+/// drawing counts the places that name the constant, those that no input shows too: an `after:`, a line that gives it a second
+/// name.
 fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&'d Port, &'static str> {
     let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at));
     match (readers.next(), readers.next()) {
-        (Some(reader), None) if node.named_once => {
+        (Some(reader), None) if node.times_named == 1 => {
             // An array written there that holds the constant (`[k, 2.0]`) has its box and its text, which a wire alone has not:
             // the value would take the place of the whole array.
             let in_an_array = !reader.literal.is_empty() || reader.constant.is_some();
             if takes_constant(drawing, reader) && !in_an_array { Ok(reader) } else { Err(TAKES_NONE) }
         }
         (Some(_), _) => Err(SEVERAL),
-        (None, _) => {
-            let mut wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref());
-            // No wire leaves the constant for a line that gives it a new name which nothing reads, nor for a folded construction.
-            let read = node.named_once || wires.any(|wire| wire.from_node.as_deref() == Some(node.key.as_str()));
-            Err(if read { TAKES_NONE } else { NOTHING })
-        }
+        (None, _) => Err(if node.times_named > 0 { TAKES_NONE } else { NOTHING }),
     }
 }
 

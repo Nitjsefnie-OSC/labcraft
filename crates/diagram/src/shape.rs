@@ -1425,10 +1425,11 @@ pub struct Placed {
     /// would have there; none for another node.
     #[cfg_attr(feature = "serde", serde(default))]
     pub home: Option<Home>,
-    /// For a named constant, whether the text names it once outside its own line, wherever that is: an input, an array, a
-    /// `yield`, an `after:`, a line that gives the constant a second name. False for another node.
+    /// For a named constant or a folded construction, how many places of the text name it: an input, an array, a `yield`, an
+    /// `after:`, a line that gives it a second name, each read of that name, and its own line when that line binds an output of
+    /// the function. 0 for another node.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub named_once: bool,
+    pub times_named: usize,
     /// For an `errors.make` or an `errors.raise_if` that a command names, its category, which a double-click opens the list
     /// of (notation 2.7); none for another node.
     #[cfg_attr(feature = "serde", serde(default))]
