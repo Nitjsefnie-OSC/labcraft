@@ -1,7 +1,7 @@
 //! The names that the commands give to values by themselves (visual notation N-14): never one that R-1 refuses, that of a
 //! type of the library whose variants or fields a path can name, or that of an element of the panel, and never one name for two
-//! values of one body. The names expected are worked out by hand: the name that the row of the command gives (commands.md
-//! 6.7), which a test of a type numbers once more than without the type (`x` gives `x2`, `v2` gives `v3`).
+//! nodes surrounded together. The names expected are worked out by hand: the name that the row of the command gives
+//! (commands.md 6.7), which a test of a type numbers once more than without the type (`x` gives `x2`, `v2` gives `v3`).
 
 use std::sync::Arc;
 
@@ -163,8 +163,9 @@ fn a_wire_leaves_the_name_of_a_type() {
     );
 }
 
-/// A node moved into an arm keeps the name of its value outside and takes a suffix inside; the node of an output that goes takes
-/// back the name that inserting it would have given; a value named after a library that a command imports takes a suffix.
+/// A node moved into an arm keeps the name of its value outside and takes a suffix inside; the node of an output takes the name
+/// that inserting the node would have given, when the output or its wire goes, and inside an arm that the node moves into; a value
+/// named after a library that a command imports takes a suffix.
 #[test]
 fn a_value_renamed_by_a_command_leaves_the_name_of_a_type() {
     let moved = "use core\n\nfn main(on: bool, x: f64) -> (y: f64) {\n    a = core.abs(x)\n    #m: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n    y = core.neg(a)\n}\n";
@@ -172,6 +173,10 @@ fn a_value_renamed_by_a_command_leaves_the_name_of_a_type() {
     leaves("a2", moved, &[], "node.reframe", into, &["    #m: a = match on", "            a3 = core.abs(x)\n", "            yield a3\n"]);
     let given = "use dev\n\nfn main() -> (y: f64) {\n    y = dev.make()\n}\n";
     leaves("x", given, &[MAKE], "signature.remove", json!({ "terminal": "output y" }), &["    x2 = dev.make()\n"]);
+    leaves("x", given, &[MAKE], "wire.disconnect", json!({ "wire": "y -> output y" }), &["    x2 = dev.make()\n"]);
+    let beside = "use dev\n\nfn main(on: bool) -> (y: f64) {\n    #m: _ = match on {\n        true => {\n        }\n        false => {\n        }\n    }\n    y = dev.make()\n}\n";
+    let into = json!({ "nodes": ["y"], "inside": "#m", "arm": "true" });
+    leaves("x", beside, &[MAKE], "node.reframe", into, &["    #m: y = match on", "            x2 = dev.make()\n", "            yield x2\n"]);
     let named = "fn main() -> () {\n    dev = 1.0\n}\n";
     leaves("dev2", named, &[MAKE], "node.add", json!({ "call": "dev.make", "name": "made" }), &["    dev3 = 1.0\n", "    made = dev.make()\n"]);
 }
