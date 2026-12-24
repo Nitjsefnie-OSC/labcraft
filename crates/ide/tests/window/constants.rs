@@ -135,9 +135,10 @@ fn errors(harness: &Harness<'_, State>) -> Vec<String> {
 /// The window once the constant `name` of `function`, which `check` accepts, is dragged onto the place that its box would
 /// have on the input `to` of the node `by`, given by its name and what the canvas calls it. The name of the constant is that
 /// of the input, which nobody chose, and an entry of `layout` puts the constant away from there: `entry` is what that entry
-/// calls the constant, its name or its label (spec 11).
+/// calls the constant, its name or its label (spec 11), or empty to leave the constant where the automatic placement puts it.
 fn dropped_on(function: &str, (name, entry): (&str, &str), to: &str, by: (&str, &str)) -> Harness<'static, State> {
-    let text = format!("{function}\nlayout {{\n    node {entry} at (0, 120)\n}}\n");
+    let layout = format!("\nlayout {{\n    node {entry} at (0, 120)\n}}\n");
+    let text = if entry.is_empty() { function.to_owned() } else { format!("{function}{layout}") };
     let mut harness = on(&text);
     assert_eq!(errors(&harness), Vec::<String>::new(), "`check` accepts it");
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
@@ -204,6 +205,25 @@ fn a_constant_whose_name_a_loop_binds_again_is_put_back() {
     let named = text("    duration = 200 ms\n", "duration");
     let harness = dropped_on(&named, ("duration", "duration"), "e1.duration", ("e1", "e1, time.wait"));
     assert_eq!(body(&harness), text("", "200 ms"));
+}
+
+/// Two constants of one name, one in an arm where it hides the other (R-3): a command names each by its line, `@6` and `@10`
+/// (commands.md 9.2), and the drop writes the value of each on the input that reads it.
+#[test]
+fn a_constant_that_hides_another_is_put_back_on_its_own_input() {
+    let text = |outer: (&str, &str), inner: (&str, &str)| {
+        format!(
+            "labcraft 1\n\nuse time\n\nfn main(armed: bool) -> (err: error) {{\n{}    e1 = time.wait({})\n    err = match armed {{\n        \
+             true => {{\n{}            e2 = time.wait({}, err: e1)\n            yield e2\n        }}\n        false => yield e1\n    }}\n}}\n",
+            outer.0, outer.1, inner.0, inner.1
+        )
+    };
+    let (outer, inner) = (("    duration = 1 s\n", "duration"), ("            duration = 200 ms\n", "duration"));
+    let both = text(outer, inner);
+    for (name, to, written) in [("@6", "e1.duration", text(("", "1 s"), inner)), ("@10", "e2.duration", text(outer, ("", "200 ms")))] {
+        let harness = dropped_on(&both, (name, ""), to, ("e1", "e1, time.wait"));
+        assert_eq!(text_of(&harness, path()), written, "{name}");
+    }
 }
 
 /// Point 5 of scenario 4 (notation 2.7, "What stays in its place"): the category of an `errors.make` dragged moves nothing,

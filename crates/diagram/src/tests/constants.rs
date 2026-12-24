@@ -591,12 +591,12 @@ fn a_constant_goes_back_only_where_the_text_names_it_once() {
             &[None],
         ),
         (
-            "two of one name, which names neither for a command (commands.md 9.2)",
+            "two of one name, each read once, one in an arm where it hides the other (R-3)",
             "(armed: bool) -> (err: error)",
             "    duration = 1 s\n    e1 = time.wait(duration)\n    err = match armed {\n        true => {\n            \
              duration = 200 ms\n            e2 = time.wait(duration, err: e1)\n            yield e2\n        }\n        \
              false => yield e1\n    }\n",
-            &[None, None],
+            &[Some("e1.duration"), Some("e2.duration")],
         ),
         (
             "read once, its name bound again in a loop (R-3)",
