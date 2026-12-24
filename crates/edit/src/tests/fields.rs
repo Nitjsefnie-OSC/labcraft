@@ -505,6 +505,21 @@ fn a_delete_of_two_values_asks_once_for_each_callee() {
     assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
 }
 
+/// An `after:` that goes moves the arguments behind it up one place: the argument that read the value is still the one left out,
+/// not the one behind it.
+#[test]
+fn a_delete_leaves_out_the_argument_behind_an_after_of_the_value() {
+    let program = |value: &str, args: &str| format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = core.add({args})\n    y = s\n}}\n");
+    gives(&program("    V = core.abs(raw)\n", "after: V, b: V, a: raw"), delete(&["V"]), &program("", "a: raw"));
+}
+
+/// With no argument behind it, it is left out as without the `after:`, and keeps no hole.
+#[test]
+fn a_delete_leaves_out_the_last_argument_behind_an_after_of_the_value() {
+    let program = |value: &str, args: &str| format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = g({args})\n    y = s\n}}\n");
+    gives(&program("    V = core.abs(raw)\n", "1, after: V, b: V"), delete(&["V"]), &program("", "1"));
+}
+
 /// The places that keep the name are looked up in a set, not in a list. This test guards against a timeout: with this many,
 /// a quadratic cost takes minutes instead of seconds. It asserts no bound on the cost.
 #[test]
