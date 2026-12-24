@@ -805,15 +805,17 @@ fn in_a_loop(next: &str) -> String {
 }
 
 /// Notation 2.6: two inputs read the constant, or an input and what its going would take away from: the `after:` of a call,
-/// in another arm too, or in the loop around the arm that reads it, or a line that gives the constant a new name (R-4).
+/// in another arm too, or in the loop around the arm that reads it, or a line that gives the constant a new name (R-4), read
+/// or not.
 #[test]
 fn a_constant_that_several_read_is_not_attached() {
     greyed(
-        "Several inputs read it: its value goes back on one alone",
+        "Several places read it: its value goes back on one alone",
         &[
             "    k = 1.5\n    a = core.add(x, k)\n    y = core.mul(a, k)\n",
             "    k = 1.5\n    a = core.add(x, k)\n    y = core.abs(a, after: k)\n",
             "    k = 1.5\n    d = k\n    a = core.add(x, k)\n    y = core.mul(a, d)\n",
+            "    k = 1.5\n    d = k\n    y = core.add(x, k)\n",
             "    k = 1.5\n    y = match on {\n        true => {\n            a = core.add(x, k)\n            yield a\n        }\n        \
              false => {\n            b = core.abs(x, after: k)\n            yield b\n        }\n    }\n",
             &in_a_loop("core.abs(t, after: k)"),
