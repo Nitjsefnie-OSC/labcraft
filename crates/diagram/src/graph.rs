@@ -2325,7 +2325,9 @@ impl<'a> Builder<'a> {
             Meaning::Type(ty) => self.type_name(ty),
             _ => (cut_text(&path_text(&lit.path, self.names)).into_owned(), None),
         };
-        if self.fold && lit.fields.iter().all(|field| is_constant(&field.value, self.resolved())) {
+        // `is_constant` says yes to every array, also to one that reads a value.
+        let constant = |operand: &Operand| is_constant(operand, self.resolved()) && self.reads(operand).is_empty();
+        if self.fold && lit.fields.iter().all(|field| constant(&field.value)) {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
             let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
             let kind = Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, times_named: 0, reader: None };
