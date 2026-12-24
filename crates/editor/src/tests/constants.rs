@@ -797,8 +797,15 @@ fn greyed(why: &str, bodies: &[&str]) {
     }
 }
 
+/// `k = 1.5`, which `a` reads in an arm inside a loop, two bodies down. The loop writes `next s = {next}`, where `t` is what
+/// the arms yield.
+fn in_a_loop(next: &str) -> String {
+    let arms = "            true => {\n                a = core.add(s, k)\n                yield a\n            }\n            false => yield s\n";
+    format!("    k = 1.5\n    y = for i in 0..3, carry s = 0.5 {{\n        t = match on {{\n{arms}        }}\n        next s = {next}\n    }}\n")
+}
+
 /// Notation 2.6: two inputs read the constant, or an input and what its going would take away from: the `after:` of a call,
-/// in another arm too, or a line that gives the constant a new name (R-4).
+/// in another arm too, or in the loop around the arm that reads it, or a line that gives the constant a new name (R-4).
 #[test]
 fn a_constant_that_several_read_is_not_attached() {
     greyed(
@@ -809,6 +816,7 @@ fn a_constant_that_several_read_is_not_attached() {
             "    k = 1.5\n    d = k\n    a = core.add(x, k)\n    y = core.mul(a, d)\n",
             "    k = 1.5\n    y = match on {\n        true => {\n            a = core.add(x, k)\n            yield a\n        }\n        \
              false => {\n            b = core.abs(x, after: k)\n            yield b\n        }\n    }\n",
+            &in_a_loop("core.abs(t, after: k)"),
         ],
     );
 }
@@ -827,10 +835,10 @@ fn a_constant_that_nothing_reads_is_not_attached() {
 }
 
 /// Notation 2.6: what reads the constant takes none from the canvas: an output of the function, the header of a structure
-/// (what a `match` looks at, the end of a range), an `after:`.
+/// (what a `match` looks at, the end of a range), an `after:`, a line that gives the constant a new name (R-4).
 #[test]
 fn a_constant_whose_reader_takes_none_is_not_attached() {
-    let why = "What reads it takes no constant: an output of the function, the header of a structure, an `after:` or a line that gives it a new name";
+    let why = "What reads it, such as an output of the function, the header of a structure or an `after:`, takes no constant";
     greyed(why, &["    k = 1.5\n    y = k\n", "    k = 1.5\n    y = core.abs(x, after: k)\n", "    k = 1.5\n    d = k\n    y = core.add(x, d)\n"]);
     for (line, body) in [
         ("sel = true", "    sel = true\n    y = match sel {\n        true => yield x\n        false => yield 1.0\n    }\n"),
@@ -895,7 +903,7 @@ fn the_menu_detaches_nothing_where_no_drag_does() {
 }
 
 /// Notation 2.6: "Attach to its input" asks for what the drop of the constant on its terminal does, a name chosen or not, a
-/// size or not; the `yield` that reads it, with its arm; an input in a body inside.
+/// size or not; the `yield` that reads it, with its arm; an input in a body inside, or in a body inside that one.
 #[test]
 fn the_menu_attaches_a_constant_to_the_input_that_reads_it() {
     let asked = |constant: &str, to: &str, arm: Option<&str>, value: &str| {
@@ -910,6 +918,7 @@ fn the_menu_attaches_a_constant_to_the_input_that_reads_it() {
     assert_eq!(attach(&arm, "k = 1.5").1, asked("k", "y", Some("false"), "1.5"));
     let body = "        true => {\n            a = core.add(x, k)\n            yield a\n        }\n        false => yield x\n    }\n";
     assert_eq!(attach(&function(&format!("    k = 1.5\n    y = match on {{\n{body}")), "k = 1.5").1, asked("k", "a.b", None, "1.5"));
+    assert_eq!(attach(&function(&in_a_loop("t")), "k = 1.5").1, asked("k", "a.b", None, "1.5"));
 }
 
 /// Notation 2.6: another node than a named constant has no "Attach to its input", nor has the hole of one not written yet.

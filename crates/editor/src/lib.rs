@@ -2094,8 +2094,10 @@ impl Canvas {
                     clear = Some((found.name.clone(), fields::arm_of(found)));
                     ui.close();
                 }
-                if lifting::inline_box(&frame.drawing, port).is_some() && ui.button("Detach the constant").clicked() {
-                    moved = lifting::detached(&frame.drawing, port);
+                if let Some(detached) = lifting::detached(&frame.drawing, port)
+                    && ui.button("Detach the constant").clicked()
+                {
+                    moved = Some(detached);
                     ui.close();
                 }
             }

@@ -2,7 +2,7 @@
 //! terminal goes off it and makes a named constant where it is dropped, the corner of a text or an array enlarges it, and
 //! its left edge makes it wider or narrower.
 //! Nothing is written while the pointer moves: the canvas shows the box where the drop puts it.
-//! "Detach the constant" and "Attach to its input", in the context menu, move it without a drag (notation 2.6).
+//! "Detach the constant" and "Attach to its input", in the context menu, move a constant without a drag (notation 2.6).
 
 use egui::{Pos2, Rect, Vec2};
 use labcraft_diagram::{Drawing, Holds, NODE_HEIGHT, Placed, Port, WireOf, below_corner};
@@ -113,7 +113,7 @@ pub(crate) struct Lifting {
 
 /// The box of the constant written on `port`, in units, when a gesture takes it: an input of a node that holds a constant
 /// that a field can write again (notation 2.6).
-pub(crate) fn inline_box(drawing: &Drawing, port: usize) -> Option<Rect> {
+fn inline_box(drawing: &Drawing, port: usize) -> Option<Rect> {
     let found = drawing.ports.get(port)?;
     let held = matches!(found.holds, Holds::Constant(_)) && !found.literal.is_empty() && lifts_constant(drawing, found);
     found.constant.filter(|_| held).map(units)
@@ -408,8 +408,7 @@ pub(crate) fn detached(drawing: &Drawing, port: usize) -> Option<crate::Intent> 
 /// Why "Attach to its input" is greyed (notation 2.6).
 const SEVERAL: &str = "Several inputs read it: its value goes back on one alone";
 const NOTHING: &str = "Nothing reads it: it has no input to go back to";
-const TAKES_NONE: &str =
-    "What reads it takes no constant: an output of the function, the header of a structure, an `after:` or a line that gives it a new name";
+const TAKES_NONE: &str = "What reads it, such as an output of the function, the header of a structure or an `after:`, takes no constant";
 
 /// "Attach to its input" of the context menu of the named constant `placed` (notation 2.6): its value written on the input
 /// that reads it, the constant deleted, whatever its name and its size; or why it cannot go back. None for another node.
@@ -449,14 +448,15 @@ fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&
     }
 }
 
-/// Whether nothing but the input `reader` reads the named constant `node`, not even an `after:` or a line that gives it a
-/// new name, whose ports do not say its value: from the input out to the constant, its wire has one branch in each body,
-/// and it enters no other body.
+/// Whether nothing but the input `reader` reads the named constant `node`: from the input out to the constant, its wire has
+/// one branch in each body, and it enters no other body. The wires, not the ports, tell of an `after:` that waits for the
+/// constant, and of a line that gives it a new name (`d = k`), which counts only when something reads that name.
 fn reads_alone(drawing: &Drawing, node: &Placed, reader: &Port) -> bool {
     let value = reader.value.as_str();
     let branches = |body: usize| -> usize {
         let wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).filter(|wire| wire.body == body);
-        // In the body of the constant, whatever name a line gives its value; in one inside, the wire starts at a notch.
+        // In the body of the constant, its wires are those that leave its node, whatever their name; in a body inside, those
+        // that have the name of its value, which start at a notch.
         let its_own = |wire: &&WireOf| if body == node.body { wire.from_node.as_deref() == Some(node.key.as_str()) } else { wire.value == value };
         wires.filter(its_own).map(|wire| wire.readers.len()).sum()
     };
