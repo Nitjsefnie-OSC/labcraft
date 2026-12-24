@@ -177,9 +177,10 @@ pub enum Kind<'a> {
     /// a named constant as the file writes it, escapes kept, for the field of a double-click on its pill (notation 2.6);
     /// none for a construction, and above `LITERAL_BYTES`. `unnamed`: its name is not drawn beside it, since nobody chose
     /// it (2.7). `operand`: what the line writes, none for a construction. `enlarged`: the size that its entry of `layout`
-    /// gives, for a text or an array, and what it shows. `times_named`: how many places of the text name the constant, as
-    /// `Placed::times_named` says. `reader`: when that is one, the input that holds the constant alone, by its node and its
-    /// place there; none when that place is another one, such as a `yield` or an array.
+    /// gives, for a text or an array, and what it shows. `times_named`: the count of the places of the text that name the
+    /// constant, as `Placed::times_named` says. `reader`: when the count is 1 and that place is an input that holds the
+    /// constant alone, that input, by its node, a structure too, and its place there. None for any other place, such as a
+    /// `yield` or an array.
     Constant {
         name: String,
         value: Constant,

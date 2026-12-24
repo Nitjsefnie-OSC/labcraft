@@ -431,8 +431,8 @@ pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate:
 }
 
 /// The input that alone reads the named constant `node`, whose output is `from`, when it takes a constant from the canvas. The
-/// drawing counts the places that name the constant, those that no input shows too: an `after:`, a line that gives it a second
-/// name.
+/// drawing counts every place that names the constant, also those that no input shows: an `after:`, a line that gives it a
+/// second name.
 fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&'d Port, &'static str> {
     let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at));
     match (readers.next(), readers.next()) {
