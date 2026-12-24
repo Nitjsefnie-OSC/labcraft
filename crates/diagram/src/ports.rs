@@ -662,8 +662,9 @@ fn family_text(key: &str) -> String {
     .to_owned()
 }
 
-/// The named constants that could go back onto their terminal, by the input that alone reads each, its node in the graph
-/// and its place there: the index of the constant in `placed`, and the size of its box written on that input, in hundredths.
+/// The named constants that could go back onto their terminal. The key is the input that alone reads the constant: its node
+/// in the graph, and its place there. The value is the index of the constant in `placed`, and the size of its box on that
+/// input, in hundredths.
 pub(crate) type Homes = HashMap<(usize, usize), (usize, (i64, i64))>;
 
 /// Where a named constant goes back (notation 2.7, "Moving"): onto `reader`, the input of a node that alone reads it, in a

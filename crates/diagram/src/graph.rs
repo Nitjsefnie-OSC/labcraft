@@ -1132,7 +1132,7 @@ impl<'a> Builder<'a> {
     }
 
     /// Finds the `reader` of each named constant. What `check` resolved has every name of the text once, also where the
-    /// graph has no wire: a second name (`d = k`), a label in an `after:`, an array in a construction folded. A read of a second
+    /// graph has no wire: a second name (`d = k`), a label in an `after:`, an array in a folded construction. A read of a second
     /// name counts for the constant too, beside the line that gives that name.
     fn find_only_readers(&self, graph: &mut Graph<'_>, flow: &flow::Flow) {
         let node_of = |def: Id| match flow.defined_at(def) {
