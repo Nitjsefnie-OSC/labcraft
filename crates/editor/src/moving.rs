@@ -153,7 +153,7 @@ impl Moving {
     pub fn put_back(&self, drawing: &Drawing) -> Option<crate::Intent> {
         let found = self.nodes.first().and_then(|&lead| drawing.placed.get(lead)).filter(|_| self.homing)?;
         let home = found.home.as_ref()?;
-        Some(crate::Intent::PutBack { constant: found.name.clone(), to: home.to.clone(), value: found.literal.clone() })
+        Some(crate::Intent::PutBack { constant: found.name.clone(), to: home.to.clone(), arm: None, value: found.literal.clone() })
     }
 
     /// Moves by `by`, in units, the preview following.

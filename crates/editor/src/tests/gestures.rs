@@ -574,7 +574,7 @@ fn make_a_carry(drawn: &Arc<Drawing>, node: &str, value: &str, aside: f32) -> Op
 type Hovered = (Vec<String>, Vec<Intent>);
 
 /// The menu of a right-click at `at`: its texts; then, when it has `entry`, that entry hovered and clicked.
-fn menu_entry(drawn: &Arc<Drawing>, at: Pos2, entry: &str) -> (Vec<String>, Option<Hovered>) {
+pub(super) fn menu_entry(drawn: &Arc<Drawing>, at: Pos2, entry: &str) -> (Vec<String>, Option<Hovered>) {
     let (ctx, mut canvas) = canvas_of(drawn);
     right_click(&ctx, &mut canvas, at, 0.1);
     let (menu, _) = frame_with(&ctx, &mut canvas, 0.3, Vec::new());

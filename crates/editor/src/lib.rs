@@ -341,14 +341,15 @@ pub enum Intent {
     /// written as the default of the new input, and the wire replaces it.
     MakeTerminal { terminal: String, ty: String, from: String, to: String, arm: Option<String>, default: Option<String> },
     /// A constant written on a terminal made a named constant (notation 2.7): `constant.add` of `value` named `name`, at
-    /// `at` in units of the frame `within`, then `wire.connect` from it to the input `first` that held it, which it
-    /// replaces; for a wire from its dot dropped on a second input, one to `second` too, with `replace` and
-    /// `accept_mismatch`; for its corner dragged, `node.resize` to `size`, in units. Each input by its name and the arm of
-    /// a `yield` it is; in one `commands.batch`, one step.
+    /// `at` in units of the frame `within`, or where the automatic placement puts it ("Detach the constant" of the context
+    /// menu, 2.6), then `wire.connect` from it to the input `first` that held it, which it replaces; for a wire from its
+    /// dot dropped on a second input, one to `second` too, with `replace` and `accept_mismatch`; for its corner dragged,
+    /// `node.resize` to `size`, in units. Each input by its name and the arm of a `yield` it is; in one `commands.batch`,
+    /// one step.
     NamedConstant {
         value: String,
         name: String,
-        at: (i64, i64),
+        at: Option<(i64, i64)>,
         within: InFrame,
         first: (String, Option<String>),
         second: Option<(String, Option<String>)>,
@@ -356,9 +357,10 @@ pub enum Intent {
         replace: bool,
         accept_mismatch: bool,
     },
-    /// A named constant brought back onto its terminal (notation 2.7, "Moving"): `input.set_constant` of `value` on `to`,
-    /// which replaces its wire, then `node.delete` of `constant`; in one `commands.batch`.
-    PutBack { constant: String, to: String, value: String },
+    /// A named constant brought back onto its terminal (notation 2.7, "Moving"), or "Attach to its input" of the context menu
+    /// (2.6): `input.set_constant` of `value` on `to`, of the arm `arm` for a `yield`, which replaces its wire, then
+    /// `node.delete` of `constant`; in one `commands.batch`.
+    PutBack { constant: String, to: String, arm: Option<String>, value: String },
     /// The corner of a named constant that is a text or an array dragged (notation 2.7, "Size"): `node.resize` of
     /// `constant` to `size`, in units; by its left edge, after a `node.place` of it `at`, in one `commands.batch`.
     ResizeConstant { constant: String, size: (i64, i64), at: Option<(i64, i64)> },
@@ -1963,7 +1965,7 @@ impl Canvas {
         let (context_arm, context_port) = (self.context_arm, self.context_port);
         let mut part = None;
         let mut make = false;
-        let (mut constant, mut clear) = (None, None);
+        let (mut constant, mut clear, mut moved) = (None, None, None);
         let mut remove_value = false;
         // The input that names an element there: the terminal right-clicked, or a `ui.get` or a `ui.set` (#525).
         let at_port = context_port
@@ -2092,6 +2094,21 @@ impl Canvas {
                     clear = Some((found.name.clone(), fields::arm_of(found)));
                     ui.close();
                 }
+                if let Some(detached) = lifting::detached(&frame.drawing, port)
+                    && ui.button("Detach the constant").clicked()
+                {
+                    moved = Some(detached);
+                    ui.close();
+                }
+            }
+            if let Some(attached) = lifting::attached(&frame.drawing, placed) {
+                let why = attached.as_ref().err().copied();
+                let button = ui.add_enabled(why.is_none(), egui::Button::new("Attach to its input"));
+                let button = if let Some(why) = why { button.on_disabled_hover_text(why) } else { button };
+                if button.clicked() {
+                    moved = attached.ok();
+                    ui.close();
+                }
             }
         });
         if let (Some(field), Some(port)) = (take, struct_port) {
@@ -2120,6 +2137,10 @@ impl Canvas {
         }
         if let Some((to, arm)) = clear {
             input.intents.push(Intent::ClearConstant { to, arm });
+            self.context = None;
+        }
+        if let Some(moved) = moved {
+            input.intents.push(moved);
             self.context = None;
         }
         match part {
