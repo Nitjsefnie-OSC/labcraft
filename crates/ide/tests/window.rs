@@ -3476,7 +3476,9 @@ fn the_clock_of_the_toolbar_gives_the_mode_of_the_run() {
         } else {
             assert_eq!(report["mode"], "deterministic", "{report}");
             assert_eq!(report["clock"]["simulated_ms"].as_f64(), Some(2000.0), "{report}");
-            assert!(lasted < std::time::Duration::from_millis(1500), "at once: {lasted:?}");
+            // The time of the run itself: its thread can start seconds late, while another test of the same process loads a library
+            // and holds the lock of the dynamic loader.
+            assert!(report["clock"]["real_ms"].as_u64().is_some_and(|real| real < 1500), "at once: {report}");
         }
     }
 }
