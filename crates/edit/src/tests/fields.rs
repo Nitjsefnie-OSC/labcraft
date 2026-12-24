@@ -505,6 +505,21 @@ fn a_delete_of_two_values_asks_once_for_each_callee() {
     assert_eq!(judge.0.into_inner(), ["core.with_unit"]);
 }
 
+/// The `after:` of the value goes, and so does the argument that read it; the one behind, which did not, stays (commands.md
+/// 9.1).
+#[test]
+fn a_delete_leaves_out_the_argument_behind_an_after_of_the_value() {
+    let program = |value: &str, args: &str| format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = core.add({args})\n    y = s\n}}\n");
+    gives(&program("    V = core.abs(raw)\n", "after: V, b: V, a: raw"), delete(&["V"]), &program("", "a: raw"));
+}
+
+/// The argument that read the value can be the last one of the call: it is left out too, with no hole in its place.
+#[test]
+fn a_delete_leaves_out_the_last_argument_behind_an_after_of_the_value() {
+    let program = |value: &str, args: &str| format!("use core\n\nfn f(raw: f64) -> (y: f64) {{\n{value}    s = g({args})\n    y = s\n}}\n");
+    gives(&program("    V = core.abs(raw)\n", "1, after: V, b: V"), delete(&["V"]), &program("", "1"));
+}
+
 /// A delete asks the judge for the callee of a call as often when four of its arguments read the value as when one does.
 #[test]
 fn a_delete_of_a_value_read_many_times_asks_as_for_one_read() {
