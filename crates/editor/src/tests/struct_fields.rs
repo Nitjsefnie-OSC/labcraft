@@ -215,7 +215,8 @@ fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
         (one, arm(line, "step.low", no), "t.b", "low", Ok("spare")),
         // `s` reads the `step` of the arm, which its `for` sees, beside the notch of `m`, which shows the outer `step`.
         (many, deep("    m = step\n", "            step = spare\n            s = step\n", "s.low", &reads("u", "m")), "t.b", "low", Ok("step")),
-        // The same with two notches that show `step` in each frame, those of `m` and `n` in the arm, those of `r` and `s` in the `for`.
+        // The same with two notches that show `step` in each frame, those of `m` and `n` in the arm, those of `r` and `s` in the `for`:
+        // its lines are `t = core.gt(x, s.low)` and `z = core.gt(x, r.low)`.
         (
             many,
             deep(

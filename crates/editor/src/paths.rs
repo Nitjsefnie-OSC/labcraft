@@ -63,8 +63,8 @@ pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> 
 }
 
 /// The terminal of the value where the wire of `input` starts, and how `wire.connect` names that value: whatever name `input` reads the
-/// value by; a notch by the path that the notch shows (`s`, `s.inner`), which a line outside reads. A line inside can give the name of
-/// that path again (`s = m`), and `input` read it: [`hidden`] says so.
+/// value by; a notch by the path that the notch shows (`s`, `s.inner`), which a line outside reads. When a line inside gives that name
+/// again (`s = m`) and `input` reads the name from that line, the terminal is still the notch: [`hidden`] tells that the name is taken.
 fn start_of<'d>(drawing: &'d Drawing, input: &Port) -> Option<(&'d Port, String)> {
     let wire = drawing.groups.get(input.group?)?.wire.as_ref()?;
     let start = wire.readers.first()?.1.first();

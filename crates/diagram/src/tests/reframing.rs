@@ -426,6 +426,37 @@ fn main(x: f64, xs: [f64], on: bool) -> (y: f64, z: f64) {
     assert!(matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope" && refusal.message.contains("R-3")), "{verdict:?}");
 }
 
+/// `b` reads the `k` that the line `k = x` of its arm binds. In the other arm, `b` would read that value as an output of the `match`
+/// around `b`, which would then read what it gives: a cycle, as `node.reframe` says (commands.md 6.7), whether that arm has a `k` too or
+/// not.
+#[test]
+fn a_node_that_reads_a_line_of_its_arm_does_not_go_into_another_arm() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            b = core.abs(k)
+            yield x
+        }
+        false => {
+            k = core.abs(x)
+            yield x
+        }
+    }
+}
+";
+    let plain = main.replace("false => {\n            k = core.abs(x)\n            yield x\n        }", "false => yield x");
+    for main in [main, plain.as_str()] {
+        let (_, verdict) = judged(main, &["b"], |drawing| body_of(drawing, "y", "false"));
+        assert_eq!(code(&verdict), "wire.cycle", "{main}\n{verdict:?}");
+    }
+}
+
 /// `t` reads the `k` that the line `k = x` of the arm around its `for` binds. The node `k` of the other arm, on line 17, would hide that
 /// line from `t` in the `for` (R-3), whether the function has a `k` too or not.
 #[test]

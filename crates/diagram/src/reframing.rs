@@ -157,11 +157,9 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
                 }
                 Ok(_) => {}
             }
-        } else if crossing
-            && let Source::Line(line) = read.source
-            && chain(drawing, target.body).contains(&line)
-        {
-            // The line of a second name (`k = x`) stays, and has no port: the reader looks for its name from its new place.
+        } else if crossing && let Source::Line(line) = read.source {
+            // The line of a second name (`k = x`) stays, and has no port: the reader looks for that name from the new place. The loops
+            // that the value then leaves are left to the command.
             let from_port = Port { body: line, name: reader.value.clone(), ..reader.clone() };
             let to_port = Port { body: target.body, ..reader.clone() };
             if let Err(refusal) = out_of_scope(drawing, &others, &from_port, &to_port) {
@@ -185,8 +183,8 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
             }
         }
         // What depends on what once the nodes moved, in the body that both ends see: by the values, as `node.reframe`
-        // judges the cycles (an order wire that crosses an edge is refused after them). What the line of a second name reads is
-        // not known here: it depends on nothing.
+        // judges the cycles (an order wire that crosses an edge is refused after them). A cycle through what the
+        // line of a second name reads is left to the command.
         let around = chain(drawing, target.body);
         let common = chain(drawing, source.body).into_iter().find(|found| around.contains(found));
         if !read.order
@@ -273,7 +271,7 @@ impl<'a> Bound<'a> {
     /// What `name` names in `body`, in the nearest body around that binds the name: the port of a value, or the line of a second name
     /// (`k = x`), which hides an outer value of that name (R-3). A port comes before a line: a name that is an input and an output of the
     /// function reads the input, beside `err = e1` (R-2).
-    pub(crate) fn resolve(&self, drawing: &Drawing, body: usize, name: &str) -> Option<Source> {
+    fn resolve(&self, drawing: &Drawing, body: usize, name: &str) -> Option<Source> {
         chain(drawing, body).into_iter().find_map(|found| match self.by_name.get(&(found, name)) {
             Some(&port) => Some(Source::Port(port)),
             None => self.binds(drawing, found, name).then_some(Source::Line(found)),

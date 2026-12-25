@@ -498,8 +498,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             port.name = name;
         }
     }
-    // The body of a notch is the one that binds the name that the notch shows. A second name (`m = s`) shows the name that its line reads,
-    // which comes from further out when a notch of that body shows the name too, unless a line of that body binds it (R-3). By the
+    // The body of a notch is the one that defines the value read. The notch of a second name (`m = s`) shows the name that the line reads:
+    // when that body has a notch of the same text, and no line that binds the name (R-3), the value comes from further out. By the
     // captions: two notches of one name in a frame have no name (above).
     let notched: HashSet<(usize, String)> =
         notches.iter().filter_map(|&(index, _)| ports.get(index)).map(|port| (port.body, port.caption.clone())).collect();
