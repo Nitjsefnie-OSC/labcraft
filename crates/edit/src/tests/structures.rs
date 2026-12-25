@@ -864,9 +864,9 @@ impl Judge for Asked {
 }
 
 /// A callee that the judge does not know can cost a check of the project. Each arm has a node `y` with such a callee of its own, and
-/// `wire z -> y` ends at a node that reads `z`. A label asks about none of these callees, whose arguments are plain names. A node
-/// surrounded asks about none of another arm: not when it takes the entry, and not when it does not, though `[z]` in the others can be a
-/// unit.
+/// `wire z -> y` ends at a node that reads `z`. A label asks about none of these callees when the argument can only be a value: a plain
+/// name, or an array of two elements. A node surrounded asks about none of another arm: not when it takes the entry, and not when it does
+/// not, though `[z]` in the others can be a unit.
 #[test]
 fn a_command_on_a_node_asks_about_no_callee_of_another_arm() {
     let program = |first: &str, others: &str| {
@@ -884,8 +884,10 @@ fn a_command_on_a_node_asks_about_no_callee_of_another_arm() {
         run_with(&judge, before, op).unwrap_or_else(|error| panic!("{error:?}"));
         judge.0.into_inner()
     };
-    let label = Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "q".to_owned() };
-    assert_eq!(asked(&program("z", "z"), label), Vec::<String>::new());
+    for first in ["z", "[z, 1.0]"] {
+        let label = Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "q".to_owned() };
+        assert_eq!(asked(&program(first, "z"), label), Vec::<String>::new(), "{first}");
+    }
     for (first, others) in [("z", "z"), ("x", "[z]")] {
         let asked = asked(&program(first, others), with_selector(surround(StructureKind::Match, &["@11"]), "?"));
         assert!(!asked.iter().any(|call| call == "lib.f1" || call == "lib.f2"), "{first}, {others}: {asked:?}");
@@ -893,7 +895,8 @@ fn a_command_on_a_node_asks_about_no_callee_of_another_arm() {
 }
 
 /// Spec 11: each arm has a node `y`, and `wire k -> y` ends at the node that reads `k`. That node surrounded, the wire crosses the edge
-/// and its entry goes; the node of the arm without `k` surrounded, the entry stays.
+/// and its entry goes; the node of the arm without `k` surrounded, the entry stays. When both nodes read `z`, `wire z -> y` can be that of
+/// the node that is not surrounded, so it stays.
 #[test]
 fn a_node_surrounded_takes_the_wire_that_it_reads_beside_another_node_of_its_name() {
     let program = |reader: &str, beside: &str, entry: &str| {
@@ -915,6 +918,9 @@ fn a_node_surrounded_takes_the_wire_that_it_reads_beside_another_node_of_its_nam
     let around = |line: &str| with_selector(surround(StructureKind::Match, &[line]), "?");
     gives_with(&typed(&[]), &before, around("@10"), &program(&surrounded("k"), &node("x"), ""));
     gives_with(&typed(&[]), &before, around("@14"), &program(&node("k"), &surrounded("x"), entry));
+    let both_read_z =
+        |first: &str| program(first, &node("z"), "").replace("    n = match", "    z = m\n    n = match").replace("wire m -> y", "wire z -> y");
+    gives_with(&typed(&[]), &both_read_z(&node("z")), around("@11"), &both_read_z(&surrounded("z")));
 }
 
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the

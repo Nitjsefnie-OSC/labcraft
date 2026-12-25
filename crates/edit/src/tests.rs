@@ -1819,6 +1819,7 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
             "match c {{\n                true => {{\n                    {line}\n                    yield j\n                }}\n                false => yield x\n            }}"
         )
     };
+    let mut wrong = Vec::new();
     let arm_that_reads_z =
         |pattern: &str| format!("{pattern} => {{\n                    j = core.abs(z)\n                    yield j\n                }}");
     for (case, signature, body, before, after) in [
@@ -1851,8 +1852,12 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
             "k -> #y via (8, 32)\n    wire m -> y.0",
         ),
     ] {
-        labels_the_node(case, (signature, body.as_str()), before, after);
+        let (given, wanted) = node_labelled(case, (signature, body.as_str()), before, after);
+        if given != wanted {
+            wrong.push((case, given));
+        }
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 /// Spec 11: the wire keeps its end at the output `y` when the line of the output reads its name, whatever the node `y` of the arm reads;
@@ -1883,6 +1888,12 @@ fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
         ("an array", array, beside("            k = m\n            NODE = [k, 1.0]\n", "    y = m\n"), "k -> y"),
         ("the node that gives the output", plain, "    k = y\n    NODE = core.add(k, 1.0)\n".to_owned(), "k -> y"),
         ("a unit", plain, by_z("core.with_unit(x, [z])"), "z -> y"),
+        (
+            "a unit, beside the value by another name",
+            plain,
+            format!("{m}    z = m\n{}", in_an_arm("            k = m\n            NODE = core.with_unit(k, [z])\n", "    y = m\n")),
+            "z -> y",
+        ),
         ("an error category", plain, by_z("errors.make(z.w)"), "z -> y"),
         ("an element", plain, format!("    m = x\n{element}}}\n\npanel {{\n    control x: numeric\n"), "x -> y"),
         ("an input that another entry names", plain, by_z("core.neg(z)"), "m -> y.x via (8, 32)\n    wire z -> y"),
