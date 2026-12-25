@@ -261,29 +261,54 @@ impl<'e> OutputWires<'e> {
     /// `node` if [`OutputWires::ends_at`] says so, unless the entry numbers an element of the output or `node` gives the output.
     /// Without a `node`, whether it ends at the output whatever the nodes read.
     pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: Option<&Loc>) -> bool {
+        self.takes_by_name(from, to).unwrap_or_else(|| {
+            let (value, output, found) = (from.node.name, to.node.name, self.found());
+            let gives = |node: &Loc| found.given.get(&output).is_some_and(|given| *node == given.line);
+            node.is_some_and(|node| gives(node) || !self.ends_at(found, value, output, node))
+        })
+    }
+
+    /// [`OutputWires::takes`] where it is the same for every line of the name of `to`; none where it depends on what the line reads.
+    pub fn takes_by_name(&self, from: &TerminalRef, to: &TerminalRef) -> Option<bool> {
         let (value, output) = (from.node.name, to.node.name);
         let numbered = match to.terminal {
             None => false,
             Some(Terminal::Place(_)) => true,
-            Some(Terminal::Name(_) | Terminal::Value { .. }) => return false,
+            Some(Terminal::Name(_) | Terminal::Value { .. }) => return Some(false),
         };
         if from.node.is_label || !self.outputs.contains(&output) {
-            return false;
+            return Some(false);
         }
-        let found = self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs));
-        let Some(given) = found.given.get(&output) else { return !numbered && value == output };
+        let found = self.found();
+        let Some(given) = found.given.get(&output) else { return Some(!numbered && value == output) };
         if numbered && !given.array {
-            return false;
+            return Some(false);
         }
         if given.names.contains(&value) {
-            return true;
+            return Some(true);
         }
         let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&given.wires));
         let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(shared);
-        if numbered || !on_the_wire {
-            return on_the_wire;
+        (numbered || !on_the_wire).then_some(on_the_wire)
+    }
+
+    /// The nodes of `nodes`, all of one name, that read each name: where an entry of that name can end, when [`OutputWires::takes_by_name`]
+    /// does not say. Each node is walked once, and the judge is not asked, so [`OutputWires::takes`] still decides for each node.
+    pub fn readers<'n>(&self, nodes: &[&'n Loc]) -> HashMap<Name, Vec<&'n Loc>> {
+        let found = self.found();
+        let mut known = self.nodes.borrow_mut();
+        let mut readers: HashMap<Name, Vec<&Loc>> = HashMap::new();
+        for &node in nodes {
+            let reads = known.entry(node.clone()).or_insert_with_key(|node| found.node_reads(self.edit, self.function, node));
+            for name in &reads.names {
+                readers.entry(*name).or_default().push(node);
+            }
         }
-        node.is_some_and(|node| *node == given.line || !self.ends_at(found, value, output, node))
+        readers
+    }
+
+    fn found(&self) -> &Found {
+        self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs))
     }
 
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):

@@ -1044,9 +1044,12 @@ saying so.
   are `params.invalid`. The structure goes in that frame, around them. Their entries in `layout` are rewritten in its
   frame, and the structure gets a `node … at` entry where it stands, so that the nodes surrounded do not move on the
   screen: a node that was free gets an entry where it was drawn, and a wire between two of them keeps its route, in the
-  new frame; the route of a wire that now crosses the edge of the frame goes, and the automatic routing draws it. The
-  nodes around that are placed automatically are placed again, as after any change of the file (notation 2.1). Its size
-  is automatic (spec 11).
+  new frame; the route of a wire that now crosses the edge of the frame goes, as does that of a value of the nodes in a
+  structure outside, and the automatic routing draws it. A structure among the nodes keeps the size of its frame
+  (`frame … size`) and, in that frame, the routes of the wires as they are written (spec 11), with the names given inside.
+  There, a route goes when its entry names the wire by another name than the one that is read: `wire a -> b` where `b`
+  reads `z`, of a line `z = a`. The nodes around that are placed automatically are placed again, as after any change of
+  the file (notation 2.1). The size of the new structure is automatic (spec 11).
 - **A place and a size** (the structure drawn by its two corners, visual notation 2.7). `at` is the top-left corner
   of the structure, in the frame of its nodes, or for an empty one in the frame it goes in; `size`, `[w, h]`, is written
   as `frame … size`, with or without `at`, both as given: the grid of 8 is a rule of the gesture. The nodes do not move on
