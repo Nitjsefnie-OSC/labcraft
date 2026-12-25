@@ -293,6 +293,40 @@ fn a_copy_beside_many_wires_into_a_node_that_has_the_name_of_an_output_is_linear
     assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
 }
 
+/// Two loops, in the order of a body (spec 5.2): `stop` goes to the `until` of `n`, `t` to its `next`, `w` to the `collect` of `ys`.
+const LOOPS: &str = "    n = loop carry s = 0.0 {\n        stop = core.lt(s, 1.0)\n        t = core.add(s, 1.0)\n        next s = t\n        until stop\n    }\n    ys = for item in [1.0, 2.0] {\n        w = core.abs(item)\n        collect w\n    }\n";
+
+/// The entries of [`LOOPS`], `n` and `ys` at these places. The rest is in the frames of the loops: from inside, a wire to `until`,
+/// `next` or `collect` ends at the loop, and its points are in the frame of the wire (spec 11).
+fn loop_entries(n: &str, ys: &str) -> String {
+    format!(
+        "layout {{\n    node n at {n}\n    node stop at (16, 24)\n    node t at (16, 96)\n    node w at (16, 24)\n    node ys at {ys}\n    wire stop -> n via (80, 40)\n    wire t -> n.s via (80, 112)\n    wire w -> ys via (80, 40)\n}}\n"
+    )
+}
+
+/// Spec 11: a structure that moves moves what it holds, and the entries of that do not change. The copy counts the two loops from their
+/// corner, (40, 80), and leaves the routes to the parts of the loops as they are.
+#[test]
+fn a_copy_keeps_the_routes_to_the_parts_of_a_loop() {
+    let before = format!("use core\n\nfn f() -> () {{\n{LOOPS}}}\n\n{}", loop_entries("(40, 240)", "(40, 80)"));
+    let copied = text(&format!("use core\n\nfn clipboard() -> () {{\n{LOOPS}}}\n\n{}", loop_entries("(0, 160)", "(0, 0)")));
+    assert_eq!(copy(&before, &["n", "ys"]).as_deref(), Ok(copied.as_str()));
+}
+
+/// Spec 11, as for the copy: pasted at (400, 200), the two loops go there, and the routes to their parts stay as they are.
+#[test]
+fn a_paste_keeps_the_routes_to_the_parts_of_a_loop() {
+    let fragment = text(&format!("use core\n\nfn clipboard() -> () {{\n{LOOPS}}}\n\n{}", loop_entries("(0, 160)", "(0, 0)")));
+    gives(
+        TWO,
+        paste(&fragment, 400, 200),
+        &format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{LOOPS}    y = b\n}}\n\n{}",
+            loop_entries("(400, 360)", "(400, 200)")
+        ),
+    );
+}
+
 #[test]
 fn a_line_of_a_loop_goes_with_its_loop() {
     // `next`, `collect` and `until` belong in a loop; a paste goes into the body of the function until step 5.
