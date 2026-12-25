@@ -660,13 +660,14 @@ pub(crate) fn arrange(
     // routes, into a structure or to its `until` too. Each name stands for the wire drawn that it designates (spec 11).
     let drawn = if wires.is_empty() { Vec::new() } else { judge.wires(&edit.path, &edit.original) };
     let of_value = crate::route::by_value(&drawn);
+    let by_name = crate::route::Nodes::default();
     // A `yield` named with its arm keeps its automatic route (spec 11): no entry names it, and the arm settles which.
     let resolved: Vec<(&String, Option<String>)> =
-        wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &of_value, &wire.wire))).collect();
+        wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &by_name, &of_value, &wire.wire))).collect();
     for (wire, (name, drawn)) in wires.iter().zip(&resolved) {
         refs::split_wire(name).map_err(|error| error.of("wires"))?;
         let names = |item: &LayoutItem| match &item.kind {
-            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &of_value, from, to, name, None),
+            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &by_name, &of_value, from, to, name, None),
             LayoutKind::Node { .. }
             | LayoutKind::OpenWire { .. }
             | LayoutKind::Frame { .. }
@@ -756,7 +757,7 @@ pub(crate) fn arrange(
         | LayoutKind::Container { .. } => true,
         LayoutKind::Wire { from, to, .. } => {
             let between = named.contains(&from.node.name) && named.contains(&to.node.name);
-            let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &of_value, from, to, wire, drawn.as_deref()));
+            let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &by_name, &of_value, from, to, wire, drawn.as_deref()));
             !(whole || between || routed)
         }
     });
