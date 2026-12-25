@@ -317,6 +317,27 @@ fn a_copy_beside_many_wires_into_a_node_that_has_the_name_of_an_output_is_linear
     assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
 }
 
+/// An array gives the output `y`, and the line `y = w` of an arm only gives a name, so each entry asks whether it ends at the output.
+/// This test guards against a timeout: 14,000 bodies bind `v`, and comparing their wires with those of the output for each of the 80,000
+/// entries takes minutes instead of seconds. It asserts no bound on the cost.
+#[test]
+fn a_copy_beside_many_wires_of_a_name_that_many_bodies_bind_is_linear() {
+    let (bodies, entries) = (14_000, 80_000);
+    let nodes: String = (0..bodies)
+        .map(|at| {
+            format!("    q{at:05} = match c {{\n        true => {{\n            v = core.abs(x)\n            yield v\n        }}\n        false => yield x\n    }}\n")
+        })
+        .collect();
+    let array = (0..bodies).map(|at| format!("q{at:05}")).collect::<Vec<_>>().join(", ");
+    let wires = "    wire v -> y via (8, 8)\n".repeat(entries);
+    let before = format!(
+        "use core\n\nfn f(x: f64, w: [f64], c: bool) -> (y: [f64], z: [f64]) {{\n    a = core.abs(x)\n{nodes}    t = match c {{\n        true => {{\n            \
+         y = w\n            yield y\n        }}\n        false => yield w\n    }}\n    y = [{array}]\n    z = t\n}}\n\nlayout {{\n{wires}}}\n"
+    );
+    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    a = core.abs()\n}\n";
+    assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
+}
+
 #[test]
 fn a_line_of_a_loop_goes_with_its_loop() {
     // `next`, `collect` and `until` belong in a loop; a paste goes into the body of the function until step 5.

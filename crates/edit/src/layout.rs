@@ -82,7 +82,7 @@ fn label_base(edit: &Edit, function: &Function, loc: &Loc) -> String {
 /// name, or with a name of several bodies (commands.md 9.2; decision of the owner, 2026-11-17). The label is the name of
 /// its line or of what it calls, numbered when another label has it (N-14). When the other lines of that name only give a new
 /// name or have a label, the entries that named the node by its line name it by the label.
-pub(crate) fn designate(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
+pub(crate) fn designate(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
     let function = edit.body_function()?;
     if let Some(found) = designation(edit, function, loc) {
         return Ok(found);
@@ -93,7 +93,7 @@ pub(crate) fn designate(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, Str
     });
     let found = designate_new(edit, loc, labelled)?;
     if let Some(line_name) = line_name {
-        crate::rename::by_label(edit, line_name, found.name);
+        crate::rename::by_label(edit, judge, loc, line_name, found.name);
     }
     Ok(found)
 }
@@ -329,7 +329,7 @@ pub(crate) fn move_nodes(edit: &mut Edit, judge: &dyn Judge, nodes: &[String], b
     }
     let mut labelled = Vec::new();
     for (loc, at) in locs.iter().zip(from) {
-        let designation = designate(edit, loc, &mut labelled)?;
+        let designation = designate(edit, judge, loc, &mut labelled)?;
         let to = Point { x: at.x.saturating_add(landed.x), y: at.y.saturating_add(landed.y) };
         fix(edit, loc, designation, to, "by")?;
     }
@@ -400,7 +400,7 @@ pub(crate) fn resize(edit: &mut Edit, judge: &dyn Judge, inside: Option<&str>, s
         None => None,
         Some(loc) => {
             let mut labelled = Vec::new();
-            let designation = designate(edit, loc, &mut labelled)?;
+            let designation = designate(edit, judge, loc, &mut labelled)?;
             let names = report(edit, std::slice::from_ref(loc), &labelled, edited)?;
             edited.lists.insert("nodes", names);
             Some(NodeRef { id: edit.id(), is_label: designation.is_label, name: designation.name })
@@ -490,7 +490,7 @@ fn least_of(edit: &Edit, frames: &[crate::FrameDrawn], loc: &Loc) -> Result<Opti
 }
 
 /// `node.place`: one node at `at` in its frame, fixed.
-pub(crate) fn place_node(edit: &mut Edit, node: &str, at: Point, edited: &mut Edited) -> Result<(), EditError> {
+pub(crate) fn place_node(edit: &mut Edit, judge: &dyn Judge, node: &str, at: Point, edited: &mut Edited) -> Result<(), EditError> {
     let locs = locs(edit, &[node.to_owned()], "node")?;
     let Some(loc) = locs.first() else { return Err(EditError::invalid("node", "`node` names a node")) };
     let function = edit.body_function()?;
@@ -499,7 +499,7 @@ pub(crate) fn place_node(edit: &mut Edit, node: &str, at: Point, edited: &mut Ed
         return Ok(());
     }
     let mut labelled = Vec::new();
-    let designation = designate(edit, loc, &mut labelled)?;
+    let designation = designate(edit, judge, loc, &mut labelled)?;
     fix(edit, loc, designation, at, "at")?;
     let names = report(edit, &locs, &labelled, edited)?;
     edited.names.insert("node", names.into_iter().next().unwrap_or_default());
@@ -508,7 +508,7 @@ pub(crate) fn place_node(edit: &mut Edit, node: &str, at: Point, edited: &mut Ed
 
 /// `node.set_view`: `view standard` or `view compact` on each node, or none with `default` (spec 11). An entry left with
 /// neither a place nor a view goes.
-pub(crate) fn set_view(edit: &mut Edit, nodes: &[String], view: Option<View>, edited: &mut Edited) -> Result<(), EditError> {
+pub(crate) fn set_view(edit: &mut Edit, judge: &dyn Judge, nodes: &[String], view: Option<View>, edited: &mut Edited) -> Result<(), EditError> {
     if nodes.is_empty() {
         return Err(EditError::invalid("nodes", "`nodes` names at least one node"));
     }
@@ -527,7 +527,7 @@ pub(crate) fn set_view(edit: &mut Edit, nodes: &[String], view: Option<View>, ed
                 }
             }
             (None, Some(view)) => {
-                let designation = designate(edit, loc, &mut labelled)?;
+                let designation = designate(edit, judge, loc, &mut labelled)?;
                 let node = NodeRef { id: edit.id(), is_label: designation.is_label, name: designation.name };
                 let (item_id, layout_id) = (edit.id(), edit.id());
                 let item = LayoutItem {
@@ -578,7 +578,7 @@ pub(crate) fn resize_node(edit: &mut Edit, judge: &dyn Judge, node: &str, size: 
         }
         if fixed_at(edit, function, loc).is_none() {
             let at = drawn_at(edit, judge, &mut None, loc, "node")?;
-            let designation = designate(edit, loc, &mut labelled)?;
+            let designation = designate(edit, judge, loc, &mut labelled)?;
             fix(edit, loc, designation, at, "node")?;
         }
     }
@@ -774,7 +774,7 @@ pub(crate) fn arrange(
 /// pass over the text, so that the lines name the nodes of that text whatever canonical form then moves: what
 /// `commands.batch` does before its commands (commands.md 6.7; decision of the owner, 2026-11-17). Each line that names
 /// one node gives how a command names it now, `@N` first; a line that names none, or several, is left to the commands.
-pub(crate) fn label_lines(edit: &mut Edit, lines: &[u32]) -> Result<Vec<(String, String, bool)>, EditError> {
+pub(crate) fn label_lines(edit: &mut Edit, judge: &dyn Judge, lines: &[u32]) -> Result<Vec<(String, String, bool)>, EditError> {
     let mut named = Vec::new();
     for &line in lines {
         let function = edit.body_function()?;
@@ -783,7 +783,7 @@ pub(crate) fn label_lines(edit: &mut Edit, lines: &[u32]) -> Result<Vec<(String,
         let [loc] = found_here.as_slice() else { continue };
         let loc = loc.clone();
         let mut labelled = Vec::new();
-        let designation = designate(edit, &loc, &mut labelled)?;
+        let designation = designate(edit, judge, &loc, &mut labelled)?;
         named.push((format!("@{line}"), shown(edit, designation), !labelled.is_empty()));
     }
     Ok(named)

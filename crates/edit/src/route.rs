@@ -361,7 +361,7 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
     } else {
         let loc = refs::node(edit, function, &NodeName::parse(&node), "wire")?;
         let mut labelled = Vec::new();
-        let designation = designate(edit, &loc, &mut labelled)?;
+        let designation = designate(edit, judge, &loc, &mut labelled)?;
         for (loc, label) in labelled {
             if let Some(line) = edit.lines.get(&loc) {
                 edited.renamed.push(crate::Renamed { file: edit.path.clone(), from: format!("@{line}"), to: label });

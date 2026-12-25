@@ -87,9 +87,9 @@ pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> 
 }
 
 /// The node where the `wire` entry `from -> to` ends, through `index` and its [`entry_index`]. Of several lines of the name of `to`,
-/// none when the entry ends at the output of the function that has that name.
+/// none when the entry ends at the output of the function that has that name, not at the node ([`OutputWires::takes`]).
 pub(crate) fn end_of<'i>(outputs: &OutputWires<'_>, index: &'i Index, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<&'i Loc> {
-    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|_| !outputs.takes(from, to)))
+    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|loc| !outputs.takes(from, to, loc)))
 }
 
 /// How the `layout` section names the node at `loc`, as `layout::designation` does, through the index; through an [`entry_index`],
@@ -326,7 +326,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
     let labels_inside: HashSet<Name> = scope::labels(function).into_iter().filter(|(_, loc)| held.contains(loc)).map(|(label, _)| label).collect();
 
     let entries_of = entry_index(function, &nodes_of);
-    let outputs = OutputWires::of(function);
+    let outputs = OutputWires::of(edit, judge, function);
     // The entries of `layout` of what is copied, each read once: the place and the view of a node, the route of a wire
     // between the nodes selected or inside what they hold (an order wire from a label too), with whether it is in the
     // frame of the selection.
@@ -761,12 +761,13 @@ fn prepare(
     let function = edit.body_function()?.clone();
     let nodes_of = index(&function);
     let entries_of = entry_index(&function, &nodes_of);
-    let outputs = OutputWires::of(&function);
     let bound: HashSet<Name> = scope::values(&function).into_iter().filter(|value| value.bound != Bound::Input).map(|value| value.name).collect();
     let labels: HashSet<Name> = scope::labels(&function).into_iter().map(|(label, _)| label).collect();
     let mut kept: Vec<(LayoutItem, bool)> = Vec::new();
     let owned = crate::open::owners(edit, &function);
-    for item in edit.file.layout.take().map(|layout| layout.items).unwrap_or_default() {
+    let entries = edit.file.layout.take().map(|layout| layout.items).unwrap_or_default();
+    let outputs = OutputWires::of(edit, judge, &function);
+    for item in entries {
         let (loc, from) = match &item.kind {
             // The terminals of the frame of the clipboard are not those of this one.
             LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => {

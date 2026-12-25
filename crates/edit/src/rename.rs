@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use labcraft_graph::{Arg, Decl, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
+use labcraft_graph::{Arg, Label, LayoutItem, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
 use labcraft_types::Name;
 
 use crate::add::read_constant;
@@ -13,7 +13,7 @@ use crate::bindings::OutputWires;
 use crate::model::Edit;
 use crate::names::{given, rename, taken};
 use crate::refs::{NodeName, find_nodes, nearest, node};
-use crate::scope::{self, Bound};
+use crate::scope::{self, Bound, Loc};
 use crate::wire::{edit_node_text, forget_wire, format_call, place_arg, statement_node, step_five, template_of};
 use crate::{Callable, EditError, Edited, Judge, cut};
 
@@ -96,7 +96,7 @@ fn rename_label(edit: &mut Edit, from: Name, to: Name) -> Result<(), EditError> 
 }
 
 /// `node.set_label`.
-pub(crate) fn set_label(edit: &mut Edit, line: u32, label: &str, edited: &mut Edited) -> Result<(), EditError> {
+pub(crate) fn set_label(edit: &mut Edit, judge: &dyn Judge, line: u32, label: &str, edited: &mut Edited) -> Result<(), EditError> {
     let new = label.strip_prefix('#').unwrap_or(label);
     let function = edit.body_function()?.clone();
     let found = find_nodes(edit, &function, &NodeName { text: format!("@{line}"), is_label: false, line: Some(line) });
@@ -121,7 +121,7 @@ pub(crate) fn set_label(edit: &mut Edit, line: u32, label: &str, edited: &mut Ed
             let statement = scope::statement_mut(edit.body_function_mut()?, loc).ok_or_else(|| EditError::internal("a node that went"))?;
             statement.label = Some(Label { id, name });
             if let Some(line_name) = line_name {
-                by_label(edit, line_name, name);
+                by_label(edit, judge, loc, line_name, name);
             }
         }
     }
@@ -131,11 +131,16 @@ pub(crate) fn set_label(edit: &mut Edit, line: u32, label: &str, edited: &mut Ed
 
 /// The `node` and `frame … size` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name
 /// it by `label`; a wire that starts at a value keeps its value, and one that ends at an output of the function its end (spec 11).
-pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
-    let Decl::Function(function) = &edit.file.decl else { return };
-    let Some(layout) = &mut edit.file.layout else { return };
-    let outputs = OutputWires::of(function);
-    for item in &mut layout.items {
+/// `loc` is the node, which tells the wires that it reads from those of the output ([`OutputWires::takes`]).
+pub(crate) fn by_label(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, line_name: Name, label: Name) {
+    let Some(function) = edit.function() else { return };
+    let outputs = OutputWires::of(edit, judge, function);
+    let ends_here = |item: &LayoutItem| {
+        matches!(&item.kind, LayoutKind::Wire { from, to, .. }
+            if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to, loc))
+    };
+    let ends: Vec<bool> = edit.file.layout.iter().flat_map(|layout| &layout.items).map(ends_here).collect();
+    for (item, ends) in edit.file.layout.iter_mut().flat_map(|layout| &mut layout.items).zip(ends) {
         match &mut item.kind {
             LayoutKind::Frame { node: None, .. }
             | LayoutKind::OpenWire { .. }
@@ -148,8 +153,8 @@ pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
                     node.name = label;
                 }
             }
-            LayoutKind::Wire { from, to, .. } => {
-                if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to) {
+            LayoutKind::Wire { to, .. } => {
+                if ends {
                     to.node.is_label = true;
                     to.node.name = label;
                 }

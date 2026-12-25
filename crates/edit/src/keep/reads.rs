@@ -2,17 +2,14 @@
 
 use std::collections::{HashMap, HashSet};
 
-use labcraft_graph::{Arg, Function, Operand, OrderRef, Rhs, StatementKind, Target};
+use labcraft_graph::Function;
 use labcraft_types::Name;
 
-use crate::bindings::Bindings;
-use crate::constant::args_that_fill;
-use crate::delete::sources;
+use crate::Judge;
+use crate::bindings::{Bindings, reads_of};
 use crate::fragment::Index;
 use crate::model::Edit;
-use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, Loc, Step};
-use crate::{Input, Judge};
 
 /// All names of the wires reaching a destination with the layout name of `node`. The index in `values` identifies
 /// a binding: a second name in an arm can hide one of the same spelling in the outer body. Layout can name either
@@ -38,44 +35,15 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
         // for values defined outside it; reading a local value elsewhere in the body does not reach the loop.
         let at_node = loc.body.len() == depth;
         let child = loc.body.len() == depth + 1;
-        let next = matches!(&statement.kind, StatementKind::Binding { targets, value: Rhs::Operand(_) }
-            if matches!(targets.as_ref(), [Target::Next(..)]));
-        let mut read = |name: Name, frame: &[Step], direct: bool| {
-            if let Some(id) = bindings.read(name, frame) {
+        for read in reads_of(edit, judge, statement, &loc) {
+            let direct = at_node || (child && read.at_holder);
+            if let Some(id) = bindings.read(read.name, &read.seen_in) {
                 if direct || values.get(id).is_some_and(|v| v.seen_in.len() <= depth) {
                     reached.extend(wires.get(&id));
                 }
             } else if direct {
                 // A file being repaired may still name an unbound value.
-                found.insert(name);
-            }
-        };
-        // Not `value_slots`: it reads no name in a compound bracket such as `[V/s]`, where `names_in` reads the first.
-        let non_values = args_that_fill(edit, judge, statement, Input::takes_no_value);
-        for (slot, frame) in slots(statement, &loc) {
-            let direct = at_node || (child && (matches!(slot, Slot::Collect | Slot::Until) || (next && slot == Slot::Value)));
-            if !matches!(slot, Slot::Arg(index) if non_values.contains(&index))
-                && let Some(value) = operand(statement, slot)
-            {
-                let mut names = Vec::new();
-                crate::wire::names_in(value, &mut names);
-                for name in names {
-                    read(name, &frame, direct);
-                }
-            }
-        }
-        for arg in args(statement).into_iter().flatten() {
-            if let Arg::After { refs, .. } = arg {
-                for reference in refs {
-                    if let OrderRef::Value(Operand::Path(path)) = reference {
-                        read(path.first, &loc.body, at_node);
-                    }
-                }
-            }
-        }
-        for (_, name) in sources(statement) {
-            if crate::panel::exists(edit, edit.text(name)).is_err() {
-                read(name, &loc.body, at_node);
+                found.insert(read.name);
             }
         }
     }

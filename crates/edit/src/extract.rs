@@ -183,7 +183,7 @@ pub fn extract(
     // The caller: the call in place of the nodes, their entries of `layout` gone, the call where they were.
     let label = call_label(&edit, &function, &held, &outputs, name)?;
     let call = call_statement(&mut edit, name, &inputs, &outputs, chain, label.as_deref(), &waited)?;
-    forget_held(&mut edit, &function, &held);
+    forget_held(&mut edit, judge, &function, &held);
     let at = outer.first().map(|loc| loc.index).unwrap_or(0);
     {
         let body = scope::body_mut(edit.body_function_mut()?, &frame).ok_or_else(|| EditError::internal("a frame that went"))?;
@@ -482,10 +482,9 @@ fn call_statement(
 
 /// The entries of `layout` of the nodes selected and of the wires that reach them or leave them go: the routes inside go
 /// with them to the new function, those that crossed the edge are drawn again (commands.md 9.8).
-fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &HashSet<Loc>) {
+fn forget_held(edit: &mut Edit, judge: &dyn Judge, function: &labcraft_graph::Function, held: &HashSet<Loc>) {
     let nodes_of = fragment::index(function);
     let entries_of = fragment::entry_index(function, &nodes_of);
-    let outputs = OutputWires::of(function);
     let values_inside: HashSet<Name> = scope::values(function)
         .into_iter()
         .filter(|value| matches!(&value.bound, Bound::Line(loc, _) | Bound::Head(loc, _) if held.contains(loc)))
@@ -502,7 +501,8 @@ fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &Hash
         .map(|value| value.name)
         .collect();
     let is_held = |loc: Option<&Loc>| loc.is_some_and(|loc| held.contains(loc));
-    let Some(layout) = &mut edit.file.layout else { return };
+    let Some(mut layout) = edit.file.layout.take() else { return };
+    let outputs = OutputWires::of(edit, judge, function);
     layout.items.retain(|item| match &item.kind {
         LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => !is_held(fragment::named_by(&entries_of, node)),
         LayoutKind::Wire { from, to, .. } => {
@@ -512,6 +512,7 @@ fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &Hash
         LayoutKind::OpenWire { from, .. } => stays.contains(from),
         LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => true,
     });
+    edit.file.layout = Some(layout);
 }
 
 /// Where the drawing of the new function puts the top-left corner of its nodes, when it draws it. Each is found by its line, since

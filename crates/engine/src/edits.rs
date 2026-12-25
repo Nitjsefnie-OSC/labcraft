@@ -1443,8 +1443,8 @@ pub(crate) fn selectable(
     reading(session, file, |files, shown, judge, limits| labcraft_edit::selectable(files, shown, &named, judge, limits))
 }
 
-/// What reads the file `file` of the project with the judge of the kept check of the root, writing nothing: `view.select`
-/// and `fragment.copy`. `read` takes the file as `edit` reads it, its name as shown, the judge and the limits.
+/// What reads the file `file` of the project with the judge of the kept check of the root, writing nothing: `view.select`,
+/// `fragment.copy` and the labels that a batch gives first. `read` takes the file as `edit` reads it, its name as shown, the judge and the limits.
 fn reading<T>(
     session: &mut Session,
     file: &str,
@@ -2238,7 +2238,9 @@ fn label_first(session: &mut Session, list: &mut [Value], texts: &mut Texts) -> 
         let mut files = Files::new();
         files.insert(shown, now);
         let lines: Vec<u32> = lines.into_iter().collect();
-        let Ok(labelled) = labcraft_edit::label_lines(&files, shown, &lines, &session.config.limits) else { continue };
+        // `files`, not the text of the disk: a file that the batch names in two ways has its first labels already.
+        let labelled = reading(session, &file, |_, shown, judge, limits| labcraft_edit::label_lines(&files, shown, &lines, judge, limits));
+        let Ok(labelled) = labelled else { continue };
         let renamed: BTreeMap<String, String> = labelled.renamed.iter().map(|renamed| (renamed.from.clone(), renamed.to.clone())).collect();
         let given = labelled.texts.into_values().next();
         let mut said = BTreeSet::new();
