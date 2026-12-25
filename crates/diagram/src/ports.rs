@@ -37,6 +37,8 @@ pub(crate) struct Context<'a, 'g> {
     /// The pill of the field that each input reads, by node of the graph and input (notation 3.3).
     pub field_pills: &'a HashMap<(usize, usize), Area>,
     pub homes: &'a Homes,
+    /// The group that draws each wire, by body and wire of the graph.
+    pub group_of: &'a HashMap<(usize, usize), usize>,
 }
 
 /// The ports of the drawing, the types they carry and which go to which, and the terminal that each constant of
@@ -93,7 +95,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     None => format!("{name}.{}", terminal.name),
                 }
             };
-            let value = terminal.reads.first().map(|(_, read)| value_of(read)).unwrap_or_default();
+            let value = terminal.reads.first().map(|(_, read)| value_of(read).to_owned()).unwrap_or_default();
             let holds = if terminal.reads.is_empty() { held(terminal) } else { Holds::Wire };
             let mut never = String::new();
             let (mut meets, mut bound) = (false, None);
@@ -358,7 +360,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 };
                 let wire = at_edge.get(&if right { graph::End::Right(index) } else { graph::End::Left(index) }).copied();
                 let value = match (input, wire) {
-                    (true, Some(wire)) => value_of(&wire.name),
+                    (true, Some(wire)) => value_of(&wire.name).to_owned(),
                     (false, _) => terminal.terminal.name.clone(),
                     (true, None) => String::new(),
                 };
@@ -504,6 +506,14 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     for (index, group) in drawing.groups.iter().enumerate() {
         if let Some(wire) = &group.wire {
             groups.entry((wire.body, wire.value.as_str())).or_insert(index);
+        }
+    }
+    // A group bears one name: the other wires of its value may read it by a second name (`n = x`).
+    for (body, of) in graph.bodies.iter().enumerate() {
+        for (index, wire) in of.wires.iter().enumerate() {
+            if let Some(&group) = context.group_of.get(&(body, index)) {
+                groups.entry((body, value_of(&wire.name))).or_insert(group);
+            }
         }
     }
     // By node, for `Drawing::latent_order_of`.
@@ -681,8 +691,8 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.
-fn value_of(name: &str) -> String {
-    name.split('.').next().unwrap_or_default().to_owned()
+fn value_of(name: &str) -> &str {
+    name.split('.').next().unwrap_or_default()
 }
 
 /// A name that a body binds, which `from` takes as it is: not `_`, not `next.x`.

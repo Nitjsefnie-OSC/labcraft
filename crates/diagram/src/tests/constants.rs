@@ -2,7 +2,7 @@
 //! table and from 2.3: a cell is 1233/2048 of the size, so at 10, 1 cell is 6.02, 4 are 24.08, 7 are 42.14, 12 are 72.25
 //! and 14 are 84.29; a text keeps 4 from the edge of its box, and 6 from the round end of a number, half its height.
 
-use super::{checked, drawing_that_says, index_of};
+use super::{checked, drawing_that_says, index_of, wire_into};
 use crate::constant::{Constant, ConstantBox, Content, Enlarged, Form, MOST_LINES, NODE_HEIGHT, given, lines_in};
 use crate::graph::{Base, Family};
 use crate::shape::Paint;
@@ -521,16 +521,22 @@ fn a_constant_of_one_reader_knows_its_terminal() {
     assert_eq!((reader.x - x - width_home, reader.y - y, width_home, height_home), (300 + 800, 600, width, height));
 }
 
-/// Where each named constant of `main` goes back, in the order of the nodes: the input, or none. The constructions of
-/// constants are folded, as in the window.
+/// The drawing of `main.lcf` among `files`, which must check without an error. The constructions of constants are folded, as in
+/// the window.
+fn folded(files: &[(&str, &str)]) -> Drawing {
+    let (checked, names) = checked(files);
+    let errors: Vec<_> = checked.report.diagnostics().iter().filter(|diagnostic| diagnostic.severity() == labcraft_types::Severity::Error).collect();
+    assert!(errors.is_empty(), "{files:?}\n{errors:?}");
+    let view = ViewState { fold_constructions: true, ..ViewState::default() };
+    let Drawn::Drawing(drawing) = draw(&checked, index_of(&checked, "main.lcf"), &names, &view, &DiagramLimits::default()) else { panic!() };
+    drawing
+}
+
+/// Where each named constant of `main` goes back, in the order of the nodes: the input, or none.
 fn homes(signature: &str, body: &str) -> Vec<Option<String>> {
     let main = format!("labcraft 1\n\nuse array\nuse time\n\nfn main{signature} {{\n{body}}}\n");
     let points = "labcraft 1\n\ntype Points = struct { values: [f64] }\n";
-    let (checked, names) = checked(&[("main.lcf", &main), ("Points.lct", points)]);
-    let errors: Vec<_> = checked.report.diagnostics().iter().filter(|diagnostic| diagnostic.severity() == labcraft_types::Severity::Error).collect();
-    assert!(errors.is_empty(), "{main}\n{errors:?}");
-    let view = ViewState { fold_constructions: true, ..ViewState::default() };
-    let Drawn::Drawing(drawing) = draw(&checked, index_of(&checked, "main.lcf"), &names, &view, &DiagramLimits::default()) else { panic!() };
+    let drawing = folded(&[("main.lcf", &main), ("Points.lct", points)]);
     drawing.placed.into_iter().filter(|node| !node.literal.is_empty()).map(|node| node.home.map(|home| home.to)).collect()
 }
 
@@ -540,7 +546,7 @@ fn homes(signature: &str, body: &str) -> Vec<Option<String>> {
 fn a_constant_goes_back_only_where_the_text_names_it_once() {
     let of_a_wait = "() -> (err: error)";
     let in_a_loop = "(delays: [duration]) -> (err: error)";
-    let rows: [(&str, &str, &str, &[Option<&str>]); 15] = [
+    let rows: [(&str, &str, &str, &[Option<&str>]); 16] = [
         (
             "a second name that another call reads",
             of_a_wait,
@@ -550,6 +556,12 @@ fn a_constant_goes_back_only_where_the_text_names_it_once() {
         ("a second name that nothing reads", of_a_wait, "    duration = 200 ms\n    d = duration\n    err = time.wait(duration)\n", &[None]),
         ("read by its second name alone", of_a_wait, "    duration = 200 ms\n    d = duration\n    err = time.wait(d)\n", &[None]),
         ("an output of the function", "() -> (n: f64, err: error)", "    item = 1.5\n    n = item\n    _, err = array.repeat(item, 3)\n", &[None]),
+        (
+            "read by the second name that an output gives, alone",
+            "() -> (n: duration, err: error)",
+            "    duration = 200 ms\n    n = duration\n    err = time.wait(n)\n",
+            &[None],
+        ),
         ("in an array, with another element", of_a_wait, "    item = 1.5\n    _, err = array.repeat([item, 2.0], 3)\n", &[None]),
         ("in an array, alone", of_a_wait, "    item = 1.5\n    _, err = array.repeat([item], 3)\n", &[None]),
         (
@@ -559,7 +571,7 @@ fn a_constant_goes_back_only_where_the_text_names_it_once() {
             &[None],
         ),
         (
-            "in an array of a folded construction, which draws no input",
+            "in an array of a construction, beside an input that holds it alone",
             of_a_wait,
             "    item = 1.5\n    p = Points { values: [item, 2.0] }\n    _, err = array.repeat(item, 3)\n",
             &[None],
@@ -835,4 +847,58 @@ fn a_type_written_in_a_call_is_that_of_its_inputs() {
     assert_eq!(call("core.eq<bool>(?, ?)", "n.b"), bool_list);
     // With no type written, nothing says it.
     assert_eq!(call("notifier.new()", "n.initial").0, None);
+}
+
+/// The drawing of `p = P { values: … }` in a function of input `item`, `P` a struct whose one field has the type `ty`.
+fn construction(ty: &str, values: &str) -> Drawing {
+    let main = format!("labcraft 1\n\nfn main(item: f64) -> () {{\n    p = P {{ values: {values} }}\n}}\n");
+    let p = format!("labcraft 1\n\ntype P = struct {{ values: {ty} }}\n");
+    let f = "labcraft 1\n\nfn f(x: f64) -> (y: f64) {\n    y = x\n}\n";
+    let verdict = "labcraft 1\n\ntype Verdict = enum { Pass, Fail }\n";
+    folded(&[("main.lcf", &main), ("P.lct", &p), ("f.lcf", f), ("Verdict.lct", verdict)])
+}
+
+/// Notation 3.1: a construction is folded when every field is a constant. An array that reads `item`, at any depth, is none:
+/// the construction keeps its input, and the wire of `item` ends there.
+#[test]
+fn a_construction_whose_array_reads_a_value_shows_its_wire() {
+    for (ty, values) in
+        [("[f64]", "[item, 2.0]"), ("[f64]", "[2.0, item]"), ("[f64]", "[item]"), ("[[f64]]", "[[item]]"), ("[[f64]]", "[[1.0], [2.0, item]]")]
+    {
+        let drawing = construction(ty, values);
+        let start = wire_into(&drawing, "p.values").and_then(|wire| wire.from.as_deref());
+        assert_eq!(start, Some("fn.item"), "{values}");
+    }
+}
+
+/// Notation 3.1: a construction whose arrays hold constants alone is folded: it has no input, and nothing leaves `item`.
+#[test]
+fn a_construction_whose_arrays_hold_constants_is_folded() {
+    for (ty, values) in
+        [("[f64]", "[1.0, 2.0]"), ("[[f64]]", "[[1.0], [2.0, 3.0]]"), ("[Verdict]", "[Verdict.Pass, Verdict.Fail]"), ("[fn(f64) -> (f64)]", "[f, f]")]
+    {
+        let drawing = construction(ty, values);
+        let inputs: Vec<&str> = drawing.ports.iter().filter(|port| port.input).map(|port| port.name.as_str()).collect();
+        assert!(inputs.is_empty(), "{values}: {inputs:?}");
+        assert!(drawing.groups.iter().all(|group| group.wire.is_none()), "{values}");
+    }
+}
+
+/// `Placed::times_named`: the line `n = k` names `k` once, whether `n` is an output of the function or not, and each read of
+/// `n` names it once more. The line `n = 5.0`, which is the node itself, names it once when `n` is an output.
+#[test]
+fn a_line_that_binds_an_output_to_a_constant_names_it_once() {
+    for (outputs, body, expected) in [
+        ("n: f64", "    k = 1.5\n    n = k\n", 1),
+        ("n: f64, z: f64", "    k = 1.5\n    n = k\n    z = core.add(n, 1.0)\n", 2),
+        ("z: f64", "    k = 1.5\n    n = k\n    z = core.add(n, 1.0)\n", 2),
+        ("n: f64, m: f64", "    k = 1.5\n    n = k\n    m = n\n", 2),
+        ("n: f64", "    n = 5.0\n", 1),
+        ("n: f64, z: f64", "    n = 5.0\n    z = core.add(n, 1.0)\n", 2),
+    ] {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main() -> ({outputs}) {{\n{body}}}\n");
+        let drawing = drawing_of(&main, &ViewState::default());
+        let constant = drawing.placed.iter().find(|node| !node.literal.is_empty()).unwrap();
+        assert_eq!(constant.times_named, expected, "{main}");
+    }
 }

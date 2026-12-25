@@ -1,7 +1,7 @@
 //! The frames of the bodies and the wires between terminals: a value from outside a structure crosses each edge on its
 //! way, one wire per frame, its readers inside sharing the part outside (spec 11, notation 5).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use labcraft_check::Meaning;
 use labcraft_format::{write_operand, write_pattern};
@@ -31,6 +31,10 @@ pub(super) struct Flow {
     named: HashMap<Name, Option<(usize, Id)>>,
     /// The output of the function that a name binds, by the id of that output.
     outputs: HashMap<Id, usize>,
+    /// The outputs of the function that a line binds by giving a wire a second name (`n = x`), by their ids.
+    pub outputs_by_second_name: Vec<Id>,
+    /// These outputs, and the further names that lines give them (`j = n`): what the readers of [`Wire::by_output`] read.
+    by_output: HashSet<Id>,
     /// The `next` box of each carry: its body and its index on the right.
     nexts: HashMap<Id, (usize, usize)>,
     /// The notch of an outer value on the left of a body: by body and value.
@@ -38,7 +42,7 @@ pub(super) struct Flow {
     /// The input of a structure through which an outer value enters it: by node and value.
     crossings: HashMap<(usize, Id), usize>,
     /// The structures whose inputs on the header are already in `crossings`, by the values they read.
-    indexed: std::collections::HashSet<usize>,
+    indexed: HashSet<usize>,
     /// For each input of a structure that an outer value takes, its notch in each body that reads it: the number of
     /// the body among the bodies of the structure, and the index of the notch.
     pub arm_notches: HashMap<(usize, usize), Vec<(usize, usize)>>,
@@ -516,7 +520,8 @@ impl<'a> Builder<'a> {
                         };
                         for (read, name) in self.reads(operand) {
                             if let (Some(right), Some((from, family))) = (right, self.source(graph, flow, body_index, read, counts, max_terminals)?) {
-                                push(graph, body_index, Wire { from, to: End::Right(right), family, name, read: None });
+                                let by_output = self.reads_an_output(flow, read);
+                                push(graph, body_index, Wire { from, to: End::Right(right), family, name, read: None, by_output });
                             }
                         }
                     }
@@ -525,16 +530,28 @@ impl<'a> Builder<'a> {
                         let Operand::Path(path) = operand else { continue };
                         let Some((from, family)) = self.source(graph, flow, body_index, path.id, counts, max_terminals)? else { continue };
                         let name = cut_text(&path_text(path, self.names)).into_owned();
+                        let by_output = self.reads_an_output(flow, path.id);
                         for target in targets.iter() {
                             let (Target::Name(id, bound) | Target::Next(id, bound)) = target else { continue };
                             let def = (body_index, from, name.clone(), self.resolved().ty(*id));
+                            // What reads the name of an output reads that output (R-2), not the target that binds it.
+                            if let (Target::Name(..), Meaning::Value(output)) = (target, self.resolved().of(*id))
+                                && flow.outputs.contains_key(&output)
+                            {
+                                flow.defs.insert(output, def.clone());
+                                flow.outputs_by_second_name.push(output);
+                                flow.by_output.insert(output);
+                            }
+                            if by_output {
+                                flow.by_output.insert(*id);
+                            }
                             match target {
                                 Target::Name(..) => flow.define(*id, *bound, def),
                                 _ => {
                                     flow.defs.insert(*id, def);
                                 }
                             }
-                            self.bind(graph, flow, body_index, target, from, family, &name);
+                            self.bind(graph, flow, body_index, target, from, family, &name, by_output);
                         }
                     }
                     _ => {
@@ -551,7 +568,8 @@ impl<'a> Builder<'a> {
                 for (index, value) in arm.yields.values.iter().enumerate() {
                     for (read, name) in self.reads(value) {
                         if let Some((from, family)) = self.source(graph, flow, body_index, read, counts, max_terminals)? {
-                            push(graph, body_index, Wire { from, to: End::Right(index), family, name, read: None });
+                            let by_output = self.reads_an_output(flow, read);
+                            push(graph, body_index, Wire { from, to: End::Right(index), family, name, read: None, by_output });
                         }
                     }
                 }
@@ -581,7 +599,8 @@ impl<'a> Builder<'a> {
         for (terminal, ids) in reads {
             for (read, name) in ids {
                 if let Some((from, family)) = self.source(graph, flow, body, read, counts, max_terminals)? {
-                    push(graph, body, Wire { from, to: End::Node { node, terminal }, family, name, read: Some(read) });
+                    let by_output = self.reads_an_output(flow, read);
+                    push(graph, body, Wire { from, to: End::Node { node, terminal }, family, name, read: Some(read), by_output });
                 }
             }
         }
@@ -598,7 +617,8 @@ impl<'a> Builder<'a> {
                     OrderRef::Value(operand) => {
                         for (read, name) in self.reads(operand) {
                             if let Some((from, _)) = self.source(graph, flow, body, read, counts, max_terminals)? {
-                                push(graph, body, Wire { from, to: End::Order(node), family: Family::ORDER, name, read: None });
+                                let by_output = self.reads_an_output(flow, read);
+                                push(graph, body, Wire { from, to: End::Order(node), family: Family::ORDER, name, read: None, by_output });
                             }
                         }
                     }
@@ -616,6 +636,7 @@ impl<'a> Builder<'a> {
                                     family: Family::ORDER,
                                     name: format!("#{}", self.text(label.name)),
                                     read: None,
+                                    by_output: false,
                                 },
                             );
                         }
@@ -627,7 +648,7 @@ impl<'a> Builder<'a> {
             for (index, target) in targets.iter().enumerate() {
                 let family = graph.nodes.get(node).and_then(|found| found.outputs.get(index)).map_or(Family::ERROR, |terminal| terminal.family);
                 let name = self.target_text(target);
-                self.bind(graph, flow, body, target, End::Node { node, terminal: index }, family, &name);
+                self.bind(graph, flow, body, target, End::Node { node, terminal: index }, family, &name, false);
             }
         }
         Ok(())
@@ -635,7 +656,7 @@ impl<'a> Builder<'a> {
 
     /// A target that binds an output of the function or a `next`: a wire to the right of the frame.
     #[allow(clippy::too_many_arguments)]
-    fn bind(&self, graph: &mut Graph<'a>, flow: &Flow, body: usize, target: &Target, from: End, family: Family, name: &str) {
+    fn bind(&self, graph: &mut Graph<'a>, flow: &Flow, body: usize, target: &Target, from: End, family: Family, name: &str, by_output: bool) {
         let right = match target {
             Target::Name(id, _) => match self.resolved().of(*id) {
                 Meaning::Value(output) => flow.outputs.get(&output).filter(|_| body == 0).copied(),
@@ -653,8 +674,13 @@ impl<'a> Builder<'a> {
             Target::Skip(_) => None,
         };
         if let Some(right) = right {
-            push(graph, body, Wire { from, to: End::Right(right), family, name: name.trim_start_matches("next ").to_owned(), read });
+            push(graph, body, Wire { from, to: End::Right(right), family, name: name.trim_start_matches("next ").to_owned(), read, by_output });
         }
+    }
+
+    /// Whether what `read` reads is an output of the function bound by a second name, as [`Wire::by_output`] says.
+    fn reads_an_output(&self, flow: &Flow, read: Id) -> bool {
+        matches!(self.resolved().of(read), Meaning::Value(def) | Meaning::ArrayOfValue(def) if flow.by_output.contains(&def))
     }
 
     /// Where the wire of what `read` reads starts in `body`: where the value is defined, or the notch through which it
@@ -718,7 +744,8 @@ impl<'a> Builder<'a> {
                     node.inputs.push(terminal);
                     let input = node.inputs.len() - 1;
                     flow.crossings.insert((structure, def), input);
-                    push(graph, outer, Wire { from, to: End::Node { node: structure, terminal: input }, family, name: value.clone(), read: None });
+                    let (to, by_output) = (End::Node { node: structure, terminal: input }, flow.by_output.contains(&def));
+                    push(graph, outer, Wire { from, to, family, name: value.clone(), read: None, by_output });
                     input
                 }
             };

@@ -416,6 +416,9 @@ pub struct Wire {
     pub name: String,
     /// Where a line reads it, for a wire into a node.
     pub read: Option<Id>,
+    /// Whether what it reaches reads an output of the function that a line binds by a second name (`n = x`), by its name or by a
+    /// further one (`j = n`). Such a wire names its group only when every wire of the group is one.
+    pub by_output: bool,
 }
 
 /// The glyph of a primitive drawn as a D (notation 3.2, closed list).
@@ -1152,8 +1155,9 @@ impl<'a> Builder<'a> {
     }
 
     /// Counts the places of the text that name each constant (`times_named`), and finds its `reader`. What `check` resolved has
-    /// every name of the text once, also where the graph has no wire: a second name (`d = k`), a label in an `after:`, an array
-    /// in a folded construction. A read of a second name counts for the constant too, beside the line that gives that name.
+    /// every name of the text once, also where the graph has no wire: a second name (`d = k`), a label in an `after:`. A read of a
+    /// second name counts for the constant too. The line that gives that name counts once: when it binds an output of the function
+    /// (`n = k`), its target resolves to the constant as `k` does, and is taken off.
     fn count_names_of_constants(&self, graph: &mut Graph<'_>, flow: &flow::Flow) {
         let node_of = |def: Id| match flow.defined_at(def) {
             Some(End::Node { node, .. }) => Some(node),
@@ -1168,6 +1172,11 @@ impl<'a> Builder<'a> {
             };
             if let Some(count) = node.and_then(|node| counts.get_mut(node)) {
                 *count += 1;
+            }
+        }
+        for &output in &flow.outputs_by_second_name {
+            if let Some(count) = node_of(output).and_then(|node| counts.get_mut(node)) {
+                *count = count.saturating_sub(1);
             }
         }
         let mut readers: HashMap<usize, (usize, usize)> = HashMap::new();
@@ -2324,7 +2333,9 @@ impl<'a> Builder<'a> {
             Meaning::Type(ty) => self.type_name(ty),
             _ => (cut_text(&path_text(&lit.path, self.names)).into_owned(), None),
         };
-        if self.fold && lit.fields.iter().all(|field| is_constant(&field.value, self.resolved())) {
+        // `is_constant` says yes to every array, also to one that reads a value.
+        let constant = |operand: &Operand| is_constant(operand, self.resolved()) && self.reads(operand).is_empty();
+        if self.fold && lit.fields.iter().all(|field| constant(&field.value)) {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
             let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
             let kind = Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, times_named: 0, reader: None };

@@ -567,8 +567,9 @@ fn shapes(
             terminals: Some(TerminalsOf { arm }),
         })
     };
+    let mut group_of = HashMap::new();
     if let Some(first) = wires.first_mut() {
-        append_wires(drawing, 0, std::mem::take(first));
+        append_wires(drawing, 0, std::mem::take(first), &mut group_of);
     }
     drawing.groups.extend(edges(0, None, &mut drawing.hints));
     // The conversions on the wires into nodes, by the input they reach, for its tooltip (notation 4.2): once for all.
@@ -810,7 +811,7 @@ fn shapes(
         }
         for &body in &node.bodies {
             if let Some(list) = wires.get_mut(body) {
-                append_wires(drawing, body, std::mem::take(list));
+                append_wires(drawing, body, std::mem::take(list), &mut group_of);
             }
             drawing.groups.extend(edges(body, placed, &mut drawing.hints));
         }
@@ -825,6 +826,7 @@ fn shapes(
         types,
         field_pills: &field_pills,
         homes: &homes,
+        group_of: &group_of,
     };
     ports::build(&context, drawing);
     ports::owners(graph, &placed_of)
@@ -835,14 +837,15 @@ fn shapes(
 type GroupOfWires = (Group, Vec<(usize, WireStyle, bool, Option<routing::FieldStub>)>);
 
 /// The groups of the wires of a body after the others, each wire of each group noted in the routing of the body, with how
-/// it is drawn, for the preview of a drag (architecture 12.4).
-fn append_wires(drawing: &mut Drawing, body: usize, groups: Vec<GroupOfWires>) {
+/// it is drawn, for the preview of a drag (architecture 12.4), and in `group_of`, for the ports, by its body and its index.
+fn append_wires(drawing: &mut Drawing, body: usize, groups: Vec<GroupOfWires>, group_of: &mut HashMap<(usize, usize), usize>) {
     if let Some(routing) = drawing.routing.get_mut(body) {
         routing.drawn.resize(routing.ends.len(), None);
     }
     for (group, wires) in groups {
         let index = drawing.groups.len();
         drawing.groups.push(group);
+        group_of.extend(wires.iter().map(|&(wire, ..)| ((body, wire), index)));
         let Some(routing) = drawing.routing.get_mut(body) else { continue };
         for (wire, style, order, stub) in wires {
             if let Some(slot) = routing.drawn.get_mut(wire) {
@@ -1991,7 +1994,9 @@ fn wire_groups(
             for wire in &routed.wires {
                 shapes.extend(pills.remove(wire).unwrap_or_default());
             }
-            let value = first.name.split('.').next().unwrap_or_default().to_owned();
+            // The name of the first wire that does not read an output bound by a second name (`n = x`), else that of the first one.
+            let namer = routed.wires.iter().filter_map(|&wire| of.wires.get(wire)).find(|wire| !wire.by_output).unwrap_or(first);
+            let value = namer.name.split('.').next().unwrap_or_default().to_owned();
             // A wire that leaves a terminal of the frame already named the same has no name at its start, nor one that
             // leaves a constant node that shows its name (notation 2.7, 4, B1). Nor on the last segment of a branch that ends
             // at a terminal of the frame named the same, `next s` for `s`.

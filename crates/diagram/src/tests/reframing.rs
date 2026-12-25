@@ -77,6 +77,104 @@ fn a_frame_takes_nodes_by_what_crosses_its_edge() {
     assert_eq!(code(&d), "wire.cycle", "{d:?}");
 }
 
+const NAMED_BY_AN_OUTPUT: &str = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (n: f64, y: f64, z: f64) {
+    a = core.mul(x, 2.0)
+    n = a
+    y = match on {
+        true => {
+            s = core.neg(x)
+            yield s
+        }
+        false => yield x
+    }
+    z = core.abs(n)
+}
+";
+
+/// `z` reads `a` by the name of the output `n`: a value, which leaves the arm as in case B, and no order wire.
+#[test]
+fn a_node_whose_value_an_output_names_goes_into_an_arm() {
+    let (_, verdict) = judged(NAMED_BY_AN_OUTPUT, &["a"], |drawing| body_of(drawing, "y", "true"));
+    assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+}
+
+/// `z` waits for the output `n`, whose line stays in the function and then reads the value that the `match` gives: that order wire
+/// leaves no arm.
+#[test]
+fn a_node_whose_value_an_output_names_goes_into_an_arm_beside_what_waits_for_that_output() {
+    let ordered = NAMED_BY_AN_OUTPUT.replace("core.abs(n)", "core.abs(x, after: n)");
+    let (_, verdict) = judged(&ordered, &["a"], |drawing| body_of(drawing, "y", "true"));
+    assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+}
+
+/// `z` waits for `a` itself: an order wire, which does not leave an arm (R-17), also when `z` reads `a` by the name `n`, and
+/// when `n` reads `a` by the name `m`, which the group of the wire then bears.
+#[test]
+fn a_node_that_another_waits_for_stays_out_of_an_arm_whatever_names_its_value() {
+    let read_too = NAMED_BY_AN_OUTPUT.replace("core.abs(n)", "core.abs(n, after: a)");
+    let named_first = NAMED_BY_AN_OUTPUT.replace("    n = a\n", "    m = a\n    n = core.abs(m)\n").replace("core.abs(n)", "core.abs(x, after: a)");
+    for main in [read_too, named_first] {
+        let (_, verdict) = judged(&main, &["a"], |drawing| body_of(drawing, "y", "true"));
+        assert!(
+            matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope" && refusal.message.contains("R-17")),
+            "{main}\n{verdict:?}"
+        );
+    }
+}
+
+/// `z` reads `a` and waits for it by one name: the order wire is there all the same, and leaves no arm (R-17).
+#[test]
+fn a_node_that_another_reads_and_waits_for_by_one_name_stays_out_of_an_arm() {
+    let main = NAMED_BY_AN_OUTPUT.replace("core.abs(n)", "core.abs(a, after: a)");
+    let (_, verdict) = judged(&main, &["a"], |drawing| body_of(drawing, "y", "true"));
+    assert_eq!(code(&verdict), "wire.out_of_scope", "{verdict:?}");
+}
+
+/// `z` waits for `a`, which goes with it out of the arm, and for `m`, whose line stays there: the second order wire would leave the
+/// arm (R-17).
+#[test]
+fn a_node_leaves_no_arm_that_holds_the_line_of_a_second_name_it_waits_for() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    y = match on {
+        true => {
+            a = core.mul(x, 2.0)
+            m = a
+            z = core.abs(x, after: (a, m))
+            yield z
+        }
+        false => yield x
+    }
+}
+";
+    let (_, verdict) = judged(main, &["a", "z"], |_| 0);
+    assert_eq!(code(&verdict), "wire.out_of_scope", "{verdict:?}");
+    let (_, verdict) = judged(&main.replace("after: (a, m)", "after: a"), &["a", "z"], |_| 0);
+    assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+}
+
+/// A line that waits for `a`, or for its node by the label `#mul`, keeps it out of the arm (R-17) with no name of its own: `_ = …`, a
+/// call alone, a call with a label. One that waits for the output `n` does not.
+#[test]
+fn what_waits_for_a_node_keeps_it_out_of_an_arm_with_no_name_of_its_own() {
+    let labelled = NAMED_BY_AN_OUTPUT.replace("    a = core.mul", "    #mul: a = core.mul");
+    for start in ["_ = ", "", "#last: "] {
+        for (waited, refused) in [("a", true), ("#mul", true), ("n", false)] {
+            let main = labelled.replace("    z = core.abs(n)\n", &format!("    z = core.abs(n)\n    {start}core.abs(x, after: {waited})\n"));
+            let (_, verdict) = judged(&main, &["a"], |drawing| body_of(drawing, "y", "true"));
+            let expected = if refused { "wire.out_of_scope" } else { "takes" };
+            assert_eq!(code(&verdict), expected, "{main}\n{verdict:?}");
+        }
+    }
+}
+
 /// Case C: `p`, bound to the output `p` of the function, leaves the `for` it goes into: one loop, read by that output.
 #[test]
 fn a_value_that_would_leave_a_loop_is_named_with_its_loops() {
