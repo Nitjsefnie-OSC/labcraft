@@ -263,6 +263,40 @@ fn the_error_chain_goes_through_the_other_arms_and_through_a_carry() {
     );
 }
 
+/// Spec R-2: a name that is an input and an output designates the input where it is read. Surrounded, the line that gives the output takes
+/// a name of its own inside (commands.md 9.6, N-14), and what reads the input reads it still: the line itself (`err: err`), and
+/// another node surrounded (`v` in `w`).
+#[test]
+fn a_node_surrounded_reads_the_input_that_has_the_name_of_its_output() {
+    for (before, nodes, after) in [
+        (
+            "use visa\n\nfn f(r: string, err: error) -> (err: error) {\n    _, err = visa.open(r, err: err)\n}\n",
+            &["err"][..],
+            "use visa\n\nfn f(r: string, err: error) -> (err: error) {\n    err = match ? {\n        _ => {\n            _, err2 = visa.open(r, err: err)\n            yield err2\n        }\n    }\n}\n",
+        ),
+        (
+            "use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    v = core.abs(x)\n    w = core.add(v, 1)\n}\n",
+            &["v", "w"],
+            "use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    v, w = match ? {\n        _ => {\n            abs = core.abs(x)\n            sum = core.add(v, 1)\n            yield (abs, sum)\n        }\n    }\n}\n",
+        ),
+    ] {
+        gives_with(&typed(&[]), before, with_selector(surround(StructureKind::Match, nodes), "?"), after);
+    }
+}
+
+/// Commands.md 9.6, "The error chain": the nodes that read the error that enters read the carry. The `e1` of the first arm is another
+/// value, which hides that error (R-3): what reads it reads it still.
+#[test]
+fn a_value_that_hides_the_error_that_enters_a_loop_is_not_the_carry() {
+    let judge = typed(&[("e1", TypeKind::Error), ("e2", TypeKind::Error), ("e3", TypeKind::Error)]);
+    gives_with(
+        &judge,
+        "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = match ok {\n        true => {\n            t, e1 = visa.open(r)\n            e3 = visa.close(t, err: e1)\n            yield e3\n        }\n        false => yield e1\n    }\n    err = e2\n}\n",
+        surround(StructureKind::Loop, &["e2"]),
+        "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                t, e1 = visa.open(r)\n                e3 = visa.close(t, err: e1)\n                yield e3\n            }\n            false => yield err2\n        }\n        next err2 = e2_2\n        until ?\n    }\n    err = e2\n}\n",
+    );
+}
+
 /// A judge of a library that has a type `abs`, which counts how many times it is asked for the types.
 struct Counted(Cell<usize>);
 
