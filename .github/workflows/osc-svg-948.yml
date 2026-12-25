@@ -1,0 +1,57 @@
+# OSC: the drawings of the repository and of one program by labcraft-cli, by the code of `main` and by a branch, kept as artifacts.
+name: OSC drawings of 948
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    name: ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - side: before
+          ref: ${{ inputs.base_ref }}
+        - side: after
+          ref: ${{ inputs.target_ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: Draw
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/out/p"
+        printf 'labcraft 1\n\ntype Limits = struct { low: f64, high: f64 }\n' > "$RUNNER_TEMP/p/Limits.lct"
+        printf 'labcraft 1\n\nuse core\n\nfn main(s: Limits, x: f64[mV]) -> (y: f64, n: f64[V], z: f64[V]) {\n    m = s.low\n    y = core.abs(m)\n    n = x\n    z = core.add(n, 1 V)\n}\n' > "$RUNNER_TEMP/p/main.lcf"
+        cargo build --locked -p labcraft-cli
+        ./target/debug/labcraft-cli check "$RUNNER_TEMP/p"
+        ./target/debug/labcraft-cli diagram --svg --theme light --out "$RUNNER_TEMP/out/p" "$RUNNER_TEMP/p"
+        for root in examples libs docs/rfc; do ./target/debug/labcraft-cli diagram --svg --out "$RUNNER_TEMP/out/$root" "$root"; done
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.side }}
+        path: ${{ runner.temp }}/out
