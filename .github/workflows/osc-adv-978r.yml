@@ -129,6 +129,9 @@ jobs:
           one "surround-$1" "$1" structure.surround "{\"file\":\"$1.lcf\",\"nodes\":[\"@$at\"],\"kind\":\"match\",\"selector\":\"c\"}"
         }
         for file in gone500 gone1000 own4000 own14000 large; do both $file; done
+        for file in gone500 gone1000 own4000 own14000; do
+          one "surround-all-$file" $file structure.surround "{\"file\":\"$file.lcf\",\"nodes\":[\"n\"],\"kind\":\"match\",\"selector\":\"c\"}"
+        done
         for bodies in 2000 4000 10000; do
           one copy-$bodies bodies$bodies fragment.copy "{\"file\":\"bodies$bodies.lcf\",\"nodes\":[\"a0\"]}"
         done
