@@ -490,11 +490,12 @@ fn paints(harness: &Harness<'_, State>, title: &str) -> bool {
 /// The structure taken as the tool, drawn from one corner towards another on the empty canvas, is previewed under `title`;
 /// then Escape gives the tool up.
 fn previews(harness: &mut Harness<'_, State>, title: &str) {
+    let word = title.split(' ').next().unwrap_or_default();
     let (from, to) = (unit(harness, EMPTY), unit(harness, (320.0, 340.0)));
     click_at(harness, from, Modifiers::NONE);
     harness.input_mut().events.push(egui::Event::PointerMoved(to));
     steps(harness, 2);
-    assert!(says(harness, "for: click the second corner"), "{title}: the first corner is put");
+    assert!(says(harness, &format!("{word}: click the second corner")), "{title}: the first corner is put");
     assert!(paints(harness, title), "{title}: the title previewed");
     key(harness, Key::Escape);
 }
@@ -540,6 +541,28 @@ fn each_way_to_a_new_for_previews_its_element_numbered() {
     harness.input_mut().events.push(button(to, false));
     steps(&mut harness, 5);
     assert_eq!(without(&harness, "    #for_node: _ = for item2 in ? {}\n"), text, "written under the title previewed");
+}
+
+/// A `handle` chosen from an output is previewed on the name that the command writes (commands.md 9.6). By hand from N-14: the
+/// function has an input `err`, so the output `err` of `#wait`, which has no name, gets `err2`; that of the other node has the
+/// name `err`, as the output of the function that it gives, and keeps it.
+#[test]
+fn a_handle_from_an_output_is_previewed_on_the_name_that_its_value_has_or_gets() {
+    let text = H
+        .replace("use core\n", "use core\nuse time\n")
+        .replace("    fault: error,\n", "    err: error,\n")
+        .replace("-> (high: bool) {", "-> (high: bool, err: error) {")
+        .replace("    gained =", "    #wait: _ = time.wait(1 s)\n    err = time.wait(2 s)\n    gained =");
+    let layout = LAYOUT.replace("layout {\n", "layout {\n    node #wait at (400, 260)\n    node err at (520, 260)\n");
+    let mut harness = on(&format!("{text}{layout}"), Prefs::default());
+    for (from, title) in [("output err of err, error", "handle err"), ("output err of #wait, error", "handle err2")] {
+        let (start, _) = canvas_element(&harness, from);
+        let to = unit(&harness, EMPTY);
+        drag_from(&mut harness, start, to);
+        // The structure that the wire keeps is chosen.
+        key(&mut harness, Key::Enter);
+        previews(&mut harness, title);
+    }
 }
 
 /// "Make it a carry" of the context menu of the notch of `k` on a `for` (notation 2.6, #785), the example of the issue: the

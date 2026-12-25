@@ -97,7 +97,15 @@ fn is_named(ty: &str) -> bool {
 
 /// The structure of `kind` chosen from a wire of the value `from`, as a command names it, of the type of `wanted`: its
 /// title, its tabs and what it reads, for the tool of two points. The names it gives leave those `taken` (N-14).
-pub fn on_a_wire(kind: StructureKind, from: &str, wanted: &Wanted, catalog: &Catalog, library: &str, taken: &BTreeSet<String>) -> NewStructure {
+pub fn on_a_wire(
+    kind: StructureKind,
+    from: &str,
+    _named: Option<&str>,
+    wanted: &Wanted,
+    catalog: &Catalog,
+    library: &str,
+    taken: &BTreeSet<String>,
+) -> NewStructure {
     // `n.err` gets the name of its output.
     let name = from.rsplit('.').next().unwrap_or(from);
     let on = |reads: &str, arms: &[String], from: String| NewStructure { head: Head::on(kind, reads, arms, taken), reads: Some(from) };
@@ -250,7 +258,7 @@ mod tests {
     fn a_structure_chosen_from_a_wire_reads_it() {
         let catalog = catalog();
         let none = BTreeSet::new();
-        let of = |kind, from, key, ty| on_a_wire(kind, from, &wire(key, ty), &catalog, "", &none);
+        let of = |kind, from, key, ty| on_a_wire(kind, from, None, &wire(key, ty), &catalog, "", &none);
         let on = of(StructureKind::Match, "on", Some(FitKey::Bool), "bool");
         assert_eq!((on.head.title.as_str(), on.head.tabs.join(" "), on.reads.as_deref()), ("match on", "true false".to_owned(), Some("on")));
         let state = of(StructureKind::Match, "state", None, "Mode");
@@ -275,7 +283,7 @@ mod tests {
     fn a_for_and_a_handle_chosen_from_a_wire_number_the_names_they_give_when_taken() {
         let head = |kind, from: &str, key, ty: &str, taken: &[&str]| {
             let taken: BTreeSet<String> = taken.iter().map(|&name| name.to_owned()).collect();
-            on_a_wire(kind, from, &wire(key, ty), &catalog(), "", &taken).head
+            on_a_wire(kind, from, Some(from), &wire(key, ty), &catalog(), "", &taken).head
         };
         let title = |taken: &[&str]| head(StructureKind::For, "readings", None, "[f64]", taken).title;
         assert_eq!(title(&["readings"]), "for reading in readings");
@@ -283,6 +291,48 @@ mod tests {
         let handle = |taken: &[&str]| head(StructureKind::Handle, "fault", Some(FitKey::Error), "error", taken);
         assert_eq!((handle(&["fault"]).title.as_str(), handle(&["fault"]).tabs.join(" ")), ("handle fault", "ok other".to_owned()));
         assert_eq!(handle(&["fault", "other"]).tabs, ["ok", "other2"]);
+    }
+
+    /// The element of a `for` chosen from a wire has the unit of what its array holds. By hand from spec 3.1: `[f64[V]]` holds
+    /// numbers in `V`; an array of two dimensions gives its rows, `[[f64[V]]]` its arrays, and neither has a unit.
+    #[test]
+    fn a_for_chosen_from_a_wire_has_the_unit_of_its_element() {
+        let unit = |ty: &str| on_a_wire(StructureKind::For, "xs", Some("xs"), &wire(None, ty), &catalog(), "", &BTreeSet::new()).head.unit;
+        assert_eq!(unit("[f64[V]]").as_deref(), Some("V"));
+        for ty in ["[f64]", "[f64[V]; 2]", "[[f64[V]]]", "[string]"] {
+            assert_eq!(unit(ty), None, "{ty}");
+        }
+    }
+
+    /// An output without a name gets one before the structure is made, and the names that the structure gives leave it. By hand
+    /// from commands.md 9.6 and N-14: `xs`, taken, gives the output `xs2`, which has no final `s`, so its element is `item`; the
+    /// output `item` keeps that name, so the element is `item2`; `err`, taken, gives `err2`; the output `x` keeps that name, so
+    /// the value of the event is `x2`. The command is still given the output of the node.
+    #[test]
+    fn a_structure_chosen_from_an_output_without_a_name_reads_the_name_that_the_output_gets() {
+        let new = |kind, from: &str, key, ty: &str, taken: &[&str]| {
+            let taken: BTreeSet<String> = taken.iter().map(|&name| name.to_owned()).collect();
+            on_a_wire(kind, from, None, &wire(key, ty), &catalog(), "", &taken)
+        };
+        let xs = new(StructureKind::For, "#n.xs", None, "[f64]", &["xs"]);
+        assert_eq!((xs.head.title.as_str(), xs.reads.as_deref()), ("for item in xs2", Some("#n.xs")));
+        assert_eq!(new(StructureKind::For, "#n.item", None, "[f64]", &[]).head.title, "for item2 in item");
+        assert_eq!(new(StructureKind::Handle, "#wait.err", Some(FitKey::Error), "error", &["err"]).head.title, "handle err2");
+        let events = new(StructureKind::Events, "#n.x", None, "notifier<f64>", &[]);
+        assert_eq!((events.head.tabs.join(" "), events.reads.as_deref()), ("x(x2)".to_owned(), Some("#n.x(x2)")));
+    }
+
+    /// A value that has a name keeps it, where a command names it by the output of its node: `err.err` when an input of the
+    /// function is named `err` too, `y.result` when two values of one body are named `y` (commands.md 9.2). By hand from
+    /// commands.md 9.6: the title reads that name, not numbered, though it is taken.
+    #[test]
+    fn a_structure_chosen_from_a_value_named_by_its_node_reads_the_name_of_the_value() {
+        let title = |kind, from: &str, named: &str, key, ty: &str| {
+            on_a_wire(kind, from, Some(named), &wire(key, ty), &catalog(), "", &BTreeSet::from([named.to_owned()])).head.title
+        };
+        assert_eq!(title(StructureKind::Handle, "err.err", "err", Some(FitKey::Error), "error"), "handle err");
+        assert_eq!(title(StructureKind::Match, "y.result", "y", Some(FitKey::Bool), "bool"), "match y");
+        assert_eq!(title(StructureKind::For, "ys.array", "ys", None, "[f64]"), "for y in ys");
     }
 
     #[test]

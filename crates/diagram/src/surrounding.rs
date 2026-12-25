@@ -34,6 +34,8 @@ pub struct Head {
     pub tabs: Vec<String>,
     /// Its arm waits on a notifier, whose title has the colour of channels (notation 5.3).
     pub channel: bool,
+    /// The unit of the element of a `for`, which its terminal shows after its name (`V`); none without one, or not known.
+    pub unit: Option<String>,
 }
 
 impl Head {
@@ -47,7 +49,7 @@ impl Head {
             StructureKind::Loop => ("loop".to_owned(), Vec::new()),
             StructureKind::Events => ("events".to_owned(), vec![FIRST_EVENT.to_owned()]),
         };
-        Head { kind, title, tabs, channel: false }
+        Head { kind, title, tabs, channel: false, unit: None }
     }
 
     /// That of a structure that reads a value: `reads`, what its title writes after its keyword (`state`, `reading in
@@ -60,7 +62,7 @@ impl Head {
             StructureKind::Match | StructureKind::Handle | StructureKind::For => format!("{} {reads}", kind.keyword()),
         };
         let tabs = if arms.is_empty() { hole.tabs } else { arms.iter().map(|arm| caption(arm)).collect() };
-        Head { kind, title, tabs, channel: kind == StructureKind::Events && !arms.is_empty() }
+        Head { kind, title, tabs, channel: kind == StructureKind::Events && !arms.is_empty(), unit: None }
     }
 
     /// The most values that the pattern of one of its arms binds, each a terminal on the left of that arm: one for
