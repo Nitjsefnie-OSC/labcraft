@@ -1048,8 +1048,9 @@ saying so.
   structure outside, and the automatic routing draws it. A structure among the nodes keeps the size of its frame
   (`frame … size`) and, in that frame, the routes of the wires as they are written (spec 11), with the names given inside.
   There, a route goes when its entry names the wire by another name than the one that is read: `wire a -> b` where `b`
-  reads `z`, of a line `z = a`. The nodes around that are placed automatically are placed again, as after any change of
-  the file (notation 2.1). The size of the new structure is automatic (spec 11).
+  reads `z`, of a line `z = a`. It goes too when several nodes have the name of its end and it can end only at those
+  inside: the command does not follow it to one of them. The nodes around that are placed automatically are placed again,
+  as after any change of the file (notation 2.1). The size of the new structure is automatic (spec 11).
 - **A place and a size** (the structure drawn by its two corners, visual notation 2.7). `at` is the top-left corner
   of the structure, in the frame of its nodes, or for an empty one in the frame it goes in; `size`, `[w, h]`, is written
   as `frame … size`, with or without `at`, both as given: the grid of 8 is a rule of the gesture. The nodes do not move on

@@ -5,6 +5,7 @@
 
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 use labcraft_format::{is_name, read};
 use labcraft_graph::{
@@ -96,24 +97,36 @@ struct Output {
     chain: bool,
 }
 
-/// The body that holds each wire that ends at a structure from inside (spec 11): by the structure, the value that the wire carries, and
-/// the input that its entry names, which only a `next` has.
-type EndsInside = HashMap<(Loc, Name, Option<Name>), BodyPath>;
+/// For each wire that ends at a structure from inside (spec 11), which body of the structure holds the wire, by its number. The key is the
+/// id of the structure, the value that the wire carries, and the input that the entry of the wire names, which only a `next` has.
+type EndsInside = HashMap<(Id, Name, Option<Name>), usize>;
 
-/// The names that a node gives to one wire, which has several by lines `x = y` (spec 11): those by which a part of the node reads it, and
-/// those by which an `after:` waits for it.
+/// Which nodes surrounded read each wire ([`Bindings::wires`]), and by which name, since lines `x = y` give a wire several (spec 11).
+/// What it holds of a read does not grow with the number of structures around the read.
 #[derive(Default)]
-struct Names {
-    read: HashSet<Name>,
-    awaited: HashSet<Name>,
+struct WireReads {
+    /// By the id of each node surrounded, or inside one: the place of its statement in [`scope::all`], and the places of the statements
+    /// inside it, which follow one another there.
+    nodes: HashMap<Id, (usize, Range<usize>)>,
+    /// The places of the statements that read a wire, in order. The key is the wire, the name read, or none for any name, and whether an
+    /// `after:` waits for the wire.
+    places: HashMap<(usize, Option<Name>, bool), Vec<usize>>,
 }
 
-/// [`Names`], by the node surrounded, a structure around what reads included, and the wire ([`Bindings::wires`]).
-type NamesAt = HashMap<(Loc, usize), Names>;
+impl WireReads {
+    /// Whether `node`, or a statement inside it, reads `wire` by `name`, or by any name when `name` is none: in an operand, or in an
+    /// `after:` when `waits`.
+    fn has(&self, node: Id, wire: usize, name: Option<Name>, waits: bool) -> bool {
+        let (Some((own, inner)), Some(places)) = (self.nodes.get(&node), self.places.get(&(wire, name, waits))) else { return false };
+        let first_from = |start: usize| places.get(places.partition_point(|place| *place < start));
+        first_from(*own) == Some(own) || first_from(inner.start).is_some_and(|place| inner.contains(place))
+    }
+}
 
 /// Where a `wire` entry ends, among the nodes of the name of its end.
 #[derive(Clone, Copy)]
 enum End<'a> {
+    /// At this node; or at an output, when this node is the only one outside that reads the name of the entry.
     Node(&'a Loc),
     /// Only inside the nodes surrounded, where several nodes have that name: the entry goes, since the command does not follow it there.
     Inside,
@@ -129,11 +142,15 @@ struct Nodes<'a> {
 }
 
 impl<'a> Nodes<'a> {
+    /// Those that read the name where the entry starts, at `from`. The judge is not asked.
+    fn reading(&self, outputs: &OutputWires<'_>, from: &TerminalRef) -> &[&'a Loc] {
+        self.readers.get_or_init(|| outputs.readers(&self.nodes)).get(&from.node.name).map(Vec::as_slice).unwrap_or_default()
+    }
+
     /// Those where the entry `from -> to` ends, when that depends on what each node reads: only the nodes that read the name of the entry
     /// are asked about.
     fn ends(&self, outputs: &OutputWires<'_>, from: &TerminalRef, to: &TerminalRef) -> impl Iterator<Item = &'a Loc> {
-        let readers = self.readers.get_or_init(|| outputs.readers(&self.nodes)).get(&from.node.name);
-        readers.into_iter().flatten().copied().filter(move |node| !outputs.takes(from, to, Some(*node)))
+        self.reading(outputs, from).iter().copied().filter(move |node| !outputs.takes(from, to, Some(*node)))
     }
 }
 
@@ -157,7 +174,7 @@ impl<'a> Ends<'a> {
         if let Some(known) = self.known.get(&entry) {
             return *known;
         }
-        // An output takes an entry only from several lines of its name.
+        // With one line of that name, there is nothing to tell apart.
         let alone = fragment::named_by(before.nodes_of, &to.node).is_some();
         let by_output = if alone { Some(false) } else { outputs.takes_by_name(from, to) };
         let end = match by_output {
@@ -171,7 +188,11 @@ impl<'a> Ends<'a> {
                 let mut inside = self.inside.ends(outputs, from, to);
                 let of_several = self.inside.nodes.len() + self.outside.nodes.len() > 1;
                 match (inside.next(), inside.next()) {
-                    (None, _) => End::Elsewhere,
+                    // Not inside. The body of the one node outside that reads the name tells which value of that name the entry means.
+                    (None, _) => match self.outside.reading(outputs, from) {
+                        [node] => End::Node(node),
+                        _ => End::Elsewhere,
+                    },
                     // The nodes outside are asked about only here, since a question to the judge can cost a check of the project.
                     _ if self.outside.ends(outputs, from, to).next().is_some() => End::Elsewhere,
                     // The route to one of several nodes is kept in the frame that the nodes surrounded leave, and not deeper.
@@ -194,7 +215,7 @@ struct Before<'a> {
     nodes_of: &'a fragment::Index,
     entries_of: &'a fragment::Index,
     ends_inside: &'a EndsInside,
-    names_at: &'a NamesAt,
+    wire_reads: &'a WireReads,
     /// The names of the values and of the labels of the nodes surrounded and of what is in them.
     held_values: &'a HashSet<Name>,
     /// The body that the nodes leave.
@@ -280,8 +301,8 @@ pub(crate) fn surround(
     }
 
     // What crosses the frame, in one walk of the function: what the nodes surrounded read, and where each value is read
-    // outside them; what they and the nodes in them name, which the value of an event may not take; the body of each wire that
-    // ends at a structure from inside; and the names that each node surrounded gives to its wires.
+    // outside them; and what they and the nodes in them name, which the value of an event may not take. For the `wire` entries of
+    // `layout`, when it has some: the body of each wire that ends at a structure from inside, and the reads of each wire.
     let selected: HashSet<usize> = locs.iter().map(|loc| loc.index).collect();
     let in_selection = |loc: &Loc| {
         loc.body.starts_with(&frame)
@@ -291,25 +312,30 @@ pub(crate) fn surround(
             }
     };
     let made: HashSet<Name> = statements.iter().flat_map(scope::targets).collect();
+    let routed = edit.file.layout.iter().flat_map(|layout| &layout.items).any(|item| matches!(item.kind, LayoutKind::Wire { .. }));
     let bindings = Bindings::of(scope::values(&function));
     let values = &bindings.values;
-    let wires = bindings.wires(&function);
+    let wires = if routed { bindings.wires(&function) } else { HashMap::new() };
     let mut read_inside: HashSet<Name> = HashSet::new();
     let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     let mut held_values: HashSet<Name> = HashSet::new();
     let mut ends_inside = EndsInside::new();
-    let mut names_at = NamesAt::new();
-    for loc in scope::all(&function) {
-        let Some(statement) = scope::statement(&function, &loc) else { continue };
-        let inside_it = in_selection(&loc);
+    let mut wire_reads = WireReads::default();
+    let all = scope::all(&function);
+    for (place, loc) in all.iter().enumerate() {
+        let Some(statement) = scope::statement(&function, loc) else { continue };
+        let inside_it = in_selection(loc);
         let mut reads: Vec<(Name, BodyPath)> = Vec::new();
         // Outside, only what the nodes make matters.
-        for (slot, seen_in) in value_slots(edit, judge, statement, &loc, |name, _| inside_it || made.contains(&name)) {
+        for (slot, seen_in) in value_slots(edit, judge, statement, loc, |name, _| inside_it || made.contains(&name)) {
             let mut names = Vec::new();
             if let Some(operand) = crate::places::operand(statement, slot) {
                 names_in(operand, &mut names);
             }
-            if let Some(node) = crate::keep::replaced_node(statement, &loc, slot).filter(|node| node.body != seen_in) {
+            if routed
+                && let Some(node) = crate::keep::replaced_node(statement, loc, slot).filter(|node| node.body != seen_in)
+                && let (Some(structure), Some(step)) = (scope::statement(&function, &node), seen_in.last())
+            {
                 let next = match &statement.kind {
                     StatementKind::Binding { targets, .. } if slot == Slot::Value => targets.iter().find_map(|target| match target {
                         Target::Next(_, carry) => Some(*carry),
@@ -319,7 +345,7 @@ pub(crate) fn surround(
                 };
                 for name in &names {
                     for input in [None, next] {
-                        ends_inside.insert((node.clone(), *name, input), seen_in.clone());
+                        ends_inside.insert((structure.id, *name, input), step.sub);
                     }
                 }
             }
@@ -338,19 +364,24 @@ pub(crate) fn surround(
             }
         }
         if inside_it {
-            // The notifier of an arm is read too, though no operand holds it (spec 6.5).
-            let sources = crate::delete::sources(statement).into_iter().map(|(_, name)| (name, false, loc.body.as_slice()));
-            let used = reads.iter().enumerate().map(|(rank, (name, seen_in))| (*name, rank >= parts, seen_in.as_slice())).chain(sources);
-            let used = used.filter_map(|(name, waits, seen_in)| Some((*wires.get(&bindings.read(name, seen_in)?)?, name, waits)));
-            let used: Vec<(usize, Name, bool)> = used.collect();
-            let around = loc.body.iter().enumerate().skip(frame.len());
-            let around = around.map(|(depth, step)| Loc { body: loc.body.iter().take(depth).copied().collect(), index: step.stmt });
-            for node in around.chain([loc.clone()]) {
-                for &(wire, name, waits) in &used {
-                    let names = names_at.entry((node.clone(), wire)).or_default();
-                    let by = if waits { &mut names.awaited } else { &mut names.read };
-                    by.insert(name);
+            if routed {
+                // The notifier of an arm is read too, though no operand holds it (spec 6.5).
+                let sources = crate::delete::sources(statement).into_iter().map(|(_, name)| (name, false, loc.body.as_slice()));
+                let used = reads.iter().enumerate().map(|(rank, (name, seen_in))| (*name, rank >= parts, seen_in.as_slice())).chain(sources);
+                for (name, waits, seen_in) in used {
+                    let Some(wire) = bindings.read(name, seen_in).and_then(|id| wires.get(&id)) else { continue };
+                    for by in [Some(name), None] {
+                        wire_reads.places.entry((*wire, by, waits)).or_default().push(place);
+                    }
                 }
+                // The place in `all` of the first statement inside the line `index` of this body, or where it would be.
+                let start_inside = |index: usize| {
+                    let first = Loc { body: loc.body.clone(), index }.sub(0);
+                    all.partition_point(|other| other.body < first)
+                };
+                let is_structure = !scope::subs(statement).is_empty();
+                let inner = if is_structure { start_inside(loc.index)..start_inside(loc.index + 1) } else { 0..0 };
+                wire_reads.nodes.insert(statement.id, (place, inner));
             }
             read_inside.extend(reads.into_iter().map(|(name, _)| name));
             held_values.extend(scope::targets(statement));
@@ -364,6 +395,8 @@ pub(crate) fn surround(
             }
         }
     }
+    // This list holds the path of each statement, which grows with the depth of the statement: the list is not kept past the walk.
+    drop(all);
     let event = given.arm.filter(|_| given.kind == StructureKind::Events).map(|text| event_of(edit, &function, text, &frame)).transpose()?;
     // The value of the event would take the place of a value that the nodes read or make (R-3): they would read it.
     if let Some(name) = event.iter().flat_map(|event| &event.binds).find(|name| read_inside.contains(name) || held_values.contains(name)) {
@@ -600,7 +633,7 @@ pub(crate) fn surround(
         nodes_of: &nodes_of,
         entries_of: &entries_of,
         ends_inside: &ends_inside,
-        names_at: &names_at,
+        wire_reads: &wire_reads,
         held_values: &held_values,
         frame: &frame,
         in_selection: &in_selection,
@@ -1114,12 +1147,11 @@ fn fill(
 /// another name than that of its entry: `wire a -> b` where `b` reads `z`, of a line `z = a`. In a structure outside, that of a value of
 /// the nodes goes. An open wire goes with the node surrounded that gives its value (commands.md 9.11).
 fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &HashSet<usize>, corner: Point) -> Result<HashSet<Id>, EditError> {
-    let Before { function, bindings, wires, nodes_of, entries_of, ends_inside, names_at, held_values, frame, in_selection, .. } = *before;
+    let Before { function, bindings, wires, nodes_of, entries_of, ends_inside, wire_reads, held_values, frame, in_selection, .. } = *before;
     let surrounded = |loc: &Loc| loc.body == frame && in_selection(loc);
     let is_made = |value: &Value| matches!(&value.bound, Bound::Line(loc, _) if surrounded(loc));
     let inner = |name: Name| before.inner_names.get(&name).copied().unwrap_or(name);
     let owned = crate::open::owners(edit, function);
-    let unnamed = Names::default();
     let mut held = HashSet::new();
     let Some(mut layout) = edit.file.layout.take() else { return Ok(held) };
     let outputs = OutputWires::of(edit, judge, function, &layout.items);
@@ -1153,8 +1185,10 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                 // The body that holds the wire: that of its label, else of its one end, else of the function.
                 let label = fragment::named_by(nodes_of, &from.node).filter(|_| from.node.is_label);
                 let input = to.terminal.map_or(Some(None), |terminal| terminal.name().map(Some));
-                let inside_node = node.zip(input).and_then(|(node, input)| ends_inside.get(&(node.clone(), from.node.name, input)));
-                let body = label.map(|loc| &loc.body).or(inside_node).or(node.map(|loc| &loc.body)).map_or(&[][..], Vec::as_slice);
+                let id = node.and_then(|loc| scope::statement(function, loc)).map(|statement| statement.id);
+                let sub = id.zip(input).and_then(|(id, input)| ends_inside.get(&(id, from.node.name, input)));
+                let inside_node = node.zip(sub).map(|(loc, sub)| loc.sub(*sub));
+                let body = label.map(|loc| &loc.body).or(inside_node.as_ref()).or(node.map(|loc| &loc.body)).map_or(&[][..], Vec::as_slice);
                 let start = from.node.name;
                 // The value that the name of the wire reads in that body (R-3).
                 let value = bindings.read(start, body).filter(|_| !from.node.is_label);
@@ -1176,8 +1210,8 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                     let input = input.flatten();
                     let crossing = input.filter(|name| enters_by_its_name(function, node, *name));
                     if let Some(wire) = value.and_then(|id| wires.get(&id)) {
-                        let names = names_at.get(&(node.clone(), *wire)).unwrap_or(&unnamed);
-                        let (reads, waits) = (names.read.contains(&start), names.awaited.contains(&start));
+                        let has = |name: Option<Name>, waits: bool| id.is_some_and(|id| wire_reads.has(id, *wire, name, waits));
+                        let (reads, waits) = (has(Some(start), false), has(Some(start), true));
                         // By another name of its wire, the entry could name none once the names change.
                         if !in_frame && !reads && !waits {
                             continue;
@@ -1185,7 +1219,7 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                         let by_after = waits && input.is_some_and(|input| edit.text(input) == "after");
                         // What reads the error reads the carry now, by a second name too; what waits for it does not.
                         let carry = before.carry.filter(|(error, _)| *error == start).map(|(_, carry)| carry);
-                        if carry.is_some() && !reads && !names.read.is_empty() && !by_after && crossing != Some(start) {
+                        if carry.is_some() && !reads && has(None, false) && !by_after && crossing != Some(start) {
                             continue;
                         }
                         from.node.name = match carry {

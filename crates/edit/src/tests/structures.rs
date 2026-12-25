@@ -954,6 +954,19 @@ fn a_route_inside_by_a_second_name_goes() {
     );
 }
 
+/// Commands.md 9.6 and spec 11: what a structure reads is judged apart from what its neighbours read, in all its arms. `l` and `o`, on each
+/// side of `n`, read the value `a` by its name, `o` in its second arm, and their routes stay; `n` reads it as `b`, of the line `b = a`, and
+/// the route of `a -> n` goes. `k -> o` ends at the `yield` of that second arm, which holds `k`: it stays too.
+#[test]
+fn a_route_to_a_structure_inside_is_not_judged_by_its_neighbours() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {\n    m = match c {\n        true => {\n            a = core.abs(x)\n            b = a\n            l = for item in v {\n                collect a\n            }\n            n = for item in v {\n                collect b\n            }\n            o = match c {\n                true => yield v\n                false => {\n                    k = g(a)\n                    yield k\n                }\n            }\n            yield n\n        }\n        false => yield v\n    }\n    y = g(m)\n}\n\nlayout {\n    node m at (200, 80)\n    wire a -> l via (24, 40)\n    wire a -> n via (24, 104)\n    wire a -> o.a via (24, 168)\n    wire k -> o via (96, 24)\n}\n",
+        with_selector(surround(StructureKind::Match, &["m"]), "?"),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {\n    m = match ? {\n        _ => {\n            m2 = match c {\n                true => {\n                    a = core.abs(x)\n                    b = a\n                    l = for item in v {\n                        collect a\n                    }\n                    n = for item in v {\n                        collect b\n                    }\n                    o = match c {\n                        true => yield v\n                        false => {\n                            k = g(a)\n                            yield k\n                        }\n                    }\n                    yield n\n                }\n                false => yield v\n            }\n            yield m2\n        }\n    }\n    y = g(m)\n}\n\nlayout {\n    node m at (200, 80)\n    node m2 at (0, 0)\n    wire a -> l via (24, 40)\n    wire a -> o.a via (24, 168)\n    wire k -> o via (96, 24)\n}\n",
+    );
+}
+
 /// Spec 11 and 6.5: the notifier of an arm is an input of its `events`, by its name, `quit -> h.quit`, though no operand reads it. Its
 /// route, in the arm of `m`, stays.
 #[test]
@@ -1481,6 +1494,37 @@ fn a_route_to_one_of_several_nodes_of_the_name_of_an_output_stays_with_that_node
         let op = with_selector(surround(StructureKind::Match, nodes), "?");
         gives_with(&typed(&[]), &function(&arm, &entries), op, &function(&arm_after, &entries_after));
     }
+}
+
+/// Commands.md 9.6, spec 11 and R-3: `wire k -> y` ends at the node `y` of the arm, which reads the `k` of the arm. Its line `k = m` surrounded,
+/// the wire crosses the edge and the entry goes, though the function binds a `k` too. Another `k`, in a node surrounded, changes nothing.
+#[test]
+fn a_route_to_a_node_outside_starts_at_the_value_that_the_node_reads() {
+    let entry = "    wire k -> y via (8, 32)\n";
+    let y = "            y = core.abs(k)\n";
+    let outer = |program: String| program.replace("    m = core.abs(x)\n", "    k = core.neg(x)\n    m = core.abs(x)\n");
+    let around_k = "            #k: k = match ? {\n                _ => {\n                    k2 = m\n                    yield k2\n                }\n            }\n";
+    gives_with(
+        &typed(&[]),
+        &outer(reads_beside_an_output(y, entry)),
+        with_selector(surround(StructureKind::Match, &["@10"]), "?"),
+        &outer(reads_beside_an_output(y, "")).replace("            k = m\n", around_k),
+    );
+    let p = |pad: &str| {
+        format!(
+            "{pad}p = match c {{\n{pad}    true => {{\n{pad}        k = core.neg(x)\n{pad}        yield k\n{pad}    }}\n{pad}    false => yield x\n{pad}}}\n"
+        )
+    };
+    let around_p = format!(
+        "            #match_node: _ = match ? {{\n                _ => {{\n{}                }}\n            }}\n",
+        p("                    ")
+    );
+    gives_with(
+        &typed(&[]),
+        &reads_beside_an_output(&format!("{}{y}", p("            ")), entry),
+        with_selector(surround(StructureKind::Match, &["p"]), "?"),
+        &reads_beside_an_output(&format!("{around_p}{y}"), entry),
+    );
 }
 
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the
