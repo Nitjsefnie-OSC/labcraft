@@ -3742,8 +3742,8 @@ impl Ide {
                     let taken = drawn.canvas.names_taken();
                     let new = match &list.quick.source {
                         labcraft_editor::Source::Terminal { name, wanted, .. } | labcraft_editor::Source::Node { name, wanted } => {
-                            let named = drawn.canvas.name_of_value(name);
-                            structures::on_a_wire(kind, name, named.as_deref(), wanted, &catalog, &library, &taken)
+                            let (named, call) = (drawn.canvas.name_of_value(name), drawn.canvas.title_of_value(name).unwrap_or_default());
+                            structures::on_a_wire(kind, name, named.as_deref(), &call, wanted, &catalog, &library, &taken)
                         }
                         _ => labcraft_editor::NewStructure::of_a_hole(kind, &taken),
                     };

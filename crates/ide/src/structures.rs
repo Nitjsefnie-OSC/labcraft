@@ -5,7 +5,7 @@
 use std::collections::BTreeSet;
 
 use labcraft_diagram::{FIRST_EVENT, Head, StructureKind};
-use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_type};
+use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_function_output, of_type};
 use labcraft_editor::insertion::{Catalog, Wanted};
 use labcraft_editor::sources::with_value;
 use labcraft_editor::{InFrame, NewStructure, fresh};
@@ -97,11 +97,15 @@ fn is_named(ty: &str) -> bool {
 
 /// The structure of `kind` chosen from a wire of the value `from`, as a command names it, of the type of `wanted`: its
 /// title, its tabs and what it reads, for the tool of two points. `named`: the name that the value has, none for an output
-/// without one, which the command names first (commands.md 9.6). The names given, that one too, leave those `taken` (N-14).
+/// without one, which the command names first (commands.md 9.6). `call`: the title of the node of that output, which for a call is
+/// the function as the text writes it, and empty when the drawing has none; the title of another node changes nothing, since only
+/// a call has an output `result` without a name. The names given, that of the output too, leave those `taken` (N-14).
+#[allow(clippy::too_many_arguments)]
 pub fn on_a_wire(
     kind: StructureKind,
     from: &str,
     named: Option<&str>,
+    call: &str,
     wanted: &Wanted,
     catalog: &Catalog,
     library: &str,
@@ -110,9 +114,9 @@ pub fn on_a_wire(
     let mut taken = taken.clone();
     let name = match (named, from.rsplit_once('.')) {
         (Some(name), _) => name.to_owned(),
-        // `n.err` gets the name of its output.
+        // `n.err` gets the name of its output, `n.result` that of its function.
         (None, Some((_, output))) => {
-            let name = fresh(output, &taken);
+            let name = fresh(&of_function_output(output, call), &taken);
             taken.insert(name.clone());
             name
         }
@@ -280,7 +284,7 @@ mod tests {
     fn a_structure_chosen_from_a_wire_reads_it() {
         let catalog = catalog();
         let none = BTreeSet::new();
-        let of = |kind, from, key, ty| on_a_wire(kind, from, None, &wire(key, ty), &catalog, "", &none);
+        let of = |kind, from, key, ty| on_a_wire(kind, from, None, "", &wire(key, ty), &catalog, "", &none);
         let on = of(StructureKind::Match, "on", Some(FitKey::Bool), "bool");
         assert_eq!((on.head.title.as_str(), on.head.tabs.join(" "), on.reads.as_deref()), ("match on", "true false".to_owned(), Some("on")));
         let state = of(StructureKind::Match, "state", None, "Mode");
@@ -305,7 +309,7 @@ mod tests {
     fn a_for_and_a_handle_chosen_from_a_wire_number_the_names_they_give_when_taken() {
         let head = |kind, from: &str, key, ty: &str, taken: &[&str]| {
             let taken: BTreeSet<String> = taken.iter().map(|&name| name.to_owned()).collect();
-            on_a_wire(kind, from, Some(from), &wire(key, ty), &catalog(), "", &taken).head
+            on_a_wire(kind, from, Some(from), "", &wire(key, ty), &catalog(), "", &taken).head
         };
         let title = |taken: &[&str]| head(StructureKind::For, "readings", None, "[f64]", taken).title;
         assert_eq!(title(&["readings"]), "for reading in readings");
@@ -320,7 +324,7 @@ mod tests {
     /// and `mm^2` is `0.000001*m^2`; an array of two dimensions gives its rows, `[[f64[V]]]` its arrays, and neither has a unit.
     #[test]
     fn a_for_chosen_from_a_wire_has_the_unit_of_its_element() {
-        let unit = |ty: &str| on_a_wire(StructureKind::For, "xs", Some("xs"), &wire(None, ty), &catalog(), "", &BTreeSet::new()).head.unit;
+        let unit = |ty: &str| on_a_wire(StructureKind::For, "xs", Some("xs"), "", &wire(None, ty), &catalog(), "", &BTreeSet::new()).head.unit;
         for (ty, shown) in [("[f64[V]]", "V"), ("[f64[0.001]]", "0.001"), ("[f64[0.000001*m^2]]", "0.000001*m^2")] {
             assert_eq!(unit(ty).as_deref(), Some(shown), "{ty}");
         }
@@ -337,7 +341,7 @@ mod tests {
     fn a_structure_chosen_from_an_output_without_a_name_reads_the_name_that_the_output_gets() {
         let new = |kind, from: &str, key, ty: &str, taken: &[&str]| {
             let taken: BTreeSet<String> = taken.iter().map(|&name| name.to_owned()).collect();
-            on_a_wire(kind, from, None, &wire(key, ty), &catalog(), "", &taken)
+            on_a_wire(kind, from, None, "", &wire(key, ty), &catalog(), "", &taken)
         };
         let xs = new(StructureKind::For, "#n.xs", None, "[f64]", &["xs"]);
         assert_eq!((xs.head.title.as_str(), xs.reads.as_deref()), ("for item in xs2", Some("#n.xs")));
@@ -347,13 +351,37 @@ mod tests {
         assert_eq!((events.head.tabs.join(" "), events.reads.as_deref()), ("x(x2)".to_owned(), Some("#n.x(x2)")));
     }
 
+    /// An output `result` without a name is named after the function that its node calls, as the command names it. By hand from
+    /// commands.md 9.6 and N-14: `core.lt` gives `lt`, `lt2` when `lt` is taken, whether `result` is taken or not; `core.add` gives
+    /// `sum`, and `dev.add`, of another library, `add`; `dev.readings` gives `readings`, whose element is `reading`; a function `x`
+    /// gives `x`, so the value of the event is `x2`. An output with another name keeps it, and so does `result` when the call is
+    /// not known.
+    #[test]
+    fn a_structure_chosen_from_an_output_that_says_nothing_reads_the_name_of_its_function() {
+        let new = |kind, from: &str, call: &str, key, ty: &str, taken: &[&str]| {
+            let taken: BTreeSet<String> = taken.iter().map(|&name| name.to_owned()).collect();
+            on_a_wire(kind, from, None, call, &wire(key, ty), &catalog(), "", &taken)
+        };
+        let matched = |call: &str, taken: &[&str]| new(StructureKind::Match, "#n.result", call, Some(FitKey::Bool), "bool", taken).head.title;
+        assert_eq!(matched("core.lt", &[]), "match lt");
+        assert_eq!(matched("core.lt", &["lt"]), "match lt2");
+        assert_eq!(matched("core.lt", &["result"]), "match lt");
+        assert_eq!(matched("core.add", &[]), "match sum");
+        assert_eq!(matched("dev.add", &[]), "match add");
+        assert_eq!(matched("", &[]), "match result");
+        assert_eq!(new(StructureKind::For, "#n.result", "dev.readings", None, "[f64]", &[]).head.title, "for reading in readings");
+        let events = new(StructureKind::Events, "#n.result", "x", None, "notifier<f64>", &[]);
+        assert_eq!((events.head.tabs.join(" "), events.reads.as_deref()), ("x(x2)".to_owned(), Some("#n.result(x2)")));
+        assert_eq!(new(StructureKind::Handle, "#n.err", "time.wait", Some(FitKey::Error), "error", &[]).head.title, "handle err");
+    }
+
     /// A value that has a name keeps it, where a command names it by the output of its node: `err.err` when an input of the
     /// function is named `err` too, `y.result` when two values of one body are named `y` (commands.md 9.2). By hand from
     /// commands.md 9.6: the title reads that name, not numbered, though it is taken.
     #[test]
     fn a_structure_chosen_from_a_value_named_by_its_node_reads_the_name_of_the_value() {
         let title = |kind, from: &str, named: &str, key, ty: &str| {
-            on_a_wire(kind, from, Some(named), &wire(key, ty), &catalog(), "", &BTreeSet::from([named.to_owned()])).head.title
+            on_a_wire(kind, from, Some(named), "", &wire(key, ty), &catalog(), "", &BTreeSet::from([named.to_owned()])).head.title
         };
         assert_eq!(title(StructureKind::Handle, "err.err", "err", Some(FitKey::Error), "error"), "handle err");
         assert_eq!(title(StructureKind::Match, "y.result", "y", Some(FitKey::Bool), "bool"), "match y");

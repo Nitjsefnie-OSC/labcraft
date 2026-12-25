@@ -1093,7 +1093,9 @@ saying so.
 
   The output keeps the name of the value, so that what reads it outside, an output of the function included, does not
   change; inside, the value takes a suffix (N-14: `b2`, `e2_2` for a name that ends in a digit, and `e2_3` for `e2_2`), and its readers there follow, which `renamed` lists. A value that was
-  bound to an output of the function takes inside the name that inserting its node gives it (notation 2.4).
+  bound to an output of the function takes inside the name that inserting its node gives it (notation 2.4). The `in` clause
+  of a `for` and the arms take their names before the values inside, so that the names of the clause and of the arms are
+  the same whichever nodes are surrounded: around the value `reading`, `for reading2 in readings` holds `reading3`.
 - **The error chain.** Sometimes exactly one value of type `error` enters the nodes and exactly one leaves them. In a
   `match` or a `handle`, that output is then given by the other arms from the error that entered (`yield e1`). In a
   loop, it becomes a carry of type `error` (`carry err = e1`, `next err = e4`), named `err`, numbered when taken: the

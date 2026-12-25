@@ -8,7 +8,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{bench, ok, text};
-use crate::Memory;
+use crate::{Memory, Session};
 
 /// `main.lcf` in the tests of `node.add`: `y` alone.
 const PLAIN: &str = "use dev\n\nfn main() -> (y: f64) {\n    y = 1.0\n}\n";
@@ -24,12 +24,17 @@ struct Done {
     codes: Vec<String>,
 }
 
-/// The command `id` on `main.lcf`, in the project of `main` and `others`; each text after its line `labcraft 1`.
-#[track_caller]
-fn run(main: &str, others: &[(&str, &str)], id: &str, mut params: Value) -> Done {
+/// The project of `main`, the text of `main.lcf`, and `others`; each text after its line `labcraft 1`.
+fn project(main: &str, others: &[(&str, &str)]) -> (Session, Arc<Memory>) {
     let files: Vec<(&str, String)> = [("main.lcf", main)].iter().chain(others).map(|(name, rest)| (*name, format!("labcraft 1\n\n{rest}"))).collect();
     let files: Vec<(&str, &str)> = files.iter().map(|(name, text)| (*name, text.as_str())).collect();
-    let (mut session, memory) = bench(&files);
+    bench(&files)
+}
+
+/// The command `id` on `main.lcf`, in the [`project`] of `main` and `others`.
+#[track_caller]
+fn run(main: &str, others: &[(&str, &str)], id: &str, mut params: Value) -> Done {
+    let (mut session, memory) = project(main, others);
     params["file"] = json!("main.lcf");
     let result = ok(&mut session, id, params);
     let report = ok(&mut session, "library.check", json!({}));
@@ -115,10 +120,15 @@ fn a_node_of_an_output_surrounded_leaves_the_name_that_a_value_before_it_takes()
 /// `structure.surround` with `params` on `main.lcf`, a program without an error, writes `written`, and `check` finds no error in it.
 #[track_caller]
 fn surrounds(main: &str, params: Value, written: &str) {
-    let before = format!("labcraft 1\n\n{main}");
-    let report = ok(&mut bench(&[("main.lcf", before.as_str())]).0, "library.check", json!({}));
+    surrounds_among(&[], main, params, written);
+}
+
+/// [`surrounds`], in a project that has the files `others` too.
+#[track_caller]
+fn surrounds_among(others: &[(&str, &str)], main: &str, params: Value, written: &str) {
+    let report = ok(&mut project(main, others).0, "library.check", json!({}));
     assert_eq!(report["summary"]["errors"], 0, "{report}");
-    let done = run(main, &[], "structure.surround", params);
+    let done = run(main, others, "structure.surround", params);
     assert!(done.main.contains(written), "{:?}\n{}", done.codes, done.main);
     assert_eq!(done.result["summary"]["errors"], 0, "{:?}\n{}", done.codes, done.main);
 }
@@ -138,14 +148,75 @@ fn the_carry_of_the_error_chain_leaves_the_name_of_the_element_of_a_new_for() {
     surrounds(from_input, json!({ "kind": "for", "over": "errs", "nodes": ["e2"] }), written);
 }
 
-/// The clause of a new `for` and a value read outside, renamed inside, are two values of one body. By hand (commands.md 9.6, N-14):
-/// `b` takes a suffix inside, `b2`; the element of `b2s` is `b2`, taken, which ends in a digit, so `b2_2`. Outside, `b` becomes an
-/// array, which `core.eq` takes as it takes a number.
+/// The clause of a new `for` and a value read outside, renamed inside, are two values of one body, and the clause takes its name
+/// first: the preview shows that name before it knows the nodes (notation 2.7). By hand (commands.md 9.6, N-14): the element of
+/// `b2s` is `b2`, which is free; `b` takes a suffix inside, and `b2` is taken, so `b3`. Outside, `b` becomes an array, which
+/// `core.eq` takes as it takes a number.
 #[test]
-fn the_element_of_a_new_for_leaves_the_name_that_a_value_surrounded_takes() {
+fn a_value_surrounded_leaves_the_name_of_the_element_of_a_new_for() {
     let nodes = "use core\n\nfn main(b2s: [f64], a: f64) -> (y: bool) {\n    b = core.neg(a)\n    y = core.eq(b, b)\n}\n";
-    let written = "    b = for b2_2 in b2s {\n        b2 = core.neg(a)\n        collect b2\n    }\n    y = core.eq(b, b)\n}\n";
+    let written = "    b = for b2 in b2s {\n        b3 = core.neg(a)\n        collect b3\n    }\n    y = core.eq(b, b)\n}\n";
     surrounds(nodes, json!({ "kind": "for", "over": "b2s", "nodes": ["b"] }), written);
+}
+
+/// A new `for` around values that have the name of its element, or that name numbered. By hand (commands.md 9.6, N-14):
+/// - the element of `readings` is `reading`, taken, so `reading2`, and the value `reading` is `reading3` inside;
+/// - the element of `bs` is `b`, and `b` and `b2` are taken, so `b3`; inside, in the order of the lines, `b` is `b4`, and `b2`,
+///   which ends in a digit, `b2_2`.
+#[test]
+fn values_surrounded_that_have_the_name_of_the_element_of_a_new_for_are_numbered_after_it() {
+    let g = ("g.lcf", "fn g(a: f64) -> (y: f64) {\n    y = a\n}\n");
+    let one = "use core\n\nfn main(a: f64, readings: [f64]) -> (y: bool) {\n    reading = g(a)\n    y = core.eq(reading, reading)\n}\n";
+    let written =
+        "    reading = for reading2 in readings {\n        reading3 = g(a)\n        collect reading3\n    }\n    y = core.eq(reading, reading)\n}\n";
+    surrounds_among(&[g], one, json!({ "kind": "for", "over": "readings", "nodes": ["reading"] }), written);
+    let two = "use core\n\nfn main(a: f64, bs: [f64]) -> (y: bool) {\n    b = core.neg(a)\n    b2 = core.abs(b)\n    y = core.eq(b, b2)\n}\n";
+    let written = "    b, b2 = for b3 in bs {\n        b4 = core.neg(a)\n        b2_2 = core.abs(b4)\n        collect b4\n        collect b2_2\n    }\n    y = core.eq(b, b2)\n}\n";
+    surrounds(two, json!({ "kind": "for", "over": "bs", "nodes": ["b", "b2"] }), written);
+}
+
+/// What an arm of a new `handle` or of a new `match` binds and a value read outside, renamed inside, have two names. By hand
+/// (commands.md 9.6, N-14): the last arm of the `handle` binds `other`, taken, so `other2`, and the value `other` is `other3` inside;
+/// the variant that holds an `f64` binds `value`, taken, so `value2`, and the value `value` is `value3` inside. One error enters the
+/// node and one leaves it, so the arm without the node yields the error that enters.
+#[test]
+fn a_value_surrounded_leaves_the_name_that_an_arm_of_the_new_structure_binds() {
+    let handled = "use time\n\nfn main(e: error) -> (done: error) {\n    other = time.wait(1 s, err: e)\n    done = time.wait(1 s, err: other)\n}\n";
+    let written = "    other = handle e {\n        ok => {\n            other3 = time.wait(1 s, err: e)\n            yield other3\n        }\n        _(other2) => yield e\n    }\n    done = time.wait(1 s, err: other)\n}\n";
+    surrounds(handled, json!({ "kind": "handle", "selector": "e", "nodes": ["other"] }), written);
+    let state = ("State.lct", "type State = enum { Value(f64), Missing }\n");
+    let matched = "use time\n\nfn main(state: State, e: error) -> (done: error) {\n    value = time.wait(1 s, err: e)\n    done = time.wait(1 s, err: value)\n}\n";
+    let written = "    value = match state {\n        State.Value(value2) => {\n            value3 = time.wait(1 s, err: e)\n            yield value3\n        }\n        State.Missing => yield e\n    }\n    done = time.wait(1 s, err: value)\n}\n";
+    surrounds_among(&[state], matched, json!({ "kind": "match", "selector": "state", "nodes": ["value"] }), written);
+}
+
+/// The clause of a new `for` and a node bound to an output of the function, which takes inside the name that inserting the node
+/// gives, are two values of one body. By hand (commands.md 9.6, N-14):
+/// - the element of `sums` is `sum`, and inserting the node of `core.add` gives `sum`, taken, so `sum2`; the output `y` receives an
+///   array, which is `LC3003`;
+/// - the element of `errs` is `err`, and inserting the node of `time.wait` gives `err`, taken, so `err2`; the carry of the error
+///   chain, named last, is `err3`.
+#[test]
+fn a_node_of_an_output_surrounded_leaves_the_name_of_the_element_of_a_new_for() {
+    let sum = "use core\n\nfn main(a: f64, sums: [f64]) -> (y: f64) {\n    y = core.add(a, 1.0)\n}\n";
+    let done = run(sum, &[], "structure.surround", json!({ "kind": "for", "over": "sums", "nodes": ["y"] }));
+    let written = "    y = for sum in sums {\n        sum2 = core.add(a, 1.0)\n        collect sum2\n    }\n}\n";
+    assert!(done.main.contains(written), "{:?}\n{}", done.codes, done.main);
+    assert_eq!(done.codes, ["LC3003"], "{}", done.main);
+    let chain = "use time\n\nfn main(errs: [f64], e: error) -> (done: error) {\n    done = time.wait(1 s, err: e)\n}\n";
+    let written = "    done = for err in errs, carry err3 = e {\n        err2 = time.wait(1 s, err: err3)\n        next err3 = err2\n    }\n}\n";
+    surrounds(chain, json!({ "kind": "for", "over": "errs", "nodes": ["done"] }), written);
+}
+
+/// The clause of a new `for` over a hole and a value read outside, renamed inside, are two values of one body. By hand (commands.md
+/// 9.6, N-14): the clause is named `item`, taken, so `item2`, and the value `item` is `item3` inside. The hole is `LC2101`.
+#[test]
+fn a_value_surrounded_leaves_the_name_of_the_element_of_a_new_for_over_a_hole() {
+    let nodes = "use core\n\nfn main(a: f64) -> (y: bool) {\n    item = core.neg(a)\n    y = core.eq(item, item)\n}\n";
+    let done = run(nodes, &[], "structure.surround", json!({ "kind": "for", "over": "?", "nodes": ["item"] }));
+    let written = "    item = for item2 in ? {\n        item3 = core.neg(a)\n        collect item3\n    }\n    y = core.eq(item, item)\n}\n";
+    assert!(done.main.contains(written), "{:?}\n{}", done.codes, done.main);
+    assert_eq!(done.codes, ["LC2101"], "{}", done.main);
 }
 
 /// The value that the arm of a new `events` binds and a value read outside, renamed inside, are two values of one body. By hand

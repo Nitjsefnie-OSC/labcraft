@@ -608,6 +608,62 @@ fn a_handle_from_an_output_is_previewed_on_the_name_that_its_value_has_or_gets()
     }
 }
 
+/// The structure taken as the tool, drawn from the corner `from` to the corner `to`, is previewed under `title` before its second
+/// corner. The body of the text that the second corner writes.
+fn drawn_under(harness: &mut Harness<'_, State>, title: &str, from: egui::Pos2, to: egui::Pos2) -> String {
+    click_at(harness, from, Modifiers::NONE);
+    harness.input_mut().events.push(egui::Event::PointerMoved(to));
+    steps(harness, 2);
+    assert!(says(harness, "click the second corner"), "{title}: the first corner is put");
+    assert!(paints(harness, title), "{title}: the title previewed");
+    click_at(harness, to, Modifiers::NONE);
+    steps(harness, 4);
+    body(harness)
+}
+
+/// A `for` chosen from the wire of `readings` and drawn around `reading`, which `y` reads outside, is written under the title
+/// previewed (notation 2.7, "The preview is the frame itself"). By hand from commands.md 9.6 and N-14: the element of `readings` is
+/// `reading`, taken, so `reading2`; the value `reading` takes a suffix inside, and `reading2` is taken, so `reading3`.
+#[test]
+fn a_for_from_a_wire_around_a_value_named_as_its_element_is_written_under_the_title_previewed() {
+    let text = "labcraft 1\n\nfn h(a: f64, readings: [f64]) -> (y: f64) {\n    reading = helper(a)\n    y = helper(reading)\n}\n";
+    let layout = "\nlayout {\n    node reading at (160, 160)\n    node y at (400, 160)\n}\n";
+    let mut harness = on(&format!("{text}{layout}"), Prefs::default());
+    let (start, _) = canvas_element(&harness, "input readings, [f64]");
+    let (node, _) = canvas_element(&harness, "reading, helper");
+    drag_from(&mut harness, start, node + egui::vec2(40.0, 140.0));
+    assert!(offered(&harness, "for"), "the list opened by the wire");
+    // The structure that the wire keeps is chosen.
+    key(&mut harness, Key::Enter);
+    let title = "for reading2 in readings";
+    let beside = egui::vec2(60.0, 60.0);
+    let after = drawn_under(&mut harness, title, node - beside, node + beside);
+    let written = format!("    reading = {title} {{\n        reading3 = helper(a)\n        collect reading3\n    }}\n");
+    assert_eq!(after, text.replace("    reading = helper(a)\n", &written));
+}
+
+/// A `match` chosen from an output `result` without a name is written under the title previewed. By hand from commands.md 9.6 and
+/// N-14: `result` says nothing, so the output is named after its function, `lt`, not after that of the node `b` before it, and the
+/// node keeps its label; the arms of a boolean are `true` and `false`, each with empty braces (spec 6.1).
+#[test]
+fn a_match_from_an_output_named_after_its_function_is_written_under_the_title_previewed() {
+    let text = "labcraft 1\n\nuse core\n\nfn h(a: f64) -> () {\n    b = core.neg(a)\n    #n: _ = core.lt(a, 1.0)\n}\n";
+    let layout = "\nlayout {\n    node #n at (160, 120)\n    node b at (160, 40)\n}\n";
+    let mut harness = on(&format!("{text}{layout}"), Prefs::default());
+    let (start, _) = canvas_element(&harness, "output result of #n, bool");
+    let under = start + egui::vec2(0.0, 100.0);
+    drag_from(&mut harness, start, under);
+    assert!(offered(&harness, "match"), "the list opened by the wire");
+    // The structure that the wire keeps is chosen.
+    key(&mut harness, Key::Enter);
+    let title = "match lt";
+    let after = drawn_under(&mut harness, title, under, under + egui::vec2(80.0, 40.0));
+    let written = format!(
+        "    #n: lt = core.lt(a, 1.0)\n    #match_node: _ = {title} {{\n        true => {{\n        }}\n        false => {{\n        }}\n    }}\n"
+    );
+    assert_eq!(after, text.replace("    #n: _ = core.lt(a, 1.0)\n", &written));
+}
+
 /// "Make it a carry" of the context menu of the notch of `k` on a `for` (notation 2.6, #785), the example of the issue: the
 /// text written by hand from spec 6.2, R-3 and N-14, in one step that undo takes back byte for byte.
 #[test]

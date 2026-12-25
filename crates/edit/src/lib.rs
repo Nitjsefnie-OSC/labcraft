@@ -70,7 +70,7 @@ pub use form::{Form, FormKind, Member, keep_unit, type_form, with_unit};
 pub use fragment::MAX_FRAGMENT;
 pub use frame::Within;
 pub use members::{members_of, unknown_member, uses_unknown};
-pub use names::{of_type, writes_name};
+pub use names::{of_function_output, of_type, writes_name};
 pub use route::MAX_VIA;
 pub use select::{Named, selectable};
 pub use signature::doc_of;

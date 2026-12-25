@@ -137,6 +137,14 @@ impl Canvas {
         (!port.value.is_empty()).then(|| port.value.clone())
     }
 
+    /// The title of the node that gives the value that a command names `from`: for a call, the function as the text writes it
+    /// (`core.lt`). None for an input of the function.
+    pub fn title_of_value(&self, from: &str) -> Option<String> {
+        let drawing = self.drawing.as_ref()?;
+        let placed = drawing.ports.get(port_named(drawing, from)?)?.placed?;
+        Some(drawing.groups.get(self.grid.group_of(placed)?)?.title.clone())
+    }
+
     /// The names that a name given by a gesture leaves (N-14): those that the drawing shows, those that a line binds and
     /// the drawing does not show, the elements, the libraries that the file imports, and the types of its library but the opaque
     /// ones.
