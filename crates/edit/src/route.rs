@@ -1,6 +1,7 @@
 //! `wire.route` (commands.md 6.7): the `wire … via` entry of a wire (spec 11); and the junction of a branch, which
 //! follows its trunk after every command (notation 2.4, 2.5; decision of the owner, 2026-11-17).
 
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
@@ -55,6 +56,8 @@ struct Named {
     entries: Index,
     /// As `@N` names them.
     lines: HashMap<u32, Vec<Loc>>,
+    /// The names of several nodes, so that a line that only gives a new name does not count.
+    several: HashSet<Name>,
 }
 
 impl Nodes {
@@ -68,6 +71,30 @@ impl Nodes {
         let Ok(function) = edit.body_function() else { return false };
         let named = self.0.get_or_init(|| Named::of(edit, function));
         matches!(named.find(edit, &NodeName::parse(a)), [one] if named.designates(edit, function, &NodeName::parse(b), one))
+    }
+
+    /// The names by which the wire that the drawing of `edit` names `wire` is found again in the drawing of another text, the surest
+    /// first. The line of a node changes with the lines above it, so the wire into `@N` has the name of that node: that of its line,
+    /// when no other node has it, or else the one that the entries of `layout` give it (spec 11). The drawn name comes last in the second
+    /// case, for a node to which the command gives a label, and is the only one of a node that `layout` cannot name.
+    fn lasting<'w>(&self, edit: &Edit, wire: &'w str) -> Vec<Cow<'w, str>> {
+        let drawn = || vec![Cow::Borrowed(wire)];
+        let (Some((value, node, input)), Ok(function)) = (parts(wire), edit.body_function()) else { return drawn() };
+        let line = NodeName::parse(node);
+        if line.line.is_none() {
+            return drawn();
+        }
+        let named = self.0.get_or_init(|| Named::of(edit, function));
+        let [loc] = named.find(edit, &line) else { return drawn() };
+        let into = |node: &str| -> Cow<'w, str> { Cow::Owned(format!("{value} -> {}", end_of(node, input))) };
+        let own = scope::statement(function, loc).and_then(scope::line_name).filter(|name| !named.several.contains(name));
+        if let Some(name) = own {
+            return vec![into(edit.text(name))];
+        }
+        match fragment::designated(&named.entries, function, loc) {
+            Some(found) => vec![into(&crate::layout::shown(edit, found)), Cow::Borrowed(wire)],
+            None => drawn(),
+        }
     }
 }
 
@@ -83,7 +110,7 @@ impl Named {
                 lines.entry(*line).or_default().push(loc.clone());
             }
         }
-        Named { index, entries, lines }
+        Named { index, entries, lines, several: fragment::names_of_several(function) }
     }
 
     /// What [`refs::find_nodes`] finds; those of `@N` in any order.
@@ -391,12 +418,12 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
     Ok(())
 }
 
-/// Where a junction lies on its trunk: the trunk by its name, the index of its segment, the distance from the start of
-/// that segment, in hundredths, and how many segments the trunk has; and the branch, by its value, its name and its frame
-/// (`body`) before the command.
+/// Where a junction lies on its trunk: the trunk by its names ([`Nodes::lasting`]), the index of its segment, the distance from
+/// the start of that segment, in hundredths, and how many segments the trunk has; and the branch, by its value, its name and its
+/// frame (`body`) before the command.
 struct OnTrunk {
     entry: usize,
-    trunk: String,
+    trunk: Vec<String>,
     body: usize,
     value: String,
     branch: String,
@@ -486,7 +513,7 @@ fn opened(edit: &Edit) -> Vec<Opened> {
 /// After a command, each junction follows its trunk (notation 2.5): the first point of a branch that lay on a wire of
 /// its value keeps its distance from the start of that segment of the trunk, cut to its length; when the trunk no
 /// longer has that segment, the point goes, and the junction is automatic again. When no wire after the command has
-/// the name of the trunk (a wire is named by its reader, which the command may have renamed), the other wires of the
+/// a name of the trunk (a wire is named by its reader, which the command may have renamed), the other wires of the
 /// value in the frame of the branch decide (decision of the owner, 2026-11-25): one that goes through the point keeps
 /// it where it is; some, but none through the point, drop it, as for a trunk that moved; none, the trunk was removed and
 /// the branch is alone, so it keeps its whole route. A branch whose entry the command changed is as the command left
@@ -573,11 +600,8 @@ pub(crate) fn follow(
         let Some((trunk, segment, along)) = trunk else { continue };
         let vertical = matches!((trunk.path.get(segment), trunk.path.get(segment + 1)), (Some(a), Some(b)) if a.0 == b.0);
         let segments = trunk.path.len().saturating_sub(1);
-        junctions.push((
-            OnTrunk { entry, trunk: trunk.name.clone(), body: trunk.body, value, branch: name.to_owned(), segment, along, segments },
-            vertical,
-            at,
-        ));
+        let names = nodes_before.lasting(&old, &trunk.name).into_iter().map(Cow::into_owned).collect();
+        junctions.push((OnTrunk { entry, trunk: names, body: trunk.body, value, branch: name.to_owned(), segment, along, segments }, vertical, at));
     }
     if junctions.is_empty() {
         return Ok(after);
@@ -588,13 +612,16 @@ pub(crate) fn follow(
     }
     let of_value_after = by_value(&drawn_after);
     // A name is the one of a wire in its frame: a value bound in two arms has the same names in both.
-    let by_name: std::collections::HashMap<(usize, &str), &WireDrawn> =
-        drawn_after.iter().map(|drawn| ((drawn.body, drawn.name.as_str()), drawn)).collect();
+    let by_name: HashMap<(usize, Cow<'_, str>), &WireDrawn> = drawn_after
+        .iter()
+        .flat_map(|drawn| nodes_after.lasting(&edit, &drawn.name).into_iter().map(move |name| ((drawn.body, name), drawn)))
+        .collect();
     let mut changed = false;
     let mut emptied = Vec::new();
     let unit = |hundredths: i64| (hundredths + 50).div_euclid(100);
     for (junction, vertical, at) in junctions {
-        let moved = match by_name.get(&(junction.body, junction.trunk.as_str())) {
+        let trunk = junction.trunk.iter().find_map(|name| by_name.get(&(junction.body, Cow::Borrowed(name.as_str()))));
+        let moved = match trunk {
             // The trunk is still there. At the same distance along the same segment; or where it was, when it still lies
             // on the trunk (a part of it that did not move); otherwise it goes. A point that the file cannot write on the
             // trunk, off the grid of units, goes too.
