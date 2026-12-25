@@ -73,8 +73,8 @@ pub struct Seldom {
     /// The inline constant as the file writes it, escapes kept, for a field in place that edits it (notation 2.6); none above
     /// `LITERAL_BYTES`.
     pub literal: Option<String>,
-    /// The text of the pill of the wire that reaches it (a field, a conversion): it stands left of the input, as an
-    /// inline constant does (notation 3.2).
+    /// The text of the pill of the wire that reaches it (a field, a conversion), of several the widest: it stands left of the
+    /// input, as an inline constant does (notation 3.2). For the room it takes: each wire draws its own.
     pub pill: Option<String>,
     /// The name of the element of the caller that the argument of an element parameter names (spec 10.1): a tag a little
     /// before the input, wired to it (notation 3.1). No wire of a value reaches it.
@@ -1152,7 +1152,11 @@ impl<'a> Builder<'a> {
             if let Some(End::Node { node, terminal }) = graph.bodies.get(body).and_then(|of| of.wires.get(wire)).map(|wire| wire.to)
                 && let Some(input) = graph.nodes.get_mut(node).and_then(|node| node.inputs.get_mut(terminal))
             {
-                input.seldom_mut().pill = Some(pill.text.clone());
+                // Two wires can end on one input (`for i in s.n..s.last`): the pill that takes the most room, whatever the order of the map.
+                let room = |text: &str| (crate::pill_reach(text), text.to_owned());
+                if input.seldom().pill.as_deref().is_none_or(|held| room(held) < room(&pill.text)) {
+                    input.seldom_mut().pill = Some(pill.text.clone());
+                }
             }
         }
         Ok(graph)

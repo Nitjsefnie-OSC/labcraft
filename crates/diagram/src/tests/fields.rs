@@ -100,7 +100,7 @@ fn past_the_pill_the_wire_has_the_family_and_the_colour_of_the_field() {
 /// The files of the programs that read a `Limits`, or that convert: `body` is that of `main`.
 fn files_of(signature: &str, body: &str) -> [(&'static str, String); 6] {
     let taking = |name: &str, ty: &str| format!("labcraft 1\n\nfn {name}(v: {ty}) -> (w: {ty}) {{\n    w = v\n}}\n");
-    let limits = "labcraft 1\n\ntype Limits = struct {\n    low: f64,\n    mv: f64[mV],\n    on: bool,\n    inner: Inner,\n}\n";
+    let limits = "labcraft 1\n\ntype Limits = struct {\n    low: f64,\n    mv: f64[mV],\n    on: bool,\n    n: i32,\n    last_index: i32,\n    inner: Inner,\n}\n";
     [
         ("main.lcf", format!("labcraft 1\n\nuse core\n\nfn main{signature} {{\n{body}}}\n")),
         ("Limits.lct", limits.to_owned()),
@@ -280,7 +280,7 @@ fn the_wire_of_a_second_name_is_that_of_the_struct_up_to_the_pill_before_the_edg
 }
 
 /// Notation 2.2: a pill stands before the structure that its wire enters, in room of its own, clear of the block before it: at a carry and at a
-/// selector, by a path and by a second name.
+/// selector, by a path and by a second name; at a range of two fields, whichever is the longer.
 #[test]
 fn the_pill_before_an_input_of_a_structure_covers_no_block() {
     let looped = |lines: &str, start: &str| {
@@ -292,16 +292,26 @@ fn the_pill_before_an_input_of_a_structure_covers_no_block() {
     let chosen = |lines: &str, on: &str| {
         format!("    a = core.abs(1.0)\n{lines}    y = match {on} {{\n        true => yield a\n        false => yield 0.0\n    }}\n")
     };
-    let (two, one) = ("(s: Limits) -> (y: f64, z: f64)", "(s: Limits) -> (y: f64)");
+    let ranged =
+        |bounds: &str| format!("    a = core.abs(1.0)\n    y = for i in {bounds} {{\n        t = core.add(a, 1.0)\n        collect t\n    }}\n");
+    let (two, one, many) = ("(s: Limits) -> (y: f64, z: f64)", "(s: Limits) -> (y: f64)", "(s: Limits) -> (y: [f64])");
     for (signature, body) in [
         (two, looped("", "s.inner.low")),
         (two, looped("    m = s.inner.low\n", "m")),
         (one, chosen("", "s.on")),
         (one, chosen("    m = s.on\n", "m")),
+        (many, ranged("s.last_index..s.n")),
+        (many, ranged("s.n..s.last_index")),
     ] {
         let files = files_of(signature, &body);
         let drawing = drawing_with(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
-        let left = drawing.ports.iter().filter_map(|port| port.pill).map(|(x, ..)| x).min();
+        // The pills that the wires draw, a box each; the box of a constant is of its node.
+        let shapes = drawing.groups.iter().filter(|group| group.wire.is_some()).flat_map(|group| &group.shapes);
+        let left = shapes.filter_map(|shape| match shape {
+            Shape::Rect { x, paint, .. } if paint.fill_token() == Some("pill.fill") => Some(*x),
+            _ => None,
+        });
+        let left = left.min();
         let before = drawing.placed.iter().find(|placed| placed.name == "a").unwrap();
         let right = before.x + before.width;
         assert!(left.is_some_and(|left| left > right), "a pill from {left:?}, a block up to {right}\n{body}");
