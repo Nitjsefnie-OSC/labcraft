@@ -2294,7 +2294,7 @@ fn a_junction_goes_with_its_trunk_when_the_line_of_its_node_changes() {
     assert_eq!(edited.texts.get(FILE), Some(&text(&program(other, "(8, 88)"))));
 }
 
-/// The program of the two tests of a junction on the wire of `a` to `d`, which the drawing names by its line since `twin`, a line of an
+/// The program of the three tests of a junction on the wire of `a` to `d`, which the drawing names by its line since `twin`, a line of an
 /// arm, has the name `d` too. `above` is a line above `d`. The branch to `cc` leaves that wire at the first point of its entry, `via`.
 fn a_branch_of_the_wire_to_a_shared_name(above: &str, label: &str, twin: &str, entries: &str, via: &str) -> String {
     let lines = format!("    a = core.abs(x)\n{above}    cc = core.abs(a)\n    {label}d = core.add(a, 1)\n");
@@ -2345,6 +2345,18 @@ fn a_junction_follows_its_trunk_to_a_node_that_gets_a_label() {
         let after = a_branch_of_the_wire_to_a_shared_name("", &format!("{label}: "), twin, &entry, "(8, 24) (8, 88)");
         assert_eq!(edited.texts.get(FILE), Some(&text(&after)), "{case}");
     }
+}
+
+/// The node `d` has the label `#k`, and the line `d = x` goes with the structure `m` that holds it. The drawing names the trunk
+/// `a -> @8.a` before the command and `a -> d.a` after, by the name of the line and not by the label (commands.md 9.2).
+#[test]
+fn a_junction_follows_its_trunk_when_the_other_line_of_the_name_goes() {
+    let judge =
+        Drawn { by_text: vec![("    m = match c {\n", a_trunk_and_its_branch("a -> @8.a", 40)), ("fn f", a_trunk_and_its_branch("a -> d.a", 24))] };
+    let before = a_branch_of_the_wire_to_a_shared_name("", "#k: ", "d = x", "", "(8, 40) (8, 88)");
+    let edited = run_judged(&judge, &before, delete(&["m"])).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    a = core.abs(x)\n    cc = core.abs(a)\n    #k: d = core.add(a, 1)\n    y = ?\n}\n\nlayout {\n    wire a -> cc via (8, 24) (8, 88)\n}\n";
+    assert_eq!(edited.texts.get(FILE), Some(&text(after)));
 }
 
 /// After a command, the wire of each entry with waypoints is found through one index of the nodes. This test guards against a
