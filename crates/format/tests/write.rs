@@ -824,6 +824,15 @@ fn a_layout_entry_can_name_a_constant() {
     assert_stays("labcraft 1\n\nfn f() -> () {\n    #l: k = 1\n}\n\nlayout {\n    node #l at (1, 2)\n}\n");
 }
 
+/// A line of an arm that has the name of an output of the function binds a value of the arm, not that output (R-2, R-3): its array is a
+/// node, and an entry names it by its label (spec 11).
+#[test]
+fn a_layout_entry_can_name_an_array_of_an_arm_that_has_the_name_of_an_output() {
+    let text = "labcraft 1\n\nuse core\n\nfn f(x: f64, w: [f64], c: bool) -> (y: [f64]) {\n    m = core.abs(x)\n    n = match c {\n        true => {\n            #y: y = [m, 1.0]\n            yield y\n        }\n        false => yield w\n    }\n    y = n\n}\n\nlayout {\n    node #y at (16, 24)\n    wire m -> #y.0 via (8, 88)\n}\n";
+    assert_stays(text);
+    assert_eq!(formatted(text).codes, []);
+}
+
 #[test]
 fn a_constant_on_a_terminal_designates_no_node() {
     // R-4: an output, a carry and nothing at all are not nodes, whatever their value and their label.
