@@ -1719,6 +1719,73 @@ fn a_wire_to_an_output_keeps_its_end_when_a_node_of_its_name_gets_a_label() {
     }
 }
 
+/// The node `y` of the line `NODE = …` of `body` gets the label `#y`. The entry `wire {before}` of the text then says `wire {after}`.
+#[track_caller]
+fn labels_the_node(case: &str, (signature, body): (&str, &str), before: &str, after: &str) {
+    let program = |line: &str, wire: &str| {
+        text(&format!("use core\n\nfn f{signature} {{\n{}}}\n\nlayout {{\n    wire {wire} via (8, 88)\n}}\n", body.replace("NODE", line)))
+    };
+    let line = program("NODE", before).lines().position(|line| line.contains("NODE")).and_then(|at| u32::try_from(at + 1).ok()).unwrap();
+    let edited = run(&program("y", before), Op::NodeSetLabel { file: FILE.to_owned(), line, label: "y".to_owned() });
+    let edited = edited.unwrap_or_else(|error| panic!("{case}: {error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&program("#y: y", after)), "{case}");
+}
+
+/// `lines` in an arm that yields `y`, and `rest` after the structure.
+fn in_an_arm(lines: &str, rest: &str) -> String {
+    format!("    n = match c {{\n        true => {{\n{lines}            yield y\n        }}\n        false => yield x\n    }}\n{rest}")
+}
+
+/// Spec 11: `z = m` gives the wire of `m` a second name. The wire that goes to the output `y` goes there by each of its names, so the
+/// entry keeps its end when a node `y` gets a label: through a chain, by a name bound in an arm, by the value of a field read, by the
+/// name that a line gives to the output of a node, and in a file under repair whose names wait for one another.
+#[test]
+fn a_wire_to_an_output_keeps_its_end_by_each_of_its_names() {
+    let plain = "(x: f64, c: bool) -> (y: f64)";
+    let node = "            NODE = core.abs(x)\n";
+    let beside = |rest: &str| format!("    m = core.abs(x)\n{}", in_an_arm(node, rest));
+    for (case, signature, body, wire) in [
+        ("a second name of the value", plain, beside("    z = m\n    y = m\n"), "z -> y"),
+        ("the value of a second name", plain, beside("    z = m\n    y = z\n"), "m -> y"),
+        ("the end of a chain", plain, beside("    p = m\n    q = p\n    r = q\n    y = m\n"), "r -> y"),
+        ("the start of a chain", plain, beside("    p = m\n    q = p\n    r = q\n    y = r\n"), "m -> y"),
+        ("an element of an array", "(x: f64, c: bool) -> (y: [f64])", beside("    z = m\n    y = [z, 1.0]\n"), "m -> y.0"),
+        (
+            "a second name bound in the arm",
+            plain,
+            format!("    m = core.abs(x)\n{}", in_an_arm(&format!("            q = m\n{node}"), "    y = m\n")),
+            "q -> y",
+        ),
+        ("a field of the value", "(s: Step, x: f64, c: bool) -> (y: f64)", in_an_arm(node, "    z = s\n    y = s.low\n"), "z -> y"),
+        ("a second name of the output of a node", plain, "    m = core.abs(x)\n    NODE = core.abs(m)\n    k = y\n".to_owned(), "k -> y"),
+        ("names that wait for one another", plain, in_an_arm(node, "    p = q\n    q = p\n    y = p\n"), "q -> y"),
+        // Nothing binds `q`. The cycle beside it keeps the entry, which `fmt` would leave out.
+        ("a name that nothing binds", plain, in_an_arm(node, "    p = r\n    r = p\n    y = q\n"), "q -> y"),
+    ] {
+        labels_the_node(case, (signature, body.as_str()), wire, wire);
+    }
+}
+
+/// Spec 11: another value is not on the wire that goes to the output `y`, whatever its name, so its entry ends at the node `y` and
+/// follows the label: a value named after one that an arm binds again (R-3), after the input that has the name of the output (R-2), or
+/// a field, which is a value of its own (5.1).
+#[test]
+fn a_wire_of_another_value_ends_at_the_node_that_has_the_name_of_an_output() {
+    let node = "            NODE = core.abs(k)\n";
+    for (case, signature, body) in [
+        (
+            "a name that the arm binds again",
+            "(x: f64, c: bool) -> (y: f64)",
+            format!("    m = core.abs(x)\n{}", in_an_arm(&format!("            m = core.abs(1.0)\n            k = m\n{node}"), "    y = m\n")),
+        ),
+        ("the input of that name", "(y: f64, x: f64, c: bool) -> (y: f64)", format!("    k = y\n{}", in_an_arm(node, "    y = x\n"))),
+        ("the input that the node reads", "(y: f64) -> (y: f64)", "    k = y\n    NODE = core.add(y, 1.0)\n".to_owned()),
+        ("a field", "(s: Step, x: f64, c: bool) -> (y: Step)", format!("    k = s.low\n{}", in_an_arm(node, "    y = s\n"))),
+    ] {
+        labels_the_node(case, (signature, body.as_str()), "k -> y", "k -> #y");
+    }
+}
+
 #[test]
 fn the_nodes_of_one_move_are_in_one_frame() {
     let both = twice("", "", "");
@@ -2139,6 +2206,106 @@ fn a_wire_to_a_node_named_by_its_line_is_arranged() {
     let before = program("    node d at (40, 80)\n    wire x -> d.a via (8, 88)\n");
     let edited = run_judged(&judge, &before, arranging(None, &["x -> @6.a"])).unwrap_or_else(|error| panic!("{error:?}"));
     assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(text(&program("    node d at (40, 80)\n")).as_str()));
+}
+
+/// The wires `names` as [`Drawn`] gives them for every text.
+fn all_drawn(names: &[&str]) -> Drawn {
+    Drawn { by_text: vec![("fn f", names.iter().map(|name| drawn(name, &[(0, 40), (40, 40)])).collect())] }
+}
+
+/// `text` with a node of its own in place of the line `d = x` of an arm: it has a label.
+fn beside_a_node_with_a_label(text: &str) -> String {
+    text.replace("            d = x\n", "            #d: d = core.abs(x)\n")
+}
+
+/// Commands.md 9.2: a name that several lines have names no node, though the drawing finds the wire, whose node it names by its
+/// line. An entry of `layout` would designate that wire by the name (spec 11), and a command does not read it so.
+#[test]
+fn a_wire_is_not_routed_by_a_name_that_several_lines_have() {
+    let second_name = structures::two_beside_a_second_name("d");
+    for (case, before, wires, wire) in [
+        ("a line that gives a second name", second_name.clone(), &["a -> @7.a"][..], "a -> d.a"),
+        ("a node with a label", beside_a_node_with_a_label(&second_name), &["a -> @7.a"], "a -> d.a"),
+        ("the line of an output", structures::node_beside_an_output(), &["m -> y", "x -> @8.x"], "x -> y"),
+    ] {
+        let routed = run_judged(&all_drawn(wires), &before, route(wire, &[(16, 40)]));
+        let routed = routed.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter));
+        assert_eq!(routed, Err(("edit.ambiguous", Some("wire"))), "{case}");
+    }
+}
+
+/// Spec 11: `a -> @8.a`, as the drawing names the wire, routes it. The node takes the label `#d`, which its entry `wire a -> d.a`
+/// follows, so the new entry takes the place of that one (`LC5007`), and the wire of `a` to `b` has none.
+#[test]
+fn a_wire_named_by_the_line_of_its_node_has_one_entry_beside_another_wire_of_its_value() {
+    let program = |label: &str, entries: &str| {
+        structures::beside_a_second_name(&format!("    a = core.abs(x)\n    b = core.abs(a)\n    {label}d = core.add(a, 1)\n"), "d", entries)
+    };
+    let before = program("", "    wire a -> d.a via (8, 88)\n");
+    let edited = run_judged(&all_drawn(&["a -> b.x", "a -> @8.a"]), &before, route("a -> @8.a", &[(16, 40)]));
+    let edited = edited.unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&text(&program("#d: ", "    wire a -> #d via (16, 40)\n"))));
+}
+
+/// Commands.md 9.2: "Arrange this wire" by a name that several nodes have is refused, one of them with a label too, unless an entry
+/// says which wire it is: `wire a -> d.a` designates the one into the node without a label (spec 11), and goes. The line `d = x` draws
+/// no node, so `d` is the name of one. A wire drawn by the name given, here to an element of the output `y`, is that wire.
+#[test]
+fn a_wire_is_arranged_by_a_name_of_several_nodes_only_when_it_has_an_entry() {
+    let program = |entries: &str| structures::beside_a_second_name("    a = core.abs(x)\n    d = core.add(a, 1)\n", "d", entries);
+    let (alone, routed) = ("    node a at (40, 80)\n", "    node a at (40, 80)\n    wire a -> d.a via (120, 96)\n");
+    let arm = "            y = core.abs(x)\n            yield y\n        }\n";
+    let array = format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: [f64]) {{\n    m = match c {{\n        true => {{\n{arm}        false => {{\n{arm}    }}\n    y = [m, 1.0]\n}}\n"
+    );
+    let ambiguous = Err(("edit.ambiguous", Some("wires")));
+    for (case, before, drawn, wire, after) in [
+        ("two nodes", beside_a_node_with_a_label(&program(alone)), "a -> @7.a", "a -> d.a", ambiguous),
+        (
+            "two nodes, with an entry",
+            beside_a_node_with_a_label(&program(routed)),
+            "a -> @7.a",
+            "a -> d.a",
+            Ok(Some(text(&beside_a_node_with_a_label(&program(alone))))),
+        ),
+        ("one node", program(alone), "a -> @7.a", "a -> d.a", Ok(None)),
+        ("a wire of that name", array, "m -> y.0", "m -> y.0", Ok(None)),
+    ] {
+        let arranged = run_judged(&all_drawn(&[drawn]), &before, arranging(None, &[wire]));
+        let arranged = arranged.map(|edited| edited.texts.get(FILE).cloned()).map_err(|error| (error.code, error.parameter));
+        assert_eq!(arranged, after, "{case}");
+    }
+}
+
+/// After a command, the wire of each entry with waypoints is found through one index of the nodes. This test guards against a
+/// timeout: with this many entries into a node that the drawing names by its line, a quadratic cost takes minutes instead of seconds.
+/// It asserts no bound on the cost. The junction of the first entry shows that the entries were found: it lies on the wire of
+/// `s000000` to `t`, 8 from its start, and follows that wire, drawn 16 lower after the command (notation 2.5).
+#[test]
+fn a_command_beside_many_wires_into_a_node_named_by_its_line_is_linear() {
+    let many = 20_000;
+    let values: String = (0..many).map(|at| format!("    s{at:06} = core.abs(x)\n")).collect();
+    let array = (0..many).map(|at| format!("s{at:06}")).collect::<Vec<_>>().join(", ");
+    let others: String = (1..many).map(|at| format!("    wire s{at:06} -> d.{at} via (8, 8)\n")).collect();
+    // In canonical order (spec 5.2), without which no node is named by its line.
+    let program = |entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {{\n    a = core.abs(x)\n{values}    d = [{array}]\n    m = match c {{\n        \
+             true => {{\n            d = v\n            yield d\n        }}\n        false => yield d\n    }}\n    t = core.abs(s000000)\n    \
+             y = m\n}}\n\nlayout {{\n{entries}{others}}}\n"
+        )
+    };
+    // `a` is on line 6 of the text, and `d` follows the values.
+    let line = 7 + many;
+    let wires = |height: i64| -> Vec<crate::WireDrawn> {
+        let into_d = (0..many).map(|at| drawn(&format!("s{at:06} -> @{line}.{at}"), &[(0, 40), (40, 40)]));
+        into_d.chain([drawn("s000000 -> t.x", &[(0, height), (40, height)])]).collect()
+    };
+    let judge = Drawn { by_text: vec![("    node a at (40, 80)\n", wires(24)), ("fn f", wires(8))] };
+    let before = program("    wire s000000 -> d.0 via (8, 8)\n");
+    let edited = run_judged(&judge, &before, placing("a", 40, 80)).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = text(&program("    node a at (40, 80)\n    wire s000000 -> d.0 via (8, 24)\n"));
+    assert!(edited.texts.get(FILE) == Some(&after), "the junction did not follow, or another entry changed");
 }
 
 /// From inside a structure, `s -> z` is the wire to `until`, the input without a name, not the one into the loop

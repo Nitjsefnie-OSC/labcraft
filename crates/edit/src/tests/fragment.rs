@@ -3,7 +3,7 @@
 
 use labcraft_types::Limits;
 
-use super::structures::{SIZED, beside_a_second_name, node_beside_an_output, two_beside_a_second_name};
+use super::structures::{SIZED, beside_a_second_name, by_a_second_name, node_beside_an_output, two_beside_a_second_name};
 use super::{FILE, TWO, Table, gives, refused, text};
 use crate::{EditError, Files, Op, Point, Renamed};
 
@@ -260,6 +260,37 @@ fn a_paste_takes_the_entry_of_a_node_and_leaves_that_of_the_output_of_its_name()
         paste(&fragment, 400, 200),
         "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    m = match ? {\n        true => {\n            y2 = core.abs()\n            yield y2\n        }\n        false => yield ?\n    }\n    y2 = m\n    y = b\n}\n\nlayout {\n    node y2 at (16, 24) view compact\n}\n",
     );
+}
+
+/// Spec 11: `z = m` gives the wire of `m` a second name, and `wire z -> y` ends at the output `y`, which a copy or a paste does not
+/// take. The entry stays behind, though the node `y` of the arm comes, and `z` too.
+#[test]
+fn the_wire_to_an_output_by_a_second_name_stays_behind() {
+    let program = by_a_second_name(&node_beside_an_output());
+    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    m = match ? {\n        true => {\n            y = core.abs()\n            yield y\n        }\n        false => yield ?\n    }\n    z = m\n}\n\nlayout {\n    node y at (16, 24) view compact\n}\n";
+    assert_eq!(copy(&program, &["m", "z"]).as_deref(), Ok(copied));
+    gives(
+        TWO,
+        paste(&text(&program), 400, 200),
+        "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    m = match ? {\n        true => {\n            y2 = core.abs()\n            yield y2\n        }\n        false => yield ?\n    }\n    y2 = m\n    z = m\n    y = b\n}\n\nlayout {\n    node y2 at (16, 24) view compact\n}\n",
+    );
+}
+
+/// Whether an entry ends at an output is asked of one table of the wires. This test guards against a timeout: with this many
+/// entries into a node that has the name of an output, a quadratic cost takes minutes instead of seconds. It asserts no bound on the
+/// cost.
+#[test]
+fn a_copy_beside_many_wires_into_a_node_that_has_the_name_of_an_output_is_linear() {
+    let many = 50_000;
+    let values: String = (0..many).map(|at| format!("    s{at:06} = core.abs(x)\n")).collect();
+    let array = (0..many).map(|at| format!("s{at:06}")).collect::<Vec<_>>().join(", ");
+    let wires: String = (0..many).map(|at| format!("    wire s{at:06} -> y via (8, 8)\n")).collect();
+    let before = format!(
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {{\n    a = core.abs(x)\n{values}    t = match c {{\n        true => {{\n            \
+         y = [{array}]\n            yield y\n        }}\n        false => yield v\n    }}\n    y = t\n}}\n\nlayout {{\n{wires}}}\n"
+    );
+    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    a = core.abs()\n}\n";
+    assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
 }
 
 #[test]

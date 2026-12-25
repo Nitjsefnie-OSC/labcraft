@@ -714,6 +714,11 @@ pub(super) fn node_beside_an_output() -> String {
     beside_an_output("            y = core.abs(x)\n", "    node y at (16, 24) view compact\n    wire x -> y via (8, 32)\n")
 }
 
+/// `text`, where the wire that ends at the output `y` has its entry by the second name that `z = m` gives it (spec 11).
+pub(super) fn by_a_second_name(text: &str) -> String {
+    text.replace("    y = m\n", "    z = m\n    y = m\n").replace("    wire m -> y via (200, 40)\n", "    wire z -> y via (300, 40)\n")
+}
+
 /// Commands.md 9.6: a node surrounded, whose name `d = x` has too, gives that name to the structure, or keeps it where nothing
 /// outside reads it. The structure in the first case, the node in the second, gets a label for that name. The structure and the
 /// node have one entry each (`LC5007`), and the wire that crosses the edge loses its route.
@@ -772,6 +777,22 @@ fn a_node_surrounded_beside_a_line_of_its_name_keeps_its_entries() {
     ] {
         gives_with(&judge, &before, with_selector(surround(StructureKind::Match, nodes), "?"), &after);
     }
+}
+
+/// Spec 11: `z = m` gives the wire of `m` a second name, and `y = m` takes that wire to the output, so `wire z -> y` ends there. The
+/// node `y` of an arm, surrounded or extracted, leaves that entry where it is.
+#[test]
+fn a_node_that_goes_leaves_the_wire_to_the_output_of_its_name() {
+    let judge = Drawn(typed(&[("x", TypeKind::Other), ("y", TypeKind::Other)]));
+    let before = by_a_second_name(&node_beside_an_output());
+    let surrounded = beside_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.abs(x)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
+    );
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@8"]), "?"), &by_a_second_name(&surrounded));
+    let edited = extracted(&judge, &before, &["@8"], "take", "take.lcf");
+    let called = beside_an_output("            #y: y = take(x)\n", "    node #y at (16, 24)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&by_a_second_name(&called))));
 }
 
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the
