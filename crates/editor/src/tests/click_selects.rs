@@ -266,6 +266,18 @@ fn a_notch_is_selected_alone() {
     assert!(held.canvas.notch_focus.is_none(), "a new drawing");
 }
 
+/// The notch of `x` on the `for`, selected by a click, holds nothing that Delete removes either: not the wire of `x` to `z`, outside.
+#[test]
+fn a_notch_of_a_loop_holds_nothing_that_delete_removes() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64, xs: [f64]) -> (y: [f64], z: f64) {\n    y = for i in xs {\n        t = core.add(i, x)\n        collect t\n    }\n    z = core.abs(x)\n}\n";
+    let drawn = drawing(text, &ViewState::default());
+    let at = drawn.ports.iter().find(|port| port.notch && port.name == "x").map(wiring::centre).unwrap();
+    let mut held = Held::new(&drawn, ClickTerminal::SelectThenWire);
+    held.tap(at, 1.0);
+    assert!(held.one_selected(), "{:?}", held.shown.selection);
+    assert_eq!(held.canvas.wires_of_terminal(None), []);
+}
+
 /// A new drawing lets a terminal clicked go, whatever stands at its place in it: no other terminal takes its ring, which
 /// Delete would empty.
 #[test]
