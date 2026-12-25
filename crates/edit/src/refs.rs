@@ -125,6 +125,11 @@ pub(crate) fn split_wire(text: &str) -> Result<(String, String), EditError> {
     Ok((from.to_owned(), to.to_owned()))
 }
 
+/// Whether `@N` or the name of its line can name `statement`: a `gather` and an `until` belong to their loop, and are no node.
+pub(crate) fn is_node_line(statement: &Statement) -> bool {
+    !matches!(statement.kind, StatementKind::Gather(_, _) | StatementKind::Until(_))
+}
+
 /// The statements that a node name names.
 pub(crate) fn find_nodes(edit: &Edit, function: &Function, name: &NodeName) -> Vec<Loc> {
     if let Some(line) = name.line {
@@ -133,10 +138,7 @@ pub(crate) fn find_nodes(edit: &Edit, function: &Function, name: &NodeName) -> V
             .iter()
             .filter(|(_, at)| **at == line)
             .map(|(loc, _)| loc.clone())
-            .filter(|loc| {
-                scope::statement(function, loc)
-                    .is_some_and(|statement| !matches!(statement.kind, StatementKind::Gather(_, _) | StatementKind::Until(_)))
-            })
+            .filter(|loc| scope::statement(function, loc).is_some_and(is_node_line))
             .collect();
         found.sort();
         return found;
@@ -165,7 +167,7 @@ pub(crate) fn bears(statement: &Statement, wanted: Name, is_label: bool) -> bool
     if is_label {
         statement.label.is_some_and(|label| label.name == wanted)
     } else {
-        !matches!(statement.kind, StatementKind::Gather(_, _) | StatementKind::Until(_)) && scope::line_name(statement) == Some(wanted)
+        is_node_line(statement) && scope::line_name(statement) == Some(wanted)
     }
 }
 

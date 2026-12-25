@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, StatementKind, Terminal, TerminalRef};
+use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
 use labcraft_types::Name;
 
 use crate::add::coordinate;
@@ -44,8 +44,8 @@ fn plain(input: &str) -> String {
     }
 }
 
-/// The nodes of a text by their names, found once, when two names first differ, so that many entries stay near linear. They stay
-/// those of that moment: a command that gives a label to a node makes a new `Nodes` before it reads another entry.
+/// The nodes of a text by their names, found once, for the first name that needs them, so that many entries stay near linear. The index
+/// is not updated: after a command gives a node a label, make a new `Nodes`.
 #[derive(Default)]
 pub(crate) struct Nodes(OnceCell<Named>);
 
@@ -104,9 +104,7 @@ impl Named {
         let entries = fragment::entry_index(function, &index);
         let mut lines: HashMap<u32, Vec<Loc>> = HashMap::new();
         for (loc, line) in &edit.lines {
-            let node = scope::statement(function, loc)
-                .is_some_and(|statement| !matches!(statement.kind, StatementKind::Gather(_, _) | StatementKind::Until(_)));
-            if node {
+            if scope::statement(function, loc).is_some_and(refs::is_node_line) {
                 lines.entry(*line).or_default().push(loc.clone());
             }
         }

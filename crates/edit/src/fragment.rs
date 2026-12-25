@@ -23,7 +23,7 @@ use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
 use crate::names::{fresh, fresh_copy, taken};
 use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots, value_places, value_slots};
-use crate::refs::{NodeName, node};
+use crate::refs::{NodeName, is_node_line, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::{EditError, Edited, Judge, MAX_COORDINATE, Point, Renamed};
 
@@ -48,7 +48,7 @@ pub(crate) fn index(function: &Function) -> Index {
         if let Some(label) = statement.label {
             found.entry((true, label.name)).or_default().push(loc.clone());
         }
-        if !matches!(statement.kind, StatementKind::Gather(_, _) | StatementKind::Until(_))
+        if is_node_line(statement)
             && let Some(name) = scope::line_name(statement)
         {
             found.entry((false, name)).or_default().push(loc);

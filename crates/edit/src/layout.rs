@@ -660,16 +660,16 @@ pub(crate) fn arrange(
     // routes, into a structure or to its `until` too. Each name stands for the wire drawn that it designates (spec 11).
     let drawn = if wires.is_empty() { Vec::new() } else { judge.wires(&edit.path, &edit.original) };
     let of_value = crate::route::by_value(&drawn);
-    let by_name = crate::route::Nodes::default();
+    let nodes_of = crate::route::Nodes::default();
     // A `yield` named with its arm keeps its automatic route (spec 11): no entry names it, and the arm settles which.
     let resolved: Vec<(&String, Option<String>)> =
-        wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &by_name, &of_value, &wire.wire))).collect();
+        wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &nodes_of, &of_value, &wire.wire))).collect();
     // A name of several nodes names none for a command (commands.md 9.2): the wire found by it is taken only when an entry has that name.
     let several = if drawn.is_empty() { HashSet::new() } else { crate::fragment::names_of_several(function) };
     for (wire, (name, drawn)) in wires.iter().zip(&resolved) {
         refs::split_wire(name).map_err(|error| error.of("wires"))?;
         let names = |item: &LayoutItem| match &item.kind {
-            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &by_name, &of_value, from, to, name, None),
+            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &nodes_of, &of_value, from, to, name, None),
             LayoutKind::Node { .. }
             | LayoutKind::OpenWire { .. }
             | LayoutKind::Frame { .. }
@@ -760,7 +760,7 @@ pub(crate) fn arrange(
         | LayoutKind::Container { .. } => true,
         LayoutKind::Wire { from, to, .. } => {
             let between = named.contains(&from.node.name) && named.contains(&to.node.name);
-            let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &by_name, &of_value, from, to, wire, drawn.as_deref()));
+            let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &nodes_of, &of_value, from, to, wire, drawn.as_deref()));
             !(whole || between || routed)
         }
     });

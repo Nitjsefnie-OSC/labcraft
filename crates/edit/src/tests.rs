@@ -2276,21 +2276,22 @@ fn a_wire_is_arranged_by_a_name_of_several_nodes_only_when_it_has_an_entry() {
 }
 
 /// Notation 2.5: when the wire that a junction lay on goes with its reader, the junction goes too, since another wire of its value is
-/// left and does not go through it. The wire of the entry `wire a -> d.a` is no other one: the drawing names it `a -> @9.a` before the
-/// command and `a -> @8.a` after, when a line above `d` went.
+/// left and does not go through it. The wire of the entry itself does not count: the drawing names it `a -> @9.a` before the command
+/// and `a -> @8.a` after, since a line above `d` went.
 #[test]
 fn a_junction_goes_with_its_trunk_when_the_line_of_its_node_changes() {
     let program = |lines: &str, via: &str| {
         let lines = format!("    a = core.abs(x)\n{lines}    d = core.add(a, 1)\n");
         structures::beside_a_second_name(&lines, "d", &format!("    wire a -> d.a via {via}\n"))
     };
-    let other = drawn("a -> c.x", &[(0, 60), (40, 60)]);
+    let (trunk, other) = ("    b = core.mul(a, 1)\n", "    cc = core.abs(a)\n");
+    let into_cc = drawn("a -> cc.x", &[(0, 60), (40, 60)]);
     let into_d = |name: &str| drawn(name, &[(0, 40), (8, 40), (8, 88), (40, 88)]);
-    let before = vec![drawn("a -> b.x", &[(0, 40), (40, 40)]), other.clone(), into_d("a -> @9.a")];
-    let judge = Drawn { by_text: vec![("    b = core.abs(a)\n", before), ("fn f", vec![other, into_d("a -> @8.a")])] };
-    let text_before = program("    b = core.abs(a)\n    c = core.abs(a)\n", "(8, 40) (8, 88)");
+    let before = vec![drawn("a -> b.a", &[(0, 40), (40, 40)]), into_cc.clone(), into_d("a -> @9.a")];
+    let judge = Drawn { by_text: vec![(trunk, before), ("fn f", vec![into_cc, into_d("a -> @8.a")])] };
+    let text_before = program(&format!("{trunk}{other}"), "(8, 40) (8, 88)");
     let edited = run_judged(&judge, &text_before, delete(&["b"])).unwrap_or_else(|error| panic!("{error:?}"));
-    assert_eq!(edited.texts.get(FILE), Some(&text(&program("    c = core.abs(a)\n", "(8, 88)"))));
+    assert_eq!(edited.texts.get(FILE), Some(&text(&program(other, "(8, 88)"))));
 }
 
 /// The program of the two tests of a junction on the wire of `a` to `d`, which the drawing names by its line since `twin`, a line of an
