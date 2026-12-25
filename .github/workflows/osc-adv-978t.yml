@@ -79,15 +79,13 @@ jobs:
         text = head + "fn f(x: f64, c: bool) -> (y: [f64]) {\n    a0 = core.abs(x)\n" + "\n".join(body + fill + arm) + "\n    y = zm\n}\n\nlayout {\n"
         text += "    node a0 at (40, 40)\n" + "".join(f"    wire {name} -> y.{i} via (8, {8 + i})\n" for i, name in enumerate(v)) + "}\n"
         open(out + "/output.lcf", "w").write(text)
-        # The entries of output.lcf by a second name, bound in the arm: the node of the array and the output have the same wires.
-        few = 10000
-        v = [f"v{i:05}" for i in range(few)]
-        k = [f"k{i:05}" for i in range(few)]
-        lines = [f"    {name} = core.abs(x)" for name in v] + ["    zm = match c {", "        true => {"]
-        lines += [f"            {a} = {b}" for a, b in zip(k, v)]
-        lines += ["            y = [" + ", ".join(k) + "]", "            yield y", "        }", "        false => yield [x]", "    }", "    y = [" + ", ".join(v) + "]"]
-        text = head + "fn f(x: f64, c: bool) -> (y: [f64]) {\n    a0 = core.abs(x)\n" + "\n".join(lines) + "\n}\n\nlayout {\n    node a0 at (40, 40)\n"
-        open(out + "/second.lcf", "w").write(text + "".join(f"    wire {name} -> y.{i} via (8, {8 + i})\n" for i, name in enumerate(k)) + "}\n")
+        # Many second names of the value of the output, bound in the arm, beside a node that has the name of the output.
+        many = 20000
+        k = [f"k{i:05}" for i in range(many)]
+        lines = ["    m = core.abs(x)", "    zm = match c {", "        true => {"] + [f"            {name} = m" for name in k]
+        lines += ["            y = core.abs(k00000)", "            yield y", "        }", "        false => yield x", "    }", "    y = m"]
+        text = head + "fn f(x: f64, c: bool) -> (y: f64) {\n    a0 = core.abs(x)\n" + "\n".join(lines) + "\n}\n\nlayout {\n    node a0 at (40, 40)\n"
+        open(out + "/second.lcf", "w").write(text + "".join(f"    wire {name} -> y via (8, {8 + i})\n" for i, name in enumerate(k)) + "}\n")
         # One name bound in many bodies, beside many entries that start at it.
         for bodies, entries in ((2000, 40000), (4000, 80000), (10000, 60000)):
             q = [f"q{i:05}" for i in range(bodies)]
