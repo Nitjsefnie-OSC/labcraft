@@ -80,8 +80,27 @@ fn label_base(edit: &Edit, function: &Function, loc: &Loc) -> String {
 
 /// The designation of the node at `loc`, after giving it a label when the section could not name it: a node with no
 /// name, or with a name of several bodies (commands.md 9.2; decision of the owner, 2026-11-17). The label is the name of
-/// its line or of what it calls, numbered when another label has it (N-14).
+/// its line or of what it calls, numbered when another label has it (N-14). When the other lines of that name only give a new
+/// name or have a label, the entries that named the node by its line name it by the label.
 pub(crate) fn designate(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
+    let function = edit.body_function()?;
+    if let Some(found) = designation(edit, function, loc) {
+        return Ok(found);
+    }
+    let line_name = scope::statement(function, loc).and_then(scope::line_name).filter(|name| {
+        let parsed = NodeName { text: edit.text(*name).to_owned(), is_label: false, line: None };
+        refs::designates(edit, function, &parsed, loc)
+    });
+    let found = designate_new(edit, loc, labelled)?;
+    if let Some(line_name) = line_name {
+        crate::rename::by_label(edit, line_name, found.name);
+    }
+    Ok(found)
+}
+
+/// As [`designate`], but the entries stay as they are: for a structure or a call that takes the place of nodes, and for the nodes
+/// put in that structure. An entry of their name is that of the node before the command, which writes new ones.
+pub(crate) fn designate_new(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
     let function = edit.body_function()?;
     if let Some(found) = designation(edit, function, loc) {
         return Ok(found);

@@ -5,12 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use labcraft_graph::{Arg, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
+use labcraft_graph::{Arg, Decl, Function, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind, Terminal, TerminalRef};
 use labcraft_types::Name;
 
 use crate::add::read_constant;
 use crate::model::Edit;
 use crate::names::{given, rename, taken};
+use crate::places::reads;
 use crate::refs::{NodeName, find_nodes, nearest, node};
 use crate::scope::{self, Bound};
 use crate::wire::{edit_node_text, forget_wire, format_call, place_arg, statement_node, step_five, template_of};
@@ -128,9 +129,10 @@ pub(crate) fn set_label(edit: &mut Edit, line: u32, label: &str, edited: &mut Ed
     Ok(())
 }
 
-/// The `node` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name it by
-/// `label`; a wire that starts at a value keeps its value (spec 11).
-fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
+/// The `node` and `frame … size` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name
+/// it by `label`; a wire that starts at a value keeps its value, and one that ends at an output of the function its end (spec 11).
+pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
+    let Decl::Function(function) = &edit.file.decl else { return };
     let Some(layout) = &mut edit.file.layout else { return };
     for item in &mut layout.items {
         match &mut item.kind {
@@ -145,13 +147,30 @@ fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
                     node.name = label;
                 }
             }
-            LayoutKind::Wire { to, .. } => {
-                if !to.node.is_label && to.node.name == line_name {
+            LayoutKind::Wire { from, to, .. } => {
+                if !to.node.is_label && to.node.name == line_name && !ends_at_output(function, from, to) {
                     to.node.is_label = true;
                     to.node.name = label;
                 }
             }
         }
+    }
+}
+
+/// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at a node of that name: the
+/// value `from` goes there, by the line `y = from` or an element of `y = [from, …]`, or as the output `y` of a node (spec 11).
+fn ends_at_output(function: &Function, from: &TerminalRef, to: &TerminalRef) -> bool {
+    let output = to.node.name;
+    if from.node.is_label || !function.signature.outputs.iter().any(|found| found.name == output) {
+        return false;
+    }
+    let line = function.body.statements.iter().find(|line| scope::targets(line).contains(&output));
+    match line.map(|line| &line.kind) {
+        Some(StatementKind::Binding { value: Rhs::Operand(operand), .. }) => {
+            let element = matches!((operand, to.terminal), (Operand::Array(..), Some(Terminal::Place(_))));
+            (to.terminal.is_none() || element) && reads(operand, from.node.name)
+        }
+        _ => to.terminal.is_none() && from.node.name == output,
     }
 }
 

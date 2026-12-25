@@ -12,7 +12,7 @@ use labcraft_types::Name;
 use crate::delete::{inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
-use crate::layout::{Designation, Look, designate, designation, pick_place, point_of, shown};
+use crate::layout::{Designation, Look, designate, designate_new, designation, pick_place, point_of, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, taken_for_a_value};
 use crate::places::{operand_mut, rename_read, value_places, value_slots};
@@ -498,13 +498,13 @@ pub(crate) fn surround(
         // A label only where the section cannot name the node as it is.
         let named = match fragment::designated(&nodes_now, edit.body_function()?, &loc) {
             Some(named) => named,
-            None => designate(edit, &loc, &mut labelled)?,
+            None => designate_new(edit, &loc, &mut labelled)?,
         };
         let inner = Point { x: at.x - corner.x, y: at.y - corner.y };
         crate::add::in_range(inner, if given.at.is_some() { "at" } else { "nodes" })?;
         held.insert(push_entry(edit, named, inner, *look)?);
     }
-    let named = designate(edit, &structure_loc, &mut labelled)?;
+    let named = designate_new(edit, &structure_loc, &mut labelled)?;
     let structure_shown = shown(edit, named);
     if given.at.is_some() || !placed.is_empty() {
         push_entry(edit, named, corner, Look::default())?;
