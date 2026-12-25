@@ -470,6 +470,28 @@ fn a_structure_dragged_beside_a_line_of_its_name_keeps_its_size() {
     assert_eq!(text_of(&harness, path()), before);
 }
 
+/// Commands.md 9.6 and spec 11: an arm gives the name `n` to a wire, so the canvas names the node `n` by its line, and `node n` is
+/// still its entry. "Surround with loop" puts the node in the corner of the loop with a label and the view of that entry, and one
+/// undo gives the text back.
+#[test]
+fn a_node_surrounded_beside_a_line_of_its_name_keeps_its_view() {
+    let lines = "    #m: _ = match on {\n        true => {\n            n = raw\n        }\n        false => {\n        }\n    }\n    n = core.mul(raw, 3.0)\n    value =";
+    let layout = LAYOUT
+        .replace("layout {\n", "layout {\n    node #m at (480, 280)\n")
+        .replace("    node value", "    node n at (160, 280) view compact\n    node value");
+    let before = format!("{}{layout}", H.replace("    value =", lines));
+    let mut harness = on(&before, Prefs::default());
+    let (node, _) = canvas_element(&harness, "@22, core.mul");
+    click_at(&mut harness, node, Modifiers::NONE);
+    harness.state_mut().ide.ask("ide.surround_loop");
+    steps(&mut harness, 4);
+    let after = text_of(&harness, path());
+    assert!(after.contains("_ = loop {\n        #n: n = core.mul(raw, 3.0)\n        until ?\n    }\n"), "{after}");
+    assert!(after.contains("    node #n at (0, 0) view compact\n"), "{after}");
+    undo(&mut harness);
+    assert_eq!(text_of(&harness, path()), before);
+}
+
 /// The structures are the first group of `Palette` (notation 2.7, ide.md 4): a click takes the tool, a drag places the
 /// structure at its default size where it is dropped.
 #[test]

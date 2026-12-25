@@ -3,6 +3,7 @@
 
 use labcraft_types::Limits;
 
+use super::structures::{SIZED, beside_a_second_name, node_beside_an_output, two_beside_a_second_name};
 use super::{FILE, TWO, Table, gives, refused, text};
 use crate::{EditError, Files, Op, Point, Renamed};
 
@@ -214,6 +215,51 @@ fn a_copy_keeps_the_route_of_an_order_wire() {
     ] {
         assert!(copied.contains(line), "{line:?} in {copied}");
     }
+}
+
+/// Spec 11: `d = x` and `ys = v` only give a wire a second name, so the entries of `d` and `ys` are those of the nodes copied: the
+/// view, the size of the frame, and the wire between the two nodes, counted from their corner.
+#[test]
+fn a_copy_of_a_node_beside_a_line_of_its_name_has_its_entries() {
+    let two = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    a = core.abs()\n    d = core.add(a, 1)\n}\n\nlayout {\n    node a at (0, 0)\n    node d at (120, 0) view compact\n    wire a -> d.a via (80, 16)\n}\n";
+    assert_eq!(copy(&two_beside_a_second_name("d"), &["a", "@7"]).as_deref(), Ok(two));
+    let sized = "labcraft 1\n\nfn clipboard() -> () {\n    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n}\n\nlayout {\n    frame ys size (320, 200)\n    node ys at (0, 0)\n}\n";
+    assert_eq!(copy(SIZED, &["@11"]).as_deref(), Ok(sized));
+}
+
+/// A node copied with the structure that holds the line `d = w` keeps its entries, in the copy and once pasted, (400, 200) further.
+#[test]
+fn a_node_copied_with_a_line_of_its_name_is_pasted_with_its_entries() {
+    let before = beside_a_second_name(
+        "    w = core.abs(x)\n    d = core.add(w, 1)\n",
+        "d",
+        "    node d at (160, 80) view compact\n    node m at (280, 80)\n    node w at (40, 80)\n    wire w -> d.a via (120, 96)\n",
+    )
+    .replace("d = x", "d = w");
+    let nodes = "    w = core.abs()\n    d = core.add(w, 1)\n    m = match ? {\n        true => {\n            d = w\n            yield d\n        }\n        false => yield d\n    }\n";
+    let copied = format!(
+        "labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{nodes}}}\n\nlayout {{\n    node d at (120, 0) view compact\n    node m at (240, 0)\n    node w at (0, 0)\n    wire w -> d.a via (80, 16)\n}}\n"
+    );
+    assert_eq!(copy(&before, &["w", "@7", "m"]).as_deref(), Ok(copied.as_str()));
+    gives(
+        TWO,
+        paste(&copied, 400, 200),
+        &format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{nodes}    y = b\n}}\n\nlayout {{\n    node d at (520, 200) view compact\n    node m at (640, 200)\n    node w at (400, 200)\n    wire w -> d.a via (480, 216)\n}}\n"
+        ),
+    );
+}
+
+/// `y` is taken, so both lines `y` of the fragment are `y2` (N-14), and `node y` is the entry of the one that draws a node. The wire
+/// `m -> y` ends at the output of the fragment, which is not pasted, so its entry stays behind.
+#[test]
+fn a_paste_takes_the_entry_of_a_node_and_leaves_that_of_the_output_of_its_name() {
+    let fragment = text(&node_beside_an_output());
+    gives(
+        TWO,
+        paste(&fragment, 400, 200),
+        "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    m = match ? {\n        true => {\n            y2 = core.abs()\n            yield y2\n        }\n        false => yield ?\n    }\n    y2 = m\n    y = b\n}\n\nlayout {\n    node y2 at (16, 24) view compact\n}\n",
+    );
 }
 
 #[test]
