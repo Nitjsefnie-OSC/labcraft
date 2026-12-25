@@ -9,6 +9,7 @@ use labcraft_format::{is_name, read};
 use labcraft_graph::{Arg, Decl, LayoutKind, OrderRef, Rhs, Statement, StatementKind, Target};
 use labcraft_types::{Limits, Name};
 
+use crate::bindings::OutputWires;
 use crate::fragment::{self, Clipped};
 use crate::layout::{Look, designate_new, shown};
 use crate::model::Edit;
@@ -484,6 +485,7 @@ fn call_statement(
 fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &HashSet<Loc>) {
     let nodes_of = fragment::index(function);
     let entries_of = fragment::entry_index(function, &nodes_of);
+    let outputs = OutputWires::of(function);
     let values_inside: HashSet<Name> = scope::values(function)
         .into_iter()
         .filter(|value| matches!(&value.bound, Bound::Line(loc, _) | Bound::Head(loc, _) if held.contains(loc)))
@@ -505,7 +507,7 @@ fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &Hash
         LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => !is_held(fragment::named_by(&entries_of, node)),
         LayoutKind::Wire { from, to, .. } => {
             let from_inside = if from.node.is_label { labels_inside.contains(&from.node.name) } else { values_inside.contains(&from.node.name) };
-            !from_inside && !is_held(fragment::end_of(function, &nodes_of, &entries_of, from, to))
+            !from_inside && !is_held(fragment::end_of(&outputs, &nodes_of, &entries_of, from, to))
         }
         LayoutKind::OpenWire { from, .. } => stays.contains(from),
         LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => true,

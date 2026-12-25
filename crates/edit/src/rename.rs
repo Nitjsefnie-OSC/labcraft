@@ -5,13 +5,13 @@
 
 use std::collections::BTreeSet;
 
-use labcraft_graph::{Arg, Decl, Function, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind, Terminal, TerminalRef};
+use labcraft_graph::{Arg, Decl, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
 use labcraft_types::Name;
 
 use crate::add::read_constant;
+use crate::bindings::OutputWires;
 use crate::model::Edit;
 use crate::names::{given, rename, taken};
-use crate::places::reads;
 use crate::refs::{NodeName, find_nodes, nearest, node};
 use crate::scope::{self, Bound};
 use crate::wire::{edit_node_text, forget_wire, format_call, place_arg, statement_node, step_five, template_of};
@@ -134,6 +134,7 @@ pub(crate) fn set_label(edit: &mut Edit, line: u32, label: &str, edited: &mut Ed
 pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
     let Decl::Function(function) = &edit.file.decl else { return };
     let Some(layout) = &mut edit.file.layout else { return };
+    let outputs = OutputWires::of(function);
     for item in &mut layout.items {
         match &mut item.kind {
             LayoutKind::Frame { node: None, .. }
@@ -148,29 +149,12 @@ pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
                 }
             }
             LayoutKind::Wire { from, to, .. } => {
-                if !to.node.is_label && to.node.name == line_name && !ends_at_output(function, from, to) {
+                if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to) {
                     to.node.is_label = true;
                     to.node.name = label;
                 }
             }
         }
-    }
-}
-
-/// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at a node of that name: the
-/// value `from` goes there, by the line `y = from` or an element of `y = [from, …]`, or as the output `y` of a node (spec 11).
-pub(crate) fn ends_at_output(function: &Function, from: &TerminalRef, to: &TerminalRef) -> bool {
-    let output = to.node.name;
-    if from.node.is_label || !function.signature.outputs.iter().any(|found| found.name == output) {
-        return false;
-    }
-    let line = function.body.statements.iter().find(|line| scope::targets(line).contains(&output));
-    match line.map(|line| &line.kind) {
-        Some(StatementKind::Binding { value: Rhs::Operand(operand), .. }) => {
-            let element = matches!((operand, to.terminal), (Operand::Array(..), Some(Terminal::Place(_))));
-            (to.terminal.is_none() || element) && reads(operand, from.node.name)
-        }
-        _ => to.terminal.is_none() && from.node.name == output,
     }
 }
 

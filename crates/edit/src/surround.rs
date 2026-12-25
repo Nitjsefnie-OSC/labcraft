@@ -9,6 +9,7 @@ use labcraft_format::{is_name, read};
 use labcraft_graph::{Attached, Carry, Clause, ClauseKind, Gather, HOLE, Id, LayoutKind, Operand, Path, Rhs, Statement, StatementKind, Target};
 use labcraft_types::Name;
 
+use crate::bindings::OutputWires;
 use crate::delete::{inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
@@ -17,7 +18,6 @@ use crate::model::Edit;
 use crate::names::{fresh, rename, taken_for_a_value};
 use crate::places::{operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
-use crate::rename::ends_at_output;
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, names_in, node_name_of, type_now};
 use crate::{EditError, Edited, Judge, Point, Renamed, StructureKind, TypeKind, ValueType, VariantShape};
@@ -334,6 +334,7 @@ pub(crate) fn surround(
     // frame, when the wire is in their frame), across the edge (gone), or neither. An open wire goes with the node
     // surrounded that gives its value (commands.md 9.11).
     let owned = crate::open::owners(edit, &function);
+    let output_wires = OutputWires::of(&function);
     let classes: Vec<Option<bool>> = edit
         .file
         .layout
@@ -350,7 +351,7 @@ pub(crate) fn surround(
             let end = (to.node.is_label, to.node.name);
             let several = nodes_of.get(&end).is_some_and(|lines| lines.len() > 1);
             let to_nodes =
-                if several && ends_at_output(&function, from, to) { &[][..] } else { entries_of.get(&end).map(Vec::as_slice).unwrap_or_default() };
+                if several && output_wires.takes(from, to) { &[][..] } else { entries_of.get(&end).map(Vec::as_slice).unwrap_or_default() };
             let to_inside = !to_nodes.is_empty() && to_nodes.iter().all(|loc| held_nodes.contains(loc));
             let to_top = to_nodes.iter().all(|loc| selected.contains(&loc.index) && loc.body == frame);
             match (from_inside, to_inside) {

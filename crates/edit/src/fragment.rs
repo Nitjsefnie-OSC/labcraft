@@ -4,7 +4,8 @@
 //! hole (9.1), and what the fragment names that the function has already gets a suffix (N-14).
 //!
 //! Each runs in a time near linear in the size of the function: the nodes, and those that the entries of `layout` name, are found
-//! through one index of the lines, and the renames of a paste are one pass.
+//! through one index of the lines, the wires that end at an output through one table of the values ([`OutputWires`]), and the renames
+//! of a paste are one pass.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -16,13 +17,13 @@ use labcraft_graph::{
 use labcraft_types::{Name, Report};
 
 use crate::add::{coordinate, in_range};
+use crate::bindings::OutputWires;
 use crate::delete::{label_readers, readers, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
 use crate::names::{fresh, fresh_copy, taken};
 use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots, value_places, value_slots};
 use crate::refs::{NodeName, node};
-use crate::rename::ends_at_output;
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::{EditError, Edited, Judge, MAX_COORDINATE, Point, Renamed};
 
@@ -79,8 +80,8 @@ pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> 
 
 /// The node where the `wire` entry `from -> to` ends, through `index` and its [`entry_index`]. Of several lines of the name of `to`,
 /// none when the entry ends at the output of the function that has that name.
-pub(crate) fn end_of<'i>(function: &Function, index: &'i Index, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<&'i Loc> {
-    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|_| !ends_at_output(function, from, to)))
+pub(crate) fn end_of<'i>(outputs: &OutputWires<'_>, index: &'i Index, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<&'i Loc> {
+    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|_| !outputs.takes(from, to)))
 }
 
 /// How the `layout` section names the node at `loc`, as `layout::designation` does, through the index; through an [`entry_index`],
@@ -160,7 +161,7 @@ pub(crate) fn needed(edit: &Edit, uses: &[Use]) -> Result<Vec<Use>, EditError> {
 
 /// The names that an operand reads: each value, the first segment of a path (`step` in `step.low`), `[x]`. With `bare`,
 /// only a name alone, as a value is read (`x`, not the `Verdict` of `Verdict.Pass`).
-fn read_names(operand: &Operand, bare: bool, found: &mut Vec<Name>) {
+pub(crate) fn read_names(operand: &Operand, bare: bool, found: &mut Vec<Name>) {
     match operand {
         Operand::Path(path) if !bare || path.rest.is_empty() => found.push(path.first),
         Operand::Bracket(_, unit) if !bare => found.extend(bracket_name(unit)),
@@ -317,6 +318,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
     let labels_inside: HashSet<Name> = scope::labels(function).into_iter().filter(|(_, loc)| held.contains(loc)).map(|(label, _)| label).collect();
 
     let entries_of = entry_index(function, &nodes_of);
+    let outputs = OutputWires::of(function);
     // The entries of `layout` of what is copied, each read once: the place and the view of a node, the route of a wire
     // between the nodes selected or inside what they hold (an order wire from a label too), with whether it is in the
     // frame of the selection.
@@ -351,7 +353,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
                 }
             }
             LayoutKind::Wire { from, to, .. } => {
-                let Some(loc) = end_of(function, &nodes_of, &entries_of, from, to).filter(|loc| held.contains(*loc)) else { continue };
+                let Some(loc) = end_of(&outputs, &nodes_of, &entries_of, from, to).filter(|loc| held.contains(*loc)) else { continue };
                 let source = if from.node.is_label { &labels_inside } else { &bound_inside };
                 if source.contains(&from.node.name) {
                     wires.push((item.clone(), loc.body.len() == frame));
@@ -751,6 +753,7 @@ fn prepare(
     let function = edit.body_function()?.clone();
     let nodes_of = index(&function);
     let entries_of = entry_index(&function, &nodes_of);
+    let outputs = OutputWires::of(&function);
     let bound: HashSet<Name> = scope::values(&function).into_iter().filter(|value| value.bound != Bound::Input).map(|value| value.name).collect();
     let labels: HashSet<Name> = scope::labels(&function).into_iter().map(|(label, _)| label).collect();
     let mut kept: Vec<(LayoutItem, bool)> = Vec::new();
@@ -762,7 +765,7 @@ fn prepare(
                 continue;
             }
             LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => (named_by(&entries_of, node), None),
-            LayoutKind::Wire { from, to, .. } => (end_of(&function, &nodes_of, &entries_of, from, to), Some(from.node)),
+            LayoutKind::Wire { from, to, .. } => (end_of(&outputs, &nodes_of, &entries_of, from, to), Some(from.node)),
             LayoutKind::OpenWire { from, .. } => {
                 match owned.get(from).map(|value| &value.bound) {
                     Some(Bound::Line(loc, _)) => kept.push((item, loc.body.is_empty())),
