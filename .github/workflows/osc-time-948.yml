@@ -1,0 +1,73 @@
+# OSC: the time of a drawing with many second names, by the code of `main` and by a branch, on one runner.
+name: OSC time of 948
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build both
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/after"
+        git fetch -q https://github.com/corail-labs/labcraft '${{ inputs.base_ref }}'
+        git checkout -q '${{ inputs.base_ref }}'
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/before"
+    - name: Time
+      shell: bash
+      run: |
+        set -uo pipefail
+        cat > "$RUNNER_TEMP/make.py" <<'PY'
+        import os, sys
+        root = sys.argv[1]
+        limits = "labcraft 1\n\ntype Limits = struct { low: f64, high: f64 }\n"
+        head = "labcraft 1\n\nuse core\n\nfn main(s: Limits) -> (y: f64) {\n"
+        def program(name, lines):
+            os.makedirs(f"{root}/{name}")
+            open(f"{root}/{name}/Limits.lct", "w").write(limits)
+            open(f"{root}/{name}/main.lcf", "w").write(head + "".join(f"    {line}\n" for line in lines) + "}\n")
+        n = 20000
+        program("chain", ["m00000 = s.low"] + [f"m{k:05} = m{k - 1:05}" for k in range(1, n)] + [f"y = core.abs(m{n - 1:05})"])
+        program("unread", [f"m{k:05} = s.low" for k in range(n)] + ["y = core.abs(m00000)"])
+        r = 1500
+        program("read", [f"m{k:05} = s.low" for k in range(r)] + ["t00000 = core.abs(m00000)"] + [f"t{k:05} = core.add(m{k:05}, t{k - 1:05})" for k in range(1, r)] + [f"y = core.abs(t{r - 1:05})"])
+        PY
+        python3 "$RUNNER_TEMP/make.py" "$RUNNER_TEMP/p"
+        for name in chain unread read; do
+          for turn in 1 2 3; do
+            for side in before after; do
+              start=$(date +%s.%N)
+              timeout 300 "$RUNNER_TEMP/$side" diagram --svg --out "$RUNNER_TEMP/out/$side/$name" "$RUNNER_TEMP/p/$name" > "$RUNNER_TEMP/log" 2>&1
+              code=$?
+              printf 'TIME %s %s turn %s: %.2f s, exit %s, %s\n' "$name" "$side" "$turn" "$(echo "$(date +%s.%N) - $start" | bc)" "$code" "$(head -c 160 "$RUNNER_TEMP/log" | tr '\n' ' ')"
+            done
+          done
+        done
