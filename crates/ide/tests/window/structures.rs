@@ -565,6 +565,31 @@ fn a_handle_from_an_output_is_previewed_on_the_name_that_its_value_has_or_gets()
     }
 }
 
+/// A new `for` held as the tool while another program writes the file is previewed under the title that the command writes then
+/// (notation 2.7, "The preview is the frame itself"). By hand from commands.md 9.6 and N-14: from a hole, the element is named
+/// `item`; the write gives the function an input `item`, so the element is `item2`.
+#[test]
+fn a_for_held_while_the_file_changes_is_previewed_under_the_title_written() {
+    let mut harness = on_h();
+    choose(&mut harness, "for");
+    assert!(says(&harness, "for: click the first corner"), "the tool is taken");
+    let text = H.replace("    raw: f64,\n", "    raw: f64,\n    item: f64,\n");
+    harness.state().host.memory.put(path(), format!("{text}{LAYOUT}"));
+    redrawn(&mut harness);
+    assert!(shows(&harness, "input item, f64"), "the window shows the text of the other program");
+    assert!(says(&harness, "for: click the first corner"), "the tool is still held");
+    let (from, to) = (unit(&harness, EMPTY), unit(&harness, (320.0, 320.0)));
+    click_at(&mut harness, from, Modifiers::NONE);
+    harness.input_mut().events.push(egui::Event::PointerMoved(to));
+    steps(&mut harness, 2);
+    assert!(says(&harness, "for: click the second corner"), "the first corner is put");
+    let previewed: Vec<&str> = ["for item in ?", "for item2 in ?"].into_iter().filter(|title| paints(&harness, title)).collect();
+    click_at(&mut harness, to, Modifiers::NONE);
+    steps(&mut harness, 4);
+    assert_eq!(without(&harness, "    #for_node: _ = for item2 in ? {}\n"), text, "the title written");
+    assert_eq!(previewed, ["for item2 in ?"], "the title previewed before the second corner");
+}
+
 /// "Make it a carry" of the context menu of the notch of `k` on a `for` (notation 2.6, #785), the example of the issue: the
 /// text written by hand from spec 6.2, R-3 and N-14, in one step that undo takes back byte for byte.
 #[test]
