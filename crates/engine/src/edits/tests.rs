@@ -2731,6 +2731,20 @@ fn a_for_drawn_on_a_wire_around_a_node_counts_the_unit_of_its_element() {
     }
 }
 
+/// The size of a `for` around one node that reads a wire by a second name counts the notch of that name, which shows what its line
+/// reads: `a`, 6.02 wide, not `measured`. By hand as above: 12, the 6.02 of `x` or of `a`, 8, 16 and 3 are 45.02, so the block starts
+/// at 48; then come its 40, 3 and 16, 107, so 112 on the grid of 8. No notch would leave out the channel of 16: 29.02, 32, then 91, 96.
+/// The 48.16 of `measured` would give 87.16, 88, then 147, 152.
+#[test]
+fn a_for_drawn_around_a_node_that_reads_a_second_name_is_written_as_previewed() {
+    let before = "labcraft 1\n\nfn h(a: f64, xs: [f64]) -> () {\n    measured = a\n    b = g(measured)\n}\n\nlayout {\n    node b at (160, 160)\n}\n";
+    let taken = BTreeSet::from(["a", "b", "measured", "xs"].map(str::to_owned));
+    let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &taken);
+    let (after, width, least) = a_for_around_b(before, &head, "xs");
+    assert!(after.contains(" = for x in xs {") && after.contains("    measured = a\n"), "{after}");
+    assert_eq!((width, least), (112, 112), "{after}");
+}
+
 /// A `for` over an output without a name, around one node: the command names the output first, and the title and the size are
 /// those previewed. By hand from commands.md 9.6 and N-14: `xs` is taken, so the output is `xs2`, which has no final `s`, and the
 /// element is `item`, 24.08 wide. From the left edge, 12, that name, 8, the channel of the wire of `a`, 16, and the half terminal

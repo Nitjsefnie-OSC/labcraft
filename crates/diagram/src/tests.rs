@@ -11,6 +11,7 @@ mod open;
 mod panel;
 mod preview;
 mod reframing;
+mod surrounding;
 
 use std::borrow::Cow;
 
@@ -3397,6 +3398,16 @@ fn the_drawing_judges_a_wire_by_scope_and_by_family() {
     // Out of the loop, the loop takes the value out (commands.md 6.7, `through`): its body is the one exit.
     let out = verdict_of(&drawing, "d", len);
     assert!(matches!(&out, crate::Verdict::Takes { exits, .. } if exits.len() == 1), "{out:?}");
+}
+
+/// Spec R-3: in the arm, the line `k = x` binds `k`, and hides the outer `k` though it draws no node. A wire from the outer `k`
+/// to `b.b` would write `k` there, which reads `x`. Without that line, `b.b` takes the wire.
+#[test]
+fn a_line_that_names_a_wire_hides_the_outer_value_from_a_wire() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    k = core.neg(x)\n    y = match on {\n        true => {\n            k = x\n            b = core.add(k, 1.0)\n            yield b\n        }\n        false => yield k\n    }\n}\n";
+    assert_eq!(code_of(&verdict_of(&drawing_of(main), "k", "b.b")), "wire.out_of_scope");
+    let without = main.replace("            k = x\n", "");
+    assert_eq!(code_of(&verdict_of(&drawing_of(&without), "k", "b.b")), "takes");
 }
 
 /// Commands.md 6.7 and spec 5.2: a wire out of an arm gives the value as an output of its structure; to a node that

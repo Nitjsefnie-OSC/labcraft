@@ -108,52 +108,110 @@ fn a_wire_from_a_field_is_judged_by_its_type() {
     assert!(matches!(name.drop_on(&drawing, to, crate::wiring::Rules::default()), Some(crate::wiring::Drop::Refused(_))));
 }
 
+/// The signature, the body, the input that has the pill, the field it shows, and the start of the wire picked or why there is none.
+type PillRow = (&'static str, String, &'static str, &'static str, Result<&'static str, &'static str>);
+
+const HIDDEN: &str = "`step` cannot be seen from there: a value of the same name hides it (R-3)";
+
+/// What a click on the pill of the field `field` of the input `to` does in the function `main` of this signature and this body: the
+/// start of the wire of the list that it opens, or what it says.
+fn click_on_the_pill(signature: &str, body: &str, to: &str, field: &str) -> Result<String, String> {
+    let bench = "labcraft 1\n\ntype Bench = struct { step: Step }\n";
+    let ty = if signature.contains("xs") { "[bool]" } else { "bool" };
+    let main = format!("labcraft 1\n\nuse core\n\nfn main({signature}) -> (over: {ty}) {{\n{body}}}\n");
+    let ctx = context();
+    install_fonts(&ctx);
+    let mut canvas = Canvas::new();
+    let view = ViewState { fields: true, ..ViewState::default() };
+    let drawing = drawing_of(&[("main.lcf", &main), ("Step.lct", STEP), ("Bench.lct", bench)], &view);
+    canvas.set_drawing(drawing.clone(), false);
+    canvas.set_viewport(1.0, Vec2::ZERO);
+    frame_shown(&ctx, &mut canvas, 0.0, Vec::new(), &on_wire());
+    let input = drawing.ports.iter().find(|port| port.input && port.name == to && port.field == field);
+    let Some((x, y, width, height)) = input.and_then(|port| port.pill) else { return Err(format!("no pill of `{field}` on `{to}`")) };
+    let intents = tap(&ctx, &mut canvas, Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0, 1.0);
+    match intents.as_slice() {
+        [Intent::Say(said)] => Err(said.clone()),
+        [Intent::ListFields { offers, wire, current }] if current == field && offers.iter().any(|offer| offer.path == field && offer.fits()) => {
+            match &**wire {
+                Intent::Wire { from, .. } if **wire == wiring_of(from, to, true) => Ok(from.clone()),
+                other => Err(format!("{other:?}")),
+            }
+        }
+        other => Err(format!("{other:?}")),
+    }
+}
+
+/// Clicks on the pill of each row, and tells all those that do not give what the row says.
+#[track_caller]
+fn check_pills(rows: &[PillRow]) {
+    let mut wrong = Vec::new();
+    for (signature, body, to, field, expected) in rows {
+        let found = click_on_the_pill(signature, body, to, field);
+        if found.as_deref().map_err(String::as_str) != *expected {
+            wrong.push(format!("({signature})\n{body}found {found:?}, expected {expected:?}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} rows:\n{}", wrong.len(), rows.len(), wrong.join("\n"));
+}
+
 /// Notation 2.7: the pill of a field that a line reads (`low = step.low`) opens the same list, on the fields of the value where the
 /// wire starts, the field shown chosen by its path; the one picked is written at the reader, by the path from that value: inside a
 /// structure, that of the notch. Where a loop binds the first name of that path for itself, it would read another value (R-3): the
 /// click says so. It says too that no list opens before an edge, where only the line outside reads the field.
 #[test]
 fn a_click_on_the_pill_of_a_second_name_opens_the_fields_of_its_value() {
-    let bench = "labcraft 1\n\ntype Bench = struct { step: Step }\n";
-    let hidden = "`step` cannot be seen from there: a value of the same name hides it (R-3)";
     let on_an_edge = "A line outside the structure reads this field: change it in the view `Text`";
     let one = |lines: &str, read: &str| format!("    {lines}\n    over = core.gt(volts, {read})\n");
-    let looped = |outside: &str, bound: &str, inside: &str, read: &str| {
-        format!("{outside}    over = for {bound} in xs {{\n{inside}        t = core.gt({bound}, {read})\n        collect t\n    }}\n")
-    };
-    // The signature, the body, the input that has the pill, the field it shows, and the start of the wire picked or why there is none.
-    type Row = (&'static str, String, &'static str, &'static str, Result<&'static str, &'static str>);
-    let rows: [Row; 7] = [
+    check_pills(&[
         ("step: Step, volts: f64[V]", one("low = step.low", "low"), "over.b", "low", Ok("step")),
         ("step: Step, volts: f64[V]", one("s = step", "s.low"), "over.b", "low", Ok("step")),
         ("bench: Bench, volts: f64[V]", one("s = bench.step", "s.low"), "over.b", "step.low", Ok("bench")),
         ("step: Step, xs: [f64[V]]", looped("", "x", "        low = step.low\n", "low"), "t.b", "low", Ok("step")),
         ("bench: Bench, xs: [f64[V]]", looped("    s = bench.step\n", "x", "", "s.low"), "t.b", "low", Ok("bench.step")),
-        ("step: Step, xs: [f64[V]]", looped("    s = step\n", "step", "", "s.low"), "t.b", "low", Err(hidden)),
+        ("step: Step, xs: [f64[V]]", looped("    s = step\n", "step", "", "s.low"), "t.b", "low", Err(HIDDEN)),
         ("step: Step, xs: [f64[V]]", looped("    low = step.low\n", "x", "", "low"), "", "low", Err(on_an_edge)),
-    ];
-    for (signature, body, to, field, expected) in rows {
-        let ty = if signature.contains("xs") { "[bool]" } else { "bool" };
-        let main = format!("labcraft 1\n\nuse core\n\nfn main({signature}) -> (over: {ty}) {{\n{body}}}\n");
-        let ctx = context();
-        install_fonts(&ctx);
-        let mut canvas = Canvas::new();
-        let view = ViewState { fields: true, ..ViewState::default() };
-        let drawing = drawing_of(&[("main.lcf", &main), ("Step.lct", STEP), ("Bench.lct", bench)], &view);
-        canvas.set_drawing(drawing.clone(), false);
-        canvas.set_viewport(1.0, Vec2::ZERO);
-        frame_shown(&ctx, &mut canvas, 0.0, Vec::new(), &on_wire());
-        let input = drawing.ports.iter().find(|port| port.input && port.name == to && !port.field.is_empty());
-        assert_eq!(input.map(|port| port.field.as_str()), Some(field), "{main}");
-        let (x, y, width, height) = input.and_then(|port| port.pill).unwrap();
-        let intents = tap(&ctx, &mut canvas, Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0, 1.0);
-        match (expected, intents.as_slice()) {
-            (Ok(from), [Intent::ListFields { offers, wire, current }]) => {
-                assert_eq!(**wire, wiring_of(from, to, true), "{main}");
-                assert!(current == field && offers.iter().any(|offer| offer.path == field && offer.fits()), "{offers:?}\n{main}");
-            }
-            (Err(why), [Intent::Say(said)]) => assert_eq!(said, why, "{main}"),
-            _ => panic!("{intents:?}\n{main}"),
-        }
-    }
+    ]);
+}
+
+/// A `for` that binds `bound` and compares it with `read`, after the lines `outside` of the function and `inside` of its body.
+fn looped(outside: &str, bound: &str, inside: &str, read: &str) -> String {
+    format!("{outside}    over = for {bound} in xs {{\n{inside}        t = core.gt({bound}, {read})\n        collect t\n    }}\n")
+}
+
+/// Spec R-3: a line that only gives a second name (`step = spare`) draws no node, and hides the outer value of that name in its body
+/// and in those inside that body. There, a path from the outer value would read another value: the click on the pill says so, whether
+/// the line is in the body of the reader or in one further out, and also when the line gives the same value again (`step = m`). A line
+/// of another arm hides nothing, and a second name that the reader sees opens the fields of its value.
+#[test]
+fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
+    let one = "step: Step, spare: Step, on: bool, volts: f64[V]";
+    let many = "step: Step, spare: Step, on: bool, volts: f64[V], was: [bool], xs: [f64[V]]";
+    let arm = |inside: &str, read: &str, other: &str| {
+        format!(
+            "    m = step\n    over = match on {{\n        true => {{\n{inside}            t = core.gt(volts, {read})\n            yield t\n        }}\n        {other}\n    }}\n"
+        )
+    };
+    let no = "false => yield false";
+    let other_arm = "false => {\n            step = spare\n            u = core.lt(volts, step.low)\n            yield u\n        }";
+    // The reader is in a `for` of the arm, after the lines `inside` of the arm and before those `after` it.
+    let deep = |outside: &str, inside: &str, read: &str, after: &str| {
+        format!(
+            "{outside}    over = match on {{\n        true => {{\n{inside}            ts = for x in xs {{\n                t = core.gt(x, {read})\n                collect t\n            }}\n{after}            yield ts\n        }}\n        false => yield was\n    }}\n"
+        )
+    };
+    let line = "            step = spare\n";
+    let reads = |name: &str| format!("            u = core.gt(volts, {name}.low)\n");
+    check_pills(&[
+        (one, arm(line, "m.low", no), "t.b", "low", Err(HIDDEN)),
+        (many, looped("    m = step\n", "x", "        step = spare\n", "m.low"), "t.b", "low", Err(HIDDEN)),
+        (many, deep("    m = step\n", line, "m.low", ""), "t.b", "low", Err(HIDDEN)),
+        // The arm has two notches that show `step`, those of `m` and of `n`.
+        (many, deep("    m = step\n    n = step\n", line, "m.low", &reads("n")), "t.b", "low", Err(HIDDEN)),
+        (one, arm("            step = m\n", "step.low", no), "t.b", "low", Err(HIDDEN)),
+        (one, arm("", "m.low", other_arm), "t.b", "low", Ok("step")),
+        (one, arm(line, "step.low", no), "t.b", "low", Ok("spare")),
+        // `s` reads the `step` of the arm, which its `for` sees, beside the notch of `m`, which shows the outer `step`.
+        (many, deep("    m = step\n", "            step = spare\n            s = step\n", "s.low", &reads("m")), "t.b", "low", Ok("step")),
+    ]);
 }
