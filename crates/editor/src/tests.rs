@@ -6,7 +6,7 @@ use std::sync::Arc;
 use egui::epaint::text::{FontData, FontDefinitions};
 use egui::epaint::{ClippedShape, Shape as Painted};
 use egui::{FontFamily, Pos2, RawInput, Rect, Vec2};
-use labcraft_check::{Content, Found, Libraries, LibrarySource, Origin, SourceFile, check};
+use labcraft_check::{Checked, Content, Found, Libraries, LibrarySource, Origin, SourceFile, check};
 use labcraft_diagram::{DiagramLimits, Drawing, Drawn, ViewState, draw};
 use labcraft_types::{Interner, Limits, WireName};
 
@@ -69,6 +69,14 @@ fn stacked(text: &str) -> Arc<Drawing> {
 /// The drawing of `main.lcf` among `files`; a path `dev/open.lcf` puts a file in the sub-library `dev`, and `a/b/g.lcf`
 /// one in `a.b`.
 fn drawing_of(files: &[(&str, &str)], view: &ViewState) -> Arc<Drawing> {
+    let (checked, names) = checked_of(files);
+    let main = checked.files.iter().position(|file| file.shown == "main.lcf").unwrap();
+    let Drawn::Drawing(drawing) = draw(&checked, main, &names, view, &DiagramLimits::default()) else { panic!("not drawn") };
+    Arc::new(drawing)
+}
+
+/// The check of `files`, as [`drawing_of`] takes them.
+fn checked_of(files: &[(&str, &str)]) -> (Checked, Interner) {
     let mut names = Interner::new();
     let mut root = LibrarySource::new(String::new(), String::new(), Origin::Project);
     for (shown, text) in files {
@@ -85,9 +93,7 @@ fn drawing_of(files: &[(&str, &str)], view: &ViewState) -> Arc<Drawing> {
         }
     }
     let checked = check(root, &Nothing, &mut names, &Limits::default());
-    let main = checked.files.iter().position(|file| file.shown == "main.lcf").unwrap();
-    let Drawn::Drawing(drawing) = draw(&checked, main, &names, view, &DiagramLimits::default()) else { panic!("not drawn") };
-    Arc::new(drawing)
+    (checked, names)
 }
 
 /// A context whose own families have a face, as a host gives them, since egui is built without its default fonts:

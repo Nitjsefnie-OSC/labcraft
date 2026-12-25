@@ -502,6 +502,17 @@ fn a_wire_from_a_notch_is_that_of_the_value_read_there() {
     }
 }
 
+/// Spec R-3: the notch of `m` on `w` shows the `a` of the function, which `m = a` reads, in the body of a `for` whose clause binds an `a` of its
+/// own. A wire from that notch is that of the value read there, not of the clause: it leaves no loop.
+#[test]
+fn a_wire_from_a_notch_is_not_that_of_a_value_that_has_its_text() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(a: f64, on: bool, xs: [f64]) -> (v: f64, y: f64) {\n    m = a\n    v = core.neg(?)\n    y = for a in xs {\n        w = match on {\n            true => {\n                t = core.abs(m)\n                yield t\n            }\n            false => yield 0.0\n        }\n        u = core.add(a, w)\n        last u\n    }\n}\n";
+    let drawn = drawing(text, &ViewState::default());
+    let (ctx, mut canvas) = canvas_of(&drawn);
+    let intents = drag_with(&ctx, &mut canvas, (notch_of(&drawn, "w", "a"), port_of(&drawn, "v.x", true)), 0.2, &on_wire());
+    assert_eq!(intents, vec![wiring_of("a", "v.x", false)]);
+}
+
 /// `x` read in an arm of a `match`: it enters there by a notch.
 const READ_IN_AN_ARM: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    y = match on {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield ?\n    }\n}\n";
 
