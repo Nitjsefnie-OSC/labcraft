@@ -2293,6 +2293,59 @@ fn a_junction_goes_with_its_trunk_when_the_line_of_its_node_changes() {
     assert_eq!(edited.texts.get(FILE), Some(&text(&program("    c = core.abs(a)\n", "(8, 88)"))));
 }
 
+/// The program of the two tests of a junction on the wire of `a` to `d`, which the drawing names by its line since `twin`, a line of an
+/// arm, has the name `d` too. `above` is a line above `d`. The branch to `cc` leaves that wire at the first point of its entry, `via`.
+fn a_branch_of_the_wire_to_a_shared_name(above: &str, label: &str, twin: &str, entries: &str, via: &str) -> String {
+    let lines = format!("    a = core.abs(x)\n{above}    cc = core.abs(a)\n    {label}d = core.add(a, 1)\n");
+    structures::beside_a_second_name(&lines, "d", &format!("{entries}    wire a -> cc via {via}\n"))
+        .replace("            d = x\n", &format!("            {twin}\n"))
+}
+
+/// The wires of [`a_branch_of_the_wire_to_a_shared_name`], `into_d` at this height, and the branch from height 40.
+fn a_trunk_and_its_branch(into_d: &str, height: i64) -> Vec<crate::WireDrawn> {
+    vec![drawn("a -> cc.x", &[(0, 40), (8, 40), (8, 88), (40, 88)]), drawn(into_d, &[(0, height), (40, height)])]
+}
+
+/// Notation 2.5: a junction follows its trunk, here the wire of `a` to `d`, drawn 16 higher when `b`, a line above `d`, goes. The
+/// drawing names that wire `a -> @9.a` before the command and `a -> @8.a` after. It is the same wire when `d` can be told from the
+/// other line of its name in both texts (spec 11). Two nodes of one name without a label cannot: the trunk counts as renamed, no wire
+/// left goes through the junction, and its point goes.
+#[test]
+fn a_junction_follows_its_trunk_to_a_node_whose_line_changes() {
+    for (case, label, twin, via) in [
+        ("a second name", "", "d = x", "(8, 24) (8, 88)"),
+        ("a label, and a second name", "#k: ", "d = x", "(8, 24) (8, 88)"),
+        ("another node with a label", "", "#k: d = core.abs(x)", "(8, 24) (8, 88)"),
+        ("a label, and another node", "#k: ", "d = core.abs(x)", "(8, 24) (8, 88)"),
+        ("two nodes without a label", "", "d = core.abs(x)", "(8, 88)"),
+    ] {
+        let program = |above: &str, via: &str| a_branch_of_the_wire_to_a_shared_name(above, label, twin, "", via);
+        let above = "    b = core.mul(a, 1)\n";
+        let judge = Drawn { by_text: vec![(above, a_trunk_and_its_branch("a -> @9.a", 40)), ("fn f", a_trunk_and_its_branch("a -> @8.a", 24))] };
+        let edited = run_judged(&judge, &program(above, "(8, 40) (8, 88)"), delete(&["b"])).unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        assert_eq!(edited.texts.get(FILE), Some(&text(&program("", via))), "{case}");
+    }
+}
+
+/// The node `d` takes a label when it is placed, since another line has its name (commands.md 9.2), and its line stays: its wire,
+/// drawn 16 higher, is the trunk of the junction before and after.
+#[test]
+fn a_junction_follows_its_trunk_to_a_node_that_gets_a_label() {
+    for (case, twin, label) in [
+        ("a second name", "d = x", "#d"),
+        ("another node with a label", "#d: d = core.abs(x)", "#d2"),
+        ("another node without a label", "d = core.abs(x)", "#d"),
+    ] {
+        let judge =
+            Drawn { by_text: vec![("    node #", a_trunk_and_its_branch("a -> @8.a", 24)), ("fn f", a_trunk_and_its_branch("a -> @8.a", 40))] };
+        let before = a_branch_of_the_wire_to_a_shared_name("", "", twin, "", "(8, 40) (8, 88)");
+        let edited = run_judged(&judge, &before, placing("@8", 160, 80)).unwrap_or_else(|error| panic!("{case}: {error:?}"));
+        let entry = format!("    node {label} at (160, 80)\n");
+        let after = a_branch_of_the_wire_to_a_shared_name("", &format!("{label}: "), twin, &entry, "(8, 24) (8, 88)");
+        assert_eq!(edited.texts.get(FILE), Some(&text(&after)), "{case}");
+    }
+}
+
 /// After a command, the wire of each entry with waypoints is found through one index of the nodes. This test guards against a
 /// timeout: with this many entries into a node that the drawing names by its line, a walk of the function for each entry takes about a
 /// minute instead of a second. It asserts no bound on the cost. The junction of the first entry shows that the entries were found: it
