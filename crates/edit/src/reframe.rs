@@ -526,7 +526,7 @@ pub(crate) fn reframe(
     }
     for (rank, loc) in new_locs.iter().enumerate() {
         let loc = loc.clone();
-        let designated = designate(edit, &loc, &mut labelled)?;
+        let designated = designate(edit, judge, &loc, &mut labelled)?;
         if let (Some(landed), Some(old), Some(first)) = (landed, olds.get(rank).copied().flatten(), first_old) {
             let at = Point { x: landed.x.saturating_add(old.x.saturating_sub(first.x)), y: landed.y.saturating_add(old.y.saturating_sub(first.y)) };
             fix(edit, &loc, designated, at, "at")?;

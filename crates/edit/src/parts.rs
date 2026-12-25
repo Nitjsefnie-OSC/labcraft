@@ -454,7 +454,8 @@ pub(crate) fn follow_name(edit: &mut Edit, loc: &Loc, before: Option<(Name, bool
             if !named {
                 return Ok(());
             }
-            let found = crate::layout::designate(edit, loc, &mut Vec::new())?;
+            // Its line has no name whose entries would follow the label.
+            let found = crate::layout::designate_new(edit, loc, &mut Vec::new())?;
             (found.name, found.is_label)
         }
     };

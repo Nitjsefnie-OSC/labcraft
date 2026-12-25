@@ -1078,12 +1078,12 @@ pub struct Place {
 /// pass (commands.md 6.7, `commands.batch`): the text, if it changed, and each line that names one node with how a
 /// command names that node now (`@41`, `#s`), in `renamed`; `lists["labelled"]` holds the lines whose node got its
 /// label now.
-pub fn label_lines(files: &Files, path: &str, lines: &[u32], limits: &Limits) -> Result<Edited, EditError> {
+pub fn label_lines(files: &Files, path: &str, lines: &[u32], judge: &dyn Judge, limits: &Limits) -> Result<Edited, EditError> {
     let Some(text) = files.get(path) else {
         return Err(EditError::new("path.not_found", format!("`{path}` is not a file of the project")).of("file"));
     };
     let mut edit = model::Edit::read(path, text, limits)?;
-    let found = layout::label_lines(&mut edit, lines)?;
+    let found = layout::label_lines(&mut edit, judge, lines)?;
     let labelled: Vec<String> = found.iter().filter(|(_, _, new)| *new).map(|(from, _, _)| from.clone()).collect();
     let renamed = found.into_iter().map(|(from, to, _)| Renamed { file: path.to_owned(), from, to }).collect();
     let mut edited = Edited { renamed, ..Edited::default() };
@@ -1177,11 +1177,11 @@ fn applied(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result
         Op::WireLeave { from, within, at, via, .. } => open::leave(&mut edit, judge, (from, within), *at, via, &mut edited)?,
         Op::NodeResize { node, size, .. } => layout::resize_node(&mut edit, judge, node, *size, &mut edited)?,
         Op::NodeMove { nodes, by, .. } => layout::move_nodes(&mut edit, judge, nodes, *by, &mut edited)?,
-        Op::NodePlace { node, at, .. } => layout::place_node(&mut edit, node, *at, &mut edited)?,
+        Op::NodePlace { node, at, .. } => layout::place_node(&mut edit, judge, node, *at, &mut edited)?,
         Op::NodeReframe { nodes, within, at, through, .. } => reframe::reframe(&mut edit, judge, nodes, within, *at, through, &mut edited)?,
         Op::TerminalMove { terminal, y, .. } => layout::move_terminal(&mut edit, terminal, *y, &mut edited)?,
         Op::FrameResize { inside, size, .. } => layout::resize(&mut edit, judge, inside.as_deref(), size.as_ref().copied(), &mut edited)?,
-        Op::NodeSetView { nodes, view, .. } => layout::set_view(&mut edit, nodes, *view, &mut edited)?,
+        Op::NodeSetView { nodes, view, .. } => layout::set_view(&mut edit, judge, nodes, *view, &mut edited)?,
         Op::LayoutArrange { nodes, wires, terminals, within, .. } => {
             let branch = if *within == Within::default() { None } else { Some(frame::target(&edit, within, "inside", "arm")?) };
             layout::arrange(&mut edit, judge, nodes.as_deref(), wires, terminals, branch.as_deref())?;
@@ -1202,7 +1202,7 @@ fn applied(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result
         Op::InputAddValue { to, count, .. } => constant::add_value(&mut edit, judge, to, *count)?,
         Op::InputRemoveValue { to, .. } => constant::remove_value(&mut edit, judge, to)?,
         Op::ValueRename { value, name, .. } => rename::value(&mut edit, judge, value, name, &mut edited)?,
-        Op::NodeSetLabel { line, label, .. } => rename::set_label(&mut edit, *line, label, &mut edited)?,
+        Op::NodeSetLabel { line, label, .. } => rename::set_label(&mut edit, judge, *line, label, &mut edited)?,
         Op::NodeSetTemplate { node, template, .. } => rename::set_template(&mut edit, judge, node, template)?,
         Op::NodeSetUnit { node, unit, .. } => rename::set_unit(&mut edit, judge, node, unit.as_deref())?,
         Op::NodeSetTypes { node, types, .. } => type_args::set(&mut edit, judge, node, types, &mut edited)?,

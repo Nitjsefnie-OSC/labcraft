@@ -3,7 +3,9 @@
 
 use labcraft_types::Limits;
 
-use super::structures::{SIZED, beside_a_second_name, by_a_second_name, node_beside_an_output, two_beside_a_second_name};
+use super::structures::{
+    SIZED, beside_a_second_name, by_a_second_name, node_beside_an_output, node_that_reads_beside_an_output, two_beside_a_second_name,
+};
 use super::{FILE, TWO, Table, gives, refused, text};
 use crate::{EditError, Files, Op, Point, Renamed};
 
@@ -276,6 +278,43 @@ fn the_wire_to_an_output_by_a_second_name_stays_behind() {
     );
 }
 
+/// Spec 11: `wire k -> y` ends at the node `y` of the arm, which reads `k`, so a copy and a paste of that arm take its entry. The entry
+/// `wire m -> y`, whose name the line of the output reads, stays behind.
+#[test]
+fn the_wire_that_a_node_reads_by_a_second_name_comes_with_the_node() {
+    let program = node_that_reads_beside_an_output("y");
+    let nodes = |y: &str| {
+        format!(
+            "    m = core.abs()\n    n = match ? {{\n        true => {{\n            k = m\n            {y} = core.abs(k)\n            yield {y}\n        \
+             }}\n        false => yield ?\n    }}\n"
+        )
+    };
+    let layout = |y: &str| format!("layout {{\n    node {y} at (16, 24) view compact\n    wire k -> {y} via (8, 32)\n}}\n");
+    let copied = format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}}}\n\n{}", nodes("y"), layout("y"));
+    assert_eq!(copy(&program, &["m", "n"]).as_deref(), Ok(copied.as_str()));
+    let pasted = format!(
+        "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{}    y2 = m\n    y = b\n}}\n\n{}",
+        nodes("y2"),
+        layout("y2")
+    );
+    gives(TWO, paste(&text(&program), 400, 200), &pasted);
+}
+
+/// Spec 11: `wire k -> y.x` names the wire into the node `y` of the arm by its input, so `wire k -> y` is that of the output, which a
+/// copy and a paste do not take. Pasted, the node is `y2`, since the function has an output `y` (commands.md 6.7), and the points stay,
+/// counted in the frame of the arm.
+#[test]
+fn a_copy_and_a_paste_leave_the_wire_whose_input_another_entry_names() {
+    let program = node_that_reads_beside_an_output("y")
+        .replace("    wire k -> y via (8, 32)\n", "    wire k -> y via (8, 32)\n    wire k -> y.x via (16, 16)\n");
+    let wires = |text: &str| text.lines().filter(|line| line.contains("wire ")).map(str::to_owned).collect::<Vec<_>>();
+    let copied = copy(&program, &["n"]).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(wires(&copied), ["    wire k -> y.x via (16, 16)"], "{copied}");
+    let edited = super::run(&text(TWO), paste(&text(&program), 400, 200)).unwrap_or_else(|error| panic!("{error:?}"));
+    let pasted = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+    assert_eq!(wires(pasted), ["    wire k -> y2.x via (16, 16)"], "{pasted}");
+}
+
 /// Whether an entry ends at an output is asked of one table of the wires. This test guards against a timeout: with this many
 /// entries into a node that has the name of an output, a walk of the body for each entry takes about a minute instead of a second. It
 /// asserts no bound on the cost.
@@ -288,6 +327,27 @@ fn a_copy_beside_many_wires_into_a_node_that_has_the_name_of_an_output_is_linear
     let before = format!(
         "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {{\n    a = core.abs(x)\n{values}    t = match c {{\n        true => {{\n            \
          y = [{array}]\n            yield y\n        }}\n        false => yield v\n    }}\n    y = t\n}}\n\nlayout {{\n{wires}}}\n"
+    );
+    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    a = core.abs()\n}\n";
+    assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
+}
+
+/// An array gives the output `y`, and the line `y = w` of an arm only gives a name, so each entry asks whether it ends at the output.
+/// This test guards against a timeout: 14,000 bodies bind `v`, and comparing their wires with those of the output for each of the 80,000
+/// entries takes far longer. It asserts no bound on the cost.
+#[test]
+fn a_copy_beside_many_wires_of_a_name_that_many_bodies_bind_is_linear() {
+    let (bodies, entries) = (14_000, 80_000);
+    let nodes: String = (0..bodies)
+        .map(|at| {
+            format!("    q{at:05} = match c {{\n        true => {{\n            v = core.abs(x)\n            yield v\n        }}\n        false => yield x\n    }}\n")
+        })
+        .collect();
+    let array = (0..bodies).map(|at| format!("q{at:05}")).collect::<Vec<_>>().join(", ");
+    let wires = "    wire v -> y via (8, 8)\n".repeat(entries);
+    let before = format!(
+        "use core\n\nfn f(x: f64, w: [f64], c: bool) -> (y: [f64], z: [f64]) {{\n    a = core.abs(x)\n{nodes}    t = match c {{\n        true => {{\n            \
+         y = w\n            yield y\n        }}\n        false => yield w\n    }}\n    y = [{array}]\n    z = t\n}}\n\nlayout {{\n{wires}}}\n"
     );
     let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    a = core.abs()\n}\n";
     assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));

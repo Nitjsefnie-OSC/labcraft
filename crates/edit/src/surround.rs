@@ -365,7 +365,11 @@ pub(crate) fn surround(
     // frame, when the wire is in their frame), across the edge (gone), or neither. An open wire goes with the node
     // surrounded that gives its value (commands.md 9.11).
     let owned = crate::open::owners(edit, &function);
-    let output_wires = OutputWires::of(&function);
+    let output_wires = OutputWires::of(edit, judge, &function, edit.file.layout.iter().flat_map(|layout| &layout.items));
+    // The lines of each name where an entry can end, those surrounded apart from the others.
+    let mut lines_of: HashMap<_, (Vec<&Loc>, Vec<&Loc>)> = HashMap::new();
+    // Asked once for many entries of the same ends.
+    let mut known = HashMap::new();
     let classes: Vec<Option<bool>> = edit
         .file
         .layout
@@ -377,19 +381,26 @@ pub(crate) fn surround(
                 return given.then_some(true);
             }
             let LayoutKind::Wire { from, to, .. } = &item.kind else { return None };
-            let from_inside = held_values.contains(&from.node.name);
-            // Of several lines of its name, those that the entry can name: none when it ends at the output of that name.
             let end = (to.node.is_label, to.node.name);
-            let several = nodes_of.get(&end).is_some_and(|lines| lines.len() > 1);
-            let to_nodes =
-                if several && output_wires.takes(from, to) { &[][..] } else { entries_of.get(&end).map(Vec::as_slice).unwrap_or_default() };
-            let to_inside = !to_nodes.is_empty() && to_nodes.iter().all(|loc| held_nodes.contains(loc));
-            let to_top = to_nodes.iter().all(|loc| selected.contains(&loc.index) && loc.body == frame);
-            match (from_inside, to_inside) {
-                (true, true) => Some(to_top),
-                (false, false) => None,
-                _ => Some(false),
-            }
+            *known.entry((from.node.is_label, from.node.name, end, to.terminal)).or_insert_with(|| {
+                let from_inside = held_values.contains(&from.node.name);
+                // Of several lines of its name, those where the entry ends: none when it ends at the output of that name whatever these
+                // lines read, which is asked once for all of them.
+                let several = nodes_of.get(&end).is_some_and(|lines| lines.len() > 1);
+                let taken = several && output_wires.takes(from, to, None);
+                let (surrounded, others) =
+                    lines_of.entry(end).or_insert_with(|| entries_of.get(&end).into_iter().flatten().partition(|loc| held_nodes.contains(*loc)));
+                let ends_here = |loc: &Loc| !several || !output_wires.takes(from, to, Some(loc));
+                let to_nodes: Vec<&Loc> = surrounded.iter().copied().filter(|&loc| !taken && ends_here(loc)).collect();
+                // The others are asked only of an entry that ends at one surrounded.
+                let to_inside = !to_nodes.is_empty() && !others.iter().any(|&loc| ends_here(loc));
+                let to_top = to_nodes.iter().all(|loc| selected.contains(&loc.index) && loc.body == frame);
+                match (from_inside, to_inside) {
+                    (true, true) => Some(to_top),
+                    (false, false) => None,
+                    _ => Some(false),
+                }
+            })
         })
         .collect();
 
@@ -500,7 +511,7 @@ pub(crate) fn surround(
         // A label only where the section cannot name the node as it is.
         let named = match fragment::designated(&nodes_now, edit.body_function()?, &loc) {
             Some(named) => named,
-            None => designate(edit, &loc, &mut labelled)?,
+            None => designate(edit, judge, &loc, &mut labelled)?,
         };
         let inner = Point { x: at.x - corner.x, y: at.y - corner.y };
         crate::add::in_range(inner, if given.at.is_some() { "at" } else { "nodes" })?;
@@ -623,7 +634,7 @@ fn empty(edit: &mut Edit, judge: &dyn Judge, within: &Within, given: &Given, edi
     let body = scope::body(edit.body_function()?, &frame).ok_or_else(|| EditError::internal("a frame that went"))?;
     let loc = Loc { body: frame.clone(), index: body.statements.len().saturating_sub(1) };
     let mut labelled = Vec::new();
-    let named = designate(edit, &loc, &mut labelled)?;
+    let named = designate(edit, judge, &loc, &mut labelled)?;
     let structure_shown = shown(edit, named);
     if let Some(at) = given.at {
         push_entry(edit, named, at, Look::default())?;

@@ -2,7 +2,7 @@
 //! commands.md 9.6 and 9.2, spec 6 and 5.2 (the order of lines: by name among those ready, `collect` and `until` last in a
 //! loop body), and notation 2.4 (a value bound to an output takes the name of its node when it leaves it).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use labcraft_types::{Diagnostic, Limits};
@@ -719,6 +719,28 @@ pub(super) fn by_a_second_name(text: &str) -> String {
     text.replace("    y = m\n", "    z = m\n    y = m\n").replace("    wire m -> y via (200, 40)\n", "    wire z -> y via (300, 40)\n")
 }
 
+/// The line `NODE = core.abs(k)`, with `node` for `NODE`, on line 10 in an arm, reads by the name `k` the value that `y = m` gives to
+/// the output `y` (spec 11): `wire k -> y` ends at the node `y` and `wire m -> y` at the output.
+pub(super) fn node_that_reads_beside_an_output(node: &str) -> String {
+    reads_beside_an_output(&format!("            {node} = core.abs(k)\n"), "    node y at (16, 24) view compact\n    wire k -> y via (8, 32)\n")
+}
+
+/// `line`, on line 10, gives `y` in an arm that binds `k = m`, beside the line `y = m` of the output.
+fn reads_beside_an_output(line: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n{line}            \
+         yield y\n        }}\n        false => yield x\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}    wire m -> y via (200, 40)\n}}\n"
+    )
+}
+
+/// `line`, on line 10, gives `y` in an arm and reads `z`, a second name of the value that `y = m` gives to the output `y`.
+pub(super) fn reads_the_value_of_an_output(line: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n    n = match c {{\n        true => {{\n{line}            \
+         yield y\n        }}\n        false => yield x\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+    )
+}
+
 /// Commands.md 9.6: a node surrounded, whose name `d = x` has too, gives that name to the structure, or keeps it where nothing
 /// outside reads it. The structure in the first case, the node in the second, gets a label for that name. The structure and the
 /// node have one entry each (`LC5007`), and the wire that crosses the edge loses its route.
@@ -793,6 +815,112 @@ fn a_node_that_goes_leaves_the_wire_to_the_output_of_its_name() {
     let edited = extracted(&judge, &before, &["@8"], "take", "take.lcf");
     let called = beside_an_output("            #y: y = take(x)\n", "    node #y at (16, 24)\n");
     assert_eq!(edited.texts.get(FILE), Some(&text(&by_a_second_name(&called))));
+}
+
+/// Spec 11: `wire k -> y` ends at the node `y` of the arm, which reads `k`, though the value goes to the output `y` too, as `m`.
+/// The node surrounded or extracted, that wire crosses the edge and loses its route; the wire to the output keeps its own.
+#[test]
+fn a_node_that_goes_takes_the_wire_that_it_reads_by_a_second_name() {
+    let judge = Drawn(typed(&[("k", TypeKind::Other), ("y", TypeKind::Other)]));
+    let before = node_that_reads_beside_an_output("y");
+    let surrounded = reads_beside_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.abs(k)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
+    );
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@10"]), "?"), &surrounded);
+    let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
+    let called = reads_beside_an_output("            #y: y = take(k)\n", "    node #y at (16, 24)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
+}
+
+/// Spec 11: `wire z -> y.x` names the wire into the node `y` by its input, so `wire z -> y` is that of the output. The node surrounded or
+/// extracted, the first goes and the second stays.
+#[test]
+fn a_node_that_goes_takes_only_the_entry_that_names_its_input() {
+    let judge = Drawn(typed(&[("y", TypeKind::Other), ("z", TypeKind::Other)]));
+    let node = "    node y at (16, 24) view compact\n    wire z -> y via (16, 16)\n    wire z -> y.x via (8, 8)\n";
+    let before = reads_the_value_of_an_output("            y = core.neg(z)\n", node);
+    let surrounded = reads_the_value_of_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.neg(z)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n    wire z -> y via (16, 16)\n",
+    );
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@10"]), "?"), &surrounded);
+    let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
+    let called = reads_the_value_of_an_output("            #y: y = take(z)\n", "    node #y at (16, 24)\n    wire z -> y via (16, 16)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
+}
+
+/// The judge of the table, which records each callee that it is asked about.
+struct Asked(RefCell<Vec<String>>);
+
+impl Judge for Asked {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.0.borrow_mut().push(call.to_owned());
+        Table.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        Table.errors(file, text)
+    }
+}
+
+/// A callee that the judge does not know can cost a check of the project. Each arm has a node `y` with such a callee of its own, and
+/// `wire z -> y` ends at a node that reads `z`. A label asks about none of these callees when the argument can only be a value: a plain
+/// name, or an array of two elements. A node surrounded asks about none of another arm: not when it takes the entry, and not when it does
+/// not, though `[z]` in the others can be a unit.
+#[test]
+fn a_command_on_a_node_asks_about_no_callee_of_another_arm() {
+    let program = |first: &str, others: &str| {
+        let arm = |pattern: &str, at: usize, read: &str| {
+            format!("        {pattern} => {{\n            y = lib.f{at}({read})\n            yield y\n        }}\n")
+        };
+        let arms = [arm("0", 0, first), arm("1", 1, others), arm("_", 2, others)].concat();
+        format!(
+            "use core\nuse lib\n\nfn f(x: f64, s: i32) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n    n = match s {{\n{arms}    }}\n    y = m\n}}\n\n\
+             layout {{\n    wire z -> y via (8, 8)\n}}\n"
+        )
+    };
+    let asked = |before: &str, op: Op| {
+        let judge = Asked(RefCell::default());
+        run_with(&judge, before, op).unwrap_or_else(|error| panic!("{error:?}"));
+        judge.0.into_inner()
+    };
+    for first in ["z", "[z, 1.0]"] {
+        let label = Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "q".to_owned() };
+        assert_eq!(asked(&program(first, "z"), label), Vec::<String>::new(), "{first}");
+    }
+    for (first, others) in [("z", "z"), ("x", "[z]")] {
+        let asked = asked(&program(first, others), with_selector(surround(StructureKind::Match, &["@11"]), "?"));
+        assert!(!asked.iter().any(|call| call == "lib.f1" || call == "lib.f2"), "{first}, {others}: {asked:?}");
+    }
+}
+
+/// Spec 11: each arm has a node `y`, and `wire k -> y` ends at the node that reads `k`. That node surrounded, the wire crosses the edge
+/// and its entry goes; the node of the arm without `k` surrounded, the entry stays. When both nodes read `z`, `wire z -> y` can be that of
+/// the node that is not surrounded, so it stays.
+#[test]
+fn a_node_surrounded_takes_the_wire_that_it_reads_beside_another_node_of_its_name() {
+    let program = |reader: &str, beside: &str, entry: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n{reader}            \
+             yield y\n        }}\n        false => {{\n{beside}            yield y\n        }}\n    }}\n    y = m\n}}\n\nlayout {{\n{entry}    \
+             wire m -> y via (200, 40)\n}}\n"
+        )
+    };
+    let node = |read: &str| format!("            y = core.abs({read})\n");
+    let surrounded = |read: &str| {
+        format!(
+            "            #y: y = match ? {{\n                _ => {{\n                    y2 = core.abs({read})\n                    yield y2\n                \
+             }}\n            }}\n"
+        )
+    };
+    let entry = "    wire k -> y via (8, 32)\n";
+    let before = program(&node("k"), &node("x"), entry);
+    let around = |line: &str| with_selector(surround(StructureKind::Match, &[line]), "?");
+    gives_with(&typed(&[]), &before, around("@10"), &program(&surrounded("k"), &node("x"), ""));
+    gives_with(&typed(&[]), &before, around("@14"), &program(&node("k"), &surrounded("x"), entry));
+    let both_read_z =
+        |first: &str| program(first, &node("z"), "").replace("    n = match", "    z = m\n    n = match").replace("wire m -> y", "wire z -> y");
+    gives_with(&typed(&[]), &both_read_z(&node("z")), around("@11"), &both_read_z(&surrounded("z")));
 }
 
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the

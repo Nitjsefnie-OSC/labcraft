@@ -570,6 +570,87 @@ fn the_entry_of_a_node_follows_the_label_that_a_batch_gives() {
     assert_eq!(text(&memory, "/p/f.lcf"), after);
 }
 
+/// Spec 11: the value of `m` goes to the output `y`, and by a second name, `k` in the arm or `z` in the body, to the node `y` of the arm.
+/// The label of that node takes the entry of the wire into it, points kept (commands.md 6.7).
+#[test]
+fn the_route_into_a_node_follows_its_label_beside_an_output_of_its_name() {
+    for (body, arm, value) in [("", "            k = m\n", "k"), ("    z = m\n", "", "z")] {
+        let program = |label: &str, end: &str| {
+            format!(
+                "labcraft 1\n\nuse core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n{body}    n = match c {{\n        true => {{\n{arm}            \
+                 {label}y = core.neg({value})\n            yield y\n        }}\n        false => yield x\n    }}\n    y = m\n}}\n\n\
+                 layout {{\n    wire {value} -> {end} via (304, 416)\n}}\n"
+            )
+        };
+        let (mut session, memory) = session();
+        memory.put("/p/f.lcf", program("", "y"));
+        ok(&mut session, "node.set_label", json!({ "file": "f.lcf", "line": 10, "label": "q" }));
+        assert_eq!(text(&memory, "/p/f.lcf"), program("#q: ", "#q"));
+    }
+}
+
+/// Spec 11: a label makes no entry of a clean file name nothing, several wires (`LC5006`) or a wire that another entry names (`LC5007`).
+/// The entry `wire v -> y` stays at the output when another one names that input of the node `y`, or when the node takes the value at two
+/// inputs: two arguments, or a source and what crosses the edge of the `for`.
+#[test]
+fn a_label_leaves_a_clean_layout_clean_beside_an_output_of_its_name() {
+    let one = "(x: f64, c: bool) -> (y: f64)";
+    let several = "(x: [f64], c: bool) -> (y: [f64])";
+    let source = "for i in z {\n                s = array.sum(z)\n                j = core.mul(i, s)\n                collect j\n            }";
+    let mut wrong = Vec::new();
+    for (case, signature, first, node, last, before, after) in [
+        (
+            "an input that another entry names",
+            one,
+            "    m = core.abs(x)\n    z = m\n",
+            "core.neg(z)",
+            "    y = m\n",
+            "    wire z -> y via (16, 16)\n    wire z -> y.x via (8, 8)\n",
+            "    wire z -> #q.x via (8, 8)\n    wire z -> y via (16, 16)\n",
+        ),
+        (
+            "two arguments",
+            one,
+            "    m = core.abs(x)\n",
+            "core.add(m, m)",
+            "    w = m\n    y = w\n",
+            "    wire m -> y via (16, 16)\n",
+            "    wire m -> y via (16, 16)\n",
+        ),
+        (
+            "a source that the body reads too",
+            several,
+            "    z = x\n",
+            source,
+            "    y = x\n",
+            "    wire z -> y via (16, 16)\n",
+            "    wire z -> y via (16, 16)\n",
+        ),
+    ] {
+        let program = |label: &str, entries: &str| {
+            format!(
+                "labcraft 1\n\nuse array\nuse core\n\nfn f{signature} {{\n{first}    n = match c {{\n        true => {{\n            \
+                 {label}y = {node}\n            yield y\n        }}\n        false => yield x\n    }}\n{last}}}\n\nlayout {{\n{entries}}}\n"
+            )
+        };
+        let (mut session, memory) = session();
+        let codes = |session: &mut Session| -> Vec<String> {
+            let report = ok(session, "library.check", json!({}));
+            let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] == "f.lcf");
+            found.filter_map(|found| found["code"].as_str()).map(str::to_owned).collect()
+        };
+        memory.put("/p/f.lcf", program("", before));
+        let codes_before = codes(&mut session);
+        let line = program("HERE", before).lines().position(|line| line.contains("HERE")).map(|at| at + 1);
+        ok(&mut session, "node.set_label", json!({ "file": "f.lcf", "line": line, "label": "q" }));
+        let (given, codes_after) = (text(&memory, "/p/f.lcf"), codes(&mut session));
+        if given != program("#q: ", after) || !codes_before.is_empty() || !codes_after.is_empty() {
+            wrong.push((case, codes_before, codes_after, given));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The `until` of a `for` removed (commands.md 9.10) takes the routes of its wire with it (spec 11): the file checks clean,
 /// with no entry left that names nothing (`LC5006`), and undo gives back every byte.
 #[test]
