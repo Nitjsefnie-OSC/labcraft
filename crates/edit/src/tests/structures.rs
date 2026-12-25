@@ -662,6 +662,18 @@ fn a_route_between_two_nodes_surrounded_is_kept_with_their_names_inside() {
     );
 }
 
+/// Spec 11: the points of a wire are in the frame of the wire, so a structure that moves moves what it holds, and the entries of that
+/// do not change. The wire between two nodes of the `for` keeps its route when a `match` surrounds the `for`.
+#[test]
+fn a_route_inside_a_structure_surrounded_stays() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f() -> () {\n    ys = for item in [1.0, 2.0] {\n        a = core.abs(item)\n        b = core.abs(a)\n        collect b\n    }\n}\n\nlayout {\n    node a at (16, 24)\n    node b at (120, 64)\n    node ys at (40, 80)\n    wire a -> b via (80, 48)\n}\n",
+        with_selector(surround(StructureKind::Match, &["ys"]), "?"),
+        "use core\n\nfn f() -> () {\n    #match_node: _ = match ? {\n        _ => {\n            ys = for item in [1.0, 2.0] {\n                a = core.abs(item)\n                b = core.abs(a)\n                collect b\n            }\n        }\n    }\n}\n\nlayout {\n    node #match_node at (40, 80)\n    node a at (16, 24)\n    node b at (120, 64)\n    node ys at (0, 0)\n    wire a -> b via (80, 48)\n}\n",
+    );
+}
+
 /// Commands.md 6.7: a wire out of an arm into an arm of a structure beside it gives the value as an output of its own
 /// structure, which the other reads as an outer value (spec 6).
 #[test]

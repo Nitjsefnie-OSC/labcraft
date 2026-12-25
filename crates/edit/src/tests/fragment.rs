@@ -216,6 +216,20 @@ fn a_copy_keeps_the_route_of_an_order_wire() {
     }
 }
 
+/// Commands.md 6.7: a copy has the `layout` entries of its nodes. Spec 11: `d = x` designates nothing, so `node d` and `wire w -> d.a`
+/// are the entries of the call. The copy reads `x` from outside, so that line is `d = ?` in it (9.1). Pasted, the call keeps its
+/// place, its view and its route, in the frame of its arm, whatever names it there.
+#[test]
+fn a_node_copied_with_its_structure_keeps_its_entries_beside_a_line_of_its_name() {
+    let before = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = match c {\n        true => {\n            w = core.abs(x)\n            d = core.add(w, 1)\n            yield d\n        }\n        false => {\n            d = x\n            yield d\n        }\n    }\n    y = m\n}\n\nlayout {\n    node d at (16, 24) view compact\n    node m at (40, 80)\n    wire w -> d.a via (8, 48)\n}\n";
+    let copied = copy(before, &["m"]).unwrap_or_else(|error| panic!("{error:?}"));
+    let edited = super::run(&text(TWO), paste(&copied, 400, 200)).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+    for kept in [" at (16, 24) view compact\n", " via (8, 48)\n"] {
+        assert!(after.contains(kept), "{kept:?} in {after}");
+    }
+}
+
 #[test]
 fn a_line_of_a_loop_goes_with_its_loop() {
     // `next`, `collect` and `until` belong in a loop; a paste goes into the body of the function until step 5.
