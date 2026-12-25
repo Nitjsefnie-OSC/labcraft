@@ -723,6 +723,7 @@ fn shapes(
                 Kind::Constant { times_named, .. } => *times_named,
                 _ => 0,
             },
+            open_wire: matches!(node.kind, Kind::Constant { open_wire: true, .. }),
             category: match (&node.kind, sized.category, command_names.get(index).and_then(Option::as_deref)) {
                 (Kind::Call { category: Some((param, category)), .. }, Some((x, y, width, height)), Some(name)) if !name.is_empty() => {
                     let text = if category.form == crate::constant::Form::Hole { String::new() } else { category.text.clone() };

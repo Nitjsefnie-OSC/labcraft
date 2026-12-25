@@ -292,6 +292,7 @@ fn the_glide_eases_from_the_old_place() {
             array: None,
             home: None,
             times_named: 0,
+            open_wire: false,
             category: None,
             values: String::new(),
             held: Vec::new(),

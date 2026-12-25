@@ -1422,14 +1422,18 @@ pub struct Placed {
     #[cfg_attr(feature = "serde", serde(default))]
     pub array: Option<ArrayBox>,
     /// For a named constant that a drag brings back onto its terminal (notation 2.7, "Moving"), that terminal and the box it
-    /// would have there; none for another node.
+    /// would have there; none for a constant that an open wire leaves, and for another node.
     #[cfg_attr(feature = "serde", serde(default))]
     pub home: Option<Home>,
     /// For a named constant or a folded construction, how many places of the text name it: an input, an array, a `yield`, an
     /// `after:`, a line that gives it a second name, each read of that name, and its own line when that line binds an output of
-    /// the function. 0 for another node.
+    /// the function. An open wire, which `open_wire` tells, does not count. 0 for another node.
     #[cfg_attr(feature = "serde", serde(default))]
     pub times_named: usize,
+    /// For a named constant or a folded construction, whether an open wire of `layout` starts from its name (spec 11), also when
+    /// several bodies bind that name: the wire would go with the constant. False for another node.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub open_wire: bool,
     /// For an `errors.make` or an `errors.raise_if` that a command names, its category, which a double-click opens the list
     /// of (notation 2.7); none for another node.
     #[cfg_attr(feature = "serde", serde(default))]

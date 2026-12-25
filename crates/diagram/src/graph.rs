@@ -180,7 +180,7 @@ pub enum Kind<'a> {
     /// gives, for a text or an array, and what it shows. `times_named`: the count of the places of the text that name the
     /// constant, as `Placed::times_named` says. `reader`: when the count is 1 and that place is an input that holds the
     /// constant alone, that input, by its node, a structure too, and its place there. None for any other place, such as a
-    /// `yield` or an array.
+    /// `yield` or an array, and when an open wire leaves the constant. `open_wire`: as `Placed::open_wire` says.
     Constant {
         name: String,
         value: Constant,
@@ -190,6 +190,7 @@ pub enum Kind<'a> {
         enlarged: Option<Enlarged>,
         times_named: usize,
         reader: Option<(usize, usize)>,
+        open_wire: bool,
     },
     /// A `loop`, a `for`, a `match` or a `handle`: a frame around its bodies (notation 5).
     Structure(Structure),
@@ -1183,10 +1184,18 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // By the name alone: when several bodies bind it (`LC5006`), an open wire would go over to the value that keeps the name.
+        let open: HashSet<&str> = (self.file.file.layout.iter().flat_map(|layout| &layout.items))
+            .filter_map(|item| match &item.kind {
+                LayoutKind::OpenWire { from, .. } => Some(self.names.resolve(*from)),
+                _ => None,
+            })
+            .collect();
         for ((index, node), count) in graph.nodes.iter_mut().enumerate().zip(counts) {
-            if let Kind::Constant { times_named, reader, .. } = &mut node.kind {
+            if let Kind::Constant { times_named, reader, open_wire, .. } = &mut node.kind {
                 *times_named = count;
-                *reader = readers.get(&index).copied().filter(|_| count == 1);
+                *open_wire = node.values.iter().flatten().any(|value| open.contains(value.as_str()));
+                *reader = readers.get(&index).copied().filter(|_| count == 1 && !*open_wire);
             }
         }
     }
@@ -1542,6 +1551,7 @@ impl<'a> Builder<'a> {
                         enlarged: None,
                         times_named: 0,
                         reader: None,
+                        open_wire: false,
                     };
                     (kind, Vec::new(), vec![self.output_of(targets, 0, "value")], false, false)
                 }
@@ -2328,7 +2338,17 @@ impl<'a> Builder<'a> {
         if self.fold && lit.fields.iter().all(|field| is_constant(&field.value, self.resolved())) {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
             let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
-            let kind = Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, times_named: 0, reader: None };
+            let kind = Kind::Constant {
+                name,
+                value,
+                literal: None,
+                unnamed: false,
+                operand: None,
+                enlarged: None,
+                times_named: 0,
+                reader: None,
+                open_wire: false,
+            };
             return (kind, Vec::new());
         }
         let declared: Vec<Name> = match self.types().get(definition(self.types(), &self.checked.libraries, ty)) {
