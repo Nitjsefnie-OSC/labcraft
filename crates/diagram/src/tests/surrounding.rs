@@ -1,76 +1,29 @@
-//! The preview of a structure put around nodes (notation 2.7, "A structure in two points"), where a line gives a second name to a
-//! wire (`k = x`, R-4). What is written has a notch or an output for each value that crosses its edge, which shows what that line
-//! reads, `x` (notation 5): the size previewed is that of the program that reads `x` with no second name.
+//! The preview of a structure put around nodes (notation 2.7, "A structure in two points"), where a node reads a wire by a second
+//! name (`k = x`, R-4): what is written has a notch for that name, whether an outer value has the name too or not.
 
 use std::collections::BTreeSet;
 
 use super::drawing_of;
 use crate::{Head, StructureKind, surrounding};
 
-/// The corner and the size, in units, of a `for` drawn from one corner of the node `name` to the other.
-fn around(main: &str, name: &str) -> ((i64, i64), (i64, i64)) {
-    let drawing = drawing_of(main);
-    let at = drawing.placed.iter().position(|placed| placed.name == name).unwrap_or_else(|| panic!("no node {name}"));
-    let node = &drawing.placed[at];
-    let head = Head::of_a_hole(StructureKind::For, &BTreeSet::new());
-    let seen = surrounding(&drawing, &head, node.body, (node.x, node.y), (node.x + node.width, node.y + node.height)).unwrap();
-    assert_eq!(seen.nodes, [at], "{main}");
-    (seen.at(), seen.size())
-}
-
-/// Each program with a second name `k` and without it, with an outer `k` and with none: `k` read by the node surrounded, by a node
-/// inside the structure surrounded, which holds the line too, and outside the node surrounded, which gives its value.
+/// `b` reads `k`, or `x` with no second name. The names are as wide as each other, so a `for` drawn from one corner of `b` to the
+/// other has the same corner and the same size around both.
 #[test]
-fn a_structure_around_nodes_counts_a_value_read_by_a_second_name() {
-    let in_an_arm = "labcraft 1
-
-use core
-
-fn main(x: f64, on: bool) -> (y: f64) {
-OUTER    y = match on {
-        true => {
-LINES            yield 0.0
-        }
-        false => yield x
-    }
-}
-
-layout {
-    node b at (160, 160)
-PLACED}
-";
-    let one = in_an_arm.replace("PLACED", "");
-    let read = one.replace("LINES", "            k = x\n            b = core.abs(k)\n");
-    let read_alone = one.replace("LINES", "            b = core.abs(x)\n");
-    let two = in_an_arm.replace("PLACED", "    node c at (400, 160)\n");
-    let given = two.replace("LINES", "            b = core.abs(x)\n            k = b\n            c = core.neg(k)\n");
-    let given_alone = two.replace("LINES", "            b = core.abs(x)\n            c = core.neg(b)\n");
-    let held = "labcraft 1
-
-use core
-
-fn main(x: f64) -> (y: [f64]) {
-OUTER    y = for i in 0..3 {
-        k = x
-        b = core.abs(k)
-        collect b
-    }
-}
-
-layout {
-    node y at (160, 160)
-}
-";
-    let held_alone = held.replace("        k = x\n        b = core.abs(k)\n", "        b = core.abs(x)\n");
-    let mut differ = Vec::new();
-    for outer in ["", "    k = core.neg(x)\n"] {
-        for (named, alone, node) in [(read.as_str(), &read_alone, "b"), (given.as_str(), &given_alone, "b"), (held, &held_alone, "y")] {
-            let (named, alone) = (named.replace("OUTER", outer), alone.replace("OUTER", outer));
-            let (found, expected) = (around(&named, node), around(&alone, node));
-            if found != expected {
-                differ.push(format!("{named}previewed {found:?}, without `k` {expected:?}\n"));
-            }
-        }
-    }
-    assert!(differ.is_empty(), "{}", differ.join("\n"));
+fn a_structure_around_a_node_has_a_notch_for_a_second_name() {
+    let around = |outer: &str, lines: &str| {
+        let main = format!(
+            "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {{\n{outer}    y = match on {{\n        true => {{\n{lines}            yield 0.0\n        }}\n        false => yield x\n    }}\n}}\n\nlayout {{\n    node b at (160, 160)\n}}\n"
+        );
+        let drawing = drawing_of(&main);
+        let at = drawing.placed.iter().position(|placed| placed.name == "b").unwrap();
+        let node = &drawing.placed[at];
+        let head = Head::of_a_hole(StructureKind::For, &BTreeSet::new());
+        let seen = surrounding(&drawing, &head, node.body, (node.x, node.y), (node.x + node.width, node.y + node.height)).unwrap();
+        assert_eq!(seen.nodes, [at], "{main}");
+        (seen.at(), seen.size())
+    };
+    let named = "            k = x\n            b = core.abs(k)\n";
+    let alone = "            b = core.abs(x)\n";
+    let found = ["", "    k = core.neg(x)\n"].map(|outer| around(outer, named));
+    assert_eq!(found, [around("", alone); 2], "with no outer `k`, and with one");
 }

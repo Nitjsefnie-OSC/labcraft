@@ -394,9 +394,10 @@ fn main(x: f64, on: bool) -> (y: f64, n: f64) {
     }
 }
 
-/// `b` reads the `k` that the line `k = x` of its arm binds, not the outer one: in a `for` of that arm, `b` still reads it.
+/// `b` reads the `k` that the line `k = x` of its arm binds, not the outer one: in a `for` of that arm, `b` still reads that line,
+/// unless the `for` binds `k` too (R-3).
 #[test]
-fn a_node_that_reads_a_line_of_its_arm_goes_into_a_loop_of_that_arm() {
+fn a_node_that_reads_a_line_of_its_arm_goes_into_a_loop_that_does_not_hide_it() {
     let main = "labcraft 1
 
 use core
@@ -420,4 +421,45 @@ fn main(x: f64, xs: [f64], on: bool) -> (y: f64, z: f64) {
 ";
     let (_, verdict) = judged(main, &["b"], |drawing| body_of(drawing, "ts", ""));
     assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+    let hiding = main.replace("for i in xs", "for k in xs").replace("core.mul(i, 2.0)", "core.mul(k, 2.0)");
+    let (_, verdict) = judged(&hiding, &["b"], |drawing| body_of(drawing, "ts", ""));
+    assert!(matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope" && refusal.message.contains("R-3")), "{verdict:?}");
+}
+
+/// `t` reads the `k` that the line `k = x` of the arm around its `for` binds. The node `k` of the other arm, on line 17, would hide that
+/// line from `t` in the `for` (R-3), whether the function has a `k` too or not.
+#[test]
+fn a_node_does_not_go_where_it_would_hide_a_line_from_its_reader() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, xs: [f64], on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            ts = for i in xs {
+                t = core.add(i, k)
+                collect t
+            }
+            yield x
+        }
+        false => {
+            k = core.abs(x)
+            yield x
+        }
+    }
+}
+";
+    let alone = main.replace("    k = core.neg(x)\n", "");
+    for (main, line) in [(main, 17), (alone.as_str(), 16)] {
+        let drawing = drawing_of(main);
+        let moved = drawing.placed.iter().position(|placed| placed.line == line).unwrap();
+        let verdict = reframing(&drawing, &[moved], body_of(&drawing, "ts", ""));
+        assert!(
+            matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope" && refusal.message.contains("would hide `k`")),
+            "{main}\n{verdict:?}"
+        );
+    }
 }

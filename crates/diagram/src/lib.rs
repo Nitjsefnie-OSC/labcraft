@@ -66,8 +66,7 @@ pub use routing::Routing;
 pub use shape::{
     Area, ArmOf, ArrayBox, ArrayScroll, BEAD, BodyDrawn, BranchOf, CHEVRON_STROKE, COARSE_NODE, CategoryBox, Colour, Corner, Detail, Drawing,
     ElementBox, ElementInput, FieldOf, Ground, Group, Hint, Holds, Home, IconDrawing, IconDrawn, IconItem, IconShape, InBox, Mark, Nameable,
-    OpenPoints, Opening, Paint, Pattern, Placed, Port, Run, Shape, Tab, TabKind, TerminalsOf, Token, UndrawnName, WireOf, WireStyle, beads, chevrons,
-    corners,
+    OpenPoints, Opening, Paint, Pattern, Placed, Port, Run, Shape, Tab, TabKind, TerminalsOf, Token, WireOf, WireStyle, beads, chevrons, corners,
 };
 pub use shift::shift_between;
 pub use surrounding::{FIRST_EVENT, Head, OTHER, Surrounding, other_of, other_tab, previewed, short_of, surrounding};
@@ -908,7 +907,7 @@ fn extent_and_margin(placement: &place::Placement, drawing: &mut Drawing) {
             events: false,
             handle: false,
             arm: String::new(),
-            undrawn_names: BTreeMap::new(),
+            undrawn_names: BTreeSet::new(),
             walls: Vec::new(),
             leaves: Vec::new(),
         })

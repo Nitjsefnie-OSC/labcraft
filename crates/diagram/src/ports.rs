@@ -505,7 +505,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
         notches.iter().filter_map(|&(index, _)| ports.get(index)).map(|port| (port.body, port.caption.clone())).collect();
     for (index, mut body) in notches {
         let Some(name) = ports.get(index).map(|port| port.caption.clone()) else { continue };
-        let by_a_line = |body: usize| graph.undrawn_names.get(&body).is_some_and(|names| names.contains_key(value_of(&name)));
+        let by_a_line = |body: usize| graph.undrawn_names.get(&body).is_some_and(|names| names.contains(value_of(&name)));
         let mut steps = 0;
         while notched.contains(&(body, name.clone())) && !by_a_line(body) && steps <= graph.bodies.len() {
             let owner = graph.bodies.get(body).and_then(|of| of.owner).and_then(|owner| graph.nodes.get(owner));
@@ -710,7 +710,7 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.
-pub(crate) fn value_of(name: &str) -> &str {
+fn value_of(name: &str) -> &str {
     name.split('.').next().unwrap_or_default()
 }
 

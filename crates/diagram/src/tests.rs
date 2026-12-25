@@ -3401,13 +3401,23 @@ fn the_drawing_judges_a_wire_by_scope_and_by_family() {
 }
 
 /// Spec R-3: in the arm, the line `k = x` binds `k`, and hides the outer `k` though it draws no node. A wire from the outer `k`
-/// to `b.b` would write `k` there, which reads `x`. Without that line, `b.b` takes the wire.
+/// to `b.b` would write `k` there, which reads `x`, and so would one to `t.b`, in a `for` of that arm. Without that line, both take the
+/// wire.
 #[test]
 fn a_line_that_names_a_wire_hides_the_outer_value_from_a_wire() {
-    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    k = core.neg(x)\n    y = match on {\n        true => {\n            k = x\n            b = core.add(k, 1.0)\n            yield b\n        }\n        false => yield k\n    }\n}\n";
-    assert_eq!(code_of(&verdict_of(&drawing_of(main), "k", "b.b")), "wire.out_of_scope");
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    k = core.neg(x)\n    y = match on {\n        true => {\n            k = x\n            b = core.add(k, 1.0)\n            ts = for i in 0..3 {\n                t = core.add(x, 1.0)\n                collect t\n            }\n            yield b\n        }\n        false => yield k\n    }\n}\n";
     let without = main.replace("            k = x\n", "");
-    assert_eq!(code_of(&verdict_of(&drawing_of(&without), "k", "b.b")), "takes");
+    let judged = |main: &str| ["b.b", "t.b"].map(|to| code_of(&verdict_of(&drawing_of(main), "k", to)));
+    assert_eq!(judged(main), ["wire.out_of_scope"; 2]);
+    assert_eq!(judged(&without), ["takes"; 2]);
+}
+
+/// Spec R-2: in the body of the function, `err = e1` binds the output `err` and hides nothing. The input `err` still goes to `e2`, in an
+/// arm, which has no line of that name.
+#[test]
+fn a_line_that_binds_an_output_does_not_hide_the_input_of_its_name() {
+    let main = "labcraft 1\n\nuse time\n\nfn main(on: bool, err: error = none) -> (err: error) {\n    e1 = match on {\n        true => {\n            e2 = time.wait(1 s)\n            yield e2\n        }\n        false => yield err\n    }\n    err = e1\n}\n";
+    assert_eq!(code_of(&verdict_of(&drawing_of(main), "err", "e2.err")), "takes");
 }
 
 /// Commands.md 6.7 and spec 5.2: a wire out of an arm gives the value as an output of its structure; to a node that

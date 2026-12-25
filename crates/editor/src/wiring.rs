@@ -1069,7 +1069,7 @@ pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
     let mut body = Some(input.body);
     let mut seen = 0;
     while let Some(at) = body {
-        let by_a_line = drawing.bodies.get(at).is_some_and(|here| here.undrawn_names.contains_key(&input.value));
+        let by_a_line = drawing.bodies.get(at).is_some_and(|here| here.undrawn_names.contains(&input.value));
         // The terminals before the line: a name that is an input and an output of the function reads the input, beside `err = e1` (R-2).
         // A notch of that name in a structure of the body then stands for the line, and gives no value.
         let gives = |port: &Port| !port.input && port.body == at && port.name == input.value && !port.name.is_empty() && !(port.notch && by_a_line);

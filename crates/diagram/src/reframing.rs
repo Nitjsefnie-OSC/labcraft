@@ -123,14 +123,15 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     // `node.reframe` judges the order wires last, after the cycles.
     let mut order_refused = None;
     for read in &reads {
-        // The wire of a second name (`k = x`) is left to the command: only `Crossing` counts such a read.
-        if !read.order && matches!(read.source, Source::Line(_)) {
-            continue;
-        }
         let Some(reader) = drawing.ports.get(read.reader) else { continue };
         let Some(source) = spot_of_source(read.source) else { continue };
         let target = spot_of_port(reader);
         let crossing = moves(source) != moves(target);
+        let name = match read.source {
+            Source::Port(given) => drawing.ports.get(given).map(|found| found.name.as_str()),
+            Source::Line(_) => Some(reader.value.as_str()),
+            Source::Node(_) => None,
+        };
         if crossing && read.order {
             // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter, not
             // around it.
@@ -156,11 +157,20 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
                 }
                 Ok(_) => {}
             }
+        } else if crossing
+            && let Source::Line(line) = read.source
+            && chain(drawing, target.body).contains(&line)
+        {
+            // The line of a second name (`k = x`) stays, and has no port: the reader looks for its name from its new place.
+            let from_port = Port { body: line, name: reader.value.clone(), ..reader.clone() };
+            let to_port = Port { body: target.body, ..reader.clone() };
+            if let Err(refusal) = out_of_scope(drawing, &others, &from_port, &to_port) {
+                return Reframing::Refused(refusal);
+            }
         } else if !crossing
             && !moves(source)
-            && let Source::Port(given) = read.source
-            && let Some(found) = drawing.ports.get(given)
-            && made_names.contains(found.name.as_str())
+            && let Some(name) = name
+            && made_names.contains(name)
         {
             // A value that the nodes moved would hide from what reads it (R-3).
             let bodies = chain(drawing, target.body);
@@ -170,15 +180,17 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
             {
                 return refused(
                     "wire.out_of_scope",
-                    format!("in that frame, the node moved would hide `{}` from what reads it: rename one of them first", found.name),
+                    format!("in that frame, the node moved would hide `{name}` from what reads it: rename one of them first"),
                 );
             }
         }
         // What depends on what once the nodes moved, in the body that both ends see: by the values, as `node.reframe`
-        // judges the cycles (an order wire that crosses an edge is refused after them).
+        // judges the cycles (an order wire that crosses an edge is refused after them). What the line of a second name reads is
+        // not known here: it depends on nothing.
         let around = chain(drawing, target.body);
         let common = chain(drawing, source.body).into_iter().find(|found| around.contains(found));
         if !read.order
+            && !matches!(read.source, Source::Line(_))
             && let Some(common) = common
             && let (Some(from_node), Some(to_node)) = (lifted(drawing, &at, source, common), lifted(drawing, &at, target, common))
         {
@@ -294,10 +306,11 @@ pub(crate) fn reads(drawing: &Drawing, bound: &Bound<'_>) -> Vec<Read> {
                 (Some(Source::Port(_)), Some(node)) => Source::Node(node),
                 // A label (`after: #mul`) names the node itself.
                 (None, Some(node)) if value.starts_with('#') => Source::Node(node),
-                (Some(Source::Port(port)), None) => Source::Port(port),
-                // A second name. When the wire leaves a notch, what the name stands for is further out, and is not judged here.
-                _ if wire.starts => Source::Line(wire.body),
-                _ => continue,
+                // A value that no node makes, or a second name, whose line stays.
+                (Some(source), _) => source,
+                // A value whose port bears another name. When its wire leaves a notch, the value is further out, and is not judged here.
+                (None, _) if wire.starts => Source::Line(wire.body),
+                (None, _) => continue,
             };
             found.push(Read { reader, source, order: true });
         }

@@ -201,19 +201,32 @@ fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
         )
     };
     let line = "            step = spare\n";
-    let reads = |name: &str| format!("            u = core.gt(volts, {name}.low)\n");
+    let reads = |to: &str, name: &str| format!("            {to} = core.gt(volts, {name}.low)\n");
     check_pills(&[
         (one, arm(line, "m.low", no), "t.b", "low", Err(HIDDEN)),
         (many, looped("    m = step\n", "x", "        step = spare\n", "m.low"), "t.b", "low", Err(HIDDEN)),
         (many, deep("    m = step\n", line, "m.low", ""), "t.b", "low", Err(HIDDEN)),
         // The arm has two notches that show `step`, those of `m` and of `n`.
-        (many, deep("    m = step\n    n = step\n", line, "m.low", &reads("n")), "t.b", "low", Err(HIDDEN)),
+        (many, deep("    m = step\n    n = step\n", line, "m.low", &reads("u", "n")), "t.b", "low", Err(HIDDEN)),
         (one, arm("            step = m\n", "step.low", no), "t.b", "low", Err(HIDDEN)),
         // The `for` has a notch of `s`, which shows the `step` of the arm.
-        (many, deep("    m = step\n", "            step = m\n            s = step\n", "s.low", &reads("step")), "u.b", "low", Err(HIDDEN)),
+        (many, deep("    m = step\n", "            step = m\n            s = step\n", "s.low", &reads("u", "step")), "u.b", "low", Err(HIDDEN)),
         (one, arm("", "m.low", other_arm), "t.b", "low", Ok("step")),
         (one, arm(line, "step.low", no), "t.b", "low", Ok("spare")),
         // `s` reads the `step` of the arm, which its `for` sees, beside the notch of `m`, which shows the outer `step`.
-        (many, deep("    m = step\n", "            step = spare\n            s = step\n", "s.low", &reads("m")), "t.b", "low", Ok("step")),
+        (many, deep("    m = step\n", "            step = spare\n            s = step\n", "s.low", &reads("u", "m")), "t.b", "low", Ok("step")),
+        // The same with two notches that show `step` in each frame, those of `m` and `n` in the arm, those of `r` and `s` in the `for`.
+        (
+            many,
+            deep(
+                "    m = step\n    n = step\n",
+                "            step = spare\n            r = step\n            s = step\n",
+                "s.low)\n                z = core.gt(x, r.low",
+                &(reads("u", "m") + &reads("w", "n")),
+            ),
+            "t.b",
+            "low",
+            Ok("step"),
+        ),
     ]);
 }
