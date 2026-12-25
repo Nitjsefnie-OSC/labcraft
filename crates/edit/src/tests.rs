@@ -2294,9 +2294,9 @@ fn a_junction_goes_with_its_trunk_when_the_line_of_its_node_changes() {
 }
 
 /// After a command, the wire of each entry with waypoints is found through one index of the nodes. This test guards against a
-/// timeout: with this many entries into a node that the drawing names by its line, a quadratic cost takes minutes instead of seconds.
-/// It asserts no bound on the cost. The junction of the first entry shows that the entries were found: it lies on the wire of
-/// `s000000` to `t`, 8 from its start, and follows that wire, drawn 16 lower after the command (notation 2.5).
+/// timeout: with this many entries into a node that the drawing names by its line, a walk of the function for each entry takes about a
+/// minute instead of a second. It asserts no bound on the cost. The junction of the first entry shows that the entries were found: it
+/// lies on the wire of `s000000` to `t`, 8 from its start, and follows that wire, drawn 16 lower after the command (notation 2.5).
 #[test]
 fn a_command_beside_many_wires_into_a_node_named_by_its_line_is_linear() {
     let many = 20_000;

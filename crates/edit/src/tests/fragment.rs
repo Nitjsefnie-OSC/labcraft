@@ -277,8 +277,8 @@ fn the_wire_to_an_output_by_a_second_name_stays_behind() {
 }
 
 /// Whether an entry ends at an output is asked of one table of the wires. This test guards against a timeout: with this many
-/// entries into a node that has the name of an output, a quadratic cost takes minutes instead of seconds. It asserts no bound on the
-/// cost.
+/// entries into a node that has the name of an output, a walk of the body for each entry takes about a minute instead of a second. It
+/// asserts no bound on the cost.
 #[test]
 fn a_copy_beside_many_wires_into_a_node_that_has_the_name_of_an_output_is_linear() {
     let many = 50_000;

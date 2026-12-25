@@ -94,8 +94,8 @@ impl<'f> OutputWires<'f> {
     }
 
     /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at a node of that name: `from`
-    /// names, in some body, the wire that goes there, by the line `y = m` or an element of `y = [m, …]`, or the output `y` of a node
-    /// (spec 11).
+    /// names, in some body, the wire that goes there, by the line `y = m`, a field of it (`y = m.low`) or an element of `y = [m, …]`, or
+    /// the output `y` of a node (spec 11).
     pub fn takes(&self, from: &TerminalRef, to: &TerminalRef) -> bool {
         let (value, output) = (from.node.name, to.node.name);
         let numbered = match to.terminal {
