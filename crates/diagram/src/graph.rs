@@ -4,7 +4,7 @@
 
 use crate::block::Block;
 use crate::constant::{self, Constant, Content, Enlarged, Form};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
@@ -519,6 +519,8 @@ pub struct Graph<'a> {
     pub vias: HashMap<(usize, usize), Vec<(i64, i64)>>,
     /// The open wires of the `layout` section (spec 11), by the body that holds them.
     pub opens: HashMap<usize, Vec<OpenWire>>,
+    /// The names that lines bind without drawing a node, by the body that holds them, as `BodyDrawn::undrawn_names` says.
+    pub undrawn_names: HashMap<usize, BTreeSet<String>>,
     /// The size of the frame of the function that `frame size` sets (spec 11), in hundredths, from its origin.
     pub frame_size: Option<(i64, i64)>,
     /// The heights of the terminals of the frame of the function that `input x at y` and `output x at y` set (spec 11).
@@ -813,6 +815,7 @@ impl<'a> Builder<'a> {
             fields: HashMap::new(),
             vias: HashMap::new(),
             opens: HashMap::new(),
+            undrawn_names: HashMap::new(),
             frame_size,
             terminals_at,
             band_texts: HashMap::new(),
@@ -967,6 +970,7 @@ impl<'a> Builder<'a> {
             fields: HashMap::new(),
             vias: HashMap::new(),
             opens: HashMap::new(),
+            undrawn_names: HashMap::new(),
             frame_size: None,
             terminals_at: TerminalsAt::default(),
             band_texts: self
@@ -997,6 +1001,7 @@ impl<'a> Builder<'a> {
             fields: HashMap::new(),
             vias: HashMap::new(),
             opens: HashMap::new(),
+            undrawn_names: HashMap::new(),
             frame_size: None,
             terminals_at: self.terminal_entries(&self.file.file, &function.signature),
             band_texts: self
@@ -1039,7 +1044,12 @@ impl<'a> Builder<'a> {
                 self.room = max_terminals.saturating_sub(counts.terminals);
                 let built = self.node(statement);
                 self.room = u64::MAX;
-                let Some(mut node) = built else { continue };
+                let Some(mut node) = built else {
+                    if let Some(name) = first_name(statement) {
+                        graph.undrawn_names.entry(index).or_default().insert(self.names.resolve(name).to_owned());
+                    }
+                    continue;
+                };
                 node.body = index;
                 node.alone = line_names.alone(statement).is_some();
                 let designation = match (statement.label, first_name(statement)) {

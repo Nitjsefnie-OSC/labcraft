@@ -386,6 +386,11 @@ fn drawing_in_mode(graph: &Graph<'_>, names: &Interner, view: &ViewState, types:
         (body.owner, body.looping, body.each, body.parallel) = (owner.owner, owner.looping, owner.each, owner.parallel);
         (body.continue_on_error, body.events, body.handle) = (owner.continue_on_error, owner.events, owner.handle);
     }
+    for (&body, names) in &graph.undrawn_names {
+        if let Some(body) = drawing.bodies.get_mut(body) {
+            body.undrawn_names.clone_from(names);
+        }
+    }
     drawing
 }
 
@@ -898,6 +903,7 @@ fn extent_and_margin(placement: &place::Placement, drawing: &mut Drawing) {
             events: false,
             handle: false,
             arm: String::new(),
+            undrawn_names: BTreeSet::new(),
             walls: Vec::new(),
             leaves: Vec::new(),
         })

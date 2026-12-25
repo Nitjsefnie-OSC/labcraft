@@ -1336,6 +1336,10 @@ pub struct BodyDrawn {
     /// another body.
     #[cfg_attr(feature = "serde", serde(default))]
     pub arm: String,
+    /// The names that its lines bind without drawing a node: a second name of a wire (`d = w`), a field read (`k = step.low`), an
+    /// output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an outer one (R-3).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub undrawn_names: BTreeSet<String>,
     /// The blocks and the labels of its nodes (x, y, width, height), from its origin, in hundredths: what the free corner
     /// of a wire with waypoints goes round (notation 2.2, #685), which [`crate::Walls`] reads. Kept for a body of any size,
     /// whose routing the drawing may not keep (`PREVIEW_WORK`). Not in the SVG.
