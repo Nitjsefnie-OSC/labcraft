@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
-use labcraft_check::{Checked, CheckedFile, DeclaredLibrary, Meaning, PrimitiveLibrary, Resolved, Terminal as Wiring, read_escapes};
+use labcraft_check::{Checked, CheckedFile, DeclaredLibrary, LineNames, Meaning, PrimitiveLibrary, Resolved, Terminal as Wiring, read_escapes};
 pub(crate) use labcraft_format::signed_coordinate as coordinate;
 use labcraft_format::{BodyOrders, canonical_orders, write_operand};
 use labcraft_graph::{
@@ -433,6 +433,8 @@ pub struct Node<'a> {
     pub kind: Kind<'a>,
     /// As the terminals of `docs/cli.md`, 4.3 name it: the name of its line, `#label`, or `@12`.
     pub key: String,
+    /// Whether `key` is a name that no other line has, so that a command finds the node by it (commands.md 9.2).
+    pub alone: bool,
     /// What follows it across a change of the file (notation 2.1): the body that holds it, then the name that
     /// designates it in the `layout` section, or its rank among the nodes with no name of its body.
     pub stable: String,
@@ -923,6 +925,7 @@ impl<'a> Builder<'a> {
         let node = Node {
             kind,
             key: short.clone(),
+            alone: true,
             stable: short,
             body: 0,
             statement,
@@ -1009,6 +1012,7 @@ impl<'a> Builder<'a> {
         let mut counts = Counts::default();
         let mut flow = flow::Flow::default();
         let walked = bodies(function, orders);
+        let line_names = LineNames::of(&function.body);
         for (owner, arm, body, order) in &walked {
             let index = graph.bodies.len();
             let mut frame = match owner {
@@ -1037,6 +1041,7 @@ impl<'a> Builder<'a> {
                 self.room = u64::MAX;
                 let Some(mut node) = built else { continue };
                 node.body = index;
+                node.alone = line_names.alone(statement).is_some();
                 let designation = match (statement.label, first_name(statement)) {
                     (Some(label), _) => format!("#{}", self.text(label.name)),
                     (None, Some(name)) => self.text(name),
@@ -1575,6 +1580,7 @@ impl<'a> Builder<'a> {
         Some(Node {
             kind,
             key: self.key(statement),
+            alone: false,
             stable: String::new(),
             body: 0,
             statement: statement.id,

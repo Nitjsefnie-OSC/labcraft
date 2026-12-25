@@ -2033,10 +2033,10 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   to keep the focus in view. The selection is named as the commands name it, `ide` makes it
   `view.select`, and the canvas finds on the drawing what `Shown::selection` names. The drawing names what can be
   selected: `Placed::name`, `WireOf::named` (each wire of the value that a command names: a click selects the whole
-  value) and `Hint::selects` (`input x`, `output x`); a node with no name, or with a name of two arms, is named by its
-  line, `@N` (commands.md 9.2), which `edit` reads by the lines of the text kept before canonical form; a name that no
-  command reads is left out, and the wire keeps its halo and its values
-  pinned.
+  value) and `Hint::selects` (`input x`, `output x`); a node with no name, or with a name that another line has (two arms,
+  or a line that draws no node, `d = w`), is named by its line, `@N` (commands.md 9.2), which `edit` reads by the lines of
+  the text kept before canonical form; a name that no command reads is left out, and the wire keeps its halo and its
+  values pinned.
   A test holds every name of the drawings of `examples/` to `view.select` (`apps/labcraft-cli/tests/engine.rs`).
   `show_in_style` is `begin` (the viewport, the glide, what the viewport shows and the pointer is over), `input` and
   `paint`; `describe` gives the tree of AccessKit, the canvas a list box and each node and terminal of the frame an

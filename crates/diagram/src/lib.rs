@@ -1720,21 +1720,11 @@ fn hint_at(terminal: &graph::Terminal, (x, y): (i64, i64), half: i64, placed: Op
 
 /// Each node as an editing command names it (commands.md 9.2), by its index in the graph: its label or the name of its
 /// line, `#close`, `dmm`; else `@N`, the line where it starts, for a node with no name (`docs/cli.md`, 4.3) and for a name
-/// that several bodies define (two arms), which names no node alone (decision of the owner, 2026-11-17). None when the
-/// file does not say its line.
+/// that several lines have (two arms, or a line that draws no node, `d = w`), by which a command finds no node alone. None
+/// when the file does not say its line.
 fn command_names(graph: &Graph<'_>) -> Vec<Option<String>> {
-    let mut counts: HashMap<&str, usize> = HashMap::new();
-    for node in &graph.nodes {
-        *counts.entry(node.key.as_str()).or_insert(0) += 1;
-    }
-    graph
-        .nodes
-        .iter()
-        .map(|node| {
-            let alone = !node.key.is_empty() && !node.key.starts_with('@') && counts.get(node.key.as_str()) == Some(&1);
-            if alone { Some(node.key.clone()) } else { (node.line > 0).then(|| format!("@{}", node.line)) }
-        })
-        .collect()
+    let name = |node: &graph::Node<'_>| if node.alone { Some(node.key.clone()) } else { (node.line > 0).then(|| format!("@{}", node.line)) };
+    graph.nodes.iter().map(name).collect()
 }
 
 /// The tooltips of the terminals of the frame of a body.

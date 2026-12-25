@@ -1365,8 +1365,8 @@ pub struct Placed {
     /// another node.
     pub holds: Vec<usize>,
     /// As an editing command names it (commands.md 9.2), for the selection of the window: its label or the name of its
-    /// line, `#close`, `dmm`; empty for a node that has neither (a call statement without a label), which a command
-    /// cannot name.
+    /// line, `#close`, `dmm`; `@N`, the line where it starts, for a node that has neither, or whose name another line has;
+    /// empty when the file does not say that line.
     pub name: String,
     /// The line of the file where it starts, from 1, which the `Text` view highlights when it is selected (notation
     /// 2.5); 0 when the file does not say.
