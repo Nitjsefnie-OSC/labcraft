@@ -2653,20 +2653,32 @@ fn a_for_around_b(before: &str, head: &labcraft_diagram::Head, over: &str) -> (S
     (after, size.0, least.0 / 100)
 }
 
-/// The size of a `for` around one node counts the unit that the terminal of its element shows. By hand from notation 2.1 and 2.2:
-/// a character is 6.02 wide at the size of 10 (1233 / 2048 of it) and 5.42 at 9, the size of a unit, so `x [V]` is 6.02, 4 and
-/// 16.26 wide, 26.28. From the left edge, 12, that label, 8, the channel of the wire of `a`, 16, and the half terminal of `b`, 3,
-/// are 65.28, so the block starts at 72 on the grid of 8; its 40, the half terminal of its output, 3, and a channel of 16 make
-/// 131, 136 on the grid. The name `x` alone would give 45.02, 48, then 107, 112.
+/// The size of a `for` around one node counts the unit that the terminal of its element shows, which the type of its array
+/// writes. By hand from notation 2.1 and 2.2: a character is 6.02 wide at the size of 10 (1233 / 2048 of it) and 5.42 at 9, the
+/// size of a unit. From the left edge, 12, the label of the element, 8, the channel of the wire of `a`, 16, and the half terminal
+/// of `b`, 3, give where the block starts, on the grid of 8; then come its 40, the half terminal of its output, 3, and a channel
+/// of 16, on the grid again.
+/// - `x [V]` is 6.02, 4 and 16.26 wide, 26.28: 65.28, 72, then 131, 136.
+/// - `x [0.001]`, since `mV/V` has no name and a scale of 0.001, is 6.02, 4 and 37.93 wide, 47.95: 86.95, 88, then 147, 152.
+///
+/// The name `x` alone would give 45.02, 48, then 107, 112.
 #[test]
 fn a_for_drawn_on_a_wire_around_a_node_counts_the_unit_of_its_element() {
-    let before = "labcraft 1\n\nfn h(a: f64, xs: [f64[V]]) -> () {\n    b = g(a)\n}\n\nlayout {\n    node b at (160, 160)\n}\n";
     let taken = BTreeSet::from(["a", "b", "xs"].map(str::to_owned));
-    let mut head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &taken);
-    head.unit = Some("V".to_owned());
-    let (after, width, least) = a_for_around_b(before, &head, "xs");
-    assert!(after.contains(" = for x in xs {"), "{after}");
-    assert_eq!((width, least), (136, 136), "{after}");
+    for (written, shown, wanted) in [("V", "V", 136), ("mV/V", "0.001", 152)] {
+        let before =
+            format!("labcraft 1\n\nfn h(a: f64, xs: [f64[{written}]]) -> () {{\n    b = g(a)\n}}\n\nlayout {{\n    node b at (160, 160)\n}}\n");
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", before.as_str());
+        let drawing = drawn(&mut session, "h.lcf", &before);
+        let xs = drawing.ports.iter().find(|port| port.frame && !port.input && port.caption == "xs").unwrap();
+        assert_eq!(drawing.types[xs.ty.unwrap()], format!("[f64[{shown}]]"));
+        let mut head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &taken);
+        head.unit = Some(shown.to_owned());
+        let (after, width, least) = a_for_around_b(&before, &head, "xs");
+        assert!(after.contains(" = for x in xs {"), "{after}");
+        assert_eq!((width, least), (wanted, wanted), "{after}");
+    }
 }
 
 /// A `for` over an output without a name, around one node: the command names the output first, and the title and the size are
@@ -2685,15 +2697,15 @@ fn a_for_drawn_on_an_output_without_a_name_around_a_node_is_written_as_previewed
 }
 
 /// `structure.surround` on `err.err`, the output of a node that has the name `err`, as an input of the function has: by hand from
-/// commands.md 9.6, only an output without a name gets one, so the `handle` reads `err`.
+/// commands.md 9.6, only an output without a name gets one, so the node keeps its line and the `handle` is written on `err`.
 #[test]
-fn a_handle_on_an_output_that_has_a_name_reads_it() {
+fn a_handle_on_an_output_that_has_a_name_gives_it_no_other() {
     let before = "labcraft 1\n\nuse time\n\nfn h(err: error = none) -> (err: error) {\n    err = time.wait(3 s, err: err)\n}\n";
     let (mut session, memory) = session();
     memory.put("/p/h.lcf", before);
     ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "kind": "handle", "selector": "err.err" }));
     let after = text(&memory, "/p/h.lcf");
-    assert!(after.contains(" = handle err {"), "{after}");
+    assert!(after.contains(" = handle err {") && after.contains("    err = time.wait(3 s, err: err)\n"), "{after}");
 }
 
 /// A structure chosen from a wire and drawn around nodes with open wires: it holds their ends as previewed, and they go with
