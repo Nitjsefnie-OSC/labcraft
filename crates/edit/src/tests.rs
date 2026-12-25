@@ -1786,9 +1786,9 @@ fn a_wire_of_another_value_ends_at_the_node_that_has_the_name_of_an_output() {
     }
 }
 
-/// Spec 11: a value goes to the output `y` and, by a second name, to the node `y` of an arm. The entry whose name the line of the
-/// output does not read ends at the node, and follows the label: the node reads the value as an argument, in an `after:`, as the
-/// source of an arm, or for its bodies, whose readers, `yield` and `collect` take it through its edge.
+/// Spec 11: a value goes to the output `y` and, by a second name, to the node `y` of an arm. The entry of the name that the node reads,
+/// and that the line of the output does not, ends at the node, and follows the label: the node reads the value as an argument, in an
+/// `after:`, as the source of an arm, or for its bodies, whose readers, `yield` and `collect` take it through its edge.
 #[test]
 fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
     let plain = "(x: f64, c: bool) -> (y: f64)";
@@ -1811,11 +1811,11 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
         ("a second name bound in the arm", plain, by_k("core.neg(k)"), "k -> y", "k -> #y"),
         ("a second name bound in the body", plain, by_z("core.neg(z)"), "z -> y", "z -> #y"),
         (
-            "the value of the second name that the output reads",
+            "a named input, beside the wire of the output by another name",
             plain,
-            format!("{m}{}", in_an_arm("            k = m\n            NODE = core.neg(k)\n", "    z = m\n    y = z\n")),
-            "m -> y",
-            "m -> #y",
+            format!("{m}{}", in_an_arm("            NODE = core.neg(m)\n", "    z = m\n    y = m\n")),
+            "m -> y.a via (8, 32)\n    wire z -> y",
+            "m -> #y.a via (8, 32)\n    wire z -> y",
         ),
         ("an order wire", plain, by_k("core.abs(x, after: k)"), "k -> y", "k -> #y"),
         ("the source of an arm", plain, by_k(&block("events", "k => yield x")), "k -> y", "k -> #y"),
@@ -1831,9 +1831,10 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
 }
 
 /// Spec 11: the wire keeps its end at the output `y` when the line of the output reads its name, whatever the node `y` of the arm reads;
-/// when the entry numbers an element of the output; when the node only has a unit of the name of the value (R-5); and when the line that
-/// gives the output is itself the node, in a file under repair whose lines wait for one another. An array of an arm leaves the wire to
-/// the output too: canonical form would leave out an entry that ends at the label of that array.
+/// when that node reads the value by another name than that of the entry; when the entry numbers an element of the output; when the node
+/// only has a unit of the name of the value (R-5); and when the line that gives the output is itself the node, in a file under repair
+/// whose lines wait for one another. An array of an arm leaves the wire to the output too: canonical form keeps no entry that ends at
+/// the label of that array.
 #[test]
 fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
     let plain = "(x: f64, c: bool) -> (y: f64)";
@@ -1843,6 +1844,8 @@ fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
     let numbered = "    z = m\n    y = [z, 1.0]\n";
     for (case, signature, body, wire) in [
         ("the name that the output reads", plain, beside("            NODE = core.neg(m)\n", "    y = m\n"), "m -> y"),
+        ("another name than the node reads", plain, beside("            NODE = core.neg(m)\n", "    z = m\n    y = m\n"), "z -> y"),
+        ("a name that neither line reads", plain, beside("            k = m\n            NODE = core.neg(k)\n", "    z = m\n    y = z\n"), "m -> y"),
         ("a number", array, beside("            NODE = match m {\n                _ => yield x\n            }\n", numbered), "m -> y.0"),
         ("a number, beside an array", array, beside("            NODE = [m, 1.0]\n", numbered), "m -> y.0"),
         ("an array", array, beside("            k = m\n            NODE = [k, 1.0]\n", "    y = m\n"), "k -> y"),

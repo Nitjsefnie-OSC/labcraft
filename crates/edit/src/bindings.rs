@@ -113,26 +113,22 @@ pub(crate) fn statement_reads(edit: &Edit, judge: &dyn Judge, statement: &Statem
 }
 
 /// Which `wire` entries end at an output of the function that has the name of a node too. The wires of the outputs are found once, for
-/// the first entry that needs them, and so is what the nodes read. The answer for a value and an end is kept, so that many entries stay
-/// near linear.
+/// the first entry that needs them, and so is what the nodes read. Whether a value is on the wire of an output is kept, so that many
+/// entries stay near linear.
 pub(crate) struct OutputWires<'e> {
     edit: &'e Edit,
     judge: &'e dyn Judge,
     function: &'e Function,
     outputs: HashSet<Name>,
     found: OnceCell<Found>,
-    /// The wires that end at each node that has the name of an output, but for the line that gives the output.
-    readers: OnceCell<HashMap<Loc, HashSet<usize>>>,
+    /// [`Found::readers`].
+    readers: OnceCell<HashMap<Loc, HashSet<Name>>>,
     /// Whether a value, by its name, is on the wire of an output.
     on_the_wire: RefCell<HashMap<(Name, Name), bool>>,
-    /// Whether a value, by its name, reaches a node.
-    read: RefCell<HashMap<(Name, Loc), bool>>,
 }
 
 struct Found {
     values: Vec<Value>,
-    /// [`Bindings::wires`] of these values.
-    wires: HashMap<usize, usize>,
     /// The wires of the values that each name binds, in every body.
     named: HashMap<Name, HashSet<usize>>,
     /// What the first line of each output gives it; none for an output that no line gives.
@@ -161,15 +157,14 @@ impl<'e> OutputWires<'e> {
             found: OnceCell::new(),
             readers: OnceCell::new(),
             on_the_wire: RefCell::default(),
-            read: RefCell::default(),
         }
     }
 
     /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at `node`, a line of that name.
     /// `from` names, in some body, the wire that goes there, by the line `y = m`, a field of it (`y = m.low`) or an element of
     /// `y = [m, …]`, or the output `y` of a node (spec 11). When that line takes the wire by another name alone, the entry ends at
-    /// `node` if the node reads the value too, unless the entry numbers an element of the output. Without a `node`, whether it ends at the
-    /// output whatever the nodes read.
+    /// `node` if the node reads the value by the name of the entry, which is how the drawing finds a wire, unless the entry numbers an
+    /// element of the output or the node is an array. Without a `node`, whether it ends at the output whatever the nodes read.
     pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: Option<&Loc>) -> bool {
         let (value, output) = (from.node.name, to.node.name);
         let numbered = match to.terminal {
@@ -188,15 +183,14 @@ impl<'e> OutputWires<'e> {
         if given.names.contains(&value) {
             return true;
         }
-        let Some(named) = found.named.get(&value) else { return false };
-        let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(|| !named.is_disjoint(&given.wires));
+        let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&given.wires));
+        let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(shared);
         if numbered || !on_the_wire {
             return on_the_wire;
         }
         let Some(node) = node else { return false };
         let readers = self.readers.get_or_init(|| found.readers(self.edit, self.judge, self.function));
-        let reads = || readers.get(node).is_some_and(|wires| !wires.is_disjoint(named));
-        !*self.read.borrow_mut().entry((value, node.clone())).or_insert_with(reads)
+        readers.get(node).is_none_or(|names| !names.contains(&value))
     }
 }
 
@@ -231,13 +225,14 @@ impl Found {
             }
             given.insert(value.name, taken);
         }
-        Found { values, wires, named, given }
+        Found { values, named, given }
     }
 
-    /// The wires that end at each node that has the name of an output, in one walk of the function, whatever nodes hold one another.
-    fn readers(&self, edit: &Edit, judge: &dyn Judge, function: &Function) -> HashMap<Loc, HashSet<usize>> {
+    /// The names by which each node that has the name of an output reads the values whose wires end at it, but for the line that gives
+    /// the output and a line that only holds an operand. In one walk of the function, whatever nodes hold one another.
+    fn readers(&self, edit: &Edit, judge: &dyn Judge, function: &Function) -> HashMap<Loc, HashSet<Name>> {
         let bindings = Bindings::of(&self.values);
-        let mut readers: HashMap<Loc, HashSet<usize>> = HashMap::new();
+        let mut readers: HashMap<Loc, HashSet<Name>> = HashMap::new();
         // The nodes that hold each body.
         let mut holders: HashMap<BodyPath, Vec<Loc>> = HashMap::new();
         for loc in scope::all(function) {
@@ -256,13 +251,12 @@ impl Found {
                 holders.insert(loc.sub(sub), around.clone());
             }
             for read in statement_reads(edit, judge, statement, &loc) {
-                let Some(id) = bindings.read(read.name, &read.seen_in) else { continue };
-                let (Some(wire), Some(value)) = (self.wires.get(&id), self.values.get(id)) else { continue };
+                let Some(value) = bindings.read(read.name, &read.seen_in).and_then(|id| self.values.get(id)) else { continue };
                 for node in &around {
                     // A value bound inside a structure and read there by a node is no wire of the structure.
                     let from_outside = value.seen_in.len() <= node.body.len();
                     if *node == loc || from_outside || (read.at_holder && node.body.len() + 1 == loc.body.len()) {
-                        readers.entry(node.clone()).or_default().insert(*wire);
+                        readers.entry(node.clone()).or_default().insert(read.name);
                     }
                 }
             }
