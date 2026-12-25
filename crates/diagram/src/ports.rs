@@ -1013,12 +1013,13 @@ pub(crate) fn out_of_scope(drawing: &Drawing, values: &Values<'_>, source: &Port
     let of_target = chain(target.body);
     if let Some(at) = of_target.iter().position(|&body| body == source.body) {
         // A body between the two that binds the name for itself hides the value (R-3): a carry, a clause, a pattern, a
-        // line.
-        let hidden = of_target.iter().take(at).any(|&body| values.hides(body, value, source));
+        // line. A notch shows a path (`step.low`), which is read by its first name; `node.output` is no path.
+        let read: &str = if source.notch { value_of(value) } else { value };
+        let hidden = of_target.iter().take(at).any(|&body| values.hides(body, read, source));
         if hidden {
             return Err(Refusal {
                 code: "wire.out_of_scope",
-                message: format!("`{value}` cannot be seen from there: a value of the same name hides it (R-3)"),
+                message: format!("`{read}` cannot be seen from there: a value of the same name hides it (R-3)"),
             });
         }
         return Ok(Vec::new());
