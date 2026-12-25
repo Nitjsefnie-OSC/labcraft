@@ -825,6 +825,31 @@ fn a_node_that_goes_takes_the_wire_that_it_reads_by_a_second_name() {
     assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
 }
 
+/// Spec 11: each arm has a node `y`, and `wire k -> y` ends at the node that reads `k`. That node surrounded, the wire crosses the edge
+/// and its entry goes; the node of the arm without `k` surrounded, the entry stays.
+#[test]
+fn a_node_surrounded_takes_the_wire_that_it_reads_beside_another_node_of_its_name() {
+    let program = |reader: &str, beside: &str, entry: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n{reader}            \
+             yield y\n        }}\n        false => {{\n{beside}            yield y\n        }}\n    }}\n    y = m\n}}\n\nlayout {{\n{entry}    \
+             wire m -> y via (200, 40)\n}}\n"
+        )
+    };
+    let node = |read: &str| format!("            y = core.abs({read})\n");
+    let surrounded = |read: &str| {
+        format!(
+            "            #y: y = match ? {{\n                _ => {{\n                    y2 = core.abs({read})\n                    yield y2\n                \
+             }}\n            }}\n"
+        )
+    };
+    let entry = "    wire k -> y via (8, 32)\n";
+    let before = program(&node("k"), &node("x"), entry);
+    let around = |line: &str| with_selector(surround(StructureKind::Match, &[line]), "?");
+    gives_with(&typed(&[]), &before, around("@10"), &program(&surrounded("k"), &node("x"), ""));
+    gives_with(&typed(&[]), &before, around("@14"), &program(&node("k"), &surrounded("x"), entry));
+}
+
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the
 /// name of a `for` that has a size, beside a line of that name.
 #[test]

@@ -10,13 +10,13 @@ use labcraft_graph::{Arg, Function, Operand, OrderRef, Rhs, Statement, Statement
 use labcraft_types::Name;
 
 use crate::constant::args_that_fill;
-use crate::delete::{callee, sources};
+use crate::delete::sources;
 use crate::fragment::read_names;
 use crate::model::Edit;
 use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
-use crate::wire::{edit_node_text, names_in};
-use crate::{Input, Judge, Kind};
+use crate::wire::names_in;
+use crate::{Input, Judge};
 
 /// The values of a function ([`scope::values`]), each known by its index among them, by the body where it is seen.
 pub(crate) struct Bindings<'v> {
@@ -74,8 +74,6 @@ pub(crate) struct Read {
     pub name: Name,
     /// The body it is read in.
     pub seen_in: BodyPath,
-    /// The operand that reads it; none for an `after:` and for the source of an arm of an `events`.
-    pub slot: Option<Slot>,
     /// Whether its wire ends at the structure whose body holds the statement: a `collect`, a `last`, an `until`, `next x = v`.
     pub at_holder: bool,
 }
@@ -97,9 +95,9 @@ pub(crate) fn statement_reads(edit: &Edit, judge: &dyn Judge, statement: &Statem
             names_in(value, &mut names);
         }
         let at_holder = matches!(slot, Slot::Collect | Slot::Until) || (next && slot == Slot::Value);
-        found.extend(names.drain(..).map(|name| Read { name, seen_in: seen_in.clone(), slot: Some(slot), at_holder }));
+        found.extend(names.drain(..).map(|name| Read { name, seen_in: seen_in.clone(), at_holder }));
     }
-    let here = |name: Name| Read { name, seen_in: loc.body.clone(), slot: None, at_holder: false };
+    let here = |name: Name| Read { name, seen_in: loc.body.clone(), at_holder: false };
     for arg in args(statement).into_iter().flatten() {
         if let Arg::After { refs, .. } = arg {
             for reference in refs {
@@ -114,9 +112,6 @@ pub(crate) fn statement_reads(edit: &Edit, judge: &dyn Judge, statement: &Statem
     found
 }
 
-/// A node, with the number of one of its inputs without a name (spec 11), or none for any of its inputs.
-type Reader = (Loc, Option<u32>);
-
 /// Which `wire` entries end at an output of the function that has the name of a node too. The wires of the outputs are found once, for
 /// the first entry that needs them, and so is what the nodes read. The answer for a value and an end is kept, so that many entries stay
 /// near linear.
@@ -127,11 +122,11 @@ pub(crate) struct OutputWires<'e> {
     outputs: HashSet<Name>,
     found: OnceCell<Found>,
     /// The wires that end at each node that has the name of an output, but for the line that gives the output.
-    readers: OnceCell<HashMap<Reader, HashSet<usize>>>,
+    readers: OnceCell<HashMap<Loc, HashSet<usize>>>,
     /// Whether a value, by its name, is on the wire of an output.
     on_the_wire: RefCell<HashMap<(Name, Name), bool>>,
     /// Whether a value, by its name, reaches a node.
-    read: RefCell<HashMap<(Name, Reader), bool>>,
+    read: RefCell<HashMap<(Name, Loc), bool>>,
 }
 
 struct Found {
@@ -173,20 +168,21 @@ impl<'e> OutputWires<'e> {
     /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at `node`, a line of that name.
     /// `from` names, in some body, the wire that goes there, by the line `y = m`, a field of it (`y = m.low`) or an element of
     /// `y = [m, …]`, or the output `y` of a node (spec 11). When that line takes the wire by another name alone, the entry ends at
-    /// `node` if the node reads the value too. Without a `node`, whether it ends at the output whatever the nodes read.
+    /// `node` if the node reads the value too, unless the entry numbers an element of the output. Without a `node`, whether it ends at the
+    /// output whatever the nodes read.
     pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: Option<&Loc>) -> bool {
         let (value, output) = (from.node.name, to.node.name);
-        let place = match to.terminal {
-            None => None,
-            Some(Terminal::Place(place)) => Some(place),
+        let numbered = match to.terminal {
+            None => false,
+            Some(Terminal::Place(_)) => true,
             Some(Terminal::Name(_) | Terminal::Value { .. }) => return false,
         };
         if from.node.is_label || !self.outputs.contains(&output) {
             return false;
         }
         let found = self.found.get_or_init(|| Found::of(self.function, &self.outputs));
-        let Some(given) = found.given.get(&output) else { return place.is_none() && value == output };
-        if place.is_some() && !given.array {
+        let Some(given) = found.given.get(&output) else { return !numbered && value == output };
+        if numbered && !given.array {
             return false;
         }
         if given.names.contains(&value) {
@@ -194,10 +190,13 @@ impl<'e> OutputWires<'e> {
         }
         let Some(named) = found.named.get(&value) else { return false };
         let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(|| !named.is_disjoint(&given.wires));
-        let Some(node) = node.filter(|_| on_the_wire) else { return false };
+        if numbered || !on_the_wire {
+            return on_the_wire;
+        }
+        let Some(node) = node else { return false };
         let readers = self.readers.get_or_init(|| found.readers(self.edit, self.judge, self.function));
-        let reads = |(_, reader): &(Name, Reader)| readers.get(reader).is_some_and(|wires| !wires.is_disjoint(named));
-        !*self.read.borrow_mut().entry((value, (node.clone(), place))).or_insert_with_key(reads)
+        let reads = || readers.get(node).is_some_and(|wires| !wires.is_disjoint(named));
+        !*self.read.borrow_mut().entry((value, node.clone())).or_insert_with(reads)
     }
 }
 
@@ -236,23 +235,18 @@ impl Found {
     }
 
     /// The wires that end at each node that has the name of an output, in one walk of the function, whatever nodes hold one another.
-    fn readers(&self, edit: &Edit, judge: &dyn Judge, function: &Function) -> HashMap<Reader, HashSet<usize>> {
+    fn readers(&self, edit: &Edit, judge: &dyn Judge, function: &Function) -> HashMap<Loc, HashSet<usize>> {
         let bindings = Bindings::of(&self.values);
-        let names: HashSet<Name> = self.values.iter().map(|value| value.name).collect();
-        let mut readers: HashMap<Reader, HashSet<usize>> = HashMap::new();
+        let mut readers: HashMap<Loc, HashSet<usize>> = HashMap::new();
         // The nodes that hold each body.
         let mut holders: HashMap<BodyPath, Vec<Loc>> = HashMap::new();
-        // Whether each callee is a variant: one answer of the judge can take a check of the whole project.
-        let mut variants: HashMap<String, bool> = HashMap::new();
         for loc in scope::all(function) {
             let Some(statement) = scope::statement(function, &loc) else { continue };
             let mut around = holders.get(&loc.body).cloned().unwrap_or_default();
-            // A line that only gives a new name is no node.
-            let output = scope::line_name(statement)
-                .filter(|_| !scope::only_names(statement, &names))
-                .and_then(|name| self.given.get(&name))
-                .filter(|given| given.line != loc);
-            if output.is_some() {
+            // Canonical form keeps no entry that ends at the label of a line `y = [k, 1.0]` when an output is named `y`.
+            let operand = matches!(&statement.kind, StatementKind::Binding { value: Rhs::Operand(_), .. });
+            let given = scope::line_name(statement).and_then(|name| self.given.get(&name));
+            if !operand && given.is_some_and(|given| given.line != loc) {
                 around.push(loc.clone());
             }
             if around.is_empty() {
@@ -261,43 +255,18 @@ impl Found {
             for sub in 0..scope::subs(statement).len() {
                 holders.insert(loc.sub(sub), around.clone());
             }
-            // Only an entry into an array of an output has a number.
-            let variant = match &statement.kind {
-                StatementKind::Binding { value: Rhs::Call(call), .. } if output.is_some_and(|given| given.array) => *variants
-                    .entry(edit_node_text(edit, call))
-                    .or_insert_with(|| callee(edit, judge, statement).is_some_and(|callable| callable.kind == Kind::Variant)),
-                _ => false,
-            };
             for read in statement_reads(edit, judge, statement, &loc) {
                 let Some(id) = bindings.read(read.name, &read.seen_in) else { continue };
                 let (Some(wire), Some(value)) = (self.wires.get(&id), self.values.get(id)) else { continue };
                 for node in &around {
-                    let itself = *node == loc;
                     // A value bound inside a structure and read there by a node is no wire of the structure.
                     let from_outside = value.seen_in.len() <= node.body.len();
-                    if !(itself || from_outside || (read.at_holder && node.body.len() + 1 == loc.body.len())) {
-                        continue;
-                    }
-                    let number = read.slot.filter(|_| itself).and_then(|slot| place_of(slot, variant));
-                    for place in [None, number] {
-                        readers.entry((node.clone(), place)).or_default().insert(*wire);
+                    if *node == loc || from_outside || (read.at_holder && node.body.len() + 1 == loc.body.len()) {
+                        readers.entry(node.clone()).or_default().insert(*wire);
                     }
                 }
             }
         }
         readers
     }
-}
-
-/// The number of an input without a name (spec 11), of an array, of a selector, or of a value of a variant when the call is one
-/// (`variant`).
-fn place_of(slot: Slot, variant: bool) -> Option<u32> {
-    let place = match slot {
-        Slot::Element(index) => index,
-        Slot::Arg(index) if variant => index,
-        // `[x]` reads `x` as the one element of an array.
-        Slot::Selector | Slot::Value => 0,
-        _ => return None,
-    };
-    u32::try_from(place).ok()
 }

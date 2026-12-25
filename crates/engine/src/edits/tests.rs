@@ -570,6 +570,25 @@ fn the_entry_of_a_node_follows_the_label_that_a_batch_gives() {
     assert_eq!(text(&memory, "/p/f.lcf"), after);
 }
 
+/// Spec 11: the value of `m` goes to the output `y`, and by a second name, `k` in the arm or `z` in the body, to the node `y` of the arm.
+/// The label of that node takes the entry of the wire into it, points kept (commands.md 6.7).
+#[test]
+fn the_route_into_a_node_follows_its_label_beside_an_output_of_its_name() {
+    for (body, arm, value) in [("", "            k = m\n", "k"), ("    z = m\n", "", "z")] {
+        let program = |label: &str, end: &str| {
+            format!(
+                "labcraft 1\n\nuse core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n{body}    n = match c {{\n        true => {{\n{arm}            \
+                 {label}y = core.neg({value})\n            yield y\n        }}\n        false => yield x\n    }}\n    y = m\n}}\n\n\
+                 layout {{\n    wire {value} -> {end} via (304, 416)\n}}\n"
+            )
+        };
+        let (mut session, memory) = session();
+        memory.put("/p/f.lcf", program("", "y"));
+        ok(&mut session, "node.set_label", json!({ "file": "f.lcf", "line": 10, "label": "q" }));
+        assert_eq!(text(&memory, "/p/f.lcf"), program("#q: ", "#q"));
+    }
+}
+
 /// The `until` of a `for` removed (commands.md 9.10) takes the routes of its wire with it (spec 11): the file checks clean,
 /// with no entry left that names nothing (`LC5006`), and undo gives back every byte.
 #[test]
