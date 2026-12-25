@@ -2,7 +2,7 @@
 # check with scripts/verify_wrapper.py before pushing.
 # Jobs kept (verbatim, except the two sanctioned adaptations:
 # checkout pinned to ${{ inputs.target_ref }}, and the inserted
-# Provenance step):
+# Provenance step; job-level concurrency is dropped):
 #   - changes
 #   - lint
 #   - test [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
@@ -25,10 +25,6 @@ on:
 
 permissions:
   contents: read
-
-concurrency:
-  group: osc-manual-${{ github.repository }}-${{ inputs.target_ref }}
-  cancel-in-progress: true
 jobs:
   changes:
     runs-on: ubuntu-latest
