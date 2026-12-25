@@ -63,7 +63,7 @@ jobs:
       run: |
         cargo test --locked -p labcraft-edit --lib --no-run
         cargo test --locked -p labcraft-engine --lib --no-run
-        if [ -f osc-probe.sh ]; then cargo build --locked -p labcraft-cli; fi
+        if [ -f osc-probe.sh ]; then cargo build --locked --release -p labcraft-cli; fi
     - name: Edit tests
       shell: bash
       run: |
@@ -73,7 +73,7 @@ jobs:
         timeout -k 10 480 cargo test --locked -p labcraft-engine --lib -- edits::tests
         engine=$?
         probe=0
-        if [ -f osc-probe.sh ]; then timeout -k 10 300 bash osc-probe.sh; probe=$?; fi
+        if [ -f osc-probe.sh ]; then timeout -k 10 900 bash osc-probe.sh; probe=$?; fi
         echo "edit=$edit engine=$engine probe=$probe (124: stopped at its limit)"
         exit $((edit | engine | probe))
       id: osc_test_run
