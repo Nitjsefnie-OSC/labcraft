@@ -243,8 +243,8 @@ pub(crate) fn surround(
     let mut chosen: BTreeSet<String> = taken_for_a_value(edit, judge);
     chosen.extend(event.iter().flat_map(|event| &event.binds).map(|name| edit.text(*name).to_owned()));
 
-    // The head, read from its text. It takes its names before the values inside: the preview shows them before it knows the nodes
-    // (notation 2.7).
+    // The head, read from its text. The names of the head are given before those of the values inside, because the preview shows the
+    // names of the head before the second corner says which nodes go in (notation 2.7).
     let selector_value = given.wired_selector().map(|text| visible(edit, &function, text, &frame, "selector")).transpose()?;
     let over = given.over.map(|text| over_or_hole(edit, &function, text, &frame)).transpose()?;
     // A selector, a range or what a source reads that the nodes surrounded make: the structure would read its own output.

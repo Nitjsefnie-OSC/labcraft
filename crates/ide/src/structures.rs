@@ -97,8 +97,9 @@ fn is_named(ty: &str) -> bool {
 
 /// The structure of `kind` chosen from a wire of the value `from`, as a command names it, of the type of `wanted`: its
 /// title, its tabs and what it reads, for the tool of two points. `named`: the name that the value has, none for an output
-/// without one, which the command names first (commands.md 9.6), from its own name and from `call`, the function that its node
-/// calls, empty when it is not known. The names given, that of the output too, leave those `taken` (N-14).
+/// without one, which the command names first (commands.md 9.6). `call`: the title of the node of that output, which for a call is
+/// the function as the text writes it, and empty when the drawing has none; the title of another node changes nothing, since only
+/// a call has an output `result` without a name. The names given, that of the output too, leave those `taken` (N-14).
 #[allow(clippy::too_many_arguments)]
 pub fn on_a_wire(
     kind: StructureKind,

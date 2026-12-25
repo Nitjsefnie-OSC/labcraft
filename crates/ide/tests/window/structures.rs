@@ -600,12 +600,13 @@ fn a_for_from_a_wire_around_a_value_named_as_its_element_is_written_under_the_ti
 }
 
 /// A `match` chosen from an output `result` without a name is written under the title previewed. By hand from commands.md 9.6 and
-/// N-14: `result` says nothing, so the output is named after its function, `lt`, and the node keeps its label; the arms of a boolean
-/// are `true` and `false`, each with empty braces (spec 6.1).
+/// N-14: `result` says nothing, so the output is named after its function, `lt`, not after that of the node `b` before it, and the
+/// node keeps its label; the arms of a boolean are `true` and `false`, each with empty braces (spec 6.1).
 #[test]
 fn a_match_from_an_output_named_after_its_function_is_written_under_the_title_previewed() {
-    let text = "labcraft 1\n\nuse core\n\nfn h(a: f64) -> () {\n    #n: _ = core.lt(a, 1.0)\n}\n";
-    let mut harness = on(text, Prefs::default());
+    let text = "labcraft 1\n\nuse core\n\nfn h(a: f64) -> () {\n    b = core.neg(a)\n    #n: _ = core.lt(a, 1.0)\n}\n";
+    let layout = "\nlayout {\n    node #n at (160, 120)\n    node b at (160, 40)\n}\n";
+    let mut harness = on(&format!("{text}{layout}"), Prefs::default());
     let (start, _) = canvas_element(&harness, "output result of #n, bool");
     let under = start + egui::vec2(0.0, 100.0);
     drag_from(&mut harness, start, under);

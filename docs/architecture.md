@@ -2591,8 +2591,9 @@ The contract is in
 - **The list** is `ide/src/insert.rs`, its lines worked out from the catalog, the search and what is unfolded; the blocks
   of its rows are those of the grid of `Palette`, asked in the same batches. `ide/src/structures.rs` says which structures
   take a wire, what they read, and the arms of a type, from the variants that `functions.list` gives and with the names
-  that `edit` gives them (`labcraft_edit::match_arms`). An output without a name is previewed under the one that `edit` gives
-  it (`labcraft_edit::of_function_output`), from the call that the drawing has (`Canvas::title_of_value`).
+  that `edit` gives them (`labcraft_edit::match_arms`). An output without a name is previewed under the name that `edit`
+  gives to that output (`labcraft_edit::of_function_output`), from the call in the title of its node
+  (`Canvas::title_of_value`).
 - **The first wire of a `match`**: `Canvas::first_wire_of` says that an input is the hole of a `match` whose only arm is
   `_`, and the window adds the commands of its arms to the batch of the wire, whichever gesture draws it.
 - **The right edge of an arm** is that of its structure: `parts::out_edge` lights it while a wire is drawn from a value of
