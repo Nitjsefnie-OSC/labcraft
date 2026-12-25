@@ -1824,6 +1824,18 @@ fn delete_on_an_input_that_reads_an_output_names_its_wire() {
     assert_eq!(canvas.wires_of_terminal(None), [WireName::new("n -> z.a")]);
 }
 
+/// Notation 2.6: Delete on a terminal removes its wires, also when what reads the value is inside a structure: one value is one wire
+/// (notation 4), whose one reader is there, named as `wire.disconnect` takes it (commands.md 9.2).
+#[test]
+fn delete_on_an_input_read_only_inside_a_structure_names_its_wire() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (z: f64) {\n    z = loop carry c = 0.0 {\n        t = core.add(c, x)\n        \
+                next c = t\n        until true\n    }\n}\n";
+    let drawn = drawing(text, &ViewState::default());
+    let (_, mut canvas) = canvas_of(&drawn);
+    canvas.port_focus = drawn.ports.iter().position(|port| !port.input && !port.notch && port.name == "x");
+    assert_eq!(canvas.wires_of_terminal(None), [WireName::new("x -> t.b")]);
+}
+
 /// Notation 2.5: a function goes into the wire `x -> n` that the file routes, whose value is `x`, of `f64[mV]`, also beside a
 /// reader of the output `n`, which the same wire reaches under that name.
 #[test]
@@ -1844,6 +1856,46 @@ fn path_of(drawing: &Drawing, value: &str) -> (Vec<(i64, i64)>, (i64, i64)) {
 
 fn units_of((x, y): (i64, i64)) -> Pos2 {
     Pos2::new(x as f32 / 100.0, y as f32 / 100.0)
+}
+
+/// `x` read by its second name `m` alone, beside another input `v` and an input left open, `w.a`.
+fn read_by_a_second_name() -> Arc<Drawing> {
+    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64, v: f64) -> (z: f64, w: f64) {\n    m = x\n    z = core.add(m, 1.0)\n    \
+                w = core.add(?, v)\n}\n";
+    drawing(text, &ViewState::default())
+}
+
+/// Notation 2.5, "The ghost of an insertion": a function dropped over a wire that it can take goes into it, whatever name its reader gives
+/// the value: the wire that bears `m` carries the value of `x`, an `f64`.
+#[test]
+fn a_function_goes_into_a_wire_that_a_second_name_alone_reads() {
+    let drawn = read_by_a_second_name();
+    let into_z = |group: &labcraft_diagram::Group| group.wire.as_ref().is_some_and(|wire| wire.to.iter().any(|to| to == "z.a"));
+    let group = drawn.groups.iter().position(into_z).unwrap();
+    assert_eq!(insertion::Wanted::of_wire(&drawn, group).map(|wanted| wanted.text), Some("f64".to_owned()));
+}
+
+/// Notation 2.6: Ctrl and a drag on a wired input takes the end of its wire to another terminal, also when it reads a second name.
+#[test]
+fn ctrl_and_a_drag_takes_the_wire_of_an_input_that_reads_a_second_name() {
+    let drawn = read_by_a_second_name();
+    let input = |name: &str| drawn.ports.iter().position(|port| port.input && port.name == name).unwrap();
+    let taken = wiring::Wiring::taking(&drawn, input("z.a"), Pos2::ZERO);
+    let intent = taken.and_then(|wire| wire.intent(&drawn, input("w.a"), true, false, Vec::new()));
+    let expected = [("m -> z.a".to_owned(), None)];
+    assert!(matches!(&intent, Some(Intent::Rewire { disconnect, .. }) if *disconnect == expected), "{intent:?}");
+}
+
+/// Notation 2.6: on an output, Ctrl and a drag takes every wire of that value, so that its readers read another output, also those
+/// that read it by a second name.
+#[test]
+fn ctrl_and_a_drag_takes_the_readers_of_a_second_name() {
+    let drawn = read_by_a_second_name();
+    let output = |name: &str| drawn.ports.iter().position(|port| !port.input && port.name == name).unwrap();
+    let taken = wiring::Wiring::taking(&drawn, output("x"), Pos2::ZERO);
+    let intent = taken.and_then(|wires| wires.intent(&drawn, output("v"), true, false, Vec::new()));
+    let expected = [("v".to_owned(), "z.a".to_owned(), true, false, None)];
+    assert!(matches!(&intent, Some(Intent::Rewire { connect, .. }) if *connect == expected), "{intent:?}");
 }
 
 /// A drag on a segment moves it across, on the grid of 8 of its frame, and the drop asks for `wire.route` with the

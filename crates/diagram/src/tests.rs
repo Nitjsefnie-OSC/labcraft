@@ -2213,6 +2213,53 @@ fn a_conversion_is_a_pill_on_its_wire() {
     assert_eq!(pills, [("\u{2192}", Some("f32\u{2192}f64"))]);
 }
 
+/// Notation 3.3 and 4.2: the pill of a field, or of a conversion, stands before the terminal that receives the value, also when that is
+/// a `yield`, a `last`, a `collect` or an `until`, by the path or by a second name given there.
+#[test]
+fn what_a_structure_gives_shows_its_field_and_its_conversion() {
+    let limits = "labcraft 1\n\ntype Limits = struct { low: f64, on: bool }\n";
+    let arm = |lines: &str| format!("    y = match on {{\n        true => {{\n{lines}        }}\n        false => yield 0.0\n    }}\n");
+    let mut wrong = Vec::new();
+    for (signature, body, expected) in [
+        ("(s: Limits, on: bool) -> (y: f64)", arm("            yield s.low\n"), ".low"),
+        ("(s: Limits, on: bool) -> (y: f64)", arm("            m = s.low\n            yield m\n"), ".low"),
+        ("(s: Limits, on: bool) -> (y: f64)", "    y = loop {\n        last s.low\n        until on\n    }\n".to_owned(), ".low"),
+        ("(s: Limits, xs: [f64]) -> (y: [f64])", "    y = for x in xs {\n        collect s.low\n    }\n".to_owned(), ".low"),
+        ("(s: Limits, x: f64) -> (y: f64)", "    y = loop {\n        last x\n        until s.on\n    }\n".to_owned(), ".on"),
+        (
+            "(v: f64[V], x: f64[mV], on: bool) -> (y: f64[V])",
+            "    y = match on {\n        true => yield v\n        false => yield x\n    }\n".to_owned(),
+            "\u{2192}V",
+        ),
+    ] {
+        let main = format!("labcraft 1\n\nfn main{signature} {{\n{body}}}\n");
+        let (checked, names) = checked(&[("main.lcf", &main), ("Limits.lct", limits)]);
+        assert!(checked.report.diagnostics().is_empty(), "{:?}\n{main}", checked.report.diagnostics());
+        let graph = graph(&checked, &names, "main.lcf");
+        // The wires inside the structure that end on its right edge.
+        let given = |&(&(body, wire), _): &(&(usize, usize), &crate::graph::Pill)| {
+            body > 0 && matches!(graph.bodies[body].wires[wire].to, crate::graph::End::Right(_))
+        };
+        let pills: Vec<&str> = graph.pills.iter().filter(given).map(|(_, pill)| pill.text.as_str()).collect();
+        if pills != [expected] {
+            wrong.push(format!("{pills:?} for {expected}\n{body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Notation 4.2: the conversion shows on the wire, just before the terminal that receives it, also when the output of the function that a
+/// node gives, converted (spec 3.3), is read again: its two wires start at the one terminal of the node.
+#[test]
+fn an_output_that_a_node_gives_converted_shows_it_to_each_reader() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64[mV]) -> (n: f64[V], y: f64[V]) {\n    n = core.abs(x)\n    y = core.abs(n)\n}\n";
+    let (checked, names) = checked(&[("main.lcf", main)]);
+    assert!(checked.report.diagnostics().is_empty(), "{:?}", checked.report.diagnostics());
+    let graph = graph(&checked, &names, "main.lcf");
+    let pills: Vec<Option<&str>> = graph.pills.values().map(|pill| pill.conversion.as_deref()).collect();
+    assert_eq!(pills, [Some("f64[mV]\u{2192}f64[V]"); 2], "before the output `n`, and before `y.x`");
+}
+
 /// A value read by two nodes is one wire: a trunk, a junction point where a branch leaves it, the terminals it joins in
 /// its attributes (cli.md 7.2).
 #[test]
@@ -2340,6 +2387,33 @@ fn a_name_that_is_an_input_and_an_output_is_wired_from_the_input() {
     let drawing = drawing_of(main);
     let start = |input: &str| wire_into(&drawing, input).and_then(|wire| wire.from.as_deref());
     assert_eq!((start("late.err"), start("fn.err")), (Some("fn.err"), Some("e1.err")));
+}
+
+/// Notation 3.3, "A pill of a wire … steps outward past the pill of a neighbour as an inline constant does": the pills of two wires that
+/// end on one input, the bounds of a range or the elements of an array written in a call, do not cover each other.
+#[test]
+fn two_pills_on_one_input_do_not_overlap() {
+    let ends = "labcraft 1\n\ntype Ends = struct { n: i32, last_index: i32 }\n";
+    let taking = "labcraft 1\n\nfn same(v: [i32]) -> (w: [i32]) {\n    w = v\n}\n";
+    let mut wrong = Vec::new();
+    for body in ["    y = for i in s.n..s.last_index {\n        collect i\n    }\n", "    y = same([s.n, s.last_index])\n"] {
+        let main = format!("labcraft 1\n\nfn main(s: Ends) -> (y: [i32]) {{\n{body}}}\n");
+        let drawing = drawing_with(&[("main.lcf", &main), ("Ends.lct", ends), ("same.lcf", taking)]);
+        let pills: Vec<(i64, i64, i64, i64)> = wire_of(&drawing, "s")
+            .shapes
+            .iter()
+            .filter_map(|shape| match shape {
+                Shape::Rect { x, y, width, height, paint, .. } if paint.fill_token() == Some("pill.fill") => Some((*x, *y, *width, *height)),
+                _ => None,
+            })
+            .collect();
+        let [a, b] = pills[..] else { panic!("two pills: {pills:?}\n{main}") };
+        let apart = a.0 + a.2 <= b.0 || b.0 + b.2 <= a.0 || a.1 + a.3 <= b.1 || b.1 + b.3 <= a.1;
+        if !apart {
+            wrong.push(format!("{a:?} and {b:?} overlap\n{body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The waypoints of a `via` are kept, in the frame of the wire (spec 11).
