@@ -612,8 +612,8 @@ fn size_structure(
         }
     };
     let mut block = block;
-    // The pill of an outer value read inside, before the edge that its wire crosses (notation 3.3).
-    let pills = found.inputs.iter().skip(structure.own_inputs).filter_map(|input| input.seldom().pill.as_deref());
+    // The pills of the wires that end on its edge, at a carry, a selector or an outer value read inside (notation 3.3, 4.2).
+    let pills = found.inputs.iter().filter_map(|input| input.seldom().pill.as_deref());
     block.left = block.left.max(pills.map(crate::pill_reach).max().unwrap_or(0));
     // A label above the frame, as above a block (notation 3.1); an order wire from it starts right after it.
     if let Some(label) = &found.label {

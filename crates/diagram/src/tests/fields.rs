@@ -279,6 +279,35 @@ fn the_wire_of_a_second_name_is_that_of_the_struct_up_to_the_pill_before_the_edg
     assert_eq!(hints, 2, "the terminal and the notch");
 }
 
+/// Notation 2.2: a pill stands before the structure that its wire enters, in room of its own, clear of the block before it: at a carry and at a
+/// selector, by a path and by a second name.
+#[test]
+fn the_pill_before_an_input_of_a_structure_covers_no_block() {
+    let looped = |lines: &str, start: &str| {
+        format!(
+            "    a = core.abs(1.0)\n{lines}    y, z = loop carry d = a, carry c = {start} {{\n        t = core.add(c, d)\n        next d = t\n        \
+             next c = d\n        until true\n    }}\n"
+        )
+    };
+    let chosen = |lines: &str, on: &str| {
+        format!("    a = core.abs(1.0)\n{lines}    y = match {on} {{\n        true => yield a\n        false => yield 0.0\n    }}\n")
+    };
+    let (two, one) = ("(s: Limits) -> (y: f64, z: f64)", "(s: Limits) -> (y: f64)");
+    for (signature, body) in [
+        (two, looped("", "s.inner.low")),
+        (two, looped("    m = s.inner.low\n", "m")),
+        (one, chosen("", "s.on")),
+        (one, chosen("    m = s.on\n", "m")),
+    ] {
+        let files = files_of(signature, &body);
+        let drawing = drawing_with(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
+        let left = drawing.ports.iter().filter_map(|port| port.pill).map(|(x, ..)| x).min();
+        let before = drawing.placed.iter().find(|placed| placed.name == "a").unwrap();
+        let right = before.x + before.width;
+        assert!(left.is_some_and(|left| left > right), "a pill from {left:?}, a block up to {right}\n{body}");
+    }
+}
+
 /// No pill where a line says nothing of the value: a second name alone, of an error too, and an order wire, which carries no value.
 /// `yield`, `last`, `collect` and `until` show none yet, whoever reads the field, and the wire of `m` to them is that of a number.
 #[test]
