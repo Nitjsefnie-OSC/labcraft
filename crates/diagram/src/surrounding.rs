@@ -51,8 +51,8 @@ impl Head {
     }
 
     /// That of a structure that reads a value: `reads`, what its title writes after its keyword (`state`, `reading in
-    /// readings`); `arms`, the patterns of its arms as the text writes them, none for those it has from a hole, which leave
-    /// the names `taken`.
+    /// readings`), the element of a `for` already numbered; `arms`, the patterns of its arms as the text writes them, none for
+    /// those it has from a hole; `taken` numbers only the names of the arms from a hole.
     pub fn on(kind: StructureKind, reads: &str, arms: &[String], taken: &BTreeSet<String>) -> Head {
         let hole = Head::of_a_hole(kind, taken);
         let title = match kind {

@@ -2594,12 +2594,12 @@ fn a_for_drawn_around_a_node_has_the_width_that_the_name_of_its_element_needs() 
     }
 }
 
-/// The size of a `match` around one node counts its selector in its title alone: no terminal of its left edge has that name. By
-/// hand from notation 2.1, 2.2 and 5.2: the arm holds `b` as the `for` above does, `a` its one name, 6.02 wide, so the block
-/// starts at 45.02, 48 on the grid of 8, and the arm takes 107, 112; with 16 on each side, 144. The name `step`, 24.08, as a
-/// terminal would give 63.08, 64, then 123, 128, and 160 in all. The title `match step` takes less than the arm: 12 on each side,
-/// the mark, 12, and 4 after it, and 60.21, so 100.21; the tab `other` too, 86.1: 12 on each side, 30.1 with 4 on each side, and
-/// 24 for the `+`.
+/// The size of a `match` around one node counts its selector in its title alone: the arm has no terminal of that name. By hand
+/// from notation 2.1, 2.2 and 5.2: 12 to the name `a`, 6.02 wide, 8, the channel of its wire, 16, and the half terminal of `b`
+/// outside its block, 3, are 45.02, so the block starts at 48 on the grid of 8; its 40, the half terminal of its output, 3, and a
+/// channel of 16 make the arm 107, 112 on the grid; with 16 on each side, 144. The name `step`, 24.08, as a terminal would give
+/// 63.08, 64, then 123, 128, and 160 in all. The title `match step` takes less than the arm: 12 on each side, the mark, 12, and
+/// 4 after it, and 60.21, so 100.21; the tab `other` too, 86.1: 12 on each side, 30.1 with 4 on each side, and 24 for the `+`.
 #[test]
 fn a_match_drawn_around_a_node_does_not_count_its_selector_as_a_terminal() {
     let before = "labcraft 1\n\nfn h(a: f64, step: i32) -> () {\n    b = g(a)\n}\n\nlayout {\n    node b at (160, 160)\n}\n";
