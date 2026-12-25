@@ -792,7 +792,9 @@ colours are the developer's. The guidance, for whoever draws one:
 ### 3.3 Field access, structs, variants
 
 - **Field access** (`step.low`): no node. The wire starts at `step` and carries, just before the
-  terminal, a `.low` pill. This is what the text says: a path as an argument, not a call. A pill of a
+  terminal, a `.low` pill. This is what the text says: a path, as an argument or in a line that gives a second name
+  (`m = step.low`), not a call. The wire of `m` starts at `step` too, and has one pill, with every field read on its way
+  (`.inner.low`), before what reads `m`, or before the edge of the structure that `m` enters (section 5). A pill of a
   wire, a field or a conversion (4.2), is cut at 10 cells (`text.label_line`), and steps outward past the pill of a
   neighbour as an inline constant does (3.2).
 - **An array of wires** (`y = [a, b]`): a block `[ ]` with one input per element, in order, one output,
@@ -883,7 +885,9 @@ trunk, whichever reader comes first (#284).
   that receives it, in `mark.coercion` on a ground without outline, never a round mark: a **widening that keeps the
   value** (`i16→i32`, `f32→f64`, the unit unchanged) is an **arrow alone**, `→`; a **change of scale** shows the unit it
   arrives in, `→V` for `mV→V`; any other change the type it arrives in, `→f64[s]` for `duration→f64[s]`. The start is
-  the type of the wire. The tooltip of the terminal gives the whole conversion (`converted: f64[mV]→f64[V]`).
+  the type of the wire where it starts, or of the field that it reads: a line that gives a second name (`n = x`) can convert
+  before the reader does, and one pill then goes from the first type to the last, none when they are one type.
+  The tooltip of the terminal gives the whole conversion (`converted: f64[mV]→f64[V]`).
 - Unit error at edit time (`V + A`): the wire is drawn in `mark.invalid`, interrupted at the
   terminal, with the message in the tooltip. An exported image draws the wire again in `mark.invalid`, over
   itself and not interrupted ([cli.md](cli.md), 7.2).

@@ -2802,8 +2802,8 @@ impl Canvas {
             && let Some(port) = paths::pill_under(drawing, at, &visible)
         {
             match paths::of_pill(drawing, port) {
-                Some(intent) => input.intents.push(intent),
-                None => input.intents.push(Intent::Say("Its value is of a type whose fields are not known".to_owned())),
+                Ok(intent) => input.intents.push(intent),
+                Err(why) => input.intents.push(Intent::Say(why)),
             }
             return;
         }
@@ -3924,8 +3924,12 @@ impl Canvas {
             return Some(hints::Over { selected: self.terminal_selected(drawing, port), ..hints::Over::of(target) });
         }
         // The pill of a field, as a click takes it (notation 2.7).
-        if pill.is_none() && !held.alt && !held.command && paths::pill_under(drawing, at, &visible).is_some() {
-            return Some(hints::Over::of(hints::Target::FieldPill));
+        if pill.is_none()
+            && !held.alt
+            && !held.command
+            && let Some(port) = paths::pill_under(drawing, at, &visible)
+        {
+            return (!paths::on_an_edge(drawing, port)).then(|| hints::Over::of(hints::Target::FieldPill));
         }
         // An open wire, by its end or its line, as the press takes it (notation 2.7).
         if port.is_none()

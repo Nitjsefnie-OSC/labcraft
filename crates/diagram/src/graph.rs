@@ -417,9 +417,39 @@ pub struct Wire {
     pub name: String,
     /// Where a line reads it, for a wire into a node.
     pub read: Option<Id>,
+    /// What stands on it, which its pill shows; none too where what it reaches shows no pill (an `after:`, a `yield`).
+    pub way: Option<Box<Way>>,
     /// Whether what it reaches reads an output of the function that a line binds by a second name (`n = x`), by its name or by a
     /// further one (`j = n`). Such a wire names its group only when every wire of the group is one.
     pub by_output: bool,
+}
+
+/// What stands on a wire between the value where it starts and what reads it, which its pill shows (notation 3.3, 4.2): written where it
+/// is read (`s.low`), in the lines that give it a second name (`m = s.low`, `n = x` into another unit), or in both.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Way {
+    /// The fields read, in order, each after its dot (`.source.low`); empty without one.
+    pub fields: String,
+    /// The type before the first conversion and the one after the last; none when they are one type.
+    pub conversion: Option<(TyId, TyId)>,
+}
+
+impl Way {
+    /// For [`Wire::way`]: none when nothing stands on the wire.
+    fn boxed(self) -> Option<Box<Way>> {
+        (!self.fields.is_empty() || self.conversion.is_some()).then(|| Box::new(self))
+    }
+
+    /// This way, then the fields of the path `name` (`.low` of `m.low`), then `conversion`: a field comes before every conversion, since
+    /// only a number converts.
+    fn then(&self, name: &str, conversion: Option<(TyId, TyId)>) -> Way {
+        let fields = name.find('.').and_then(|at| name.get(at..)).unwrap_or_default();
+        let ends = self.conversion.or(conversion).zip(conversion.or(self.conversion));
+        Way {
+            fields: cut_text(&format!("{}{fields}", self.fields)).into_owned(),
+            conversion: ends.map(|((from, _), (_, to))| (from, to)).filter(|(from, to)| from != to),
+        }
+    }
 }
 
 /// The glyph of a primitive drawn as a D (notation 3.2, closed list).
@@ -588,9 +618,9 @@ pub struct Pill {
     pub field: Option<PillField>,
 }
 
-/// The field that a pill shows (notation 3.3): its path after the value (`low`, `source.limit`), the family of its type,
-/// when it is known, of which the wire is a stub past the pill (notation 2.7, "A field of a struct"), and the input of a
-/// node that reads it, by the node and its input.
+/// The field that a pill shows (notation 3.3): its path after the value where the wire starts (`low`, `source.limit`), the family of
+/// its type, when it is known, of which the wire is a stub past the pill (notation 2.7, "A field of a struct"), and the input of a
+/// node that takes it, by the node and its input: that of a reader, or of a structure where an outer value enters.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PillField {
     pub path: String,
@@ -748,8 +778,9 @@ pub struct Builder<'a> {
     /// What the settings of the reader change of the colours of the blocks: never in an exported image.
     appearance: crate::Appearance,
     callees: HashMap<CalleeKey, Rc<Callee<'a>>>,
-    /// The type before each conversion that `check` puts where a line binds a value (spec 3.3), by the target.
-    converted: HashMap<Id, TyId>,
+    /// The types of each conversion that `check` puts on a wire (spec 3.3, 3.4), before and after it, by what reads the value or by
+    /// the target that a line binds.
+    conversions: HashMap<Id, (TyId, TyId)>,
     /// Which types hold a resource, found once for the drawing.
     holds: Holds,
     /// How many terminals the node being built may have before the graph passes its budget (`LC7002`): what a node of
@@ -762,7 +793,7 @@ impl<'a> Builder<'a> {
         let declared = checked.libraries.get(file.library as usize);
         let own = declared.map_or("", |library| library.name.as_str());
         let own_id = declared.map(|library| library.id);
-        let converted = file.resolved.coercions().iter().map(|coercion| (coercion.at, coercion.from)).collect();
+        let conversions = file.resolved.coercions().iter().map(|coercion| (coercion.at, (coercion.from, coercion.to))).collect();
         Builder {
             checked,
             file,
@@ -772,7 +803,7 @@ impl<'a> Builder<'a> {
             fold: false,
             appearance: crate::Appearance::default(),
             callees: HashMap::new(),
-            converted,
+            conversions,
             holds: Holds::default(),
             room: u64::MAX,
         }
@@ -1417,31 +1448,31 @@ impl<'a> Builder<'a> {
         found
     }
 
-    /// The pills on the wires into nodes: the field that a path reads after its value, the conversion that `check` puts
-    /// on what it reads.
+    /// The pills on the wires, of what stands on each ([`Wire::way`]).
     fn pills(&self, graph: &Graph<'_>) -> HashMap<(usize, usize), Pill> {
-        let conversions: HashMap<Id, (TyId, TyId)> =
-            self.resolved().coercions().iter().map(|coercion| (coercion.at, (coercion.from, coercion.to))).collect();
         let mut pills = HashMap::new();
         for (body, frame) in graph.bodies.iter().enumerate() {
             for (index, wire) in frame.wires.iter().enumerate() {
-                let Some(read) = wire.read else { continue };
-                let field = wire.name.find('.').and_then(|at| wire.name.get(at..)).map(str::to_owned);
-                let conversion = conversions.get(&read).map(|&(from, to)| self.conversion(from, to));
-                let text = match (&field, &conversion) {
-                    (Some(field), Some((shown, _))) => format!("{field} {shown}"),
-                    (Some(text), None) | (None, Some((text, _))) => text.clone(),
-                    (None, None) => continue,
+                let Some(way) = wire.way.as_deref() else { continue };
+                let conversion = way.conversion.map(|(from, to)| self.conversion(from, to));
+                let text = match (way.fields.as_str(), &conversion) {
+                    ("", None) => continue,
+                    ("", Some((shown, _))) => shown.clone(),
+                    (fields, None) => fields.to_owned(),
+                    (fields, Some((shown, _))) => format!("{fields} {shown}"),
                 };
-                let field = field.map(|field| {
-                    let ty = self.resolved().ty(read);
+                let reader = match wire.to {
+                    End::Node { node, terminal } => Some((node, terminal)),
+                    _ => None,
+                };
+                let field = (!way.fields.is_empty()).then(|| {
+                    // At the edge of a structure, no line reads the value: it is that of the terminal.
+                    let input = reader.and_then(|(node, terminal)| graph.nodes.get(node)?.inputs.get(terminal));
+                    let ty = wire.read.map(|read| self.resolved().ty(read)).or(input.map(|input| input.ty)).unwrap_or(TyId::ERROR);
                     PillField {
-                        path: field.trim_start_matches('.').to_owned(),
+                        path: way.fields.trim_start_matches('.').to_owned(),
                         family: (ty != TyId::ERROR).then(|| family(self.types(), &self.checked.libraries, ty, &self.holds)),
-                        reader: match wire.to {
-                            End::Node { node, terminal } => Some((node, terminal)),
-                            _ => None,
-                        },
+                        reader,
                     }
                 });
                 pills.insert((body, index), Pill { text, conversion: conversion.map(|(_, whole)| whole), field });
@@ -1646,7 +1677,7 @@ impl<'a> Builder<'a> {
         };
         let mut terminal = self.terminal(name.to_owned(), ty, None, ignored);
         if let (Some(id), Some(own)) = (id, self.own_id)
-            && let Some(&from) = self.converted.get(&id)
+            && let Some(&(from, _)) = self.conversions.get(&id)
         {
             terminal.seldom_mut().traced = Some(self.types().display(from, own, self.names));
         }

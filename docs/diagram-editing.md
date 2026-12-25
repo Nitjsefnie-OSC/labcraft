@@ -867,7 +867,9 @@ edge in the same way, with the mark of what it would make (`[•]`, `•]`, `↻
   `after:`, an output of the function and a new output of a structure or of an arm take the value itself, and offer no
   field. The text may still write a path there (spec 5.1);
 - it writes the path as the argument (`core.lt(volts, step.high)`), in one `wire.connect` from `step.high`. A click on
-  the pill `.high` ([3.3](visual-notation.md)) opens the list again and changes the field, the route kept;
+  the pill `.high` ([3.3](visual-notation.md)) opens the list again and changes the field, the route kept. When a line reads
+  the field (`m = step.high`), the path takes the place of `m` where it was read, without its route, and the line stays; a
+  click on the pill before the edge of a structure that `m` enters writes nothing, and says that the line reads the field;
 - past the pill, the wire takes the family and the color of the field, for a short stub up to its terminal. An image has
   the stub too;
 - "Take a field ▸", in the context menu of a wire of a struct, of an output of a node that gives one and of an input of

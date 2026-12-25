@@ -814,8 +814,9 @@ pub struct Port {
     /// (spec 11), which the editor marks with a pin (notation 2.4). False for another terminal.
     #[cfg_attr(feature = "serde", serde(default))]
     pub fixed: bool,
-    /// For an input whose wire reads a field of its value (`step.high`, notation 3.3): that field, as the path writes it
-    /// after the value (`high`, `source.limit`). Empty otherwise.
+    /// For an input whose wire reads a field of the value where it starts (`step.high`, notation 3.3): that field, as a path writes it
+    /// after that value (`high`, `source.limit`), also when a second name reads it (`m = step.high`). Empty otherwise.
+    /// An input without a name, where an outer value crosses the edge of a structure, has one too.
     #[cfg_attr(feature = "serde", serde(default))]
     pub field: String,
     /// Where the pill of that field is drawn, which a click opens the list of the fields on (notation 2.7, "A field of a

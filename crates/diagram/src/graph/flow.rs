@@ -14,7 +14,7 @@ use crate::constant::{Constant as Written, Form};
 
 use super::{
     Base, BodyOf, Builder, CONSTANT_BYTES, Counts, Edge, End, Family, FrameTerminal, Graph, Kind, Node, Slot, Structure, StructureKind, Terminal,
-    TooLarge, Walked, Wire, path_text,
+    TooLarge, Walked, Way, Wire, path_text,
 };
 
 /// What the walk of a function learns, which the wires need.
@@ -29,6 +29,8 @@ pub(super) struct Flow {
     /// The value that each name of the function names for an open wire (spec 11), its first one in the body that binds it;
     /// none for a name that several bodies bind, whose wire has no frame (`LC5006`).
     named: HashMap<Name, Option<(usize, Id)>>,
+    /// The second names whose line reads a field or converts (`m = s.low`), by what defines them.
+    second_names: HashMap<Id, SecondName>,
     /// The output of the function that a name binds, by the id of that output.
     outputs: HashMap<Id, usize>,
     /// The outputs of the function that a line binds by giving a wire a second name (`n = x`), by their ids.
@@ -46,6 +48,25 @@ pub(super) struct Flow {
     /// For each input of a structure that an outer value takes, its notch in each body that reads it: the number of
     /// the body among the bodies of the structure, and the index of the notch.
     pub arm_notches: HashMap<(usize, usize), Vec<(usize, usize)>>,
+}
+
+/// A second name of a wire that starts at another value than the one it names (`m = s.low`).
+#[derive(Clone)]
+struct SecondName {
+    /// The family of the value where the wire starts (`s`).
+    family: Family,
+    /// What stands between that value and the one it names.
+    way: Way,
+}
+
+/// Where the wire of what a line reads starts, in the body of the line.
+struct Start {
+    from: End,
+    /// The family of the value that stands there, and that of the value that the name read names (`m`).
+    family: Family,
+    named: Family,
+    /// What the lines that give the name read put between the two.
+    way: Way,
 }
 
 impl Flow {
@@ -519,29 +540,33 @@ impl<'a> Builder<'a> {
                             _ => collect_of.get(&statement.id).copied(),
                         };
                         for (read, name) in self.reads(operand) {
-                            if let (Some(right), Some((from, family))) = (right, self.source(graph, flow, body_index, read, counts, max_terminals)?) {
+                            if let (Some(right), Some(start)) = (right, self.source(graph, flow, body_index, read, counts, max_terminals)?) {
                                 let by_output = self.reads_an_output(flow, read);
-                                push(graph, body_index, Wire { from, to: End::Right(right), family, name, read: None, by_output });
+                                let (from, to, family) = (start.from, End::Right(right), start.named);
+                                push(graph, body_index, Wire { from, to, family, name, read: None, way: None, by_output });
                             }
                         }
                     }
                     StatementKind::Binding { targets, value: Rhs::Operand(operand) } if !super::is_constant(operand, self.resolved()) => {
                         // A new name for a wire: no node, the wire goes on under that name (R-4).
                         let Operand::Path(path) = operand else { continue };
-                        let Some((from, family)) = self.source(graph, flow, body_index, path.id, counts, max_terminals)? else { continue };
+                        let Some(start) = self.source(graph, flow, body_index, path.id, counts, max_terminals)? else { continue };
                         let name = cut_text(&path_text(path, self.names)).into_owned();
                         let by_output = self.reads_an_output(flow, path.id);
                         for target in targets.iter() {
                             let (Target::Name(id, bound) | Target::Next(id, bound)) = target else { continue };
-                            let def = (body_index, from, name.clone(), self.resolved().ty(*id));
+                            let def = (body_index, start.from, name.clone(), self.resolved().ty(*id));
+                            let second = self.way(&start.way, &name, *id).map(|way| SecondName { family: start.family, way: *way });
                             // What reads the name of an output reads that output (R-2), not the target that binds it.
                             if let (Target::Name(..), Meaning::Value(output)) = (target, self.resolved().of(*id))
                                 && flow.outputs.contains_key(&output)
                             {
                                 flow.defs.insert(output, def.clone());
+                                flow.second_names.extend(second.clone().map(|second| (output, second)));
                                 flow.outputs_by_second_name.push(output);
                                 flow.by_output.insert(output);
                             }
+                            flow.second_names.extend(second.map(|second| (*id, second)));
                             if by_output {
                                 flow.by_output.insert(*id);
                             }
@@ -551,7 +576,7 @@ impl<'a> Builder<'a> {
                                     flow.defs.insert(*id, def);
                                 }
                             }
-                            self.bind(graph, flow, body_index, target, from, family, &name, by_output);
+                            self.bind(graph, flow, body_index, target, &start, &name, by_output);
                         }
                     }
                     _ => {
@@ -567,9 +592,10 @@ impl<'a> Builder<'a> {
             {
                 for (index, value) in arm.yields.values.iter().enumerate() {
                     for (read, name) in self.reads(value) {
-                        if let Some((from, family)) = self.source(graph, flow, body_index, read, counts, max_terminals)? {
+                        if let Some(start) = self.source(graph, flow, body_index, read, counts, max_terminals)? {
                             let by_output = self.reads_an_output(flow, read);
-                            push(graph, body_index, Wire { from, to: End::Right(index), family, name, read: None, by_output });
+                            let (from, to, family) = (start.from, End::Right(index), start.named);
+                            push(graph, body_index, Wire { from, to, family, name, read: None, way: None, by_output });
                         }
                     }
                 }
@@ -598,9 +624,10 @@ impl<'a> Builder<'a> {
             .unwrap_or_default();
         for (terminal, ids) in reads {
             for (read, name) in ids {
-                if let Some((from, family)) = self.source(graph, flow, body, read, counts, max_terminals)? {
+                if let Some(Start { from, family, way, .. }) = self.source(graph, flow, body, read, counts, max_terminals)? {
                     let by_output = self.reads_an_output(flow, read);
-                    push(graph, body, Wire { from, to: End::Node { node, terminal }, family, name, read: Some(read), by_output });
+                    let way = self.way(&way, &name, read);
+                    push(graph, body, Wire { from, to: End::Node { node, terminal }, family, name, read: Some(read), way, by_output });
                 }
             }
         }
@@ -616,9 +643,10 @@ impl<'a> Builder<'a> {
                 match reference {
                     OrderRef::Value(operand) => {
                         for (read, name) in self.reads(operand) {
-                            if let Some((from, _)) = self.source(graph, flow, body, read, counts, max_terminals)? {
+                            if let Some(Start { from, .. }) = self.source(graph, flow, body, read, counts, max_terminals)? {
                                 let by_output = self.reads_an_output(flow, read);
-                                push(graph, body, Wire { from, to: End::Order(node), family: Family::ORDER, name, read: None, by_output });
+                                let (to, family) = (End::Order(node), Family::ORDER);
+                                push(graph, body, Wire { from, to, family, name, read: None, way: None, by_output });
                             }
                         }
                     }
@@ -636,6 +664,7 @@ impl<'a> Builder<'a> {
                                     family: Family::ORDER,
                                     name: format!("#{}", self.text(label.name)),
                                     read: None,
+                                    way: None,
                                     by_output: false,
                                 },
                             );
@@ -648,15 +677,22 @@ impl<'a> Builder<'a> {
             for (index, target) in targets.iter().enumerate() {
                 let family = graph.nodes.get(node).and_then(|found| found.outputs.get(index)).map_or(Family::ERROR, |terminal| terminal.family);
                 let name = self.target_text(target);
-                self.bind(graph, flow, body, target, End::Node { node, terminal: index }, family, &name, false);
+                let start = Start { from: End::Node { node, terminal: index }, family, named: family, way: Way::default() };
+                self.bind(graph, flow, body, target, &start, &name, false);
             }
         }
         Ok(())
     }
 
+    /// What stands on the wire of what `at` reads or binds, by the path `name`: `before`, which the lines that give that name put on it,
+    /// then the fields of the path and the conversion that `check` puts there. None when nothing does.
+    fn way(&self, before: &Way, name: &str, at: Id) -> Option<Box<Way>> {
+        before.then(name, self.conversions.get(&at).copied()).boxed()
+    }
+
     /// A target that binds an output of the function or a `next`: a wire to the right of the frame.
     #[allow(clippy::too_many_arguments)]
-    fn bind(&self, graph: &mut Graph<'a>, flow: &Flow, body: usize, target: &Target, from: End, family: Family, name: &str, by_output: bool) {
+    fn bind(&self, graph: &mut Graph<'a>, flow: &Flow, body: usize, target: &Target, start: &Start, name: &str, by_output: bool) {
         let right = match target {
             Target::Name(id, _) => match self.resolved().of(*id) {
                 Meaning::Value(output) => flow.outputs.get(&output).filter(|_| body == 0).copied(),
@@ -674,7 +710,9 @@ impl<'a> Builder<'a> {
             Target::Skip(_) => None,
         };
         if let Some(right) = right {
-            push(graph, body, Wire { from, to: End::Right(right), family, name: name.trim_start_matches("next ").to_owned(), read, by_output });
+            let way = read.and_then(|read| self.way(&start.way, name, read));
+            let (from, to, family) = (start.from, End::Right(right), start.family);
+            push(graph, body, Wire { from, to, family, name: name.trim_start_matches("next ").to_owned(), read, way, by_output });
         }
     }
 
@@ -693,13 +731,17 @@ impl<'a> Builder<'a> {
         read: Id,
         counts: &mut Counts,
         max_terminals: u64,
-    ) -> Result<Option<(End, Family)>, TooLarge> {
+    ) -> Result<Option<Start>, TooLarge> {
         let def = match self.resolved().of(read) {
             Meaning::Value(def) | Meaning::ArrayOfValue(def) => def,
             _ => return Ok(None),
         };
         let Some((defined, end, value, ty)) = flow.defs.get(&def).cloned() else { return Ok(None) };
-        let family = super::family(self.types(), &self.checked.libraries, ty, &self.holds);
+        let named = super::family(self.types(), &self.checked.libraries, ty, &self.holds);
+        let (mut family, mut way) = match flow.second_names.get(&def).cloned() {
+            Some(second) => (second.family, second.way),
+            None => (named, Way::default()),
+        };
         // The bodies from this one up to the one that defines the value.
         let mut chain = vec![body];
         let mut current = body;
@@ -745,10 +787,13 @@ impl<'a> Builder<'a> {
                     let input = node.inputs.len() - 1;
                     flow.crossings.insert((structure, def), input);
                     let (to, by_output) = (End::Node { node: structure, terminal: input }, flow.by_output.contains(&def));
-                    push(graph, outer, Wire { from, to, family, name: value.clone(), read: None, by_output });
+                    let way = std::mem::take(&mut way).boxed();
+                    push(graph, outer, Wire { from, to, family, name: value.clone(), read: None, way, by_output });
                     input
                 }
             };
+            // The value named enters by that input, a selector too: what stands on the wire stands before the edge.
+            (family, way) = (named, Way::default());
             let notch = match flow.notches.get(&(inner, def)) {
                 Some(&notch) => notch,
                 None => {
@@ -769,7 +814,7 @@ impl<'a> Builder<'a> {
             };
             from = End::Left(notch);
         }
-        Ok(Some((from, family)))
+        Ok(Some(Start { from, family, named, way }))
     }
 }
 

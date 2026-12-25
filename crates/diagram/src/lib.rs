@@ -463,7 +463,7 @@ fn sizes(
         if let Some(found) = sized.get_mut(node)
             && found.reaches.get(terminal).copied().flatten().is_none()
         {
-            found.left = found.left.max(pill_reach(pill));
+            found.left = found.left.max(pill_reach(&pill.text));
         }
     }
     sized
@@ -1943,7 +1943,7 @@ fn wire_groups(
             // (#680); on a terminal of the top or the bottom side, above or below the block, about the last vertical of the
             // wire, where a constant would be (#568).
             let kept = reader.and_then(|(found, terminal)| found.reaches.get(terminal)).copied().flatten();
-            let (reach, down) = kept.unwrap_or_else(|| (pill_reach(pill), 0));
+            let (reach, down) = kept.unwrap_or_else(|| (pill_reach(&pill.text), 0));
             let (start, middle) = (x - reach, y + down);
             obstacles.rect(start, middle - style::pill_height() / 2, start + size::pill_width(&text), middle + style::pill_height() / 2);
             let area = (start, middle - style::pill_height() / 2, size::pill_width(&text), style::pill_height());
@@ -2258,9 +2258,9 @@ fn overlapping(graph: &Graph<'_>, sized: &[size::Sized], placement: &place::Plac
         .collect()
 }
 
-/// How far the pill of a wire reaches left of the terminal it leads to.
-fn pill_reach(pill: &graph::Pill) -> i64 {
-    style::terminal() / 2 + style::grid() + size::pill_width(&Text::new(&pill.text, crate::size::label_line(), crate::size::medium()))
+/// How far the pill of a wire, with this text, reaches left of the terminal it leads to.
+fn pill_reach(text: &str) -> i64 {
+    style::terminal() / 2 + style::grid() + size::pill_width(&Text::new(text, crate::size::label_line(), crate::size::medium()))
 }
 
 /// The terminals of a frame as obstacles to the names of wires: each terminal, which reaches past the edge, and, when
