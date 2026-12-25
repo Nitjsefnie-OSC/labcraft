@@ -662,6 +662,18 @@ fn a_route_between_two_nodes_surrounded_is_kept_with_their_names_inside() {
     );
 }
 
+/// Commands.md 9.6: the entries of the nodes surrounded are rewritten in the new frame, and the size of the new structure is
+/// automatic. The `for` read outside takes the name `ys2` inside, so the size of its frame goes to `ys2`, not to the `match`.
+#[test]
+fn a_structure_surrounded_keeps_the_size_of_its_frame() {
+    gives_with(
+        &typed(&[]),
+        "fn f() -> (y: [f64]) {\n    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n    y = ys\n}\n\nlayout {\n    frame ys size (320, 200)\n    node ys at (40, 80)\n}\n",
+        with_selector(surround(StructureKind::Match, &["ys"]), "?"),
+        "fn f() -> (y: [f64]) {\n    ys = match ? {\n        _ => {\n            ys2 = for item in [1.0, 2.0] {\n                collect item\n            }\n            yield ys2\n        }\n    }\n    y = ys\n}\n\nlayout {\n    frame ys2 size (320, 200)\n    node ys at (40, 80)\n    node ys2 at (0, 0)\n}\n",
+    );
+}
+
 /// Commands.md 6.7: a wire out of an arm into an arm of a structure beside it gives the value as an output of its own
 /// structure, which the other reads as an outer value (spec 6).
 #[test]
