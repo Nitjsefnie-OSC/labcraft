@@ -570,6 +570,21 @@ fn the_entry_of_a_node_follows_the_label_that_a_batch_gives() {
     assert_eq!(text(&memory, "/p/f.lcf"), after);
 }
 
+/// Commands.md 9.8: the wires between the nodes extracted keep their points in the new function, that of a value from outside, which
+/// is an input there, included: `k -> d` and `m -> d` are both inside the `match`.
+#[test]
+fn a_function_extracted_keeps_the_routes_inside_its_structures() {
+    let (mut session, memory) = session();
+    let before = "labcraft 1\n\nuse core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = core.abs(x)\n    n = match c {\n        true => {\n            k = core.neg(m)\n            d = core.add(k, m)\n            yield d\n        }\n        false => yield m\n    }\n    y = core.neg(n)\n}\n\nlayout {\n    wire k -> d via (304, 416)\n    wire m -> d via (96, 480)\n}\n";
+    ok(&mut session, "file.write", json!({ "path": "f.lcf", "text": before, "check": false }));
+    let result = ok(&mut session, "function.extract", json!({ "file": "f.lcf", "nodes": ["n"], "name": "part" }));
+    assert!(result["diagnostics"].as_array().is_none_or(Vec::is_empty), "{result}");
+    let part = text(&memory, "/p/part.lcf");
+    let kept = |start: &str| part.lines().any(|line| line.trim_start().starts_with(start));
+    assert!(kept("wire k -> d"), "the wire of a value made inside\n{part}");
+    assert!(kept("wire m -> d"), "the wire of a value from outside, inside the structure\n{part}\nthe caller:\n{}", text(&memory, "/p/f.lcf"));
+}
+
 /// The `until` of a `for` removed (commands.md 9.10) takes the routes of its wire with it (spec 11): the file checks clean,
 /// with no entry left that names nothing (`LC5006`), and undo gives back every byte.
 #[test]
