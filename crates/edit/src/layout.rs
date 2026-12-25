@@ -664,10 +664,12 @@ pub(crate) fn arrange(
     // A `yield` named with its arm keeps its automatic route (spec 11): no entry names it, and the arm settles which.
     let resolved: Vec<(&String, Option<String>)> =
         wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &by_name, &of_value, &wire.wire))).collect();
+    // A name of several nodes names none for a command (commands.md 9.2): the wire found by it is taken only when an entry routes it.
+    let several = if drawn.is_empty() { HashSet::new() } else { crate::fragment::names_of_several(function) };
     for (wire, (name, drawn)) in wires.iter().zip(&resolved) {
         refs::split_wire(name).map_err(|error| error.of("wires"))?;
         let names = |item: &LayoutItem| match &item.kind {
-            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &by_name, &of_value, from, to, name, None),
+            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &by_name, &of_value, from, to, name, drawn.as_deref()),
             LayoutKind::Node { .. }
             | LayoutKind::OpenWire { .. }
             | LayoutKind::Frame { .. }
@@ -675,7 +677,8 @@ pub(crate) fn arrange(
             | LayoutKind::Element { .. }
             | LayoutKind::Container { .. } => false,
         };
-        let routed = drawn.is_some() || edit.file.layout.as_ref().is_some_and(|layout| layout.items.iter().any(names));
+        let found = drawn.as_deref().is_some_and(|drawn| !crate::route::by_one_of(edit, &several, name, drawn));
+        let routed = found || edit.file.layout.as_ref().is_some_and(|layout| layout.items.iter().any(names));
         if !routed {
             crate::wire::find_in_arm(edit, judge, function, name, wire.arm.as_deref()).map_err(|error| match error.parameter {
                 Some(_) => error.of("wires"),

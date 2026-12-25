@@ -2,9 +2,10 @@
 //! follows its trunk after every command (notation 2.4, 2.5; decision of the owner, 2026-11-17).
 
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, StatementKind, Terminal, TerminalRef};
+use labcraft_types::Name;
 
 use crate::add::coordinate;
 use crate::fragment::{self, Index};
@@ -224,6 +225,13 @@ pub(crate) fn resolve(edit: &Edit, nodes: &Nodes, of_value: &ByValue<'_>, wire: 
     chosen(edit, nodes, of_value, wire).ok().map(|found| found.name.clone())
 }
 
+/// Whether `wire`, as a command names it, names its node by one of `names`, and otherwise than `drawn`, the name of that wire in the
+/// drawing.
+pub(crate) fn by_one_of(edit: &Edit, names: &HashSet<Name>, wire: &str, drawn: &str) -> bool {
+    let (Some((_, node, _)), Some((_, drawn_node, _))) = (parts(wire), parts(drawn)) else { return false };
+    node != drawn_node && edit.names.find(node).is_some_and(|name| names.contains(&name))
+}
+
 /// Whether the entry `from -> to` of `edit` is the one of `wire`, as `layout.arrange` takes it: the entry designates the
 /// wire drawn that `wire` designates, `drawn` (spec 11); with no drawing, the same value, node and input.
 pub(crate) fn entry_names(
@@ -297,6 +305,13 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         }
         found => found?.clone(),
     };
+    // The wire is found as an entry of `layout` would name it; a name of several lines names no node for a command (commands.md 9.2).
+    if let Some((_, node, _)) = parts(wire)
+        && let Err(error) = refs::node(edit, edit.body_function()?, &NodeName::parse(node), "wire")
+        && error.code == "edit.ambiguous"
+    {
+        return Err(error);
+    }
     let Some((value, node, input)) = parts(&found.name) else { return Err(EditError::internal("a wire drawn with no name")) };
     if input.is_some_and(|input| !labcraft_format::is_name(input)) {
         return Err(EditError::invalid("wire", "`wire.route` does not write an entry that ends at a place yet (spec 11): edit the `layout` section"));

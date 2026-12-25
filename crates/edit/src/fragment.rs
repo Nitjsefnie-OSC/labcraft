@@ -70,6 +70,14 @@ pub(crate) fn entry_index(function: &Function, index: &Index) -> Index {
     found
 }
 
+/// The names that the lines of several nodes have, those with a label included. A line that only gives a new name is no node.
+pub(crate) fn names_of_several(function: &Function) -> HashSet<Name> {
+    let values = scope::value_names(function);
+    let is_node = |loc: &&Loc| scope::statement(function, loc).is_some_and(|line| !scope::only_names(line, &values));
+    let several = |((is_label, name), locs): ((bool, Name), Vec<Loc>)| (!is_label && locs.iter().filter(is_node).count() > 1).then_some(name);
+    index(function).into_iter().filter_map(several).collect()
+}
+
 /// The one statement that `node` names in an index, if it names one.
 pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> {
     match index.get(&(node.is_label, node.name)).map(Vec::as_slice) {
