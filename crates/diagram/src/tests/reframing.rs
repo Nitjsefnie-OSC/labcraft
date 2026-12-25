@@ -222,3 +222,29 @@ fn main(x: f64, on: bool) -> (y: f64, z: f64) {
     let verdict = reframing(&drawing, &[carried], 0);
     assert!(matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "params.invalid" && refusal.message.contains("R-6")), "{verdict:?}");
 }
+
+/// Spec R-3: `b` reads the `k` of its arm, which `k = x` binds, and nothing reads the outer `k`, on line 6: its node goes into the
+/// other arm.
+#[test]
+fn a_node_goes_into_an_arm_though_another_arm_names_a_wire_as_it() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            b = core.add(k, 1.0)
+            yield b
+        }
+        false => yield x
+    }
+}
+";
+    let drawing = drawing_of(main);
+    let outer = drawing.placed.iter().position(|placed| placed.line == 6).unwrap();
+    let verdict = reframing(&drawing, &[outer], body_of(&drawing, "y", "false"));
+    assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+}

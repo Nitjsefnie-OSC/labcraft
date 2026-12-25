@@ -732,6 +732,16 @@ fn a_carry_that_cannot_be_a_notch_says_why() {
     }
 }
 
+/// Spec R-3: the line `k = x` of the body binds `k`, and hides the outer `k` though it draws no node. `t` would read `x` in place of
+/// the initial value of the carry, so `structure.inline_carry` refuses, and the entry is greyed with its reason.
+#[test]
+fn a_carry_read_where_a_line_names_a_wire_as_its_initial_value_says_why() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(xs: [f64], k: f64) -> (y: f64) {\n    acc, y = for x in xs, carry acc = k {\n        k = x\n        t = core.add(acc, k)\n        next acc = x\n        last t\n    }\n}\n";
+    let (menu, chosen) = terminal_menu(&drawing(text, &ViewState::default()), "acc", "acc", crate::parts::MAKE_IT_A_NOTCH);
+    let (_, intents) = chosen.unwrap_or_else(|| panic!("no entry: {menu:?}"));
+    assert_eq!(intents, Vec::new());
+}
+
 /// A carry of an `error` stops a `loop` on the first one (spec 6.3): its tooltip says that the loop no longer stops, as
 /// "Make it a collect" says it (decision of the owner, 2026-12-20).
 #[test]
