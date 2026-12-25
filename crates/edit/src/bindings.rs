@@ -158,8 +158,8 @@ pub(crate) struct OutputWires<'e> {
     /// The entries of a value that have a terminal and end at the name of an output.
     with_terminal: Vec<(TerminalRef, TerminalRef)>,
     found: OnceCell<Found>,
-    /// [`OutputWires::into_nodes`].
-    into_nodes: OnceCell<HashMap<Name, HashSet<usize>>>,
+    /// [`OutputWires::wires_with_terminal`].
+    wires_with_terminal: OnceCell<HashMap<Name, HashSet<usize>>>,
     /// Whether a value, by its name, is on the wire of an output.
     on_the_wire: RefCell<HashMap<(Name, Name), bool>>,
     nodes: RefCell<HashMap<Loc, NodeReads<'e>>>,
@@ -248,7 +248,7 @@ impl<'e> OutputWires<'e> {
             outputs,
             with_terminal,
             found: OnceCell::new(),
-            into_nodes: OnceCell::new(),
+            wires_with_terminal: OnceCell::new(),
             on_the_wire: RefCell::default(),
             nodes: RefCell::default(),
         }
@@ -291,7 +291,7 @@ impl<'e> OutputWires<'e> {
     /// meant (`LC5006`).
     fn ends_at(&self, found: &Found, value: Name, output: Name, node: &Loc) -> bool {
         let Some(wires) = found.named.get(&value) else { return false };
-        let into_nodes = self.into_nodes(found).get(&output);
+        let with_terminal = self.wires_with_terminal(found).get(&output);
         let mut nodes = self.nodes.borrow_mut();
         let node = nodes.entry(node.clone()).or_insert_with_key(|node| found.node_reads(self.edit, self.function, node));
         if !node.names.contains(&value) {
@@ -306,7 +306,7 @@ impl<'e> OutputWires<'e> {
         } else {
             wires.iter().copied().filter(|wire| node.wires.contains_key(wire)).collect()
         };
-        let named_already = into_nodes.is_some_and(|named| read.iter().any(|wire| named.contains(wire)));
+        let named_already = with_terminal.is_some_and(|named| read.iter().any(|wire| named.contains(wire)));
         let ends = !named_already && {
             let taken: Vec<&Taken> = read.iter().filter_map(|wire| node.wires.get(wire)).map(|wire| wire.taken(self.edit, self.judge)).collect();
             let named: usize = taken.iter().map(|wire| wire.named).sum();
@@ -318,8 +318,8 @@ impl<'e> OutputWires<'e> {
     }
 
     /// The wires of the entries with a terminal that end at a node, by the name of that node, which is that of an output.
-    fn into_nodes(&self, found: &Found) -> &HashMap<Name, HashSet<usize>> {
-        self.into_nodes.get_or_init(|| {
+    fn wires_with_terminal(&self, found: &Found) -> &HashMap<Name, HashSet<usize>> {
+        self.wires_with_terminal.get_or_init(|| {
             let mut wires: HashMap<Name, HashSet<usize>> = HashMap::new();
             let mut seen = HashSet::new();
             for (from, to) in &self.with_terminal {
