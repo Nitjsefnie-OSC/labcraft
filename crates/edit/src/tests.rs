@@ -1786,6 +1786,93 @@ fn a_wire_of_another_value_ends_at_the_node_that_has_the_name_of_an_output() {
     }
 }
 
+/// Spec 11: a value goes to the output `y` and, by a second name, to the node `y` of an arm. The entry whose name the line of the
+/// output does not read ends at the node, and follows the label: the node reads the value as an argument, in an `after:`, as the
+/// source of an arm, at the numbered place, or for its bodies, whose readers, `yield` and `collect` take it through its edge.
+#[test]
+fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
+    let plain = "(x: f64, c: bool) -> (y: f64)";
+    let array = "(x: f64, c: bool) -> (y: [f64])";
+    let m = "    m = core.abs(x)\n";
+    // `k` is a second name in the arm, `z` one in the body of the function.
+    let by_k = |node: &str| format!("{m}{}", in_an_arm(&format!("            k = m\n            NODE = {node}\n"), "    y = m\n"));
+    let by_z = |node: &str| format!("{m}    z = m\n{}", in_an_arm(&format!("            NODE = {node}\n"), "    y = m\n"));
+    // The output reads `z`, and the node `m` itself.
+    let by_m = |node: &str| format!("{m}{}", in_an_arm(&format!("            NODE = {node}\n"), "    z = m\n    y = [z, 1.0]\n"));
+    let block = |head: &str, line: &str| format!("{head} {{\n                {line}\n            }}");
+    let in_a_body = |line: &str| {
+        format!(
+            "match c {{\n                true => {{\n                    {line}\n                    yield j\n                }}\n                false => yield x\n            }}"
+        )
+    };
+    for (case, signature, body, before, after) in [
+        ("a second name bound in the arm", plain, by_k("core.neg(k)"), "k -> y", "k -> #y"),
+        ("a second name bound in the body", plain, by_z("core.neg(z)"), "z -> y", "z -> #y"),
+        (
+            "the value of the second name that the output reads",
+            plain,
+            format!("{m}{}", in_an_arm("            k = m\n            NODE = core.neg(k)\n", "    z = m\n    y = z\n")),
+            "m -> y",
+            "m -> #y",
+        ),
+        ("an order wire", plain, by_k("core.abs(x, after: k)"), "k -> y", "k -> #y"),
+        ("the source of an arm", plain, by_k(&block("events", "k => yield x")), "k -> y", "k -> #y"),
+        ("a carry", plain, by_k(&block("loop carry s = k", "until c")), "k -> y", "k -> #y"),
+        ("a structure that holds a reader", plain, by_z(&in_a_body("j = core.abs(z)")), "z -> y", "z -> #y"),
+        ("a structure that holds a node of its name", plain, by_z(&in_a_body("y = core.abs(z)").replace("yield j", "yield y")), "z -> y", "z -> #y"),
+        ("a structure that yields the value", plain, by_k(&block("match c", "_ => yield k")), "k -> y", "k -> #y"),
+        ("a structure that collects the value", array, by_k(&block("for i in 0..3", "collect k")), "k -> y", "k -> #y"),
+        ("an element of an array", array, by_m("[m, 1.0]"), "m -> y.0", "m -> #y.0"),
+        ("the value of a variant", array, by_m("Reading.Value(m)"), "m -> y.0", "m -> #y.0"),
+        ("a selector", array, by_m(&block("match m", "_ => yield x")), "m -> y.0", "m -> #y.0"),
+    ] {
+        labels_the_node(case, (signature, body.as_str()), before, after);
+    }
+}
+
+/// Spec 11: the wire keeps its end at the output `y` when the line of the output reads its name, whatever the node `y` of the arm reads,
+/// and when that node does not read the value: at the numbered place, or at all, as a unit of the name of the value (R-5).
+#[test]
+fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
+    let plain = "(x: f64, c: bool) -> (y: f64)";
+    let array = "(x: f64, c: bool) -> (y: [f64])";
+    let m = "    m = core.abs(x)\n";
+    let arm = |node: &str, rest: &str| in_an_arm(&format!("            NODE = {node}\n"), rest);
+    for (case, signature, body, wire) in [
+        ("the name that the output reads", plain, format!("{m}{}", arm("core.neg(m)", "    y = m\n")), "m -> y"),
+        ("an input that has a name", array, format!("{m}{}", arm("core.abs(m)", "    z = m\n    y = [z, 1.0]\n")), "m -> y.0"),
+        ("another place", array, format!("{m}{}", arm("[1.0, m]", "    z = m\n    y = [z, 1.0]\n")), "m -> y.0"),
+        ("a unit", plain, format!("{m}    z = m\n{}", arm("core.with_unit(x, [z])", "    y = m\n")), "z -> y"),
+    ] {
+        labels_the_node(case, (signature, body.as_str()), wire, wire);
+    }
+}
+
+/// Spec 11: each arm has a node `y`, and `wire k -> y` ends at the node that reads `k`. That node takes the entry with its label; the
+/// node `y` of the arm without `k` leaves it.
+#[test]
+fn a_label_takes_the_wire_of_the_node_that_reads_it_alone() {
+    let body = |reader: &str, beside: &str| {
+        format!(
+            "    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n            {reader} = core.neg(k)\n            yield y\n        \
+             }}\n        false => {{\n            {beside} = core.abs(x)\n            yield y\n        }}\n    }}\n    y = m\n"
+        )
+    };
+    let signature = "(x: f64, c: bool) -> (y: f64)";
+    labels_the_node("the node that reads `k`", (signature, body("NODE", "y").as_str()), "k -> y", "k -> #y");
+    labels_the_node("the node of the arm without `k`", (signature, body("y", "NODE").as_str()), "k -> y", "k -> y");
+}
+
+/// Commands.md 9.2: a node moved gets a label where the section names it by its line, and the wire that it reads by a second name
+/// follows it (spec 11), as it follows a label that the user gives.
+#[test]
+fn the_wire_that_a_node_reads_by_a_second_name_follows_the_label_of_a_move() {
+    let after = structures::node_that_reads_beside_an_output("#y: y")
+        .replace("node y at (16, 24)", "node #y at (24, 24)")
+        .replace("wire k -> y", "wire k -> #y");
+    moves(&structures::node_that_reads_beside_an_output("y"), moving(&["@10"], 8, 0), vec![], &after);
+}
+
 #[test]
 fn the_nodes_of_one_move_are_in_one_frame() {
     let both = twice("", "", "");

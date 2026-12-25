@@ -719,6 +719,20 @@ pub(super) fn by_a_second_name(text: &str) -> String {
     text.replace("    y = m\n", "    z = m\n    y = m\n").replace("    wire m -> y via (200, 40)\n", "    wire z -> y via (300, 40)\n")
 }
 
+/// The line `NODE = core.abs(k)`, with `node` for `NODE`, on line 10 in an arm, reads by the name `k` the value that `y = m` gives to
+/// the output `y` (spec 11): `wire k -> y` ends at the node `y` and `wire m -> y` at the output.
+pub(super) fn node_that_reads_beside_an_output(node: &str) -> String {
+    reads_beside_an_output(&format!("            {node} = core.abs(k)\n"), "    node y at (16, 24) view compact\n    wire k -> y via (8, 32)\n")
+}
+
+/// `line`, on line 10, gives `y` in an arm that binds `k = m`, beside the line `y = m` of the output.
+fn reads_beside_an_output(line: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n{line}            \
+         yield y\n        }}\n        false => yield x\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}    wire m -> y via (200, 40)\n}}\n"
+    )
+}
+
 /// Commands.md 9.6: a node surrounded, whose name `d = x` has too, gives that name to the structure, or keeps it where nothing
 /// outside reads it. The structure in the first case, the node in the second, gets a label for that name. The structure and the
 /// node have one entry each (`LC5007`), and the wire that crosses the edge loses its route.
@@ -793,6 +807,22 @@ fn a_node_that_goes_leaves_the_wire_to_the_output_of_its_name() {
     let edited = extracted(&judge, &before, &["@8"], "take", "take.lcf");
     let called = beside_an_output("            #y: y = take(x)\n", "    node #y at (16, 24)\n");
     assert_eq!(edited.texts.get(FILE), Some(&text(&by_a_second_name(&called))));
+}
+
+/// Spec 11: `wire k -> y` ends at the node `y` of the arm, which reads `k`, though the value goes to the output `y` too, as `m`.
+/// The node surrounded or extracted, that wire crosses the edge and loses its route; the wire to the output keeps its own.
+#[test]
+fn a_node_that_goes_takes_the_wire_that_it_reads_by_a_second_name() {
+    let judge = Drawn(typed(&[("k", TypeKind::Other), ("y", TypeKind::Other)]));
+    let before = node_that_reads_beside_an_output("y");
+    let surrounded = reads_beside_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.abs(k)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
+    );
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@10"]), "?"), &surrounded);
+    let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
+    let called = reads_beside_an_output("            #y: y = take(k)\n", "    node #y at (16, 24)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
 }
 
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the

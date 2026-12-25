@@ -3,7 +3,9 @@
 
 use labcraft_types::Limits;
 
-use super::structures::{SIZED, beside_a_second_name, by_a_second_name, node_beside_an_output, two_beside_a_second_name};
+use super::structures::{
+    SIZED, beside_a_second_name, by_a_second_name, node_beside_an_output, node_that_reads_beside_an_output, two_beside_a_second_name,
+};
 use super::{FILE, TWO, Table, gives, refused, text};
 use crate::{EditError, Files, Op, Point, Renamed};
 
@@ -274,6 +276,28 @@ fn the_wire_to_an_output_by_a_second_name_stays_behind() {
         paste(&text(&program), 400, 200),
         "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    m = match ? {\n        true => {\n            y2 = core.abs()\n            yield y2\n        }\n        false => yield ?\n    }\n    y2 = m\n    z = m\n    y = b\n}\n\nlayout {\n    node y2 at (16, 24) view compact\n}\n",
     );
+}
+
+/// Spec 11: `wire k -> y` ends at the node `y` of the arm, which reads `k`, so a copy and a paste of that arm take its entry. The entry
+/// `wire m -> y`, whose name the line of the output reads, stays behind.
+#[test]
+fn the_wire_that_a_node_reads_by_a_second_name_comes_with_the_node() {
+    let program = node_that_reads_beside_an_output("y");
+    let nodes = |y: &str| {
+        format!(
+            "    m = core.abs()\n    n = match ? {{\n        true => {{\n            k = m\n            {y} = core.abs(k)\n            yield {y}\n        \
+             }}\n        false => yield ?\n    }}\n"
+        )
+    };
+    let layout = |y: &str| format!("layout {{\n    node {y} at (16, 24) view compact\n    wire k -> {y} via (8, 32)\n}}\n");
+    let copied = format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}}}\n\n{}", nodes("y"), layout("y"));
+    assert_eq!(copy(&program, &["m", "n"]).as_deref(), Ok(copied.as_str()));
+    let pasted = format!(
+        "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{}    y2 = m\n    y = b\n}}\n\n{}",
+        nodes("y2"),
+        layout("y2")
+    );
+    gives(TWO, paste(&text(&program), 400, 200), &pasted);
 }
 
 /// Whether an entry ends at an output is asked of one table of the wires. This test guards against a timeout: with this many
