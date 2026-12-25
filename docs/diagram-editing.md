@@ -291,7 +291,7 @@ in progress writes nothing (2.4).
 | Drag | the end of an open wire | Moves its end, its bends kept: `wire.disconnect` of `value -> ?`, then `wire.leave`; dropped on a terminal that takes it, wires it, as the click does; outside the frame of its value, it stays where it was, and the status bar says why |
 | Click | an open wire | Selects it, its halo as a wire has it: Delete, or Delete in its context menu, removes it, `wire.disconnect` of `value -> ?` at its end. The canvas holds this selection, as a terminal in focus: `view.select` names no open wire |
 | Alt+click | a wire | Starts a branch from the nearest point of the grid on it, as Alt+drag does, then goes on as a wire by clicks (2.7) |
-| Click | the pill of a field ([3.3](visual-notation.md)) | Opens the list of the fields of its value that fit its input, the field it reads chosen: the one picked replaces it, `wire.connect` with `replace`, its route kept, one step (2.7, "A field of a struct") |
+| Click | the pill of a field ([3.3](visual-notation.md)) | Opens the list of the fields of its value that fit its input, the field it reads chosen: the one picked replaces it, `wire.connect` with `replace`, its route kept when the input reads that value by its name, one step; where it opens none, says why (2.7, "A field of a struct") |
 | Click | a node, a wire, a constant | Selects it, as 2.5 draws it; a wire selects its whole value. A click on the box of an inline constant selects nothing: it gives its terminal the focus, as the keys do (below), and Delete removes the constant, Enter opens its field; a double-click edits it (2.7) |
 | Shift+click, Ctrl+click | a node, a wire | Adds it to the selection, or removes it |
 | Drag | the empty canvas | Selects the nodes that the rectangle touches. Setting: "drag on the empty canvas pans", Shift+drag then selects |
@@ -867,7 +867,10 @@ edge in the same way, with the mark of what it would make (`[•]`, `•]`, `↻
   `after:`, an output of the function and a new output of a structure or of an arm take the value itself, and offer no
   field. The text may still write a path there (spec 5.1);
 - it writes the path as the argument (`core.lt(volts, step.high)`), in one `wire.connect` from `step.high`. A click on
-  the pill `.high` ([3.3](visual-notation.md)) opens the list again and changes the field, the route kept;
+  the pill `.high` ([3.3](visual-notation.md)) opens the list again and changes the field, the route kept. When a line reads
+  the field (`m = step.high`), the path takes the place of `m` where it was read, without its route, and the line stays; a
+  click on the pill before the edge of a structure that `m` enters writes nothing, and says that a line outside reads the field;
+  a click where the name of the value is given to another value (R-3) writes nothing either, and says why;
 - past the pill, the wire takes the family and the color of the field, for a short stub up to its terminal. An image has
   the stub too;
 - "Take a field ▸", in the context menu of a wire of a struct, of an output of a node that gives one and of an input of

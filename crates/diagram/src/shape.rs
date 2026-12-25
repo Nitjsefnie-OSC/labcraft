@@ -797,7 +797,8 @@ pub struct Port {
     pub holds: Holds,
     /// The value it gives, or that its wire carries; empty otherwise.
     pub value: String,
-    /// The wire at it, by its group in [`Drawing::groups`]: the wire of its value for an output.
+    /// The wire at it, by its group in [`Drawing::groups`]: the one that ends there, or the one of every wire that starts there, whatever
+    /// name each reader gives the value (`m = x`); for a notch, that of its value outside, none when the notch shows a field.
     pub group: Option<usize>,
     /// How a wire from it is drawn, in the style of its family (notation 4.1).
     pub style: WireStyle,
@@ -813,8 +814,9 @@ pub struct Port {
     /// (spec 11), which the editor marks with a pin (notation 2.4). False for another terminal.
     #[cfg_attr(feature = "serde", serde(default))]
     pub fixed: bool,
-    /// For an input whose wire reads a field of its value (`step.high`, notation 3.3): that field, as the path writes it
-    /// after the value (`high`, `source.limit`). Empty otherwise.
+    /// For an input whose wire reads a field of the value where it starts (`step.high`, notation 3.3): that field, as a path writes it
+    /// after that value (`high`, `source.limit`), also when a second name reads it (`m = step.high`). Empty otherwise.
+    /// An input without a name, where an outer value crosses the edge of a structure, has one too.
     #[cfg_attr(feature = "serde", serde(default))]
     pub field: String,
     /// Where the pill of that field is drawn, which a click opens the list of the fields on (notation 2.7, "A field of a
@@ -1277,6 +1279,14 @@ impl Drawing {
         Some((x - body.origin.0, y - body.origin.1))
     }
 
+    /// Whether `body` binds `name`, and so hides an outer value of that name (R-3): by a terminal where a value starts, among the ports
+    /// `named`, which bear the name as the caller compares it, or by a line that draws no node ([`BodyDrawn::undrawn_names`]). A notch
+    /// binds nothing: it stands for a value of a body around.
+    pub fn binds<'p>(&self, body: usize, name: &str, named: impl IntoIterator<Item = &'p Port>) -> bool {
+        named.into_iter().any(|port| port.body == body && !port.input && !port.notch)
+            || self.bodies.get(body).is_some_and(|found| found.undrawn_names.contains(name))
+    }
+
     /// Whether the body `inner` is `outer` or lies within it, by the structures that hold it: a value of `outer` is seen
     /// there (spec 6). Bodies by their index in [`Drawing::bodies`].
     pub fn body_within(&self, inner: usize, outer: usize) -> bool {
@@ -1351,7 +1361,8 @@ pub struct BodyDrawn {
     #[cfg_attr(feature = "serde", serde(default))]
     pub arm: String,
     /// The names that its lines bind without drawing a node: a second name of a wire (`d = w`), a field read (`k = step.low`), an
-    /// output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an outer one (R-3).
+    /// output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an outer one (R-3):
+    /// [`Drawing::binds`] asks for a terminal and for these names.
     #[cfg_attr(feature = "serde", serde(default))]
     pub undrawn_names: BTreeSet<String>,
     /// The blocks and the labels of its nodes (x, y, width, height), from its origin, in hundredths: what the free corner

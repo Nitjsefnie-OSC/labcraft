@@ -37,7 +37,7 @@ pub(crate) struct Context<'a, 'g> {
     /// The pill of the field that each input reads, by node of the graph and input (notation 3.3).
     pub field_pills: &'a HashMap<(usize, usize), Area>,
     pub homes: &'a Homes,
-    /// The group that draws each wire, by body and wire of the graph.
+    /// The group that draws each wire, by body and wire of the graph, for [`Port::group`].
     pub group_of: &'a HashMap<(usize, usize), usize>,
 }
 
@@ -69,6 +69,18 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     // The field that each input of a node reads, from the pill of its wire (notation 3.3).
     let field_read: HashMap<(usize, usize), &graph::PillField> =
         graph.pills.values().filter_map(|pill| pill.field.as_ref()).filter_map(|field| Some((field.reader?, field))).collect();
+    // The group of the wires at each terminal, by their body and their end there, whatever name reads them: those that start there, and
+    // those that end there.
+    let mut leaving: HashMap<(usize, graph::End), usize> = HashMap::new();
+    let mut entering: HashMap<(usize, graph::End), usize> = HashMap::new();
+    for (body, of) in graph.bodies.iter().enumerate() {
+        for (index, wire) in of.wires.iter().enumerate() {
+            if let Some(&group) = context.group_of.get(&(body, index)) {
+                leaving.entry((body, wire.from)).or_insert(group);
+                entering.entry((body, wire.to)).or_insert(group);
+            }
+        }
+    }
     for (index, node) in graph.nodes.iter().enumerate() {
         let (Some(Some(at)), Some(&Some(placed))) = (context.terminals.get(index), context.placed_of.get(index)) else { continue };
         let structure = matches!(node.kind, Kind::Structure(_));
@@ -97,6 +109,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             };
             let value = terminal.reads.first().map(|(_, read)| value_of(read).to_owned()).unwrap_or_default();
             let holds = if terminal.reads.is_empty() { held(terminal) } else { Holds::Wire };
+            // An outer value that crosses the edge of a structure is no wire of that input for a command: it has no group.
+            let end = graph::End::Node { node: index, terminal: input };
+            let group = entering.get(&(node.body, end)).copied().filter(|_| holds == Holds::Wire);
             let mut never = String::new();
             let (mut meets, mut bound) = (false, None);
             // The type of an input of a type variable is that of the input that settles it, as a refusal writes it.
@@ -162,7 +177,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 enlarges: terminal.constant.as_ref().is_some_and(|constant| constant.form.enlarges()),
                 holds,
                 value,
-                group: None,
+                group,
                 style: style(terminal.family, node.body),
                 arm: String::new(),
                 part: String::new(),
@@ -195,6 +210,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 None if !name.is_empty() && !terminal.name.is_empty() && terminal.name != "_" => format!("{name}.{}", terminal.name),
                 None => String::new(),
             };
+            let end = graph::End::Node { node: index, terminal: rank };
+            let group = leaving.get(&(node.body, end)).copied().filter(|_| bound.is_some());
             let port = Port {
                 x,
                 y,
@@ -221,7 +238,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 enlarges: false,
                 holds: Holds::Nothing,
                 value: bound.unwrap_or_default(),
-                group: None,
+                group,
                 style: style(terminal.family, node.body),
                 arm: String::new(),
                 part: String::new(),
@@ -358,7 +375,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     }
                     _ => String::new(),
                 };
-                let wire = at_edge.get(&if right { graph::End::Right(index) } else { graph::End::Left(index) }).copied();
+                let (end, groups) = if right { (graph::End::Right(index), &entering) } else { (graph::End::Left(index), &leaving) };
+                let wire = at_edge.get(&end).copied();
                 let value = match (input, wire) {
                     (true, Some(wire)) => value_of(&wire.name).to_owned(),
                     (false, _) => terminal.terminal.name.clone(),
@@ -376,11 +394,6 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     (true, Some(_), None) => Holds::Wire,
                     (true, None, None) => held(&terminal.terminal),
                     (false, ..) => Holds::Nothing,
-                };
-                // An outer value read inside is the value of the body around (its notch shows where it crosses).
-                let bound_in = match terminal.edge {
-                    Edge::Notch => of.owner.and_then(|owner| graph.nodes.get(owner)).map_or(body, |owner| owner.body),
-                    _ => body,
                 };
                 let label = TerminalLabel::of(terminal);
                 let constant =
@@ -433,7 +446,11 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     enlarges: false,
                     holds,
                     value,
-                    group: None,
+                    // A notch has the wire of the value that it shows, where that value starts; not a field (`s.low`), whose wire is of all `s`.
+                    group: match terminal.shows {
+                        Some(shown) => leaving.get(&shown).copied().filter(|_| !caption.contains('.')),
+                        None => groups.get(&(body, end)).copied(),
+                    },
                     style: style(terminal.terminal.family, body),
                     arm,
                     part,
@@ -447,8 +464,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     untyped_start: false,
                     literal_type: None,
                 };
-                if bound_in != body {
-                    notches.push((ports.len(), bound_in));
+                // An outer value read inside is the value of a body around (its notch shows where it crosses).
+                if let Some((shown_in, _)) = terminal.shows {
+                    notches.push((ports.len(), shown_in));
                 }
                 ports.push(port);
             }
@@ -484,44 +502,26 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             port.name = name;
         }
     }
-    // A notch of a notch reads a value from further out: its body is the one that binds it.
-    let notched: HashSet<(usize, String)> =
-        notches.iter().filter_map(|&(index, _)| ports.get(index)).map(|port| (port.body, port.name.clone())).collect();
-    for (index, mut body) in notches {
-        let Some(name) = ports.get(index).map(|port| port.name.clone()) else { continue };
-        let mut steps = 0;
-        while notched.contains(&(body, name.clone())) && steps <= graph.bodies.len() {
-            let owner = graph.bodies.get(body).and_then(|of| of.owner).and_then(|owner| graph.nodes.get(owner));
-            let Some(owner) = owner else { break };
-            body = owner.body;
-            steps += 1;
-        }
+    // The body of a notch is the one that binds the name that the notch shows, once the names of each frame are counted.
+    for (index, shown_in) in notches {
         if let Some(port) = ports.get_mut(index) {
-            port.body = body;
+            port.body = shown_in;
         }
     }
-    drop(notched);
-    // The wire at each port: that of its value in its body.
+    // A terminal whose value nothing reads has its open wire (spec 11), found by the name of that value.
     let mut groups: HashMap<(usize, &str), usize> = HashMap::new();
     for (index, group) in drawing.groups.iter().enumerate() {
         if let Some(wire) = &group.wire {
             groups.entry((wire.body, wire.value.as_str())).or_insert(index);
         }
     }
-    // A group bears one name: the other wires of its value may read it by a second name (`n = x`).
-    for (body, of) in graph.bodies.iter().enumerate() {
-        for (index, wire) in of.wires.iter().enumerate() {
-            if let Some(&group) = context.group_of.get(&(body, index)) {
-                groups.entry((body, value_of(&wire.name))).or_insert(group);
-            }
-        }
-    }
     // By node, for `Drawing::latent_order_of`.
     latent.sort_by_key(|port| port.placed);
     ports.append(&mut latent);
     ports.shrink_to_fit();
-    for port in ports.iter_mut().filter(|port| !port.value.is_empty()) {
-        port.group = groups.get(&(port.body, port.value.as_str())).copied();
+    let is_open = |group: usize| drawing.groups.get(group).and_then(|group| group.wire.as_ref()).is_some_and(|wire| wire.open.is_some());
+    for port in ports.iter_mut().filter(|port| !port.input && !port.value.is_empty() && port.group.is_none()) {
+        port.group = groups.get(&(port.body, port.value.as_str())).copied().filter(|&group| is_open(group));
     }
     types.fields.resize_with(types.keys.len(), Vec::new);
     drawing.fields = types.fields;
@@ -874,8 +874,9 @@ pub fn constant_wiring(drawing: &Drawing, from: usize) -> Vec<Option<Verdict>> {
 }
 
 /// The values of a drawing that a name gives in each body: the ports where a wire starts, notches left out, by body and
-/// name.
+/// name. The names of the lines that draw no node have no port: [`Values::hides`] asks the drawing for them.
 pub(crate) struct Values<'a> {
+    drawing: &'a Drawing,
     by_name: HashMap<(usize, &'a str), Vec<&'a Port>>,
 }
 
@@ -884,13 +885,14 @@ impl<'a> Values<'a> {
         Values::except(drawing, &|_| false)
     }
 
-    /// The values of the drawing but those of the ports that `left_out` takes out.
+    /// The values of the drawing but those of the ports that `left_out` takes out. The names of the lines that draw no node stay: those
+    /// lines stay when nodes move.
     pub(crate) fn except(drawing: &'a Drawing, left_out: &dyn Fn(&Port) -> bool) -> Values<'a> {
         let mut by_name: HashMap<(usize, &str), Vec<&Port>> = HashMap::new();
         for port in drawing.ports.iter().filter(|port| !port.input && !port.notch && !port.name.is_empty() && !left_out(port)) {
             by_name.entry((port.body, port.name.as_str())).or_default().push(port);
         }
-        Values { by_name }
+        Values { drawing, by_name }
     }
 
     /// The node that makes the value a wire from `source` carries, by its index in [`Drawing::placed`]: its own node,
@@ -903,9 +905,10 @@ impl<'a> Values<'a> {
         self.by_name.get(&(source.body, source.name.as_str()))?.iter().find(|port| !port.frame).and_then(|port| port.placed)
     }
 
-    /// Whether `body` binds the name for a value other than `source` (R-3).
+    /// Whether `body` binds the name for a value other than `source` (R-3), by a port or by a line that draws no node.
     fn hides(&self, body: usize, name: &str, source: &Port) -> bool {
-        self.by_name.get(&(body, name)).is_some_and(|ports| ports.iter().any(|port| !std::ptr::eq(*port, source)))
+        let others = self.by_name.get(&(body, name)).into_iter().flatten().copied().filter(|port| !std::ptr::eq(*port, source));
+        self.drawing.binds(body, name, others)
     }
 }
 

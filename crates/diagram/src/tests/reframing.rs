@@ -320,3 +320,177 @@ fn main(x: f64, on: bool) -> (y: f64, z: f64) {
     let verdict = reframing(&drawing, &[carried], 0);
     assert!(matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "params.invalid" && refusal.message.contains("R-6")), "{verdict:?}");
 }
+
+/// Spec R-3: `b` reads the `k` of its arm, which `k = x` binds, and nothing reads the outer `k`, on line 6: its node goes into the
+/// other arm.
+#[test]
+fn a_node_goes_into_an_arm_though_another_arm_names_a_wire_as_it() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            b = core.add(k, 1.0)
+            yield b
+        }
+        false => yield x
+    }
+}
+";
+    let drawing = drawing_of(main);
+    let outer = drawing.placed.iter().position(|placed| placed.line == 6).unwrap();
+    let verdict = reframing(&drawing, &[outer], body_of(&drawing, "y", "false"));
+    assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+}
+
+/// A line that names a wire takes that name in its body, as a node does: `k = x` in the arm. In the body of the function, a line
+/// that binds an output is no value beside the node: the node would give that output (R-2), and the refusal says so.
+#[test]
+fn a_node_does_not_go_where_a_line_names_a_wire_as_it() {
+    let in_an_arm = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            b = core.add(k, 1.0)
+            yield b
+        }
+        false => yield x
+    }
+}
+";
+    let of_an_output = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64, n: f64) {
+    a = core.neg(x)
+    y = match on {
+        true => {
+            n = core.abs(x)
+            yield n
+        }
+        false => yield x
+    }
+    n = a
+}
+";
+    for (main, line, arm, why) in [(in_an_arm, 6, Some("true"), "is a value of that frame already"), (of_an_output, 9, None, "(R-2)")] {
+        let drawing = drawing_of(main);
+        let moved = drawing.placed.iter().position(|placed| placed.line == line).unwrap();
+        let verdict = reframing(&drawing, &[moved], arm.map_or(0, |arm| body_of(&drawing, "y", arm)));
+        assert!(
+            matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "name.taken" && refusal.message.contains(why)),
+            "{main}\n{verdict:?}"
+        );
+    }
+}
+
+/// `b` reads the `k` that the line `k = x` of its arm binds, not the outer one: in a `for` of that arm, `b` still reads that line,
+/// unless the `for` binds `k` too (R-3).
+#[test]
+fn a_node_that_reads_a_line_of_its_arm_goes_into_a_loop_that_does_not_hide_it() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, xs: [f64], on: bool) -> (y: f64, z: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            b = core.abs(k)
+            ts = for i in xs {
+                t = core.mul(i, 2.0)
+                collect t
+            }
+            yield x
+        }
+        false => yield x
+    }
+    z = core.abs(k)
+}
+";
+    let (_, verdict) = judged(main, &["b"], |drawing| body_of(drawing, "ts", ""));
+    assert_eq!(verdict, Reframing::Takes { leaving: Vec::new() });
+    let hiding = main.replace("for i in xs", "for k in xs").replace("core.mul(i, 2.0)", "core.mul(k, 2.0)");
+    let (_, verdict) = judged(&hiding, &["b"], |drawing| body_of(drawing, "ts", ""));
+    assert!(matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope" && refusal.message.contains("R-3")), "{verdict:?}");
+}
+
+/// `b` reads the `k` that the line `k = x` of its arm binds. In the other arm, `b` would read that value as an output of the `match`
+/// around `b`, which would then read what it gives: a cycle, as `node.reframe` says (commands.md 6.7), whether that arm has a `k` too or
+/// not.
+#[test]
+fn a_node_that_reads_a_line_of_its_arm_does_not_go_into_another_arm() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            b = core.abs(k)
+            yield x
+        }
+        false => {
+            k = core.abs(x)
+            yield x
+        }
+    }
+}
+";
+    let plain = main.replace("false => {\n            k = core.abs(x)\n            yield x\n        }", "false => yield x");
+    for main in [main, plain.as_str()] {
+        let (_, verdict) = judged(main, &["b"], |drawing| body_of(drawing, "y", "false"));
+        assert_eq!(code(&verdict), "wire.cycle", "{main}\n{verdict:?}");
+    }
+}
+
+/// `t` reads the `k` that the line `k = x` of the arm around its `for` binds. The node `k` of the other arm, on line 17, would hide that
+/// line from `t` in the `for` (R-3), whether the function has a `k` too or not.
+#[test]
+fn a_node_does_not_go_where_it_would_hide_a_line_from_its_reader() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, xs: [f64], on: bool) -> (y: f64) {
+    k = core.neg(x)
+    y = match on {
+        true => {
+            k = x
+            ts = for i in xs {
+                t = core.add(i, k)
+                collect t
+            }
+            yield x
+        }
+        false => {
+            k = core.abs(x)
+            yield x
+        }
+    }
+}
+";
+    let alone = main.replace("    k = core.neg(x)\n", "");
+    for (main, line) in [(main, 17), (alone.as_str(), 16)] {
+        let drawing = drawing_of(main);
+        let moved = drawing.placed.iter().position(|placed| placed.line == line).unwrap();
+        let verdict = reframing(&drawing, &[moved], body_of(&drawing, "ts", ""));
+        assert!(
+            matches!(&verdict, Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope" && refusal.message.contains("would hide `k`")),
+            "{main}\n{verdict:?}"
+        );
+    }
+}

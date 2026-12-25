@@ -1839,6 +1839,67 @@ fn a_routed_wire_to_an_output_takes_a_function_beside_a_reader_of_that_output() 
     assert_eq!(insertion::Wanted::of_wire(&drawn, group).map(|wanted| wanted.text), Some("f64[mV]".to_owned()));
 }
 
+/// The drawing of `main` of this signature and this body, which may read a `Limits`.
+fn drawn_with_limits(signature: &str, body: &str) -> Arc<Drawing> {
+    let main = format!("labcraft 1\n\nuse core\n\nfn main{signature} {{\n{body}}}\n");
+    let limits = "labcraft 1\n\ntype Limits = struct { low: f64, high: f64 }\n";
+    drawing_of(&[("main.lcf", &main), ("Limits.lct", limits)], &ViewState::default())
+}
+
+/// The terminal where the wires of `value` start, by its index.
+fn start_of(drawn: &Drawing, value: &str) -> Option<usize> {
+    drawn.ports.iter().position(|port| !port.input && !port.notch && port.value == value)
+}
+
+/// Notation 2.6: Delete on a terminal takes away every wire that starts there, whatever name each reader uses, named as
+/// `wire.disconnect` takes them (commands.md 9.2): an input of the function, an output of a node, a carry.
+#[test]
+fn delete_on_a_terminal_names_the_wires_of_every_name_of_its_value() {
+    let in_a_loop = "    z = loop carry c = x {\n        k = c\n        t = core.add(k, 1.0)\n        u = core.mul(t, k)\n        next c = u\n        \
+                     until true\n    }\n";
+    let rows: [(&str, &str, &str, &[&str]); 7] = [
+        ("(x: f64) -> (z: f64)", "    z = core.add(x, 1.0)\n", "x", &["x -> z.a"]),
+        ("(x: f64) -> (z: f64)", "    m = x\n    z = core.add(m, 1.0)\n", "x", &["m -> z.a"]),
+        ("(x: f64) -> (w: f64, z: f64)", "    m = x\n    w = core.abs(x)\n    z = core.add(m, 1.0)\n", "x", &["m -> z.a", "x -> w.x"]),
+        ("(x: f64) -> (z: f64)", "    m = x\n    n = x\n    z = core.add(m, n)\n", "x", &["m -> z.a", "n -> z.b"]),
+        ("(s: Limits) -> (z: f64)", "    m = s.low\n    z = core.add(m, s.high)\n", "s", &["m -> z.a", "s -> z.b"]),
+        ("(x: f64) -> (z: f64)", "    a = core.abs(x)\n    m = a\n    z = core.add(m, 1.0)\n", "a", &["m -> z.a"]),
+        ("(x: f64) -> (z: f64)", in_a_loop, "c", &["k -> t.a", "k -> u.b"]),
+    ];
+    for (signature, body, value, expected) in rows {
+        let drawn = drawn_with_limits(signature, body);
+        let (_, mut canvas) = canvas_of(&drawn);
+        canvas.port_focus = start_of(&drawn, value);
+        let mut named = canvas.wires_of_terminal(None);
+        named.sort();
+        assert_eq!(named, expected.iter().map(|wire| WireName::new(*wire)).collect::<Vec<_>>(), "{value} of\n{body}");
+    }
+}
+
+/// Notation 2.6: Delete on a notch has nothing to remove. The `for` has the notch `s.low`, which `m` names; the wire of `m` outside, to
+/// `z`, is not that of the notch.
+#[test]
+fn delete_on_the_notch_of_a_field_names_no_wire() {
+    let body = "    m = s.low\n    y = for x in xs {\n        t = core.add(x, m)\n        collect t\n    }\n    z = core.abs(m)\n";
+    let drawn = drawn_with_limits("(s: Limits, xs: [f64]) -> (y: [f64], z: f64)", body);
+    let (_, mut canvas) = canvas_of(&drawn);
+    canvas.port_focus = drawn.ports.iter().position(|port| port.notch && port.name == "s.low");
+    assert!(canvas.port_focus.is_some(), "no notch `s.low`");
+    assert_eq!(canvas.wires_of_terminal(None), []);
+}
+
+/// An output that only a second name reads is wired: its menu does not offer to make an output of the function from it (notation 2.6),
+/// and a branch of its wire starts there, the value that a command then names (2.5).
+#[test]
+fn an_output_that_a_second_name_reads_is_the_start_of_its_wire() {
+    let drawn = drawn_with_limits("(x: f64) -> (z: f64)", "    a = core.abs(x)\n    m = a\n    z = core.add(m, 1.0)\n");
+    let at = start_of(&drawn, "a").unwrap();
+    assert_eq!(crate::signature::makeable(&drawn, at), None);
+    let reaches_z = |group: &labcraft_diagram::Group| group.wire.as_ref().is_some_and(|wire| wire.to.iter().any(|to| to == "z.a"));
+    let group = drawn.groups.iter().position(reaches_z).unwrap();
+    assert_eq!(wiring::source_of_group(&drawn, group), Some(at));
+}
+
 /// The path of the first reader of the wire of `value`, in hundredths, and the origin of its frame.
 fn path_of(drawing: &Drawing, value: &str) -> (Vec<(i64, i64)>, (i64, i64)) {
     let wire = drawing.groups.iter().find_map(|group| group.wire.as_ref().filter(|wire| wire.value == value)).unwrap();

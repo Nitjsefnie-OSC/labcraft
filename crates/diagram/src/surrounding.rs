@@ -269,17 +269,26 @@ impl Crossing {
         let holds = |spot: Spot| lifted(drawing, &at, spot, body).is_some_and(|node| held.contains(&node));
         let (mut entering, mut leaving) = (BTreeSet::new(), BTreeSet::new());
         for read in reads(drawing, &Bound::of(drawing)).iter().filter(|read| !read.order) {
-            let Source::Port(source) = read.source else { continue };
-            let (Some(from), Some(to)) = (spot(source), spot(read.reader)) else { continue };
+            let from = match read.source {
+                Source::Port(source) => spot(source),
+                Source::Line(line) => Some(Spot { body: line, node: None }),
+                Source::Node(_) => None,
+            };
+            let (Some(from), Some(to), Some(reader)) = (from, spot(read.reader), drawing.ports.get(read.reader)) else { continue };
+            let value = (read.source, reader.value.as_str());
             match (holds(from), holds(to)) {
-                (false, true) => entering.insert(source),
-                (true, false) => leaving.insert(source),
+                (false, true) => entering.insert(value),
+                (true, false) => leaving.insert(value),
                 _ => false,
             };
         }
-        let widths = |ports: BTreeSet<usize>| {
-            let named = ports.into_iter().filter_map(|port| drawing.ports.get(port));
-            named.map(|port| TerminalLabel::new(&port.name, port.unit.as_deref(), None).width()).collect()
+        // The line of a second name (`k = x`) has no port: the name read alone.
+        let unit = |source: Source| match source {
+            Source::Port(port) => drawing.ports.get(port)?.unit.as_deref(),
+            Source::Line(_) | Source::Node(_) => None,
+        };
+        let widths = |values: BTreeSet<(Source, &str)>| {
+            values.into_iter().map(|(source, name)| TerminalLabel::new(name, unit(source), None).width()).collect()
         };
         Crossing { entering: widths(entering), leaving: widths(leaving) }
     }

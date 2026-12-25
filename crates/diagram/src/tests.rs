@@ -11,6 +11,7 @@ mod open;
 mod panel;
 mod preview;
 mod reframing;
+mod surrounding;
 
 use std::borrow::Cow;
 
@@ -2278,6 +2279,119 @@ fn an_input_that_reads_a_second_name_has_the_group_of_its_wire() {
     }
 }
 
+/// `Port::group`: a terminal where a wire starts has the group of what reads its value there, by whatever name: an input of the
+/// function, an output of a node, a carry. The notch of an outer value has that of the value outside.
+#[test]
+fn a_terminal_where_a_wire_starts_has_the_group_of_its_readers() {
+    let in_a_loop = "    m = x\n    z = loop carry c = 0.0 {\n        k = c\n        t = core.add(k, m)\n        next c = t\n        \
+                     until true\n    }\n";
+    for (body, value, notch, reader) in [
+        ("    z = core.add(x, 1.0)\n", "x", false, "z.a"),
+        ("    m = x\n    z = core.add(m, 1.0)\n", "x", false, "z.a"),
+        ("    a = core.abs(x)\n    k = a\n    m = k\n    z = core.add(m, 1.0)\n", "a", false, "z.a"),
+        (in_a_loop, "x", false, "z.x"),
+        (in_a_loop, "x", true, "z.x"),
+        (in_a_loop, "c", false, "t.a"),
+    ] {
+        let drawing = drawing_of(&format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> (z: f64) {{\n{body}}}\n"));
+        let port = drawing.ports.iter().find(|port| !port.input && port.value == value && port.notch == notch).unwrap();
+        let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
+        assert!(group.is_some_and(|wire| wire.to.iter().any(|to| to == reader)), "{value} of\n{body}{group:?}");
+    }
+}
+
+/// `Port::body`: the body of a notch is the one that binds the name that the notch shows, what the line of a second name reads, and
+/// `Port::group` is the wire of that value there (a notch that shows a field has none). Of the notch of the inner `for`, by hand from
+/// spec R-3 and R-4: its text, and the structure that holds its body, none for the function.
+#[test]
+fn a_notch_has_the_body_and_the_wire_of_the_name_that_it_shows() {
+    let rows = [
+        ("", "i", "", "a", "i", ("a", None)),
+        ("    m = a\n", "i", "", "m", "i", ("a", None)),
+        ("", "i", "        k = a\n", "k", "i", ("a", None)),
+        ("    m = a\n", "i", "        n = m\n", "n", "i", ("m", None)),
+        ("", "i", "        k = i\n", "k", "i", ("i", Some("y"))),
+        // The outer `for` has a notch of the text `a` too, that of `m`, and binds `a` by a line, by its clause, by a node.
+        ("    m = a\n", "i", "        a = i\n        k = a\n", "k", "m", ("a", Some("y"))),
+        ("    m = a\n", "a", "        k = a\n", "k", "m", ("a", Some("y"))),
+        ("    m = a\n", "i", "        a = core.abs(i)\n        k = a\n", "k", "m", ("a", Some("y"))),
+    ];
+    let mut wrong = Vec::new();
+    for (outside, bound, inside, read, beside, expected) in rows {
+        let main = format!(
+            "labcraft 1\n\nuse core\n\nfn main(a: f64, xs: [f64]) -> (y: [f64]) {{\n{outside}    y = for {bound} in xs {{\n{inside}        ts = for j in xs {{\n            t = core.add(j, {read})\n            collect t\n        }}\n        u = core.neg({beside})\n        collect u\n    }}\n}}\n"
+        );
+        let drawing = drawing_of(&main);
+        let inner = drawing.placed.iter().position(|placed| placed.name == "ts").unwrap();
+        let notches: Vec<&crate::Port> = drawing.ports.iter().filter(|port| port.notch && port.placed == Some(inner)).collect();
+        let holder = |port: &crate::Port| drawing.bodies[port.body].owner.map(|owner| drawing.placed[owner].name.as_str());
+        let found: Vec<(&str, Option<&str>)> = notches.iter().map(|port| (port.caption.as_str(), holder(port))).collect();
+        let wire_in = |port: &crate::Port| Some(drawing.groups.get(port.group?)?.wire.as_ref()?.body);
+        if found != [expected] || notches.iter().any(|port| wire_in(port) != Some(port.body)) {
+            let wires: Vec<Option<usize>> = notches.iter().map(|port| wire_in(port)).collect();
+            wrong.push(format!("{main}found {found:?}, its wire in {wires:?}, expected {expected:?}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `Port::group` of a program whose readers all read their value by its own name, a structure in it, worked out by hand: each terminal
+/// that a wire reaches or leaves with what the wire at it reaches; the notch `x` of the loop with the readers of `x` outside.
+#[test]
+fn the_ports_of_a_program_without_a_second_name_have_these_wires() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    y = loop carry c = 0.0 {\n        \
+                t = core.add(c, x)\n        next c = t\n        until true\n    }\n    z = core.neg(a)\n}\n\nlayout {\n    \
+                wire z -> ? at (400, 200)\n}\n";
+    let drawing = drawing_that_says(&[("main.lcf", main)], &["LC5025"]);
+    let reached = |port: &crate::Port| {
+        let wire = drawing.groups.get(port.group?)?.wire.as_ref()?;
+        let direction = if port.input { "to" } else { "from" };
+        Some(format!("{direction} {}: {}", if port.name.is_empty() { &port.caption } else { &port.name }, wire.to.join(" ")))
+    };
+    let mut found: Vec<String> = drawing.ports.iter().filter_map(reached).collect();
+    found.sort();
+    let expected = [
+        "from a: z.x",
+        "from c: t.a",
+        "from t: next.c",
+        "from x: a.x y.x",
+        "from x: a.x y.x",
+        "from y: fn.y",
+        "from z: fn.z",
+        "to a.x: a.x y.x",
+        "to output y: fn.y",
+        "to output z: fn.z",
+        "to t.a: t.a",
+        "to t.b: t.b",
+        "to y.next.c: next.c",
+        "to z.x: z.x",
+    ];
+    assert_eq!(found, expected);
+}
+
+/// `Port::group`: an input of the function that only an open wire leaves (spec 11) has the group of that wire.
+#[test]
+fn a_terminal_that_an_open_wire_alone_leaves_has_its_group() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (z: f64) {\n    z = core.abs(1.0)\n}\n\nlayout {\n    wire x -> ? at (220, 96)\n}\n";
+    let drawing = drawing_that_says(&[("main.lcf", main)], &["LC5025"]);
+    let port = drawing.ports.iter().find(|port| !port.input && port.value == "x").unwrap();
+    let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
+    assert!(group.is_some_and(|wire| wire.open.is_some()));
+}
+
+/// R-2: an input and an output of the function have one name, `err`, and each terminal that gives it has the group of its own wires.
+#[test]
+fn an_input_and_an_output_of_one_name_have_each_their_group() {
+    let main = "labcraft 1\n\nuse time\n\nfn main(err: error = none) -> (late: error, err: error) {\n    err = time.wait(1 s, err: err)\n    \
+                late = time.wait(2 s, err: err)\n}\n";
+    let drawing = drawing_of(main);
+    for (frame, from) in [(true, "fn.err"), (false, "err.err")] {
+        let port = drawing.ports.iter().find(|port| !port.input && port.value == "err" && port.frame == frame).unwrap();
+        let group = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref());
+        assert_eq!(group.and_then(|wire| wire.from.as_deref()), Some(from));
+    }
+}
+
 /// `docs/cli.md` 7.2, notation 4: the wire of `x` bears the name `x`, and the input `x` has its group, also when the entry of `layout`
 /// that routes `x -> n` has it drawn after the wire of what reads `n`.
 #[test]
@@ -3323,6 +3437,26 @@ fn the_drawing_judges_a_wire_by_scope_and_by_family() {
     // Out of the loop, the loop takes the value out (commands.md 6.7, `through`): its body is the one exit.
     let out = verdict_of(&drawing, "d", len);
     assert!(matches!(&out, crate::Verdict::Takes { exits, .. } if exits.len() == 1), "{out:?}");
+}
+
+/// Spec R-3: in the arm, the line `k = x` binds `k`, and hides the outer `k` though it draws no node. A wire from the outer `k`
+/// to `b.b` would write `k` there, which reads `x`, and so would one to `t.b`, in a `for` of that arm. Without that line, both take the
+/// wire.
+#[test]
+fn a_line_that_names_a_wire_hides_the_outer_value_from_a_wire() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    k = core.neg(x)\n    y = match on {\n        true => {\n            k = x\n            b = core.add(k, 1.0)\n            ts = for i in 0..3 {\n                t = core.add(x, 1.0)\n                collect t\n            }\n            yield b\n        }\n        false => yield k\n    }\n}\n";
+    let without = main.replace("            k = x\n", "");
+    let judged = |main: &str| ["b.b", "t.b"].map(|to| code_of(&verdict_of(&drawing_of(main), "k", to)));
+    assert_eq!(judged(main), ["wire.out_of_scope"; 2]);
+    assert_eq!(judged(&without), ["takes"; 2]);
+}
+
+/// Spec R-2: in the body of the function, `err = e1` binds the output `err` and hides nothing. The input `err` still goes to `e2`, in an
+/// arm, which has no line of that name.
+#[test]
+fn a_line_that_binds_an_output_does_not_hide_the_input_of_its_name() {
+    let main = "labcraft 1\n\nuse time\n\nfn main(on: bool, err: error = none) -> (err: error) {\n    e1 = match on {\n        true => {\n            e2 = time.wait(1 s)\n            yield e2\n        }\n        false => yield err\n    }\n    err = e1\n}\n";
+    assert_eq!(code_of(&verdict_of(&drawing_of(main), "err", "e2.err")), "takes");
 }
 
 /// Commands.md 6.7 and spec 5.2: a wire out of an arm gives the value as an output of its structure; to a node that

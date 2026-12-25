@@ -174,6 +174,17 @@ fn another_field_of_the_same_value_keeps_the_route() {
     );
 }
 
+/// A field picked on the pill of a second name (`low = step.low`; notation 2.7) is written where that name was read; the line stays,
+/// for its other readers, and the route goes with the wire of `low`, whose place that of `step` takes.
+#[test]
+fn a_field_in_the_place_of_a_second_name_leaves_its_line() {
+    let with = |read: &str| {
+        format!("use core\n\nfn f(step: Step, volts: f64[V]) -> (under: bool) {{\n    low = step.low\n    under = core.lt(volts, {read})\n}}\n")
+    };
+    let routed = format!("{}\nlayout {{\n    wire low -> under.b via (40, 80)\n}}\n", with("low"));
+    gives(&routed, &connect("step.high", "under.b", true), &with("step.high"));
+}
+
 /// A path that could be read as `node.output` (9.2) is the field when that output has a name of its own; an output
 /// without one makes it ambiguous. A path that is an output and no field is the output; one that is neither is a field,
 /// so that a mistyped field of a value made by a node gives its fields (commands.md 9.11).
