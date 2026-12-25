@@ -2488,6 +2488,50 @@ fn a_structure_drawn_on_a_wire_is_written_as_previewed() {
     }
 }
 
+/// The size of a `for` around one node counts the unit that the terminal of its element shows. By hand from notation 2.1 and 2.2: from
+/// the left edge, 12, then `x [V]`, 26.28 wide, 8, the channel 16 and the half terminal 3, so the block starts at 65.28, 72 on the grid
+/// of 8; then its 40, 3 and 16, so 131, 136 on the grid.
+#[test]
+fn a_for_drawn_on_a_wire_around_a_node_counts_the_unit_of_its_element() {
+    let before = "labcraft 1\n\nfn h(a: f64, xs: [f64[V]]) -> () {\n    b = g(a)\n}\n\nlayout {\n    node b at (160, 160)\n}\n";
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", before);
+    let drawing = drawn(&mut session, "h.lcf", before);
+    // What `on_a_wire` of the window makes of the wire of `xs`.
+    let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[]);
+    let (ox, oy) = drawing.bodies[0].origin;
+    let seen = labcraft_diagram::surrounding(&drawing, &head, 0, (ox + 17_600, oy + 4_000), (ox + 17_600, oy + 40_000)).unwrap();
+    let (at, size) = (seen.at(), seen.size());
+    let params = json!({ "file": "h.lcf", "kind": "for", "over": "xs", "nodes": ["b"], "at": [at.0, at.1], "size": [size.0, size.1] });
+    let result = ok(&mut session, "structure.surround", params);
+    let written = (&result["names"]["at"], &result["names"]["size"]);
+    assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "written beside previewed");
+}
+
+/// `structure.surround` around the node of `reading`, a value read outside, with a `for` over `readings`. By hand from commands.md 9.6
+/// and N-14: the value takes `reading2` inside, and the element the next name that is free, `reading3`.
+#[test]
+fn the_element_of_a_for_leaves_the_name_that_the_value_around_which_it_is_put_takes_inside() {
+    let before = "labcraft 1\n\nfn h(a: f64, readings: [f64]) -> (y: f64) {\n    reading = g(a)\n    y = g(reading)\n}\n\nlayout {\n    node reading at (160, 160)\n    node y at (400, 160)\n}\n";
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", before);
+    ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "kind": "for", "over": "readings", "nodes": ["reading"] }));
+    let after = text(&memory, "/p/h.lcf");
+    assert!(after.contains(" = for reading3 in readings {"), "{after}");
+}
+
+/// `structure.surround` on an output without a name whose name is taken: by hand from commands.md 9.6 and N-14, the output is named
+/// `err2`, and the `handle` reads that name.
+#[test]
+fn a_handle_on_an_output_without_a_name_reads_the_name_that_it_is_given() {
+    let before = "labcraft 1\n\nuse time\n\nfn h(err: error = none) -> () {\n    #wait: _ = time.wait(1 s, err: err)\n}\n";
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", before);
+    ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "kind": "handle", "selector": "#wait.err" }));
+    let after = text(&memory, "/p/h.lcf");
+    assert!(after.contains(" = handle err2 {"), "{after}");
+}
+
 /// A structure chosen from a wire and drawn around nodes with open wires: it holds their ends as previewed, and they go with
 /// their nodes (commands.md 9.11); the open wire of the value that its head reads, an input, stays outside.
 #[test]

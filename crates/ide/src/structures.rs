@@ -267,6 +267,15 @@ mod tests {
         );
     }
 
+    /// The title of a `handle` chosen from an output without a name is the one that `structure.surround` writes: by hand from
+    /// commands.md 9.6 and N-14, the output is named `err2` where `err` is taken.
+    #[test]
+    fn a_handle_chosen_from_an_output_without_a_name_has_the_title_written() {
+        let taken = BTreeSet::from(["err".to_owned()]);
+        let head = on_a_wire(StructureKind::Handle, "#wait.err", &wire(Some(FitKey::Error), "error"), &catalog(), "", &taken).head;
+        assert_eq!(head.title, "handle err2");
+    }
+
     #[test]
     fn the_two_corners_send_the_place_the_size_and_the_frame() {
         let hole = NewStructure::of_a_hole;
