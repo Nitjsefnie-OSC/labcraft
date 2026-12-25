@@ -163,8 +163,8 @@ impl<'e> OutputWires<'e> {
     /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at `node`, a line of that name.
     /// `from` names, in some body, the wire that goes there, by the line `y = m`, a field of it (`y = m.low`) or an element of
     /// `y = [m, …]`, or the output `y` of a node (spec 11). When that line takes the wire by another name alone, the entry ends at
-    /// `node` if the node reads the value by the name of the entry, which is how the drawing finds a wire, unless the entry numbers an
-    /// element of the output or the node is an array. Without a `node`, whether it ends at the output whatever the nodes read.
+    /// `node` if the node reads the value by the name of the entry, unless the entry numbers an element of the output or the node is an
+    /// array. Without a `node`, whether it ends at the output whatever the nodes read.
     pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: Option<&Loc>) -> bool {
         let (value, output) = (from.node.name, to.node.name);
         let numbered = match to.terminal {
