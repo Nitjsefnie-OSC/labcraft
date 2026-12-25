@@ -792,7 +792,8 @@ impl<'a> Builder<'a> {
                     input
                 }
             };
-            // The value named enters by that input, a selector too: what stands on the wire stands before the edge.
+            // Past the edge, the wire starts again at the notch, which stands for the value of the name read (`m`), with nothing on its way:
+            // what stands before `m` is on the wire outside. A selector is such an edge too.
             (family, way) = (named, Way::default());
             let notch = match flow.notches.get(&(inner, def)) {
                 Some(&notch) => notch,

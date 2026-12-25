@@ -2105,7 +2105,8 @@ fn wire_groups(
     (groups, placed)
 }
 
-/// Where the pill of each field that a wire reads is drawn, by the node of the graph and the input that reads it.
+/// Where the pill of each field on a wire is drawn, by the node of the graph and its input where the wire ends: a reader, or the edge of a
+/// structure ([`graph::PillField::reader`]).
 type PillsPlaced = Vec<((usize, usize), Area)>;
 
 /// The wires of a net as drawn, as [`net_shapes`] draws them, each branch with the pill of a field (`stubs`, by branch:

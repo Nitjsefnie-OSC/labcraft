@@ -121,7 +121,9 @@ fn a_click_on_the_pill_of_a_second_name_opens_the_fields_of_its_value() {
     let looped = |outside: &str, bound: &str, inside: &str, read: &str| {
         format!("{outside}    over = for {bound} in xs {{\n{inside}        t = core.gt({bound}, {read})\n        collect t\n    }}\n")
     };
-    let rows: [(&str, String, &str, &str, Result<&str, &str>); 7] = [
+    // The signature, the body, the input that has the pill, the field it shows, and the start of the wire picked or why there is none.
+    type Row = (&'static str, String, &'static str, &'static str, Result<&'static str, &'static str>);
+    let rows: [Row; 7] = [
         ("step: Step, volts: f64[V]", one("low = step.low", "low"), "over.b", "low", Ok("step")),
         ("step: Step, volts: f64[V]", one("s = step", "s.low"), "over.b", "low", Ok("step")),
         ("bench: Bench, volts: f64[V]", one("s = bench.step", "s.low"), "over.b", "step.low", Ok("bench")),
