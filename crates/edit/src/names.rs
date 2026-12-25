@@ -109,14 +109,20 @@ pub(crate) fn of_output(callable: &Callable, call: &str, index: usize) -> Option
     let output = callable.outputs.get(index)?;
     match callable.kind {
         Kind::Struct | Kind::Variant => Some(of_type(output)),
-        Kind::Function if output == SAYS_NOTHING => {
-            let function = call.rsplit('.').next().unwrap_or(call);
-            let library_is_core = call.split('.').next() == Some("core");
-            let from_table = RESULTS.iter().find(|(name, _)| library_is_core && *name == function).map(|(_, given)| (*given).to_owned());
-            Some(from_table.unwrap_or_else(|| function.to_owned()))
-        }
-        Kind::Function => Some(output.clone()),
+        Kind::Function => Some(of_function_output(output, call)),
     }
+}
+
+/// The base of the name of the output `output` of a function, called as `call` writes it (N-14): `lt` for the `result` of
+/// `core.lt`. The name of the output itself when it says something, or when `call` is empty, for a call not known.
+pub fn of_function_output(output: &str, call: &str) -> String {
+    if output != SAYS_NOTHING || call.is_empty() {
+        return output.to_owned();
+    }
+    let function = call.rsplit('.').next().unwrap_or(call);
+    let library_is_core = call.split('.').next() == Some("core");
+    let from_table = RESULTS.iter().find(|(name, _)| library_is_core && *name == function).map(|(_, given)| (*given).to_owned());
+    from_table.unwrap_or_else(|| function.to_owned())
 }
 
 /// Renames a value bound by a line: the target, every reader that sees it, and the entries of `layout` that name it.
