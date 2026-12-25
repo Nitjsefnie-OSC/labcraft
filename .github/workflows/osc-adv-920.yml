@@ -81,7 +81,7 @@ jobs:
           timeout -k 10 600 cargo test --locked -p "$crate" --lib || { echo "FAILED CRATE $crate"; failed=1; }
         done
         timeout -k 10 600 cargo test --locked -p labcraft-engine --lib -- edits::tests || { echo "FAILED CRATE labcraft-engine"; failed=1; }
-        timeout -k 10 600 cargo test --locked -p labcraft-ide --test window --no-fail-fast constants:: || { echo "FAILED CRATE labcraft-ide"; failed=1; }
+        timeout -k 10 600 cargo test --locked -p labcraft-ide --test window --no-fail-fast -- constants:: structures:: || { echo "FAILED CRATE labcraft-ide"; failed=1; }
         exit "$failed"
     - name: Mutant verdict (killed)
       if: always() && steps.osc_test_run.outcome == 'failure'
