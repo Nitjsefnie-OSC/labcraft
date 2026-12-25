@@ -2582,7 +2582,8 @@ The contract is in
   second corner, or Escape, or until another field takes the keyboard. Nothing else of the canvas reads them meanwhile. `labcraft_diagram::surrounding` gives the nodes,
   the place and the size, worked out again only when a corner changes place on the grid; `previewed` gives the band and
   the tabs. `Intent::Structure` is `structure.surround`. From its first corner, it is a gesture for the lock of 12.5. A
-  structure dragged from `Palette` is the same preview, at the default size, its payload the `NewStructure`.
+  structure dragged from `Palette` is the same preview, at the default size, its payload the `StructureKind`: the canvas
+  it comes over makes the `NewStructure`, whose names leave those of its own drawing.
 - **The list** is `ide/src/insert.rs`, its lines worked out from the catalog, the search and what is unfolded; the blocks
   of its rows are those of the grid of `Palette`, asked in the same batches. `ide/src/structures.rs` says which structures
   take a wire, what they read, and the arms of a type, from the variants that `functions.list` gives and with the names

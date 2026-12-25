@@ -4,11 +4,14 @@
 //! gives the place and the size that the host sends with `structure.surround`; nothing is written before the second corner.
 //! A drag of a structure from `Palette` shows the same preview, at the default size.
 
+use std::collections::BTreeSet;
+
 use egui::{PointerButton, Pos2, Rect, Response, Ui, Vec2};
 use labcraft_diagram::{Drawing, Head, StructureKind, Surrounding};
 
 use crate::frames::in_frame_of;
 use crate::paint::{Over, Painted};
+use crate::signature::names_taken;
 use crate::{Canvas, Frame, InFrame, Input, Intent, Theme, names_of, style, wiring};
 
 /// The default size of a structure, in units (notation 2.7): it grows to what its title and its tabs need.
@@ -32,9 +35,9 @@ pub struct NewStructure {
 }
 
 impl NewStructure {
-    /// One that starts from a hole, wired afterwards.
-    pub fn of_a_hole(kind: StructureKind) -> NewStructure {
-        NewStructure { head: Head::of_a_hole(kind), reads: None }
+    /// One that starts from a hole, wired afterwards; the names it gives leave those `taken` ([`Canvas::names_taken`]).
+    pub fn of_a_hole(kind: StructureKind, taken: &BTreeSet<String>) -> NewStructure {
+        NewStructure { head: Head::of_a_hole(kind, taken), reads: None }
     }
 }
 
@@ -283,23 +286,24 @@ impl Canvas {
         input.intents.push(Intent::Structure { new: framing.new.clone(), nodes, within: first.within, at: seen.at(), size: seen.size() });
     }
 
-    /// A structure dragged from `Palette` over the canvas: its preview at the default size, its corner at the pointer, and
-    /// the structure where it is released.
+    /// A structure dragged from `Palette` over the canvas, its payload the [`StructureKind`]: its preview at the default size,
+    /// its corner at the pointer, and the structure where it is released.
     fn structure_dragged(&mut self, response: &Response, frame: &Frame, input: &mut Input) {
         // Any drag onto the canvas gives the tool up.
         if egui::DragAndDrop::has_any_payload(&frame.ctx) && self.draws_structure() {
             self.framing = None;
         }
-        let dragged = egui::DragAndDrop::payload::<NewStructure>(&frame.ctx);
+        let dragged = egui::DragAndDrop::payload::<StructureKind>(&frame.ctx);
         let over = frame.ctx.pointer_latest_pos().filter(|at| frame.rect.contains(*at)).map(|at| self.unit_at(at));
         let (Some(dragged), Some(corner)) = (dragged, over) else {
             self.framing = self.framing.take().filter(|framing| framing.state != State::Dragged);
             return;
         };
         if !self.framing.as_ref().is_some_and(|framing| framing.state == State::Dragged) {
-            self.framing = Some(Framing::new((*dragged).clone(), State::Dragged, corner));
+            let new = NewStructure::of_a_hole(*dragged, &names_taken(&frame.drawing));
+            self.framing = Some(Framing::new(new, State::Dragged, corner));
         }
-        if response.dnd_release_payload::<NewStructure>().is_some() {
+        if response.dnd_release_payload::<StructureKind>().is_some() {
             self.place_default(frame, corner, input);
             return;
         }
