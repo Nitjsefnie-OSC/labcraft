@@ -2594,6 +2594,37 @@ fn a_for_drawn_around_a_node_has_the_width_that_the_name_of_its_element_needs() 
     }
 }
 
+/// The size of a `match` around one node counts its selector in its title alone: no terminal of its left edge has that name. By
+/// hand from notation 2.1, 2.2 and 5.2: the arm holds `b` as the `for` above does, `a` its one name, 6.02 wide, so the block
+/// starts at 45.02, 48 on the grid of 8, and the arm takes 107, 112; with 16 on each side, 144. The name `step`, 24.08, as a
+/// terminal would give 63.08, 64, then 123, 128, and 160 in all. The title `match step` takes less than the arm: 12 on each side,
+/// the mark, 12, and 4 after it, and 60.21, so 100.21; the tab `other` too, 86.1: 12 on each side, 30.1 with 4 on each side, and
+/// 24 for the `+`.
+#[test]
+fn a_match_drawn_around_a_node_does_not_count_its_selector_as_a_terminal() {
+    let before = "labcraft 1\n\nfn h(a: f64, step: i32) -> () {\n    b = g(a)\n}\n\nlayout {\n    node b at (160, 160)\n}\n";
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", before);
+    let drawing = drawn(&mut session, "h.lcf", before);
+    let taken = BTreeSet::from(["a", "b", "step"].map(str::to_owned));
+    let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::Match, "step", &[], &taken);
+    let (ox, oy) = drawing.bodies[0].origin;
+    let seen = labcraft_diagram::surrounding(&drawing, &head, 0, (ox + 17_600, oy + 4_000), (ox + 17_600, oy + 40_000)).unwrap();
+    let names: Vec<&str> = seen.nodes.iter().map(|&node| drawing.placed[node].name.as_str()).collect();
+    let (at, size) = (seen.at(), seen.size());
+    assert_eq!((names.as_slice(), size.0), (&["b"][..], 144));
+    let params = json!({ "file": "h.lcf", "kind": "match", "selector": "step", "nodes": names, "at": [at.0, at.1], "size": [size.0, size.1] });
+    let result = ok(&mut session, "structure.surround", params);
+    let after = text(&memory, "/p/h.lcf");
+    assert!(after.contains(&format!(" = {} {{", head.title)), "{after}");
+    let written = (&result["names"]["at"], &result["names"]["size"]);
+    assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "{after}");
+    // The command keeps a size that is too large: the least that holds the node is what the preview must not go past.
+    let drawing = drawn(&mut session, "h.lcf", &after);
+    let least = drawing.placed.iter().find(|placed| !placed.holds.is_empty()).unwrap().least;
+    assert_eq!(least.0, 14_400, "{after}");
+}
+
 /// A structure chosen from a wire and drawn around nodes with open wires: it holds their ends as previewed, and they go with
 /// their nodes (commands.md 9.11); the open wire of the value that its head reads, an input, stays outside.
 #[test]
