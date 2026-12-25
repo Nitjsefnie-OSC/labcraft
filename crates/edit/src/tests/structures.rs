@@ -32,6 +32,25 @@ impl Judge for Typed {
     }
 }
 
+/// [`Typed`], for a function drawn with one node, on line 6 at (40, 80), which the drawing names by its line.
+struct Drawn(Typed);
+
+impl Judge for Drawn {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.0.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        self.0.errors(file, text)
+    }
+    fn value_type(&self, file: &str, text: &str, line: u32, name: &str) -> ValueType {
+        self.0.value_type(file, text, line, name)
+    }
+    fn places(&self, _: &str, _: &str) -> Vec<crate::Place> {
+        let at = Point { x: 40, y: 80 };
+        vec![crate::Place { line: 6, name: "@6".to_owned(), at, absolute: at }]
+    }
+}
+
 fn typed(pairs: &[(&'static str, TypeKind)]) -> Typed {
     Typed(pairs.iter().cloned().collect())
 }
@@ -662,6 +681,148 @@ fn a_route_between_two_nodes_surrounded_is_kept_with_their_names_inside() {
     );
 }
 
+/// `line` before a `match` where the line `d = x` of an arm gives a wire a second name, and the other arm yields `read`.
+pub(super) fn beside_a_second_name(line: &str, read: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n{line}    m = match c {{\n        true => {{\n            d = x\n            \
+         yield d\n        }}\n        false => yield {read}\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+    )
+}
+
+/// [`beside_a_second_name`] with `a` on line 6 and `d`, which reads it, on line 7, and an entry for each of them and for their wire.
+pub(super) fn two_beside_a_second_name(read: &str) -> String {
+    beside_a_second_name(
+        "    a = core.abs(x)\n    d = core.add(a, 1)\n",
+        read,
+        "    node a at (40, 80)\n    node d at (160, 80) view compact\n    wire a -> d.a via (120, 96)\n",
+    )
+}
+
+/// The frame of the `for` on line 11 has a size. The line `ys = v` of an arm gives a wire the name of that `for`.
+pub(super) const SIZED: &str = "fn f(v: [f64], c: bool) -> (y: [f64]) {\n    m = match c {\n        true => {\n            ys = v\n            yield ys\n        }\n        false => yield v\n    }\n    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n    y = m\n}\n\nlayout {\n    frame ys size (320, 200)\n    node ys at (40, 80)\n}\n";
+
+/// `line`, on line 8, gives `y` in an arm. The line `y = m` gives the output of that name, where `wire m -> y` ends (spec 11).
+fn beside_an_output(line: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = match c {{\n        true => {{\n{line}            yield y\n        \
+         }}\n        false => yield x\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}    wire m -> y via (200, 40)\n}}\n"
+    )
+}
+
+/// [`beside_an_output`] with a node, its entry and that of the wire into it.
+pub(super) fn node_beside_an_output() -> String {
+    beside_an_output("            y = core.abs(x)\n", "    node y at (16, 24) view compact\n    wire x -> y via (8, 32)\n")
+}
+
+/// `text`, where the wire that ends at the output `y` has its entry by the second name that `z = m` gives it (spec 11).
+pub(super) fn by_a_second_name(text: &str) -> String {
+    text.replace("    y = m\n", "    z = m\n    y = m\n").replace("    wire m -> y via (200, 40)\n", "    wire z -> y via (300, 40)\n")
+}
+
+/// Commands.md 9.6: a node surrounded, whose name `d = x` has too, gives that name to the structure, or keeps it where nothing
+/// outside reads it. The structure in the first case, the node in the second, gets a label for that name. The structure and the
+/// node have one entry each (`LC5007`), and the wire that crosses the edge loses its route.
+#[test]
+fn a_node_surrounded_beside_a_line_of_its_name_has_one_entry() {
+    let judge = Drawn(typed(&[]));
+    let node = "    d = core.add(x, 1)\n";
+    let before = "    node d at (40, 80)\n    wire x -> d.a via (8, 88)\n";
+    let op = || with_selector(surround(StructureKind::Match, &["@6"]), "?");
+    let read = "    #d: d = match ? {\n        _ => {\n            d2 = core.add(x, 1)\n            yield d2\n        }\n    }\n";
+    gives_with(
+        &judge,
+        &beside_a_second_name(node, "d", before),
+        op(),
+        &beside_a_second_name(read, "d", "    node #d at (40, 80)\n    node d2 at (0, 0)\n"),
+    );
+    let unread = "    #match_node: _ = match ? {\n        _ => {\n            #d: d = core.add(x, 1)\n        }\n    }\n    y = m\n";
+    let after = beside_a_second_name("", "x", "    node #d at (0, 0)\n    node #match_node at (40, 80)\n").replace("    y = m\n", unread);
+    gives_with(&judge, &beside_a_second_name(node, "x", before), op(), &after);
+}
+
+/// Commands.md 9.6 and spec 11: beside a line that only gives a wire the name of a node, or that has a label, the entries of that
+/// name are those of the node. Surrounded, the node keeps its view, the size of its frame and the wire from the other node, counted
+/// from the corner (40, 80), under its new name or label. The wire to the output `y` stays as it is, and the one into the node `y`,
+/// which crosses the edge, loses its route.
+#[test]
+fn a_node_surrounded_beside_a_line_of_its_name_keeps_its_entries() {
+    let judge = typed(&[]);
+    let read = beside_a_second_name(
+        "    #d: d = match ? {\n        _ => {\n            a = core.abs(x)\n            d2 = core.add(a, 1)\n            yield d2\n        }\n    }\n",
+        "d",
+        "    node #d at (40, 80)\n    node a at (0, 0)\n    node d2 at (120, 0) view compact\n    wire a -> d2.a via (80, 16)\n",
+    );
+    let unread = beside_a_second_name(
+        "",
+        "x",
+        "    node #d at (120, 0) view compact\n    node #match_node at (40, 80)\n    node a at (0, 0)\n    wire a -> #d.a via (80, 16)\n",
+    )
+    .replace(
+        "    y = m\n",
+        "    #match_node: _ = match ? {\n        _ => {\n            a = core.abs(x)\n            #d: d = core.add(a, 1)\n        }\n    }\n    y = m\n",
+    );
+    // Another node of the name, which its label alone designates: the structure takes the next label.
+    let labelled = |text: &str| text.replace("            d = x\n", "            #d: d = core.abs(x)\n");
+    let sized = "fn f(v: [f64], c: bool) -> (y: [f64]) {\n    m = match c {\n        true => {\n            ys = v\n            yield ys\n        }\n        false => yield v\n    }\n    #match_node: _ = match ? {\n        _ => {\n            #ys: ys = for item in [1.0, 2.0] {\n                collect item\n            }\n        }\n    }\n    y = m\n}\n\nlayout {\n    frame #ys size (320, 200)\n    node #match_node at (40, 80)\n    node #ys at (0, 0)\n}\n";
+    let in_the_arm = beside_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.abs(x)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
+    );
+    for (before, nodes, after) in [
+        (two_beside_a_second_name("d"), &["a", "@7"][..], read.clone()),
+        (two_beside_a_second_name("x"), &["a", "@7"], unread),
+        (labelled(&two_beside_a_second_name("d")), &["a", "@7"], labelled(&read.replace("#d", "#d2"))),
+        (SIZED.to_owned(), &["@11"], sized.to_owned()),
+        (node_beside_an_output(), &["@8"], in_the_arm),
+    ] {
+        gives_with(&judge, &before, with_selector(surround(StructureKind::Match, nodes), "?"), &after);
+    }
+}
+
+/// Spec 11: `z = m` gives the wire of `m` a second name, and `y = m` takes that wire to the output, so `wire z -> y` ends there. The
+/// node `y` of an arm, surrounded or extracted, leaves that entry where it is.
+#[test]
+fn a_node_that_goes_leaves_the_wire_to_the_output_of_its_name() {
+    let judge = Drawn(typed(&[("x", TypeKind::Other), ("y", TypeKind::Other)]));
+    let before = by_a_second_name(&node_beside_an_output());
+    let surrounded = beside_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.abs(x)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
+    );
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@8"]), "?"), &by_a_second_name(&surrounded));
+    let edited = extracted(&judge, &before, &["@8"], "take", "take.lcf");
+    let called = beside_an_output("            #y: y = take(x)\n", "    node #y at (16, 24)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&by_a_second_name(&called))));
+}
+
+/// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the
+/// name of a `for` that has a size, beside a line of that name.
+#[test]
+fn a_structure_drawn_around_a_sized_one_has_one_size() {
+    let before = "fn f(v: [f64], c: bool) -> (y: [f64]) {\n    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n    m = match c {\n        true => {\n            ys = v\n            yield ys\n        }\n        false => yield ys\n    }\n    y = m\n}\n\nlayout {\n    frame ys size (320, 200)\n    node ys at (40, 80)\n}\n";
+    let op = placed(with_selector(surround(StructureKind::Match, &["@4"]), "?"), Some((16, 40)), Some((400, 320)));
+    let edited = run_with(&typed(&[]), before, op).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+    assert_eq!(after.matches("    frame #ys size (").count(), 1, "{after}");
+}
+
+/// Commands.md 9.2: a name that two lines have names no node for a command, even when one of them only gives a wire that name.
+#[test]
+fn the_name_of_a_node_and_of_another_line_stays_ambiguous() {
+    let judge = typed(&[]);
+    let before = two_beside_a_second_name("d");
+    refused_with(&judge, &before, with_selector(surround(StructureKind::Match, &["d"]), "?"), "edit.ambiguous", "nodes");
+    let before = text(&before);
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let nodes = ["d".to_owned()];
+    let extracted = crate::extract(&files, FILE, &nodes, "take", "take.lcf", &judge, &Limits::default());
+    let ambiguous = ("edit.ambiguous", Some("nodes"));
+    assert_eq!(extracted.map(|edited| edited.texts).map_err(|error| (error.code, error.parameter)), Err(ambiguous));
+    let copied = crate::copy(&files, FILE, &nodes, &judge, &Limits::default());
+    assert_eq!(copied.map_err(|error| (error.code, error.parameter)), Err(ambiguous));
+}
+
 /// Commands.md 6.7: a wire out of an arm into an arm of a structure beside it gives the value as an output of its own
 /// structure, which the other reads as an outer value (spec 6).
 #[test]
@@ -976,6 +1137,66 @@ fn extracted(judge: &dyn Judge, before: &str, nodes: &[&str], name: &str, new_fi
     files.insert(FILE, &before);
     let nodes: Vec<String> = nodes.iter().map(|node| (*node).to_owned()).collect();
     crate::extract(&files, FILE, &nodes, name, new_file, judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"))
+}
+
+/// Commands.md 9.8: the call takes the name of the node extracted, which `d = x` has too, and so its label; it has one entry
+/// (`LC5007`), and the wire into the node loses its route.
+#[test]
+fn a_call_beside_a_line_of_its_name_has_one_entry() {
+    let judge = Drawn(typed(&[("x", TypeKind::Other), ("d", TypeKind::Other)]));
+    let before = beside_a_second_name("    d = core.add(x, 1)\n", "d", "    node d at (40, 80)\n    wire x -> d.a via (8, 88)\n");
+    let edited = extracted(&judge, &before, &["@6"], "take", "take.lcf");
+    let after = beside_a_second_name("    #d: d = take(x)\n", "d", "    node #d at (40, 80)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&after)));
+}
+
+/// Spec 11: `node y` names nothing (`LC5004`), since the node has a label and `y = m` gives the output. The call that takes the name `y`
+/// and its label does not take that entry too: it has one (`LC5007`).
+#[test]
+fn a_call_leaves_an_entry_that_names_nothing() {
+    let judge = typed(&[("x", TypeKind::Other), ("y", TypeKind::Other)]);
+    let before = beside_an_output("            #k: y = core.abs(x)\n", "    node #k at (16, 24)\n    node y at (16, 120)\n");
+    let edited = extracted(&judge, &before, &["#k"], "take", "take.lcf");
+    let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+    assert_eq!(after.matches("    node #y at (").count(), 1, "{after}");
+}
+
+/// Commands.md 9.8: the entries of the nodes leave with them, those that spec 11 gives to a node beside another line of its name too.
+/// In the new function, the nodes keep their view, their wire and their distances from the corner, (40, 80) as [`Drawn`] says for
+/// line 6. The wire to the output `y` stays in the caller, and the one into the node `y`, which crosses the edge, loses its route.
+#[test]
+fn a_node_extracted_beside_a_line_of_its_name_takes_its_entries_with_it() {
+    let judge = Drawn(typed(&[("x", TypeKind::Other), ("d", TypeKind::Other), ("y", TypeKind::Other)]));
+    for (before, nodes, caller, made) in [
+        (
+            two_beside_a_second_name("d"),
+            &["a", "@7"][..],
+            beside_a_second_name("    #d: d = take(x)\n", "d", "    node #d at (40, 80)\n"),
+            "use core\n\nfn take(x: f64) -> (d: f64) {\n    a = core.abs(x)\n    d = core.add(a, 1)\n}\n\nlayout {\n    node a at (40, 80)\n    node d at (160, 80) view compact\n    wire a -> d.a via (120, 96)\n}\n",
+        ),
+        (
+            node_beside_an_output(),
+            &["@8"],
+            beside_an_output("            #y: y = take(x)\n", "    node #y at (16, 24)\n"),
+            "use core\n\nfn take(x: f64) -> (y: f64) {\n    y = core.abs(x)\n}\n\nlayout {\n    node y at (40, 80) view compact\n}\n",
+        ),
+    ] {
+        let edited = extracted(&judge, &before, nodes, "take", "take.lcf");
+        assert_eq!(edited.texts, BTreeMap::from([(FILE.to_owned(), text(&caller)), ("take.lcf".to_owned(), text(made))]));
+    }
+}
+
+/// Commands.md 9.8: the corner is that of the nodes in the frame of the new function. [`Drawn`] draws line 6 alone, `n`, which is in
+/// an arm: `m`, which is not drawn, is placed automatically, and `n` keeps its place in the frame of its arm.
+#[test]
+fn a_node_in_an_arm_is_no_corner_of_the_new_function() {
+    let judge = Drawn(typed(&[("c", TypeKind::Bool), ("x", TypeKind::Other), ("m", TypeKind::Other)]));
+    let structure = "    m = match c {\n        true => {\n            n = g(x)\n            yield n\n        }\n        false => yield 0.0\n    }\n";
+    let before =
+        format!("fn f(x: f64, c: bool) -> (y: f64) {{\n{structure}    y = m\n}}\n\nlayout {{\n    node m at (40, 80)\n    node n at (16, 24)\n}}\n");
+    let edited = extracted(&judge, &before, &["m"], "take", "take.lcf");
+    let made = format!("fn take(c: bool, x: f64) -> (m: f64) {{\n{structure}}}\n\nlayout {{\n    node n at (16, 24)\n}}\n");
+    assert_eq!(edited.texts.get("take.lcf"), Some(&text(&made)));
 }
 
 /// An error category is no value (R-1): the nodes extracted read `raw` alone, which is the one input.

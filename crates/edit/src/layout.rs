@@ -80,8 +80,27 @@ fn label_base(edit: &Edit, function: &Function, loc: &Loc) -> String {
 
 /// The designation of the node at `loc`, after giving it a label when the section could not name it: a node with no
 /// name, or with a name of several bodies (commands.md 9.2; decision of the owner, 2026-11-17). The label is the name of
-/// its line or of what it calls, numbered when another label has it (N-14).
+/// its line or of what it calls, numbered when another label has it (N-14). When the other lines of that name only give a new
+/// name or have a label, the entries that named the node by its line name it by the label.
 pub(crate) fn designate(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
+    let function = edit.body_function()?;
+    if let Some(found) = designation(edit, function, loc) {
+        return Ok(found);
+    }
+    let line_name = scope::statement(function, loc).and_then(scope::line_name).filter(|name| {
+        let parsed = NodeName { text: edit.text(*name).to_owned(), is_label: false, line: None };
+        refs::designates(edit, function, &parsed, loc)
+    });
+    let found = designate_new(edit, loc, labelled)?;
+    if let Some(line_name) = line_name {
+        crate::rename::by_label(edit, line_name, found.name);
+    }
+    Ok(found)
+}
+
+/// As [`designate`], but the entries stay as they are: for a structure or a call that takes the place of nodes. An entry of its name
+/// is that of one of those nodes, and would be a second one for the structure or the call (`LC5007`).
+pub(crate) fn designate_new(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
     let function = edit.body_function()?;
     if let Some(found) = designation(edit, function, loc) {
         return Ok(found);
@@ -140,7 +159,7 @@ fn designates(edit: &Edit, function: &Function, node: &NodeRef, loc: &Loc) -> bo
     let bears = scope::statement(function, loc).is_some_and(|statement| refs::bears(statement, wanted, node.is_label));
     bears && {
         let parsed = NodeName { text: text.to_owned(), is_label: node.is_label, line: None };
-        refs::find_nodes(edit, function, &parsed).as_slice() == [loc.clone()]
+        refs::designates(edit, function, &parsed, loc)
     }
 }
 
@@ -641,13 +660,16 @@ pub(crate) fn arrange(
     // routes, into a structure or to its `until` too. Each name stands for the wire drawn that it designates (spec 11).
     let drawn = if wires.is_empty() { Vec::new() } else { judge.wires(&edit.path, &edit.original) };
     let of_value = crate::route::by_value(&drawn);
+    let nodes_of = crate::route::Nodes::default();
     // A `yield` named with its arm keeps its automatic route (spec 11): no entry names it, and the arm settles which.
     let resolved: Vec<(&String, Option<String>)> =
-        wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &of_value, &wire.wire))).collect();
+        wires.iter().map(|wire| (&wire.wire, crate::route::resolve(edit, &nodes_of, &of_value, &wire.wire))).collect();
+    // A name of several nodes names none for a command (commands.md 9.2): the wire found by it is taken only when an entry has that name.
+    let several = if drawn.is_empty() { HashSet::new() } else { crate::fragment::names_of_several(function) };
     for (wire, (name, drawn)) in wires.iter().zip(&resolved) {
         refs::split_wire(name).map_err(|error| error.of("wires"))?;
         let names = |item: &LayoutItem| match &item.kind {
-            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &of_value, from, to, name, None),
+            LayoutKind::Wire { from, to, .. } => crate::route::entry_names(edit, &nodes_of, &of_value, from, to, name, None),
             LayoutKind::Node { .. }
             | LayoutKind::OpenWire { .. }
             | LayoutKind::Frame { .. }
@@ -655,7 +677,8 @@ pub(crate) fn arrange(
             | LayoutKind::Element { .. }
             | LayoutKind::Container { .. } => false,
         };
-        let routed = drawn.is_some() || edit.file.layout.as_ref().is_some_and(|layout| layout.items.iter().any(names));
+        let found = drawn.as_deref().is_some_and(|drawn| !crate::route::by_one_of(edit, &several, name, drawn));
+        let routed = found || edit.file.layout.as_ref().is_some_and(|layout| layout.items.iter().any(names));
         if !routed {
             crate::wire::find_in_arm(edit, judge, function, name, wire.arm.as_deref()).map_err(|error| match error.parameter {
                 Some(_) => error.of("wires"),
@@ -737,7 +760,7 @@ pub(crate) fn arrange(
         | LayoutKind::Container { .. } => true,
         LayoutKind::Wire { from, to, .. } => {
             let between = named.contains(&from.node.name) && named.contains(&to.node.name);
-            let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &of_value, from, to, wire, drawn.as_deref()));
+            let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &nodes_of, &of_value, from, to, wire, drawn.as_deref()));
             !(whole || between || routed)
         }
     });

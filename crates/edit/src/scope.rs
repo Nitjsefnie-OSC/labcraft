@@ -1,7 +1,9 @@
 //! Where things are in a function: the bodies, nested in their structures, the statements in them, the values they bind
 //! and who can see them (spec 6: a value is seen in its body and in the bodies inside it; a name bound inside hides it).
 
-use labcraft_graph::{Body, ClauseKind, Function, Rhs, Statement, StatementKind, Target};
+use std::collections::HashSet;
+
+use labcraft_graph::{Body, ClauseKind, Function, Operand, Rhs, Statement, StatementKind, Target};
 use labcraft_types::Name;
 
 /// One step down from a body: the statement `stmt` of it, and the body `sub` of that statement (an arm, or the body of a
@@ -218,6 +220,19 @@ pub(crate) fn values(function: &Function) -> Vec<Value> {
         }
     }
     found
+}
+
+/// The names of the values of the function, for [`only_names`].
+pub(crate) fn value_names(function: &Function) -> HashSet<Name> {
+    values(function).into_iter().map(|value| value.name).collect()
+}
+
+/// Whether a line designates no node, since it only gives a new name (spec 11): a path of one name, whatever it names (`d = w`), as
+/// `check` and canonical form judge it, or a field of one of `values` (`k = step.low`). A longer path that starts from another name
+/// is a variant, a constant: R-1 refuses to a value the name of a type that has variants and that of a library.
+pub(crate) fn only_names(statement: &Statement, values: &HashSet<Name>) -> bool {
+    matches!(&statement.kind, StatementKind::Binding { value: Rhs::Operand(Operand::Path(path)), .. }
+        if path.rest.is_empty() || values.contains(&path.first))
 }
 
 /// How deep the bodies of two paths are the same: the body that both see, from the body of the function.

@@ -9,8 +9,9 @@ use labcraft_format::{is_name, read};
 use labcraft_graph::{Arg, Decl, LayoutKind, OrderRef, Rhs, Statement, StatementKind, Target};
 use labcraft_types::{Limits, Name};
 
+use crate::bindings::OutputWires;
 use crate::fragment::{self, Clipped};
-use crate::layout::{Look, designate, shown};
+use crate::layout::{Look, designate_new, shown};
 use crate::model::Edit;
 use crate::names::fresh;
 use crate::places::{args, operand, value_slots};
@@ -203,7 +204,7 @@ pub fn extract(
         .of("nodes"));
     }
     let mut labelled = Vec::new();
-    let named = designate(&mut edit, &call_loc, &mut labelled)?;
+    let named = designate_new(&mut edit, &call_loc, &mut labelled)?;
     if drawn {
         push_entry(&mut edit, named, origin, Look::default())?;
     }
@@ -483,6 +484,8 @@ fn call_statement(
 /// with them to the new function, those that crossed the edge are drawn again (commands.md 9.8).
 fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &HashSet<Loc>) {
     let nodes_of = fragment::index(function);
+    let entries_of = fragment::entry_index(function, &nodes_of);
+    let outputs = OutputWires::of(function);
     let values_inside: HashSet<Name> = scope::values(function)
         .into_iter()
         .filter(|value| matches!(&value.bound, Bound::Line(loc, _) | Bound::Head(loc, _) if held.contains(loc)))
@@ -498,29 +501,26 @@ fn forget_held(edit: &mut Edit, function: &labcraft_graph::Function, held: &Hash
         })
         .map(|value| value.name)
         .collect();
-    let is_held = |node: &labcraft_graph::NodeRef| fragment::named_by(&nodes_of, node).is_some_and(|loc| held.contains(loc));
+    let is_held = |loc: Option<&Loc>| loc.is_some_and(|loc| held.contains(loc));
     let Some(layout) = &mut edit.file.layout else { return };
     layout.items.retain(|item| match &item.kind {
-        LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => !is_held(node),
+        LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => !is_held(fragment::named_by(&entries_of, node)),
         LayoutKind::Wire { from, to, .. } => {
             let from_inside = if from.node.is_label { labels_inside.contains(&from.node.name) } else { values_inside.contains(&from.node.name) };
-            !from_inside && !is_held(&to.node)
+            !from_inside && !is_held(fragment::end_of(&outputs, &nodes_of, &entries_of, from, to))
         }
         LayoutKind::OpenWire { from, .. } => stays.contains(from),
         LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => true,
     });
 }
 
-/// Where the drawing of the new function puts the top-left corner of its nodes, when it draws it.
+/// Where the drawing of the new function puts the top-left corner of its nodes, when it draws it. Each is found by its line, since
+/// another line can have its name.
 fn corner_of(clip: &Edit, judge: &dyn Judge, new_file: &str, text: &str) -> Option<Point> {
-    let function = clip.body_function().ok()?;
-    let nodes_of = fragment::index(function);
-    let top: HashSet<String> = (0..function.body.statements.len())
-        .filter_map(|index| fragment::designated(&nodes_of, function, &Loc { body: Vec::new(), index }))
-        .map(|named| shown(clip, named))
-        .collect();
+    let read = Edit::read(new_file, text, clip.limits()).ok()?;
+    let top: HashSet<u32> = read.lines.iter().filter(|(loc, _)| loc.body.is_empty()).map(|(_, line)| *line).collect();
     let places = judge.places(new_file, text);
-    let placed: Vec<Point> = places.iter().filter(|place| top.contains(&place.name)).map(|place| place.at).collect();
+    let placed: Vec<Point> = places.iter().filter(|place| top.contains(&place.line)).map(|place| place.at).collect();
     let x = placed.iter().map(|point| point.x).min()?;
     let y = placed.iter().map(|point| point.y).min()?;
     Some(Point { x, y })

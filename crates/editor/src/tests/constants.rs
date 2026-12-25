@@ -520,6 +520,24 @@ fn a_constant_brought_near_its_terminal_goes_back_onto_it() {
     assert!(!intents.iter().any(|intent| matches!(intent, Intent::PutBack { .. })), "{intents:?}");
 }
 
+/// A function whose one constant, `duration`, an open wire leaves, beside the input that reads it.
+const LEFT_OPEN: &str = "labcraft 1\n\nuse time\n\nfn main() -> (err: error) {\n    duration = 200 ms\n    err = time.wait(duration)\n}\n\n\
+                         layout {\n    node duration at (0, 120)\n    wire duration -> ? at (220, 96)\n}\n";
+
+/// Notation 2.7, "Moving": an open wire leaves `duration`, so the drag to the place that its box would have on its terminal, its
+/// right edge 8 before a dot of 3, only moves the constant.
+#[test]
+fn a_constant_that_an_open_wire_leaves_is_only_moved() {
+    let drawn = Arc::new(drawing(LEFT_OPEN, &ViewState::default()));
+    let boxed = drawn.placed.iter().find(|node| node.name == "duration").and_then(|node| node.constant).map(fields::units).unwrap();
+    let terminal = port_of(&drawn, "err.duration", true);
+    let by = Vec2::new(terminal.x - 11.0 - boxed.max.x, terminal.y - boxed.center().y);
+    let (ctx, mut canvas) = canvas_of(&drawn);
+    let intents = drag_with(&ctx, &mut canvas, (boxed.center(), boxed.center() + by), 0.2, &Shown::default());
+    assert!(intents.iter().any(|intent| matches!(intent, Intent::Move { nodes, .. } if *nodes == ["duration"])), "{intents:?}");
+    assert!(!intents.iter().any(|intent| matches!(intent, Intent::PutBack { .. })), "{intents:?}");
+}
+
 /// Notation 2.7, "Size": the corner of a text dragged 20 right and 16 down gives a box by steps of 8, from 12 high to 32
 /// (28, to the nearest step); on a terminal it becomes a named constant where its box stands; named, `node.resize`.
 #[test]
@@ -952,6 +970,54 @@ fn the_menu_attaches_a_constant_to_the_input_that_reads_it() {
     // An array on a line of its own is a node, with an input for each element (notation 3.3).
     let array = function("    k = 1.5\n    a = [x, k]\n    y = core.add(x, 1.0)\n");
     assert_eq!(attach(&array, "k = 1.5").1, asked("k", "a.1", None, "1.5"));
+}
+
+/// A function whose constant `duration` one input reads, where an arm gives its name to the wire of `w`: `read` is what the
+/// call of that arm reads.
+fn hidden(read: &str) -> String {
+    format!(
+        "labcraft 1\n\nuse time\n\nfn main(armed: bool, w: duration) -> (err: error) {{\n    duration = 200 ms\n    \
+         e1 = time.wait(duration)\n    err = match armed {{\n        true => {{\n            duration = w\n            \
+         e2 = time.wait({read}, err: e1)\n            yield e2\n        }}\n        false => yield e1\n    }}\n}}\n"
+    )
+}
+
+/// Notation 2.6: in an arm, a line that gives a wire the name of the constant hides the constant there (R-3): what reads the
+/// name in that arm does not read the constant, which goes back on its one input. A command names the constant by its line,
+/// since two lines have its name (commands.md 9.2).
+#[test]
+fn a_constant_whose_name_an_arm_gives_to_a_wire_is_attached() {
+    let asked = Intent::PutBack { constant: "@6".to_owned(), to: "e1.duration".to_owned(), arm: None, value: "200 ms".to_owned() };
+    for read in ["duration", "1 s"] {
+        assert_eq!(attach(&hidden(read), "duration = 200 ms").1, vec![asked.clone()], "{read}");
+    }
+}
+
+/// Notation 2.6: an open wire leaves the constant, which stays; also where two bodies bind the name from which the wire starts
+/// (`LC5006`). The reasons that another reader gives come first.
+#[test]
+fn a_constant_that_an_open_wire_leaves_is_not_attached() {
+    let open = "\nlayout {\n    wire duration -> ? at (220, 96)\n}\n";
+    let why = "A wire of `duration` is left open: remove it first";
+    for text in [LEFT_OPEN.to_owned(), format!("{}{open}", hidden("duration"))] {
+        let (hovered, intents) = attach(&text, "duration = 200 ms");
+        assert!(hovered.iter().any(|said| said == why), "{text}\n{hovered:?}");
+        assert_eq!(intents, Vec::new(), "{text}");
+    }
+    let unread = LEFT_OPEN.replace("time.wait(duration)", "time.wait(1 s)");
+    let (hovered, _) = attach(&unread, "duration = 200 ms");
+    assert!(hovered.iter().any(|said| said == "Nothing reads it: it has no input to go back to"), "{hovered:?}");
+}
+
+/// An input that reads a name which is an input and an output of the function reads the input (R-2), beside the line `err = e1`,
+/// which gives its wire to the output.
+#[test]
+fn a_name_that_is_an_input_and_an_output_is_read_from_the_input() {
+    let main = "labcraft 1\n\nuse time\n\nfn main(err: error) -> (err: error) {\n    e1 = time.wait(1 s, err: err)\n    err = e1\n}\n";
+    let drawn = drawing(main, &ViewState::default());
+    let reader = drawn.ports.iter().find(|port| port.input && port.name == "e1.err").unwrap();
+    let source = crate::wiring::source_of(&drawn, reader).and_then(|at| drawn.ports.get(at)).unwrap();
+    assert_eq!((source.name.as_str(), source.placed), ("err", None));
 }
 
 /// Notation 2.6: another node than a named constant has no "Attach to its input", nor has the hole of one not written yet.

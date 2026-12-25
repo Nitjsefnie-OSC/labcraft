@@ -2040,10 +2040,10 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   to keep the focus in view. The selection is named as the commands name it, `ide` makes it
   `view.select`, and the canvas finds on the drawing what `Shown::selection` names. The drawing names what can be
   selected: `Placed::name`, `WireOf::named` (each wire of the value that a command names: a click selects the whole
-  value) and `Hint::selects` (`input x`, `output x`); a node with no name, or with a name of two arms, is named by its
-  line, `@N` (commands.md 9.2), which `edit` reads by the lines of the text kept before canonical form; a name that no
-  command reads is left out, and the wire keeps its halo and its values
-  pinned.
+  value) and `Hint::selects` (`input x`, `output x`); a node with no name, or with a name that another line has (two arms,
+  or a line that draws no node, `d = w`), is named by its line, `@N` (commands.md 9.2), which `edit` reads by the lines of
+  the text kept before canonical form; a name that no command reads is left out, and the wire keeps its halo and its
+  values pinned.
   A test holds every name of the drawings of `examples/` to `view.select` (`apps/labcraft-cli/tests/engine.rs`).
   `show_in_style` is `begin` (the viewport, the glide, what the viewport shows and the pointer is over), `input` and
   `paint`; `describe` gives the tree of AccessKit, the canvas a list box and each node and terminal of the frame an
@@ -2181,8 +2181,11 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   where it reads it (R-3), gives a suffix to each name of a line and each label already taken in the function, and to each
   value, bound by a line or by the head of a structure, whose name R-1 refuses to it (a library, a type, an element), free of
   every name of the fragment (N-14), in one pass, moves its `node` and `wire` entries so that the top-left corner of its
-  nodes is at `at`, and adds the `use` lines whose library the text names. Both find the nodes through one index of how
-  `layout` names them, so that each stays near linear in the size of the function.
+  nodes is at `at`, and adds the `use` lines whose library the text names. Both find the nodes through one index of the
+  lines by their label and their name, and through it those that the entries of `layout` name (spec 11: a line that only gives a
+  new name leaves the name to a node). Whether an entry ends at an output that has the name of a node is asked of one table of the
+  wires, each with every name that a line `x = y` gives it (`OutputWires`, `bindings.rs`). So a copy and a paste stay near linear
+  in the size of the function.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it

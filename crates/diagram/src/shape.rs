@@ -1350,6 +1350,10 @@ pub struct BodyDrawn {
     /// another body.
     #[cfg_attr(feature = "serde", serde(default))]
     pub arm: String,
+    /// The names that its lines bind without drawing a node: a second name of a wire (`d = w`), a field read (`k = step.low`), an
+    /// output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an outer one (R-3).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub undrawn_names: BTreeSet<String>,
     /// The blocks and the labels of its nodes (x, y, width, height), from its origin, in hundredths: what the free corner
     /// of a wire with waypoints goes round (notation 2.2, #685), which [`crate::Walls`] reads. Kept for a body of any size,
     /// whose routing the drawing may not keep (`PREVIEW_WORK`). Not in the SVG.
@@ -1379,8 +1383,8 @@ pub struct Placed {
     /// another node.
     pub holds: Vec<usize>,
     /// As an editing command names it (commands.md 9.2), for the selection of the window: its label or the name of its
-    /// line, `#close`, `dmm`; empty for a node that has neither (a call statement without a label), which a command
-    /// cannot name.
+    /// line, `#close`, `dmm`; `@N`, the line where it starts, for a node that has neither, or whose name another line has;
+    /// empty when the file does not say that line.
     pub name: String,
     /// The line of the file where it starts, from 1, which the `Text` view highlights when it is selected (notation
     /// 2.5); 0 when the file does not say.
@@ -1441,14 +1445,18 @@ pub struct Placed {
     #[cfg_attr(feature = "serde", serde(default))]
     pub array: Option<ArrayBox>,
     /// For a named constant that a drag brings back onto its terminal (notation 2.7, "Moving"), that terminal and the box it
-    /// would have there; none for another node.
+    /// would have there; none for a constant that an open wire leaves, and for another node.
     #[cfg_attr(feature = "serde", serde(default))]
     pub home: Option<Home>,
     /// For a named constant or a folded construction, how many places of the text name it: an input, an array, a `yield`, an
     /// `after:`, a line that gives it a second name, each read of that name, and its own line when that line binds an output of
-    /// the function. 0 for another node.
+    /// the function. An open wire, which `open_wire` tells, does not count. 0 for another node.
     #[cfg_attr(feature = "serde", serde(default))]
     pub times_named: usize,
+    /// For a named constant or a folded construction, whether an open wire of `layout` starts from its name (spec 11), also when
+    /// several bodies bind that name: the wire would go with the constant. False for another node.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub open_wire: bool,
     /// For an `errors.make` or an `errors.raise_if` that a command names, its category, which a double-click opens the list
     /// of (notation 2.7); none for another node.
     #[cfg_attr(feature = "serde", serde(default))]

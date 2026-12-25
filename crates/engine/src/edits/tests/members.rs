@@ -382,16 +382,19 @@ fn the_uses_of_a_type_that_does_not_parse_are_not_an_edit() {
     assert!(error.message.contains("its uses cannot be found") && !error.message.contains("edited"), "{}", error.message);
 }
 
-/// In one arm, a labelled node; in the other, a node of the same name; after them, a line that draws no node.
-const NAMED: &str = "labcraft 1\n\nuse core\n\nfn f(s: Step, go: bool) -> (y: f64) {\n    #m: y = match go {\n        true => {\n            #one: x = core.neg(s.low)\n            yield x\n        }\n        false => {\n            k = s.low\n            w = core.neg(s.low)\n            x = core.add(s.low, k)\n            yield x\n        }\n    }\n}\n";
+/// In one arm, a labelled node and a second name of its value; in the other, a node of each of these two names, and a line that
+/// draws no node.
+const NAMED: &str = "labcraft 1\n\nuse core\n\nfn f(s: Step, go: bool) -> (y: f64) {\n    #m: y = match go {\n        true => {\n            #one: x = core.neg(s.low)\n            v = x\n            yield x\n        }\n        false => {\n            k = s.low\n            v = core.neg(s.low)\n            w = core.neg(s.low)\n            x = core.add(s.low, k)\n            yield x\n        }\n    }\n}\n";
 
 #[test]
 fn the_uses_name_the_nodes_as_the_drawing_does() {
     let (mut session, _) = project(&[("Step.lct", PLAIN), ("f.lcf", NAMED)]);
     let found = ok(&mut session, "type.uses", json!({ "file": "Step.lct", "member": "low" }));
-    // `x` is the name of two nodes, whatever their labels: each is named by its line.
+    // `x` is the name of two nodes, whatever their labels: each is named by its line. So is `v`, the name of a node and of a
+    // line that draws none.
     let use_of = |key: &str, name: &str, line: u32| json!({ "function": "f", "file": "f.lcf", key: name, "line": line });
-    assert_eq!(found["uses"], json!([use_of("node", "@8", 8), use_of("value", "k", 12), use_of("node", "w", 13), use_of("node", "@14", 14)]));
+    let expected = [("node", "@8", 8), ("value", "k", 13), ("node", "@14", 14), ("node", "w", 15), ("node", "@16", 16)];
+    assert_eq!(found["uses"], json!(expected.map(|(key, name, line)| use_of(key, name, line))));
     let drawing = drawn(&mut session, "f.lcf", NAMED);
     for used in found["uses"].as_array().unwrap() {
         let placed = drawing.placed.iter().find(|placed| json!(placed.line) == used["line"]);

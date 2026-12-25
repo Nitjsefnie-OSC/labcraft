@@ -55,7 +55,7 @@ impl MemberPlaces {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum User {
     /// A node, as an editing command names it (commands.md 9.2): the name of its line, or its label; `@N` for a node with no
-    /// name, or whose name is that of several.
+    /// name, or whose name several lines have.
     Node(String),
     /// A line that reads a field and draws no node (`k = step.low`, spec 11), by the value that it names.
     Value(Name),
@@ -250,8 +250,8 @@ struct Search<'a> {
     file: Option<&'a CheckedFile>,
     generics: HashSet<Name>,
     said: HashSet<Id>,
-    /// How many nodes of its function bear each name, once one was asked.
-    nodes: Option<HashMap<NodeKey, usize>>,
+    /// How many lines of its function have each name, once one was asked.
+    line_names: Option<LineNames>,
     constructions: Constructions,
     /// The values of its function, once one was asked.
     values: Option<Values<'a>>,
@@ -283,7 +283,7 @@ impl<'a> Search<'a> {
             file: None,
             generics: HashSet::new(),
             said: HashSet::new(),
-            nodes: None,
+            line_names: None,
             constructions: Constructions::default(),
             values: None,
         }
@@ -294,7 +294,7 @@ impl<'a> Search<'a> {
         self.file = Some(file);
         self.generics.clear();
         self.said.clear();
-        self.nodes = None;
+        self.line_names = None;
         self.constructions = Constructions::default();
         self.values = None;
         match &file.file.decl {
@@ -658,22 +658,19 @@ impl<'a> Search<'a> {
     }
 
     /// How the drawing names a node to the commands (`command_names` of `labcraft-diagram`, commands.md 9.2): the name of
-    /// its line, else its label, and `@N` when the function has several nodes of that name.
+    /// its line, else its label, and `@N` when several lines of the function have that name.
     fn name_of(&mut self, statement: &Statement, line: u32) -> String {
-        let mut nodes = self.nodes.take();
-        if nodes.is_none()
+        if self.line_names.is_none()
             && let Some(file) = self.file
             && let Decl::Function(function) = &file.file.decl
         {
-            count_nodes(&function.body, &file.resolved, nodes.insert(HashMap::new()));
+            self.line_names = Some(LineNames::of(&function.body));
         }
-        let alone = |key: &NodeKey| nodes.as_ref().and_then(|nodes| nodes.get(key)) == Some(&1);
-        let name = key_of(statement).filter(alone).map(|(name, is_label)| {
-            let text = self.names.resolve(name);
-            if is_label { format!("#{text}") } else { text.to_owned() }
-        });
-        self.nodes = nodes;
-        name.unwrap_or_else(|| format!("@{line}"))
+        match self.line_names.as_ref().and_then(|names| names.alone(statement)) {
+            Some((name, true)) => format!("#{}", self.names.resolve(name)),
+            Some((name, false)) => self.names.resolve(name).to_owned(),
+            None => format!("@{line}"),
+        }
     }
 
     fn constructed(&mut self, statement: &Statement, literal: &StructLit) {
@@ -775,30 +772,36 @@ fn keys(statement: &Statement) -> [Option<NodeKey>; 2] {
     [line, statement.label.map(|label| (label.name, true))]
 }
 
-/// The first of [`keys`], by which the drawing knows a node.
-fn key_of(statement: &Statement) -> Option<NodeKey> {
-    keys(statement).into_iter().flatten().next()
-}
+/// How many lines of a function have each name by which a command names a node (commands.md 9.2): the name of the line, and its
+/// label. A line that draws no node (`d = w`, `k = step.low`) counts too, since a command that looks for the name finds that
+/// line.
+pub struct LineNames(HashMap<NodeKey, usize>);
 
-/// How many nodes bear each name, as the drawing counts them: a line that reads a value draws none.
-fn count_nodes(body: &Body, resolved: &Resolved, nodes: &mut HashMap<NodeKey, usize>) {
-    for statement in &body.statements {
-        let draws = match &statement.kind {
-            StatementKind::Binding { value: Rhs::Operand(Operand::Path(path)), .. } => {
-                matches!(resolved.of(path.id), Meaning::Variant { .. } | Meaning::Function { .. })
+impl LineNames {
+    /// The names of the lines of `body`, the body of the function, and of every body in it.
+    pub fn of(body: &Body) -> LineNames {
+        let mut counts = HashMap::new();
+        let mut pending = vec![body];
+        while let Some(body) = pending.pop() {
+            for statement in &body.statements {
+                for key in keys(statement).into_iter().flatten() {
+                    *counts.entry(key).or_insert(0) += 1;
+                }
+                let StatementKind::Binding { value, .. } = &statement.kind else { continue };
+                match value {
+                    Rhs::For(each) => pending.push(&each.body),
+                    Rhs::Loop(repeat) => pending.push(&repeat.body),
+                    _ => pending.extend(value.arms().iter().map(|arm| &arm.body)),
+                }
             }
-            StatementKind::Binding { .. } | StatementKind::Call(_) => true,
-            StatementKind::Gather(..) | StatementKind::Until(_) => false,
-        };
-        if draws && let Some(key) = key_of(statement) {
-            *nodes.entry(key).or_insert(0) += 1;
         }
-        let StatementKind::Binding { value, .. } = &statement.kind else { continue };
-        match value {
-            Rhs::For(each) => count_nodes(&each.body, resolved, nodes),
-            Rhs::Loop(repeat) => count_nodes(&repeat.body, resolved, nodes),
-            _ => value.arms().iter().for_each(|arm| count_nodes(&arm.body, resolved, nodes)),
-        }
+        LineNames(counts)
+    }
+
+    /// The name of the line of `statement`, else its label (`true`), when no other line has that name. Without one, a command
+    /// names the node by its line, `@N`.
+    pub fn alone(&self, statement: &Statement) -> Option<(Name, bool)> {
+        keys(statement).into_iter().flatten().next().filter(|key| self.0.get(key) == Some(&1))
     }
 }
 

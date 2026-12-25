@@ -4,11 +4,11 @@
 
 use crate::block::Block;
 use crate::constant::{self, Constant, Content, Enlarged, Form};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
-use labcraft_check::{Checked, CheckedFile, DeclaredLibrary, Meaning, PrimitiveLibrary, Resolved, Terminal as Wiring, read_escapes};
+use labcraft_check::{Checked, CheckedFile, DeclaredLibrary, LineNames, Meaning, PrimitiveLibrary, Resolved, Terminal as Wiring, read_escapes};
 pub(crate) use labcraft_format::signed_coordinate as coordinate;
 use labcraft_format::{BodyOrders, canonical_orders, write_operand};
 use labcraft_graph::{
@@ -180,7 +180,7 @@ pub enum Kind<'a> {
     /// gives, for a text or an array, and what it shows. `times_named`: the count of the places of the text that name the
     /// constant, as `Placed::times_named` says. `reader`: when the count is 1 and that place is an input that holds the
     /// constant alone, that input, by its node, a structure too, and its place there. None for any other place, such as a
-    /// `yield` or an array.
+    /// `yield` or an array, and when an open wire leaves the constant. `open_wire`: as `Placed::open_wire` says.
     Constant {
         name: String,
         value: Constant,
@@ -190,6 +190,7 @@ pub enum Kind<'a> {
         enlarged: Option<Enlarged>,
         times_named: usize,
         reader: Option<(usize, usize)>,
+        open_wire: bool,
     },
     /// A `loop`, a `for`, a `match` or a `handle`: a frame around its bodies (notation 5).
     Structure(Structure),
@@ -435,6 +436,8 @@ pub struct Node<'a> {
     pub kind: Kind<'a>,
     /// As the terminals of `docs/cli.md`, 4.3 name it: the name of its line, `#label`, or `@12`.
     pub key: String,
+    /// Whether `key` is a name that no other line has, so that a command finds the node by it (commands.md 9.2).
+    pub alone: bool,
     /// What follows it across a change of the file (notation 2.1): the body that holds it, then the name that
     /// designates it in the `layout` section, or its rank among the nodes with no name of its body.
     pub stable: String,
@@ -519,6 +522,8 @@ pub struct Graph<'a> {
     pub vias: HashMap<(usize, usize), Vec<(i64, i64)>>,
     /// The open wires of the `layout` section (spec 11), by the body that holds them.
     pub opens: HashMap<usize, Vec<OpenWire>>,
+    /// The names that lines bind without drawing a node, by the body that holds them, as `BodyDrawn::undrawn_names` says.
+    pub undrawn_names: HashMap<usize, BTreeSet<String>>,
     /// The size of the frame of the function that `frame size` sets (spec 11), in hundredths, from its origin.
     pub frame_size: Option<(i64, i64)>,
     /// The heights of the terminals of the frame of the function that `input x at y` and `output x at y` set (spec 11).
@@ -813,6 +818,7 @@ impl<'a> Builder<'a> {
             fields: HashMap::new(),
             vias: HashMap::new(),
             opens: HashMap::new(),
+            undrawn_names: HashMap::new(),
             frame_size,
             terminals_at,
             band_texts: HashMap::new(),
@@ -925,6 +931,7 @@ impl<'a> Builder<'a> {
         let node = Node {
             kind,
             key: short.clone(),
+            alone: true,
             stable: short,
             body: 0,
             statement,
@@ -966,6 +973,7 @@ impl<'a> Builder<'a> {
             fields: HashMap::new(),
             vias: HashMap::new(),
             opens: HashMap::new(),
+            undrawn_names: HashMap::new(),
             frame_size: None,
             terminals_at: TerminalsAt::default(),
             band_texts: self
@@ -996,6 +1004,7 @@ impl<'a> Builder<'a> {
             fields: HashMap::new(),
             vias: HashMap::new(),
             opens: HashMap::new(),
+            undrawn_names: HashMap::new(),
             frame_size: None,
             terminals_at: self.terminal_entries(&self.file.file, &function.signature),
             band_texts: self
@@ -1011,6 +1020,7 @@ impl<'a> Builder<'a> {
         let mut counts = Counts::default();
         let mut flow = flow::Flow::default();
         let walked = bodies(function, orders);
+        let line_names = LineNames::of(&function.body);
         for (owner, arm, body, order) in &walked {
             let index = graph.bodies.len();
             let mut frame = match owner {
@@ -1037,8 +1047,14 @@ impl<'a> Builder<'a> {
                 self.room = max_terminals.saturating_sub(counts.terminals);
                 let built = self.node(statement);
                 self.room = u64::MAX;
-                let Some(mut node) = built else { continue };
+                let Some(mut node) = built else {
+                    if let Some(name) = first_name(statement) {
+                        graph.undrawn_names.entry(index).or_default().insert(self.names.resolve(name).to_owned());
+                    }
+                    continue;
+                };
                 node.body = index;
+                node.alone = line_names.alone(statement).is_some();
                 let designation = match (statement.label, first_name(statement)) {
                     (Some(label), _) => format!("#{}", self.text(label.name)),
                     (None, Some(name)) => self.text(name),
@@ -1192,10 +1208,18 @@ impl<'a> Builder<'a> {
                 }
             }
         }
+        // By the name alone: when several bodies bind it (`LC5006`), an open wire would go over to the value that keeps the name.
+        let open: HashSet<&str> = (self.file.file.layout.iter().flat_map(|layout| &layout.items))
+            .filter_map(|item| match &item.kind {
+                LayoutKind::OpenWire { from, .. } => Some(self.names.resolve(*from)),
+                _ => None,
+            })
+            .collect();
         for ((index, node), count) in graph.nodes.iter_mut().enumerate().zip(counts) {
-            if let Kind::Constant { times_named, reader, .. } = &mut node.kind {
+            if let Kind::Constant { times_named, reader, open_wire, .. } = &mut node.kind {
                 *times_named = count;
-                *reader = readers.get(&index).copied().filter(|_| count == 1);
+                *open_wire = node.values.iter().flatten().any(|value| open.contains(value.as_str()));
+                *reader = readers.get(&index).copied().filter(|_| count == 1 && !*open_wire);
             }
         }
     }
@@ -1550,6 +1574,7 @@ impl<'a> Builder<'a> {
                         enlarged: None,
                         times_named: 0,
                         reader: None,
+                        open_wire: false,
                     };
                     (kind, Vec::new(), vec![self.output_of(targets, 0, "value")], false, false)
                 }
@@ -1573,6 +1598,7 @@ impl<'a> Builder<'a> {
         Some(Node {
             kind,
             key: self.key(statement),
+            alone: false,
             stable: String::new(),
             body: 0,
             statement: statement.id,
@@ -2338,7 +2364,17 @@ impl<'a> Builder<'a> {
         if self.fold && lit.fields.iter().all(|field| constant(&field.value)) {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
             let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
-            let kind = Kind::Constant { name, value, literal: None, unnamed: false, operand: None, enlarged: None, times_named: 0, reader: None };
+            let kind = Kind::Constant {
+                name,
+                value,
+                literal: None,
+                unnamed: false,
+                operand: None,
+                enlarged: None,
+                times_named: 0,
+                reader: None,
+                open_wire: false,
+            };
             return (kind, Vec::new());
         }
         let declared: Vec<Name> = match self.types().get(definition(self.types(), &self.checked.libraries, ty)) {

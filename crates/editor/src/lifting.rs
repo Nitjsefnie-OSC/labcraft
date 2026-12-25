@@ -412,8 +412,9 @@ const TAKES_NONE: &str = "What reads it, such as an output of the function, the 
                           or a line that gives it a new name, takes no constant";
 
 /// "Attach to its input" of the context menu of the named constant `placed` (notation 2.6): its value written on the input
-/// that reads it, the constant deleted, whatever its name and its size; or why it cannot go back. None for another node.
-pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate::Intent, &'static str>> {
+/// that reads it, the constant deleted, whatever its name and its size; or why it cannot go back, an open wire that leaves the
+/// constant last. None for another node.
+pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate::Intent, String>> {
     let node = drawing.placed.get(placed)?;
     // A text or an array too long for a field has no literal, but a size; a construction folded has neither.
     let is_constant = if node.literal.is_empty() { node.box_size.is_some() } else { node.literal != "?" };
@@ -422,9 +423,13 @@ pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate:
     }
     // The constant of a `next` line, a node of its body, gives no value of a name.
     let from = drawing.ports.iter().position(|port| port.placed == Some(placed) && !port.input && !port.value.is_empty())?;
-    Some(only_reader(drawing, node, from).and_then(|reader| {
+    let name = &drawing.ports.get(from)?.value;
+    Some(only_reader(drawing, node, from).map_err(str::to_owned).and_then(|reader| {
         if node.literal.is_empty() {
-            return Err(CUT_CONSTANT);
+            return Err(CUT_CONSTANT.to_owned());
+        }
+        if node.open_wire {
+            return Err(format!("A wire of `{name}` is left open: remove it first"));
         }
         Ok(crate::Intent::PutBack { constant: node.name.clone(), to: reader.name.clone(), arm: arm_of(reader), value: node.literal.clone() })
     }))

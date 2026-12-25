@@ -1063,7 +1063,8 @@ fn wire_end(input: &Port) -> String {
     input.name.strip_prefix("output ").map_or_else(|| input.name.clone(), str::to_owned)
 }
 
-/// The output whose value the input reads, the one it sees: in its body, or in a body around it.
+/// The output whose value the input reads, the one it sees: in its body, or in a body around it. None when the input reads a line
+/// that draws no node (`d = w`), which hides the outer value of its name (R-3).
 pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
     let mut body = Some(input.body);
     let mut seen = 0;
@@ -1072,7 +1073,12 @@ pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
         {
             return Some(found);
         }
-        body = drawing.bodies.get(at).and_then(|found| found.owner).and_then(|owner| drawing.placed.get(owner)).map(|node| node.body);
+        let here = drawing.bodies.get(at)?;
+        // After the terminals: a name that is an input and an output of the function reads the input, beside `err = e1` (R-2).
+        if here.undrawn_names.contains(&input.value) {
+            return None;
+        }
+        body = here.owner.and_then(|owner| drawing.placed.get(owner)).map(|node| node.body);
         seen += 1;
         if seen > drawing.bodies.len() {
             return None;

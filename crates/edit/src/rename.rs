@@ -5,10 +5,11 @@
 
 use std::collections::BTreeSet;
 
-use labcraft_graph::{Arg, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
+use labcraft_graph::{Arg, Decl, Label, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
 use labcraft_types::Name;
 
 use crate::add::read_constant;
+use crate::bindings::OutputWires;
 use crate::model::Edit;
 use crate::names::{given, rename, taken};
 use crate::refs::{NodeName, find_nodes, nearest, node};
@@ -128,10 +129,12 @@ pub(crate) fn set_label(edit: &mut Edit, line: u32, label: &str, edited: &mut Ed
     Ok(())
 }
 
-/// The `node` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name it by
-/// `label`; a wire that starts at a value keeps its value (spec 11).
-fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
+/// The `node` and `frame … size` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name
+/// it by `label`; a wire that starts at a value keeps its value, and one that ends at an output of the function its end (spec 11).
+pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
+    let Decl::Function(function) = &edit.file.decl else { return };
     let Some(layout) = &mut edit.file.layout else { return };
+    let outputs = OutputWires::of(function);
     for item in &mut layout.items {
         match &mut item.kind {
             LayoutKind::Frame { node: None, .. }
@@ -145,8 +148,8 @@ fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
                     node.name = label;
                 }
             }
-            LayoutKind::Wire { to, .. } => {
-                if !to.node.is_label && to.node.name == line_name {
+            LayoutKind::Wire { from, to, .. } => {
+                if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to) {
                     to.node.is_label = true;
                     to.node.name = label;
                 }

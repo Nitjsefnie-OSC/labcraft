@@ -547,6 +547,29 @@ fn a_batch_names_by_their_labels_the_nodes_it_names_by_their_lines() {
     assert_eq!(result["step"], 1);
 }
 
+/// Spec 11: `parts = w`, in an arm, only gives a wire a second name, so `node parts` is the entry of the constant. A batch gives
+/// the constant its label before its commands run (commands.md 6.7): the entry follows the label, so that the move starts from its
+/// place, and the size stays.
+#[test]
+fn the_entry_of_a_node_follows_the_label_that_a_batch_gives() {
+    let (mut session, memory) = session();
+    let program = |label: &str, entries: &str| {
+        format!(
+            "labcraft 1\n\nfn f(on: bool, w: string) -> (t: string) {{\n    {label}parts = \"CONF\"\n    t = match on {{\n        \
+             true => {{\n            parts = w\n            yield parts\n        }}\n        false => yield parts\n    }}\n}}\n\n\
+             layout {{\n{entries}}}\n"
+        )
+    };
+    memory.put("/p/f.lcf", program("", "    node parts at (24, 40) size (96, 48)\n"));
+    let commands = json!([
+        { "id": "node.place", "params": { "file": "f.lcf", "node": "t", "at": [200, 40] } },
+        { "id": "node.move", "params": { "file": "f.lcf", "nodes": ["@4"], "by": [8, 16] } },
+    ]);
+    ok(&mut session, "commands.batch", json!({ "commands": commands }));
+    let after = program("#parts: ", "    node #parts at (32, 56) size (96, 48)\n    node t at (200, 40)\n");
+    assert_eq!(text(&memory, "/p/f.lcf"), after);
+}
+
 /// The `until` of a `for` removed (commands.md 9.10) takes the routes of its wire with it (spec 11): the file checks clean,
 /// with no entry left that names nothing (`LC5006`), and undo gives back every byte.
 #[test]
@@ -582,6 +605,33 @@ fn a_wire_is_routed_through_its_points() {
     assert_eq!((unknown.code, unknown.parameter.as_deref()), ("edit.unknown", Some("wire")));
     let empty = refused(&mut session, &author, "wire.route", json!({ "file": "h.lcf", "wire": "a -> y", "via": [] }));
     assert_eq!((empty.code, empty.parameter.as_deref()), ("params.invalid", Some("via")));
+}
+
+/// Commands.md 9.2: `d` is the name of two lines, so it names no node for a command, though the drawing finds the wire, whose node it
+/// names by its line. `a -> @7.a`, the name in the drawing, routes that wire.
+#[test]
+fn a_wire_by_a_name_that_two_lines_have_is_ambiguous() {
+    let program = |label: &str, twin: &str, layout: &str| {
+        format!(
+            "labcraft 1\n\nuse core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    a = core.abs(x)\n    {label}d = core.add(a, 1.0)\n    \
+             m = match c {{\n        true => {{\n            {twin}\n            yield d\n        }}\n        false => yield d\n    }}\n    \
+             y = m\n}}\n{layout}"
+        )
+    };
+    for (twin, id, params, parameter) in [
+        ("d = x", "wire.route", json!({ "file": "f.lcf", "wire": "a -> d.a", "via": [[120, 96]] }), "wire"),
+        ("#d: d = core.neg(x)", "layout.arrange", json!({ "file": "f.lcf", "wires": ["a -> d.a"] }), "wires"),
+    ] {
+        let (mut session, memory) = session();
+        memory.put("/p/f.lcf", program("", twin, ""));
+        let result = session.execute(id, &params).map_err(|error| (error.code, error.parameter));
+        assert_eq!(result, Err(("edit.ambiguous", Some(parameter.to_owned()))), "{id}");
+    }
+    let (mut session, memory) = session();
+    memory.put("/p/f.lcf", program("", "d = x", ""));
+    ok(&mut session, "wire.route", json!({ "file": "f.lcf", "wire": "a -> @7.a", "via": [[120, 96]] }));
+    let after = program("#d: ", "d = x", "\nlayout {\n    wire a -> #d via (120, 96)\n}\n");
+    assert_eq!(text(&memory, "/p/f.lcf"), after);
 }
 
 /// The wires of `file` with `text` in its place, as the window would draw them: what `edit` asks the session.

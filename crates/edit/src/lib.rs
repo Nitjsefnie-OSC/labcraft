@@ -27,6 +27,7 @@ use labcraft_check::MemberPlaces;
 use labcraft_types::{Diagnostic, Limits, WireName};
 
 mod add;
+mod bindings;
 mod block;
 mod constant;
 mod cycle;

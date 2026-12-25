@@ -2102,7 +2102,7 @@ impl Canvas {
                 }
             }
             if let Some(attached) = lifting::attached(&frame.drawing, placed) {
-                let why = attached.as_ref().err().copied();
+                let why = attached.as_ref().err().cloned();
                 let button = ui.add_enabled(why.is_none(), egui::Button::new("Attach to its input"));
                 let button = if let Some(why) = why { button.on_disabled_hover_text(why) } else { button };
                 if button.clicked() {

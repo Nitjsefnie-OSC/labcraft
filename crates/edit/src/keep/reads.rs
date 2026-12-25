@@ -5,12 +5,13 @@ use std::collections::{HashMap, HashSet};
 use labcraft_graph::{Arg, Function, Operand, OrderRef, Rhs, StatementKind, Target};
 use labcraft_types::Name;
 
+use crate::bindings::Bindings;
 use crate::constant::args_that_fill;
 use crate::delete::sources;
 use crate::fragment::Index;
 use crate::model::Edit;
 use crate::places::{Slot, args, operand, slots};
-use crate::scope::{self, Bound, Loc, Step};
+use crate::scope::{self, Loc, Step};
 use crate::{Input, Judge};
 
 /// All names of the wires reaching a destination with the layout name of `node`. The index in `values` identifies
@@ -25,29 +26,12 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
         destinations.entry(&loc.body).or_default().insert(loc.index);
     }
     let values = scope::values(function);
-    let mut bodies: HashMap<&[Step], HashMap<Name, usize>> = HashMap::new();
-    for (id, value) in values.iter().enumerate() {
-        // Inputs come first: when the same name is an output as well, a read in the body reads the input (R-2).
-        bodies.entry(&value.seen_in).or_default().entry(value.name).or_insert(id);
-    }
-    let binding = |name: Name, frame: &[Step]| (0..=frame.len()).rev().find_map(|depth| bodies.get(frame.get(..depth)?)?.get(&name).copied());
-
-    let mut aliases: HashMap<usize, Vec<usize>> = HashMap::new();
-    for (id, value) in values.iter().enumerate() {
-        let Bound::Line(loc, _) = &value.bound else { continue };
-        let Some(statement) = scope::statement(function, loc) else { continue };
-        if let StatementKind::Binding { targets, value: Rhs::Operand(Operand::Path(path)) } = &statement.kind
-            && matches!(targets.as_ref(), [Target::Name(..)])
-            && path.rest.is_empty()
-            && let Some(source) = binding(path.first, &loc.body)
-        {
-            aliases.entry(id).or_default().push(source);
-            aliases.entry(source).or_default().push(id);
-        }
-    }
+    let bindings = Bindings::of(&values);
+    let wires = bindings.wires(function);
 
     let mut found = HashSet::new();
-    let mut pending = Vec::new();
+    // The wires read: an entry can name a wire by each of its names.
+    let mut reached: HashSet<usize> = HashSet::new();
     for (depth, loc) in scope::all(function).into_iter().filter_map(|loc| Some((enclosing(&destinations, &loc)?, loc))) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
         // The inside ends of a loop reach the loop itself. Other nodes inside take a wire through its edge only
@@ -57,9 +41,9 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
         let next = matches!(&statement.kind, StatementKind::Binding { targets, value: Rhs::Operand(_) }
             if matches!(targets.as_ref(), [Target::Next(..)]));
         let mut read = |name: Name, frame: &[Step], direct: bool| {
-            if let Some(id) = binding(name, frame) {
+            if let Some(id) = bindings.read(name, frame) {
                 if direct || values.get(id).is_some_and(|v| v.seen_in.len() <= depth) {
-                    pending.push(id);
+                    reached.extend(wires.get(&id));
                 }
             } else if direct {
                 // A file being repaired may still name an unbound value.
@@ -95,17 +79,8 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
             }
         }
     }
-    let mut seen = HashSet::new();
-    while let Some(id) = pending.pop() {
-        if seen.insert(id)
-            && let Some(value) = values.get(id)
-        {
-            found.insert(value.name);
-            if let Some(others) = aliases.get(&id) {
-                pending.extend(others);
-            }
-        }
-    }
+    let of_a_wire_read = |id: usize| wires.get(&id).is_some_and(|wire| reached.contains(wire));
+    found.extend(values.iter().enumerate().filter(|(id, _)| of_a_wire_read(*id)).map(|(_, value)| value.name));
     found
 }
 
