@@ -126,6 +126,21 @@ fn the_entry_of_a_frame_follows_a_rename_and_goes_with_its_structure() {
     );
 }
 
+/// Spec 11: `ys = v`, in an arm, only gives a wire a second name, so `frame ys size` sizes the loop. The loop placed takes a label,
+/// since two lines have its name (commands.md 9.2), and is designated by it from then on: its frame keeps its size.
+#[test]
+fn the_size_of_a_frame_follows_the_label_that_a_command_gives() {
+    let program = |label: &str, entries: &str| {
+        format!(
+            "fn f(v: [f64], c: bool) -> (w: [f64]) {{\n    {label}ys = for e in v {{\n        collect e\n    }}\n    w = match c {{\n        \
+             true => {{\n            ys = v\n            yield ys\n        }}\n        false => yield ys\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let place = Op::NodePlace { file: FILE.to_owned(), node: "@4".to_owned(), at: Point { x: 40, y: 80 } };
+    let after = program("#ys: ", "    frame #ys size (320, 200)\n    node #ys at (40, 80)\n");
+    gives_framed(&program("", "    frame ys size (320, 200)\n"), place, &after);
+}
+
 #[test]
 fn arranging_removes_the_frame_entries_it_arranges() {
     let before = with_layout("    frame size (600, 300)\n    frame ys size (320, 200)\n    node w at (1, 2) view compact\n");

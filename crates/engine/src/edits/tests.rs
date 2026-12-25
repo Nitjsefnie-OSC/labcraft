@@ -546,6 +546,29 @@ fn a_batch_names_by_their_labels_the_nodes_it_names_by_their_lines() {
     assert_eq!(result["step"], 1);
 }
 
+/// Spec 11: `parts = w`, in an arm, only gives a wire a second name, so `node parts` is the entry of the constant. A batch gives
+/// the constant its label before its commands run (commands.md 6.7): the entry follows the label, so that the move starts from its
+/// place, and the size stays.
+#[test]
+fn the_entry_of_a_node_follows_the_label_that_a_batch_gives() {
+    let (mut session, memory) = session();
+    let program = |label: &str, entries: &str| {
+        format!(
+            "labcraft 1\n\nfn f(on: bool, w: string) -> (t: string) {{\n    {label}parts = \"CONF\"\n    t = match on {{\n        \
+             true => {{\n            parts = w\n            yield parts\n        }}\n        false => yield parts\n    }}\n}}\n\n\
+             layout {{\n{entries}}}\n"
+        )
+    };
+    memory.put("/p/f.lcf", program("", "    node parts at (24, 40) size (96, 48)\n"));
+    let commands = json!([
+        { "id": "node.place", "params": { "file": "f.lcf", "node": "t", "at": [200, 40] } },
+        { "id": "node.move", "params": { "file": "f.lcf", "nodes": ["@4"], "by": [8, 16] } },
+    ]);
+    ok(&mut session, "commands.batch", json!({ "commands": commands }));
+    let after = program("#parts: ", "    node #parts at (32, 56) size (96, 48)\n    node t at (200, 40)\n");
+    assert_eq!(text(&memory, "/p/f.lcf"), after);
+}
+
 /// The `until` of a `for` removed (commands.md 9.10) takes the routes of its wire with it (spec 11): the file checks clean,
 /// with no entry left that names nothing (`LC5006`), and undo gives back every byte.
 #[test]

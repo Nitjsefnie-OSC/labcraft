@@ -1638,6 +1638,87 @@ fn a_constant_whose_name_a_line_gives_to_a_wire_keeps_its_entry_when_it_moves() 
     }
 }
 
+/// Spec 11: `d = x`, in an arm, only gives a wire a second name, so `wire x -> d` ends at the call. The call placed takes a label,
+/// since two lines have its name (commands.md 9.2), and is designated by it from then on: the wire keeps its route.
+#[test]
+fn the_route_of_a_wire_follows_the_label_that_a_command_gives() {
+    let program = |label: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    {label}d = core.abs(x)\n    y = match c {{\n        true => {{\n            \
+             d = x\n            yield d\n        }}\n        false => yield d\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    moves(
+        &program("", "    wire x -> d via (8, 88)\n"),
+        placing("@6", 40, 80),
+        vec![],
+        &program("#d: ", "    node #d at (40, 80)\n    wire x -> #d via (8, 88)\n"),
+    );
+}
+
+/// Spec 11: a name that is both a node and an output of the function designates the one that the value goes to. The node `y` gets
+/// a label, and the wires that end at it follow; the wire that ends at the output `y` keeps its end: from `m` for the line `y = m`,
+/// from `y` itself when the node gives the output, from `a` to its place for `y = [a, 1.0]`, which is no node (R-4). A wire
+/// of that same value that names an input ends at the node. An array that gives no output is a node, and the label `#m` is not the
+/// value `m`.
+#[test]
+fn a_wire_to_an_output_keeps_its_end_when_a_node_of_its_name_gets_a_label() {
+    // Each program has `NODE` for the name of the line that gets a label.
+    let in_an_arm = "use core\nuse sound\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = match c {\n        true => {\n            #m: sound.beep()\n            NODE = core.abs(x, after: #m)\n            yield y\n        }\n        false => yield x\n    }\n    y = m\n}\n";
+    let gives_the_output = "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {\n    m = match c {\n        true => {\n            y = x\n            yield y\n        }\n        false => yield x\n    }\n    NODE = core.abs(x)\n    z = m\n}\n";
+    let input_of_its_name = "use core\n\nfn f(y: f64, v: f64, c: bool) -> (y: f64, z: f64) {\n    m = match c {\n        true => {\n            y = v\n            yield y\n        }\n        false => yield v\n    }\n    NODE = core.add(y, 1.0)\n    z = m\n}\n";
+    let reads_what_the_output_takes = "use core\n\nfn f(v: f64, c: bool) -> (y: f64, z: f64) {\n    m = match c {\n        true => {\n            NODE = core.add(v, 1.0)\n            yield y\n        }\n        false => yield v\n    }\n    y = v\n    z = m\n}\n";
+    let array_of_an_output = "fn f(a: f64, v: [f64], c: bool) -> (y: [f64], z: [f64]) {\n    z = match c {\n        true => {\n            y = v\n            yield y\n        }\n        false => yield v\n    }\n    NODE = [a, 1.0]\n}\n";
+    let array = "fn f(a: f64, v: [f64], c: bool) -> (z: [f64]) {\n    NODE = [a, 1.0]\n    z = match c {\n        true => {\n            k = v\n            yield k\n        }\n        false => yield k\n    }\n}\n";
+    for (program, name, op, before, after) in [
+        (
+            in_an_arm,
+            "y",
+            moving(&["@10"], 8, 0),
+            "    node y at (16, 24)\n    wire #m -> y via (8, 16)\n    wire m -> y via (200, 40)\n    wire x -> y via (8, 32)\n",
+            "    node #y at (24, 24)\n    wire #m -> #y via (8, 16)\n    wire m -> y via (200, 40)\n    wire x -> #y via (8, 32)\n",
+        ),
+        (
+            gives_the_output,
+            "y",
+            moving(&["@13"], 8, 0),
+            "    node y at (16, 24)\n    wire x -> y via (8, 32)\n    wire y -> y via (200, 40)\n",
+            "    node #y at (24, 24)\n    wire x -> #y via (8, 32)\n    wire y -> y via (200, 40)\n",
+        ),
+        (
+            input_of_its_name,
+            "y",
+            moving(&["@13"], 8, 0),
+            "    node y at (16, 24)\n    wire y -> y via (200, 40)\n    wire y -> y.a via (8, 32)\n",
+            "    node #y at (24, 24)\n    wire y -> #y.a via (8, 32)\n    wire y -> y via (200, 40)\n",
+        ),
+        (
+            reads_what_the_output_takes,
+            "y",
+            moving(&["@8"], 8, 0),
+            "    node y at (16, 24)\n    wire v -> y via (200, 40)\n    wire v -> y.a via (8, 32)\n",
+            "    node #y at (24, 24)\n    wire v -> #y.a via (8, 32)\n    wire v -> y via (200, 40)\n",
+        ),
+        (
+            array_of_an_output,
+            "y",
+            Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "y".to_owned() },
+            "    wire a -> y.0 via (8, 88)\n",
+            "    wire a -> y.0 via (8, 88)\n",
+        ),
+        (
+            array,
+            "k",
+            moving(&["@4"], 8, 0),
+            "    node k at (16, 24)\n    wire a -> k.0 via (8, 88)\n",
+            "    node #k at (24, 24)\n    wire a -> #k.0 via (8, 88)\n",
+        ),
+    ] {
+        let text = |line: &str, entries: &str| format!("{}\nlayout {{\n{entries}}}\n", program.replace("NODE", line));
+        moves(&text(name, before), op, vec![], &text(&format!("#{name}: {name}"), after));
+    }
+}
+
 #[test]
 fn the_nodes_of_one_move_are_in_one_frame() {
     let both = twice("", "", "");
@@ -2024,6 +2105,24 @@ fn a_wire_to_a_node_with_a_label_is_routed_again_in_place() {
     )
     .unwrap();
     assert_eq!(arranged.texts.get(FILE).map(String::as_str), Some(text(LABELLED).as_str()));
+}
+
+/// Spec 11: the node `d` takes a label for the entry of the wire routed, since `d = x` in the arm has its name too. The other wire
+/// into `d` keeps its route, and the wire routed has one entry (`LC5007`), in place of the one it had.
+#[test]
+fn a_wire_routed_into_a_node_that_gets_a_label_leaves_the_other_routes() {
+    let program = |label: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, z: f64, c: bool) -> (y: f64) {{\n    {label}d = core.add(x, z)\n    m = match c {{\n        true => {{\n            \
+             d = x\n            yield d\n        }}\n        false => yield d\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let wires = vec![drawn("x -> @6.a", &[(0, 40), (40, 40)]), drawn("z -> @6.b", &[(0, 60), (40, 60)])];
+    let judge = Drawn { by_text: vec![("fn f", wires)] };
+    let before = program("", "    wire x -> d via (8, 88)\n    wire z -> d.b via (8, 120)\n");
+    let edited = run_judged(&judge, &before, route("x -> @6.a", &[(16, 40)])).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = text(&program("#d: ", "    wire x -> #d via (16, 40)\n    wire z -> #d.b via (8, 120)\n"));
+    assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(after.as_str()));
 }
 
 /// "Arrange this wire" names the wire as the drawing does, `x -> @6.a`, since `d = x` in the arm has the name of the node too

@@ -32,6 +32,25 @@ impl Judge for Typed {
     }
 }
 
+/// [`Typed`], for a function drawn with one node, on line 6 at (40, 80), which the drawing names by its line.
+struct Drawn(Typed);
+
+impl Judge for Drawn {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.0.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        self.0.errors(file, text)
+    }
+    fn value_type(&self, file: &str, text: &str, line: u32, name: &str) -> ValueType {
+        self.0.value_type(file, text, line, name)
+    }
+    fn places(&self, _: &str, _: &str) -> Vec<crate::Place> {
+        let at = Point { x: 40, y: 80 };
+        vec![crate::Place { line: 6, name: "@6".to_owned(), at, absolute: at }]
+    }
+}
+
 fn typed(pairs: &[(&'static str, TypeKind)]) -> Typed {
     Typed(pairs.iter().cloned().collect())
 }
@@ -662,6 +681,35 @@ fn a_route_between_two_nodes_surrounded_is_kept_with_their_names_inside() {
     );
 }
 
+/// `line` before a `match` where the line `d = x` of an arm gives a wire a second name, and the other arm yields `read`.
+fn beside_a_second_name(line: &str, read: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n{line}    m = match c {{\n        true => {{\n            d = x\n            \
+         yield d\n        }}\n        false => yield {read}\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+    )
+}
+
+/// Commands.md 9.6: a node surrounded, whose name `d = x` has too, gives that name to the structure, or keeps it where nothing
+/// outside reads it. The structure in the first case, the node in the second, gets a label for that name. The structure and the
+/// node have one entry each (`LC5007`), and the wire that crosses the edge loses its route.
+#[test]
+fn a_node_surrounded_beside_a_line_of_its_name_has_one_entry() {
+    let judge = Drawn(typed(&[]));
+    let node = "    d = core.add(x, 1)\n";
+    let before = "    node d at (40, 80)\n    wire x -> d.a via (8, 88)\n";
+    let op = || with_selector(surround(StructureKind::Match, &["@6"]), "?");
+    let read = "    #d: d = match ? {\n        _ => {\n            d2 = core.add(x, 1)\n            yield d2\n        }\n    }\n";
+    gives_with(
+        &judge,
+        &beside_a_second_name(node, "d", before),
+        op(),
+        &beside_a_second_name(read, "d", "    node #d at (40, 80)\n    node d2 at (0, 0)\n"),
+    );
+    let unread = "    #match_node: _ = match ? {\n        _ => {\n            #d: d = core.add(x, 1)\n        }\n    }\n    y = m\n";
+    let after = beside_a_second_name("", "x", "    node #d at (0, 0)\n    node #match_node at (40, 80)\n").replace("    y = m\n", unread);
+    gives_with(&judge, &beside_a_second_name(node, "x", before), op(), &after);
+}
+
 /// Commands.md 6.7: a wire out of an arm into an arm of a structure beside it gives the value as an output of its own
 /// structure, which the other reads as an outer value (spec 6).
 #[test]
@@ -976,6 +1024,17 @@ fn extracted(judge: &dyn Judge, before: &str, nodes: &[&str], name: &str, new_fi
     files.insert(FILE, &before);
     let nodes: Vec<String> = nodes.iter().map(|node| (*node).to_owned()).collect();
     crate::extract(&files, FILE, &nodes, name, new_file, judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"))
+}
+
+/// Commands.md 9.8: the call takes the name of the node extracted, which `d = x` has too, and so its label; it has one entry
+/// (`LC5007`), and the wire into the node loses its route.
+#[test]
+fn a_call_beside_a_line_of_its_name_has_one_entry() {
+    let judge = Drawn(typed(&[("x", TypeKind::Other), ("d", TypeKind::Other)]));
+    let before = beside_a_second_name("    d = core.add(x, 1)\n", "d", "    node d at (40, 80)\n    wire x -> d.a via (8, 88)\n");
+    let edited = extracted(&judge, &before, &["@6"], "take", "take.lcf");
+    let after = beside_a_second_name("    #d: d = take(x)\n", "d", "    node #d at (40, 80)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&after)));
 }
 
 /// An error category is no value (R-1): the nodes extracted read `raw` alone, which is the one input.

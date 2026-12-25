@@ -449,6 +449,27 @@ fn a_wire_to_the_edge_of_an_arm_adds_its_output() {
     assert_eq!(without(&harness, after), H);
 }
 
+/// Notation 2.4 and spec 11: an arm gives the name of the `for` to a wire, so the `for` dragged by its header takes a label
+/// (commands.md 9.2). The size of its frame, set by hand, stays under that label, and one undo gives the text back.
+#[test]
+fn a_structure_dragged_beside_a_line_of_its_name_keeps_its_size() {
+    let text = |label: &str, entries: &str| {
+        let inside = "    #m: _ = match on {\n        true => {\n            ys = all\n        }\n        false => {\n        }\n    }\n    value =";
+        let last = format!("5.0)\n    {label}ys = for item in all {{\n        collect item\n    }}\n}}\n");
+        format!("{}\nlayout {{\n{entries}}}\n", H.replace("5.0)\n}\n", &last).replace("    value =", inside))
+    };
+    let nodes = "    node gained at (160, 160)\n    node high at (520, 160)\n    node value at (320, 168)\n";
+    let before = text("", &format!("    frame ys size (240, 160)\n    node #m at (480, 280)\n{nodes}    node ys at (160, 280)\n"));
+    let mut harness = on(&before, Prefs::default());
+    // Its header: in the middle of the frame, 3 under its top.
+    let (from, to) = (unit(&harness, (280.0, 283.0)), unit(&harness, (320.0, 307.0)));
+    drag_from(&mut harness, from, to);
+    let after = text("#ys: ", &format!("    frame #ys size (240, 160)\n    node #m at (480, 280)\n    node #ys at (200, 304)\n{nodes}"));
+    assert_eq!(text_of(&harness, path()), after);
+    undo(&mut harness);
+    assert_eq!(text_of(&harness, path()), before);
+}
+
 /// The structures are the first group of `Palette` (notation 2.7, ide.md 4): a click takes the tool, a drag places the
 /// structure at its default size where it is dropped.
 #[test]
