@@ -1,6 +1,7 @@
 //! The editing commands through the session (commands.md 9.1 to 9.5): steps, revisions, batches, undo for the user and
 //! for an agent. The texts expected are written by hand; a revision is worked out with `sha2`, not with `revision`.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -2367,7 +2368,8 @@ fn a_structure_drawn_by_two_corners_is_written_as_previewed() {
             let before = drawn(&mut session, "h.lcf", given);
             let (ox, oy) = before.bodies[0].origin;
             let point = |(x, y): (i64, i64)| (ox + x * 100, oy + y * 100);
-            let seen = labcraft_diagram::surrounding(&before, &labcraft_diagram::Head::of_a_hole(structure), 0, point(from), point(to)).unwrap();
+            let head = labcraft_diagram::Head::of_a_hole(structure, &BTreeSet::new());
+            let seen = labcraft_diagram::surrounding(&before, &head, 0, point(from), point(to)).unwrap();
             let (at, size) = (seen.at(), seen.size());
             let names: Vec<&str> = seen.nodes.iter().map(|&node| before.placed[node].name.as_str()).collect();
             let alone = from == corners[3].0;
@@ -2432,7 +2434,8 @@ fn an_empty_structure_is_drawn_at_its_default_size() {
         let (w, h) = (result["names"]["size"][0].as_i64().unwrap(), result["names"]["size"][1].as_i64().unwrap());
         assert!(after.contains(&format!("    frame #{kind}_node size ({w}, {h})\n    node #{kind}_node at (40, 80)\n")), "{after}");
         let drawing = drawn(&mut session, "f.lcf", &after);
-        let seen = labcraft_diagram::surrounding(&drawing, &labcraft_diagram::Head::of_a_hole(structure), 0, (100_000, 0), (116_000, 9_600)).unwrap();
+        let head = labcraft_diagram::Head::of_a_hole(structure, &BTreeSet::new());
+        let seen = labcraft_diagram::surrounding(&drawing, &head, 0, (100_000, 0), (116_000, 9_600)).unwrap();
         assert_eq!((seen.nodes.as_slice(), seen.size()), (&[][..], (w, h)), "{kind}: the preview of an empty one");
         ok(&mut session, "history.undo", json!({}));
         assert_eq!(text(&memory, "/p/f.lcf"), before);
@@ -2448,7 +2451,8 @@ fn a_structure_drawn_on_one_spot_is_written_as_previewed() {
         let drawing = drawn(&mut session, "h.lcf", GAINED);
         let (ox, oy) = drawing.bodies[0].origin;
         let corner = (ox + 80_000, oy + 40_000);
-        let seen = labcraft_diagram::surrounding(&drawing, &labcraft_diagram::Head::of_a_hole(structure), 0, corner, corner).unwrap();
+        let head = labcraft_diagram::Head::of_a_hole(structure, &BTreeSet::new());
+        let seen = labcraft_diagram::surrounding(&drawing, &head, 0, corner, corner).unwrap();
         let (at, size) = (seen.at(), seen.size());
         let mut params = json!({ "file": "h.lcf", "kind": kind, "at": [at.0, at.1], "size": [size.0, size.1] });
         starts_from_a_hole(&mut params);
@@ -2485,6 +2489,108 @@ fn a_structure_drawn_on_a_wire_is_written_as_previewed() {
         let result = ok(&mut session, "structure.surround", params);
         let written = (&result["names"]["at"], &result["names"]["size"]);
         assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "{word}: {}", text(&memory, "/p/h.lcf"));
+    }
+}
+
+/// The head of a `for` and of a `handle` that start from a hole, previewed as the tool of two points previews them, is the one
+/// that the command writes, and so is their size (notation 2.7, "The preview is the frame itself"). By hand from commands.md
+/// 9.6 and N-14: the element of the `for` is `item`, `item2` in a function that has an input `item`; the last arm of the
+/// `handle` binds `other`, `other2` in a function that has an input `other`, and its tab says that name alone (notation 5.2).
+#[test]
+fn a_for_and_a_handle_drawn_on_a_hole_have_the_head_previewed() {
+    use labcraft_diagram::StructureKind::{For, Handle};
+    let numbered = GAINED.replace("offset: f64)", "offset: f64, item: f64, other: f64)");
+    let taken = BTreeSet::from(["item".to_owned(), "other".to_owned()]);
+    let cases = [
+        (GAINED, BTreeSet::new(), Handle, "handle ?", &["ok", "other"][..], "_(other) => {"),
+        (numbered.as_str(), taken.clone(), Handle, "handle ?", &["ok", "other2"], "_(other2) => {"),
+        (GAINED, BTreeSet::new(), For, "for item in ?", &[], "#for_node: _ = for item in ? {"),
+        (numbered.as_str(), taken, For, "for item2 in ?", &[], "#for_node: _ = for item2 in ? {"),
+    ];
+    for (before, taken, kind, title, tabs, line) in cases {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", before);
+        let drawing = drawn(&mut session, "h.lcf", before);
+        let head = labcraft_diagram::Head::of_a_hole(kind, &taken);
+        let (ox, oy) = drawing.bodies[0].origin;
+        let corner = (ox + 80_000, oy + 40_000);
+        let seen = labcraft_diagram::surrounding(&drawing, &head, 0, corner, corner).unwrap();
+        let (at, size) = (seen.at(), seen.size());
+        let mut params = json!({ "file": "h.lcf", "kind": kind.keyword(), "at": [at.0, at.1], "size": [size.0, size.1] });
+        starts_from_a_hole(&mut params);
+        let result = ok(&mut session, "structure.surround", params);
+        let after = text(&memory, "/p/h.lcf");
+        assert!(after.contains(&format!("_ = {title} {{")) && after.contains(&format!(" {line}")), "written, {line}: {after}");
+        assert_eq!(head.title, title, "previewed, beside what is written: {after}");
+        assert_eq!(head.tabs, tabs, "previewed, beside what is written: {after}");
+        let written = (&result["names"]["at"], &result["names"]["size"]);
+        assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "{title}: {after}");
+    }
+}
+
+/// The size of a `for` chosen from a wire, previewed from a corner to itself with the title that the window gives it, is the
+/// one written where the name of its element is taken. By hand from commands.md 9.6 and N-14: `reading` is taken, so the title
+/// written is `for reading2 in readings`. The title alone sets the width: 12 on each side and 6.02 a character at the size of
+/// 10 (1233 / 2048 of it), so 168.5 for its 24 characters, 176 on the grid of 8; the 23 of `for reading in readings` would
+/// take 162.5, 168.
+#[test]
+fn a_for_drawn_on_a_wire_has_the_size_previewed_when_its_element_is_numbered() {
+    let before = GAINED.replace("offset: f64)", "offset: f64, reading: f64, readings: [f64])");
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", before.as_str());
+    let drawing = drawn(&mut session, "h.lcf", &before);
+    // What `on_a_wire` of the window makes of the wire of `readings`.
+    let taken = BTreeSet::from(["reading".to_owned(), "readings".to_owned()]);
+    let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "reading2 in readings", &[], &taken);
+    let (ox, oy) = drawing.bodies[0].origin;
+    let corner = (ox + 80_000, oy + 40_000);
+    let seen = labcraft_diagram::surrounding(&drawing, &head, 0, corner, corner).unwrap();
+    let (at, size) = (seen.at(), seen.size());
+    assert_eq!(size.0, 176);
+    let params = json!({ "file": "h.lcf", "kind": "for", "over": "readings", "at": [at.0, at.1], "size": [size.0, size.1] });
+    let result = ok(&mut session, "structure.surround", params);
+    let after = text(&memory, "/p/h.lcf");
+    assert!(after.contains(&format!("    #for_node: _ = {} {{", head.title)), "{after}");
+    let written = (&result["names"]["at"], &result["names"]["size"]);
+    assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "{after}");
+}
+
+/// The size of a `for` around one node, where the name of its element sets the width, not its title. By hand from notation 2.1
+/// and 2.2: from the left edge, 12 to the names of the terminals, the widest name, 8, the channel of the wire of `a`, 16, and
+/// the half terminal of `b` outside its block, 3; the block starts there, on the grid of 8; then its 40, the half terminal of
+/// its output, 3, and a channel of 16; a character is 6.02 wide (1233 / 2048 of the size of 10).
+/// - From a hole, `item` taken: `item2` is 30.1 wide, so the block starts at 69.1, 72 on the grid, and the frame takes 131, 136
+///   on the grid. The word `item`, 24.08, would give 63.08, 64, then 123, 128. The title `for item2 in ?` takes 108.29.
+/// - From the wire of `xs`: `x` is 6.02 wide, as `a`, so 45.02, 48, then 107, 112, where the word `item` would give 128. The
+///   title `for x in xs` takes 90.23.
+///
+/// The block where it stands asks for less, 104: from 120, 35 left of its 160 on the grid, to 224, its right edge, 200, then 3
+/// and 16.
+#[test]
+fn a_for_drawn_around_a_node_has_the_width_that_the_name_of_its_element_needs() {
+    let before = "labcraft 1\n\nfn h(a: f64, item: f64, xs: [f64]) -> () {\n    b = g(a)\n}\n\nlayout {\n    node b at (160, 160)\n}\n";
+    let taken = BTreeSet::from(["a", "b", "item", "xs"].map(str::to_owned));
+    let of_a_hole = labcraft_diagram::Head::of_a_hole(labcraft_diagram::StructureKind::For, &taken);
+    let on_a_wire = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &taken);
+    for (head, over, title, width) in [(of_a_hole, "?", "for item2 in ?", 136), (on_a_wire, "xs", "for x in xs", 112)] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", before);
+        let drawing = drawn(&mut session, "h.lcf", before);
+        let (ox, oy) = drawing.bodies[0].origin;
+        let seen = labcraft_diagram::surrounding(&drawing, &head, 0, (ox + 17_600, oy + 4_000), (ox + 17_600, oy + 40_000)).unwrap();
+        let names: Vec<&str> = seen.nodes.iter().map(|&node| drawing.placed[node].name.as_str()).collect();
+        let (at, size) = (seen.at(), seen.size());
+        assert_eq!((names.as_slice(), at.0, size.0), (&["b"][..], 120, width), "{title}");
+        let params = json!({ "file": "h.lcf", "kind": "for", "over": over, "nodes": names, "at": [at.0, at.1], "size": [size.0, size.1] });
+        let result = ok(&mut session, "structure.surround", params);
+        let after = text(&memory, "/p/h.lcf");
+        assert!(after.contains(&format!(" = {title} {{")), "{title}: {after}");
+        let written = (&result["names"]["at"], &result["names"]["size"]);
+        assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "{title}: {after}");
+        // The frame asks for no less: the size previewed is the least that holds the node.
+        let drawing = drawn(&mut session, "h.lcf", &after);
+        let least = drawing.placed.iter().find(|placed| !placed.holds.is_empty()).unwrap().least;
+        assert_eq!(least.0, width * 100, "{title}: {after}");
     }
 }
 

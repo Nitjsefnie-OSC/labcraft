@@ -926,7 +926,7 @@ fn structures(ui: &mut egui::Ui, search: &str, grid: bool, theme: labcraft_edito
                 ui.add(egui::Label::new(RichText::new(word).monospace()).selectable(false).sense(sense))
             };
             if response.drag_started() {
-                response.dnd_set_drag_payload(labcraft_editor::NewStructure::of_a_hole(kind));
+                response.dnd_set_drag_payload(kind);
             }
             if response.dragged() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

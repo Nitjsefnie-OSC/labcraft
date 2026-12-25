@@ -8,7 +8,7 @@ use labcraft_diagram::{FIRST_EVENT, Head, StructureKind};
 use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_type};
 use labcraft_editor::insertion::{Catalog, Wanted};
 use labcraft_editor::sources::with_value;
-use labcraft_editor::{InFrame, NewStructure};
+use labcraft_editor::{InFrame, NewStructure, fresh};
 use labcraft_types::{FitKey, Unit};
 use serde_json::{Value, json};
 
@@ -96,17 +96,17 @@ fn is_named(ty: &str) -> bool {
 }
 
 /// The structure of `kind` chosen from a wire of the value `from`, as a command names it, of the type of `wanted`: its
-/// title, its tabs and what it reads, for the tool of two points.
+/// title, its tabs and what it reads, for the tool of two points. The names it gives leave those `taken` (N-14).
 pub fn on_a_wire(kind: StructureKind, from: &str, wanted: &Wanted, catalog: &Catalog, library: &str, taken: &BTreeSet<String>) -> NewStructure {
     // `n.err` gets the name of its output.
     let name = from.rsplit('.').next().unwrap_or(from);
-    let on = |reads: &str, arms: &[String], from: String| NewStructure { head: Head::on(kind, reads, arms), reads: Some(from) };
+    let on = |reads: &str, arms: &[String], from: String| NewStructure { head: Head::on(kind, reads, arms, taken), reads: Some(from) };
     match kind {
         StructureKind::Match => on(name, &arms(wanted, catalog, library, taken), from.to_owned()),
         StructureKind::Handle => on(name, &[], from.to_owned()),
-        StructureKind::For => on(&format!("{} in {name}", element_of(name)), &[], from.to_owned()),
+        StructureKind::For => on(&format!("{} in {name}", fresh(element_of(name), taken)), &[], from.to_owned()),
         StructureKind::Events => on(name, &[with_value(name, taken)], with_value(from, taken)),
-        StructureKind::Loop => NewStructure::of_a_hole(kind),
+        StructureKind::Loop => NewStructure::of_a_hole(kind, taken),
     }
 }
 
@@ -267,9 +267,27 @@ mod tests {
         );
     }
 
+    /// The head of a structure chosen from a wire is the one that `structure.surround` writes (notation 2.7, "The preview is
+    /// the frame itself"). By hand from commands.md 9.6 and N-14: `readings` gives the element `reading`, `reading2` when
+    /// `reading` is taken; the last arm of a `handle` binds `other`, `other2` when `other` is taken, and its tab says that name
+    /// alone (notation 5.2).
+    #[test]
+    fn a_for_and_a_handle_chosen_from_a_wire_number_the_names_they_give_when_taken() {
+        let head = |kind, from: &str, key, ty: &str, taken: &[&str]| {
+            let taken: BTreeSet<String> = taken.iter().map(|&name| name.to_owned()).collect();
+            on_a_wire(kind, from, &wire(key, ty), &catalog(), "", &taken).head
+        };
+        let title = |taken: &[&str]| head(StructureKind::For, "readings", None, "[f64]", taken).title;
+        assert_eq!(title(&["readings"]), "for reading in readings");
+        assert_eq!(title(&["readings", "reading"]), "for reading2 in readings");
+        let handle = |taken: &[&str]| head(StructureKind::Handle, "fault", Some(FitKey::Error), "error", taken);
+        assert_eq!((handle(&["fault"]).title.as_str(), handle(&["fault"]).tabs.join(" ")), ("handle fault", "ok other".to_owned()));
+        assert_eq!(handle(&["fault", "other"]).tabs, ["ok", "other2"]);
+    }
+
     #[test]
     fn the_two_corners_send_the_place_the_size_and_the_frame() {
-        let hole = NewStructure::of_a_hole;
+        let hole = |kind| NewStructure::of_a_hole(kind, &BTreeSet::new());
         let within = InFrame { inside: Some("m".to_owned()), arm: Some("_".to_owned()) };
         assert_eq!(
             surround("f.lcf", &hole(StructureKind::Loop), &[], &within, (40, 80), (160, 96)),

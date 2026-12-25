@@ -5,6 +5,8 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use labcraft_format::fresh;
+
 use crate::Family;
 use crate::graph::StructureKind;
 use crate::place::{TerminalLabel, body_header, body_top, label_zone};
@@ -35,22 +37,24 @@ pub struct Head {
 }
 
 impl Head {
-    /// That of a structure that starts from a hole (notation 2.7).
-    pub fn of_a_hole(kind: StructureKind) -> Head {
-        let (title, tabs): (_, &[&str]) = match kind {
-            StructureKind::Match => ("match ?", &["other"]),
-            StructureKind::Handle => ("handle ?", &["ok", "other"]),
-            StructureKind::For => ("for item in ?", &[]),
-            StructureKind::Loop => ("loop", &[]),
-            StructureKind::Events => ("events", &[FIRST_EVENT]),
+    /// That of a structure that starts from a hole (notation 2.7). The element of a `for` and the error of a `handle` are
+    /// numbered when `taken` holds their names (N-14), as `structure.surround` numbers them.
+    pub fn of_a_hole(kind: StructureKind, taken: &BTreeSet<String>) -> Head {
+        let (title, tabs) = match kind {
+            StructureKind::Match => ("match ?".to_owned(), vec![other_tab(None)]),
+            StructureKind::Handle => ("handle ?".to_owned(), vec!["ok".to_owned(), other_tab(Some(&fresh(OTHER, taken)))]),
+            StructureKind::For => (format!("for {} in ?", fresh("item", taken)), Vec::new()),
+            StructureKind::Loop => ("loop".to_owned(), Vec::new()),
+            StructureKind::Events => ("events".to_owned(), vec![FIRST_EVENT.to_owned()]),
         };
-        Head { kind, title: title.to_owned(), tabs: tabs.iter().map(|&tab| tab.to_owned()).collect(), channel: false }
+        Head { kind, title, tabs, channel: false }
     }
 
     /// That of a structure that reads a value: `reads`, what its title writes after its keyword (`state`, `reading in
-    /// readings`); `arms`, the patterns of its arms as the text writes them, none for those it has from a hole.
-    pub fn on(kind: StructureKind, reads: &str, arms: &[String]) -> Head {
-        let hole = Head::of_a_hole(kind);
+    /// readings`); `arms`, the patterns of its arms as the text writes them, none for those it has from a hole, which leave
+    /// the names `taken`.
+    pub fn on(kind: StructureKind, reads: &str, arms: &[String], taken: &BTreeSet<String>) -> Head {
+        let hole = Head::of_a_hole(kind, taken);
         let title = match kind {
             StructureKind::Loop | StructureKind::Events => hole.title,
             StructureKind::Match | StructureKind::Handle | StructureKind::For => format!("{} {reads}", kind.keyword()),
@@ -64,6 +68,11 @@ impl Head {
     fn binds(&self) -> usize {
         let written = self.tabs.iter().filter_map(|tab| tab.split_once('(')).map(|(_, values)| values.split(',').count()).max().unwrap_or(0);
         if self.kind == StructureKind::Handle { written.max(1) } else { written }
+    }
+
+    /// The name of the element of a `for`, which its title writes: `reading` in `for reading in readings`.
+    fn element(&self) -> Option<&str> {
+        self.title.split(' ').nth(1).filter(|_| self.kind == StructureKind::For)
     }
 
     /// The width that its title and its tabs need.
@@ -206,7 +215,8 @@ pub fn surrounding(drawing: &Drawing, head: &Head, body: usize, from: (i64, i64)
     // What the automatic placement of the body needs, which no size goes under (spec 11): across, its title, and the names
     // on its two edges around its widest node; down, the terminals of its edges a place apart, and with nodes a place more,
     // since the wires are straightened.
-    let mut across = head.width().max(crossing.entering_zone(kind) + channel_width(1) + names) + 2 * margin;
+    let entering = crossing.entering_zone(head.element());
+    let mut across = head.width().max(entering + channel_width(1) + names) + 2 * margin;
     let terminals = crossing.terminals(kind, head.binds());
     let down = match (terminals, widest) {
         (0, _) => above + below,
@@ -215,7 +225,7 @@ pub fn surrounding(drawing: &Drawing, head: &Head, body: usize, from: (i64, i64)
     };
     if let Some((reach, widest)) = widest {
         // Its block on the grid, as the column of a node is (notation 2.2).
-        let start = size::up(crossing.entering_zone(kind) + channel(&crossing.entering) + reach);
+        let start = size::up(entering + channel(&crossing.entering) + reach);
         across = across.max(margin + start + widest + after);
     }
     right = right.max(left + up_to(across));
@@ -269,9 +279,9 @@ impl Crossing {
         Crossing { entering: widths(entering), leaving: widths(leaving) }
     }
 
-    /// What the names on the left of the body take: those of the values that enter, and in a `for` that of its clause.
-    fn entering_zone(&self, kind: StructureKind) -> i64 {
-        let clause = (kind == StructureKind::For).then(|| TerminalLabel::new("item", None, None).width());
+    /// What the names on the left of the body take: those of the values that enter, and in a `for` that of its `element`.
+    fn entering_zone(&self, element: Option<&str>) -> i64 {
+        let clause = element.map(|name| TerminalLabel::new(name, None, None).width());
         label_zone(self.entering.iter().copied().chain(clause).max())
     }
 

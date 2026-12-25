@@ -3301,7 +3301,8 @@ impl Ide {
             return;
         }
         if let Some(drawn) = self.drawn.get_mut(function) {
-            drawn.canvas.draw_structure(labcraft_editor::NewStructure::of_a_hole(kind), None);
+            let new = labcraft_editor::NewStructure::of_a_hole(kind, &drawn.canvas.names_taken());
+            drawn.canvas.draw_structure(new, None);
         }
     }
 
@@ -3738,11 +3739,12 @@ impl Ide {
             insert::Closed::Picked(insert::Picked::Structure(kind)) => {
                 let library = structures::library_of(&list.file);
                 if let Some(drawn) = self.drawn.get_mut(&list.function) {
+                    let taken = drawn.canvas.names_taken();
                     let new = match &list.quick.source {
                         labcraft_editor::Source::Terminal { name, wanted, .. } | labcraft_editor::Source::Node { name, wanted } => {
-                            structures::on_a_wire(kind, name, wanted, &catalog, &library, &drawn.canvas.names_taken())
+                            structures::on_a_wire(kind, name, wanted, &catalog, &library, &taken)
                         }
-                        _ => labcraft_editor::NewStructure::of_a_hole(kind),
+                        _ => labcraft_editor::NewStructure::of_a_hole(kind, &taken),
                     };
                     drawn.canvas.draw_structure(new, Some(list.quick.screen));
                 }

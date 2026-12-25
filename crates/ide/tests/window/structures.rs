@@ -482,6 +482,66 @@ fn a_structure_of_the_palette_is_clicked_or_dragged() {
     assert!(text_of(&harness, path()).contains("    node #loop_node at (240, 304)\n"));
 }
 
+/// Whether the canvas paints the title `title`: that of a preview is in the shapes alone, not in the tree of AccessKit.
+fn paints(harness: &Harness<'_, State>, title: &str) -> bool {
+    harness.output().shapes.iter().any(|found| matches!(&found.shape, egui::Shape::Text(text) if text.galley.text() == title))
+}
+
+/// The structure taken as the tool, drawn from one corner towards another on the empty canvas, is previewed under `title`;
+/// then Escape gives the tool up.
+fn previews(harness: &mut Harness<'_, State>, title: &str) {
+    let (from, to) = (unit(harness, EMPTY), unit(harness, (320.0, 340.0)));
+    click_at(harness, from, Modifiers::NONE);
+    harness.input_mut().events.push(egui::Event::PointerMoved(to));
+    steps(harness, 2);
+    assert!(says(harness, "for: click the second corner"), "{title}: the first corner is put");
+    assert!(paints(harness, title), "{title}: the title previewed");
+    key(harness, Key::Escape);
+}
+
+/// Each way to a new `for` previews the title that `structure.surround` writes (notation 2.7, "The preview is the frame
+/// itself"): the list on the empty canvas, a wire, a click on the tile of `Palette` and a drag of that tile. By hand from
+/// commands.md 9.6 and N-14: the element is named `item`, from a hole and from `all`, a name without a final `s`; the
+/// function has an input `item`, so `item2`.
+#[test]
+fn each_way_to_a_new_for_previews_its_element_numbered() {
+    let text = H.replace("    raw: f64,\n", "    raw: f64,\n    item: f64,\n");
+    let mut harness = on(&format!("{text}{LAYOUT}"), Prefs::default());
+    choose(&mut harness, "for");
+    previews(&mut harness, "for item2 in ?");
+    let (start, _) = canvas_element(&harness, "input all, [f64]");
+    let to = unit(&harness, EMPTY);
+    drag_from(&mut harness, start, to);
+    // The structure that the wire keeps is chosen.
+    key(&mut harness, Key::Enter);
+    previews(&mut harness, "for item2 in all");
+    let tab = harness.query_all_by_label("Palette").map(|node| node.rect().center()).next().unwrap();
+    click_at(&mut harness, tab, Modifiers::NONE);
+    steps(&mut harness, 3);
+    let tile = |harness: &Harness<'_, State>| {
+        let node = harness.query_all_by_label("for").find(|node| node.accesskit_node().role() == egui::accesskit::Role::Button);
+        node.expect("the tile of `for`").rect().center()
+    };
+    let start = tile(&harness);
+    click_at(&mut harness, start, Modifiers::NONE);
+    previews(&mut harness, "for item2 in ?");
+    assert!(!paints(&harness, "for item2 in ?"), "Escape gave the tool up");
+    // The drag, held over the canvas before its drop.
+    let (start, to) = (tile(&harness), unit(&harness, EMPTY));
+    let button = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    harness.input_mut().events.extend([egui::Event::PointerMoved(start), button(start, true)]);
+    steps(&mut harness, 1);
+    for at in [start + (to - start) / 2.0, to] {
+        harness.input_mut().events.push(egui::Event::PointerMoved(at));
+        steps(&mut harness, 2);
+    }
+    assert!(paints(&harness, "for item2 in ?"), "the title previewed by the drag");
+    shot(&mut harness, "structure_dragged");
+    harness.input_mut().events.push(button(to, false));
+    steps(&mut harness, 5);
+    assert_eq!(without(&harness, "    #for_node: _ = for item2 in ? {}\n"), text, "written under the title previewed");
+}
+
 /// "Make it a carry" of the context menu of the notch of `k` on a `for` (notation 2.6, #785), the example of the issue: the
 /// text written by hand from spec 6.2, R-3 and N-14, in one step that undo takes back byte for byte.
 #[test]
