@@ -140,7 +140,7 @@ fn designates(edit: &Edit, function: &Function, node: &NodeRef, loc: &Loc) -> bo
     let bears = scope::statement(function, loc).is_some_and(|statement| refs::bears(statement, wanted, node.is_label));
     bears && {
         let parsed = NodeName { text: text.to_owned(), is_label: node.is_label, line: None };
-        refs::find_nodes(edit, function, &parsed).as_slice() == [loc.clone()]
+        refs::designates(edit, function, &parsed, loc)
     }
 }
 

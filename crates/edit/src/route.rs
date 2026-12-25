@@ -37,18 +37,16 @@ fn plain(input: &str) -> String {
     }
 }
 
-/// Whether two names of nodes of `edit` name the same node: the same text, or the label and the name of the line of one
-/// node (spec 11).
+/// Whether two names name the same node of `edit`: the same text, or `a`, which names one line, and `b`, which designates that node
+/// as an entry of `layout` would (spec 11). The drawing names a node by its line, `@6`, when another line has its name
+/// (commands.md 9.2).
 fn same_node(edit: &Edit, a: &str, b: &str) -> bool {
     if a == b {
         return true;
     }
     let Ok(function) = edit.body_function() else { return false };
-    let found = |text: &str| match refs::find_nodes(edit, function, &NodeName::parse(text)).as_slice() {
-        [one] => Some(one.clone()),
-        _ => None,
-    };
-    found(a).is_some_and(|loc| found(b) == Some(loc))
+    let found = refs::find_nodes(edit, function, &NodeName::parse(a));
+    matches!(found.as_slice(), [one] if refs::designates(edit, function, &NodeName::parse(b), one))
 }
 
 /// The wires drawn that `value -> node.input` names in `edit`: the input left out, every wire of that value to that node;

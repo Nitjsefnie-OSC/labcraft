@@ -2,6 +2,8 @@
 //! `@N`, the line where it starts; an input as the end of a wire, a wire by `value -> node` or `value -> node.input`, a
 //! terminal by `output x`.
 
+use std::collections::HashSet;
+
 use labcraft_graph::{Function, Statement, StatementKind, Terminal};
 use labcraft_types::Name;
 
@@ -144,6 +146,17 @@ pub(crate) fn find_nodes(edit: &Edit, function: &Function, name: &NodeName) -> V
         .into_iter()
         .filter(|loc| scope::statement(function, loc).is_some_and(|statement| bears(statement, wanted, name.is_label)))
         .collect()
+}
+
+/// Whether `name` designates in the `layout` section the node at `loc`, which it names, and no other (spec 11). Another line of the
+/// name leaves it to that node when it only gives a new name ([`scope::only_names`]) or has a label, by which alone the section
+/// designates it.
+pub(crate) fn designates(edit: &Edit, function: &Function, name: &NodeName, loc: &Loc) -> bool {
+    let found = find_nodes(edit, function, name);
+    let values = if found.len() > 1 { scope::value_names(function) } else { HashSet::new() };
+    let by_name = !name.is_label && name.line.is_none();
+    let leaves = |statement: &Statement| (by_name && statement.label.is_some()) || scope::only_names(statement, &values);
+    found.contains(loc) && found.iter().all(|other| other == loc || scope::statement(function, other).is_some_and(leaves))
 }
 
 /// Whether `statement` bears the name `wanted`: as its label when `is_label`, else as the name of its line, which a
