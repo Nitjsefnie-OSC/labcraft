@@ -54,7 +54,8 @@ impl Head {
 
     /// That of a structure that reads a value: `reads`, what its title writes after its keyword (`state`, `reading in
     /// readings`), the element of a `for` already numbered; `arms`, the patterns of its arms as the text writes them, none for
-    /// those it has from a hole; `taken` numbers only the names of the arms from a hole.
+    /// those it has from a hole; `taken` numbers only the names of the arms from a hole. The unit of an element is for the
+    /// caller to set.
     pub fn on(kind: StructureKind, reads: &str, arms: &[String], taken: &BTreeSet<String>) -> Head {
         let hole = Head::of_a_hole(kind, taken);
         let title = match kind {
@@ -72,9 +73,11 @@ impl Head {
         if self.kind == StructureKind::Handle { written.max(1) } else { written }
     }
 
-    /// The name of the element of a `for`, which its title writes: `reading` in `for reading in readings`.
-    fn element(&self) -> Option<&str> {
-        self.title.split(' ').nth(1).filter(|_| self.kind == StructureKind::For)
+    /// The label of the terminal of the element of a `for`: the name that its title writes, `reading` in `for reading in
+    /// readings`, and its unit.
+    fn element(&self) -> Option<TerminalLabel> {
+        let name = self.title.split(' ').nth(1).filter(|_| self.kind == StructureKind::For)?;
+        Some(TerminalLabel::new(name, self.unit.as_deref(), None))
     }
 
     /// The width that its title and its tabs need.
@@ -281,10 +284,10 @@ impl Crossing {
         Crossing { entering: widths(entering), leaving: widths(leaving) }
     }
 
-    /// What the names on the left of the body take: those of the values that enter, and in a `for` that of its `element`.
-    fn entering_zone(&self, element: Option<&str>) -> i64 {
-        let clause = element.map(|name| TerminalLabel::new(name, None, None).width());
-        label_zone(self.entering.iter().copied().chain(clause).max())
+    /// What the names on the left of the body take, each with its unit: those of the values that enter, and in a `for` that
+    /// of its `element`.
+    fn entering_zone(&self, element: Option<TerminalLabel>) -> i64 {
+        label_zone(self.entering.iter().copied().chain(element.map(|label| label.width())).max())
     }
 
     /// What the names on the right of the body take: those of its outputs, and in a `loop` its `until` with its hole.

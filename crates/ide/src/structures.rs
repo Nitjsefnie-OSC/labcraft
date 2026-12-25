@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 
 use labcraft_diagram::{FIRST_EVENT, Head, StructureKind};
-use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_type};
+use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_type, unit_of_number};
 use labcraft_editor::insertion::{Catalog, Wanted};
 use labcraft_editor::sources::with_value;
 use labcraft_editor::{InFrame, NewStructure, fresh};
-use labcraft_types::{FitKey, Unit};
+use labcraft_types::{FitKey, Limits, Unit};
 use serde_json::{Value, json};
 
 /// The library of a file of the project, by its folder (`stations.psu` for `stations/psu/read.lcf`); empty at the root.
@@ -96,26 +96,46 @@ fn is_named(ty: &str) -> bool {
 }
 
 /// The structure of `kind` chosen from a wire of the value `from`, as a command names it, of the type of `wanted`: its
-/// title, its tabs and what it reads, for the tool of two points. The names it gives leave those `taken` (N-14).
+/// title, its tabs and what it reads, for the tool of two points. `named`: the name that the value has, none for an output
+/// without one, which the command names first (commands.md 9.6). The names given, that one too, leave those `taken` (N-14).
 pub fn on_a_wire(
     kind: StructureKind,
     from: &str,
-    _named: Option<&str>,
+    named: Option<&str>,
     wanted: &Wanted,
     catalog: &Catalog,
     library: &str,
     taken: &BTreeSet<String>,
 ) -> NewStructure {
-    // `n.err` gets the name of its output.
-    let name = from.rsplit('.').next().unwrap_or(from);
-    let on = |reads: &str, arms: &[String], from: String| NewStructure { head: Head::on(kind, reads, arms, taken), reads: Some(from) };
+    let mut taken = taken.clone();
+    let name = match (named, from.rsplit_once('.')) {
+        (Some(name), _) => name.to_owned(),
+        // `n.err` gets the name of its output.
+        (None, Some((_, output))) => {
+            let name = fresh(output, &taken);
+            taken.insert(name.clone());
+            name
+        }
+        (None, None) => from.to_owned(),
+    };
+    let on = |reads: &str, arms: &[String], from: String| NewStructure { head: Head::on(kind, reads, arms, &taken), reads: Some(from) };
     match kind {
-        StructureKind::Match => on(name, &arms(wanted, catalog, library, taken), from.to_owned()),
-        StructureKind::Handle => on(name, &[], from.to_owned()),
-        StructureKind::For => on(&format!("{} in {name}", fresh(element_of(name), taken)), &[], from.to_owned()),
-        StructureKind::Events => on(name, &[with_value(name, taken)], with_value(from, taken)),
-        StructureKind::Loop => NewStructure::of_a_hole(kind, taken),
+        StructureKind::Match => on(&name, &arms(wanted, catalog, library, &taken), from.to_owned()),
+        StructureKind::Handle => on(&name, &[], from.to_owned()),
+        StructureKind::For => {
+            let mut new = on(&format!("{} in {name}", fresh(element_of(&name), &taken)), &[], from.to_owned());
+            new.head.unit = unit_of_element(&wanted.text);
+            new
+        }
+        StructureKind::Events => on(&name, &[with_value(&name, &taken)], with_value(from, &taken)),
+        StructureKind::Loop => NewStructure::of_a_hole(kind, &taken),
     }
+}
+
+/// The unit of what the array of type `array` holds, `V` for `[f64[V]]`: none for an array of two dimensions, whose element is
+/// a row.
+fn unit_of_element(array: &str) -> Option<String> {
+    unit_of_number(array.strip_prefix('[')?.strip_suffix(']')?, &Limits::default())
 }
 
 /// The parameters of `structure.surround` for a structure drawn by its two corners (commands.md 9.6): around `nodes`, in

@@ -65,7 +65,7 @@ pub use block::BlockAt;
 pub use default::{DefaultReading, default_reading};
 pub use extract::extract;
 pub use follow::{Followed, follow_renames};
-pub use form::{Form, FormKind, Member, keep_unit, type_form, with_unit};
+pub use form::{Form, FormKind, Member, keep_unit, type_form, unit_of_number, with_unit};
 pub use fragment::MAX_FRAGMENT;
 pub use frame::Within;
 pub use members::{members_of, unknown_member, uses_unknown};

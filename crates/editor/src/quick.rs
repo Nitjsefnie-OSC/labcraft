@@ -95,6 +95,15 @@ pub(crate) fn frame_point(drawing: &Drawing, unit: Pos2) -> (i64, i64) {
     (snap(unit.x - origin.0 as f32 / 100.0), snap(unit.y - origin.1 as f32 / 100.0))
 }
 
+/// The terminal that gives the value that a command names `from`, by its index in [`Drawing::ports`].
+fn port_named(drawing: &Drawing, from: &str) -> Option<usize> {
+    let of_node = |port: &labcraft_diagram::Port| {
+        let node = port.placed.and_then(|placed| drawing.placed.get(placed))?;
+        (from.strip_prefix(node.name.as_str())?.strip_prefix('.')? == port.caption).then_some(())
+    };
+    drawing.ports.iter().position(|port| !port.input && !port.name.is_empty() && (port.name == from || of_node(port).is_some()))
+}
+
 impl Canvas {
     /// Quick insertion at `unit`, from nothing: the whole list, the node in the frame under it.
     pub(crate) fn quick_at(&self, drawing: &Drawing, visible: &dyn Fn(Option<usize>) -> bool, unit: Pos2, paste: bool) -> Quick {
@@ -117,12 +126,15 @@ impl Canvas {
     /// The value that a command names `from`, with its type: none when no wire starts from it.
     pub fn value_named(&self, from: &str) -> Option<Wanted> {
         let drawing = self.drawing.as_ref()?;
-        let of_node = |port: &labcraft_diagram::Port| {
-            let node = port.placed.and_then(|placed| drawing.placed.get(placed))?;
-            (from.strip_prefix(node.name.as_str())?.strip_prefix('.')? == port.caption).then_some(())
-        };
-        let port = drawing.ports.iter().position(|port| !port.input && !port.name.is_empty() && (port.name == from || of_node(port).is_some()))?;
-        Wanted::of_port(drawing, port)
+        Wanted::of_port(drawing, port_named(drawing, from)?)
+    }
+
+    /// The name that the value that a command names `from` has: `y` for `y.result`, as a command names it when two values of
+    /// one body are named `y` (commands.md 9.2). None for an output without a name.
+    pub fn name_of_value(&self, from: &str) -> Option<String> {
+        let drawing = self.drawing.as_ref()?;
+        let port = drawing.ports.get(port_named(drawing, from)?)?;
+        (!port.value.is_empty()).then(|| port.value.clone())
     }
 
     /// The names that a name given by a gesture leaves (N-14): those that the drawing shows, those that a line binds and
