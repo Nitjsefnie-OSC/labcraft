@@ -107,3 +107,51 @@ fn a_wire_from_a_field_is_judged_by_its_type() {
     let name = crate::wiring::Wiring::field(&drawing, from, fields[0].clone(), Pos2::ZERO).unwrap();
     assert!(matches!(name.drop_on(&drawing, to, crate::wiring::Rules::default()), Some(crate::wiring::Drop::Refused(_))));
 }
+
+/// Notation 2.7: the pill of a field that a line reads (`low = step.low`) opens the same list, on the fields of the value where the
+/// wire starts, the field shown chosen by its path; the one picked is written at the reader, by the path from that value: inside a
+/// structure, that of the notch. Where a loop binds the first name of that path for itself, it would read another value (R-3): the
+/// click says so. It says too that no list opens before an edge, where only the line outside reads the field.
+#[test]
+fn a_click_on_the_pill_of_a_second_name_opens_the_fields_of_its_value() {
+    let bench = "labcraft 1\n\ntype Bench = struct { step: Step }\n";
+    let hidden = "`step` cannot be seen from there: a value of the same name hides it (R-3)";
+    let on_an_edge = "The line that gives a second name reads this field: change it in the view `Text`";
+    let one = |lines: &str, read: &str| format!("    {lines}\n    over = core.gt(volts, {read})\n");
+    let looped = |outside: &str, bound: &str, inside: &str, read: &str| {
+        format!("{outside}    over = for {bound} in xs {{\n{inside}        t = core.gt({bound}, {read})\n        collect t\n    }}\n")
+    };
+    let rows: [(&str, String, &str, &str, Result<&str, &str>); 7] = [
+        ("step: Step, volts: f64[V]", one("low = step.low", "low"), "over.b", "low", Ok("step")),
+        ("step: Step, volts: f64[V]", one("s = step", "s.low"), "over.b", "low", Ok("step")),
+        ("bench: Bench, volts: f64[V]", one("s = bench.step", "s.low"), "over.b", "step.low", Ok("bench")),
+        ("step: Step, xs: [f64[V]]", looped("", "x", "        low = step.low\n", "low"), "t.b", "low", Ok("step")),
+        ("bench: Bench, xs: [f64[V]]", looped("    s = bench.step\n", "x", "", "s.low"), "t.b", "low", Ok("bench.step")),
+        ("step: Step, xs: [f64[V]]", looped("    s = step\n", "step", "", "s.low"), "t.b", "low", Err(hidden)),
+        ("step: Step, xs: [f64[V]]", looped("    low = step.low\n", "x", "", "low"), "", "low", Err(on_an_edge)),
+    ];
+    for (signature, body, to, field, expected) in rows {
+        let ty = if signature.contains("xs") { "[bool]" } else { "bool" };
+        let main = format!("labcraft 1\n\nuse core\n\nfn main({signature}) -> (over: {ty}) {{\n{body}}}\n");
+        let ctx = context();
+        install_fonts(&ctx);
+        let mut canvas = Canvas::new();
+        let view = ViewState { fields: true, ..ViewState::default() };
+        let drawing = drawing_of(&[("main.lcf", &main), ("Step.lct", STEP), ("Bench.lct", bench)], &view);
+        canvas.set_drawing(drawing.clone(), false);
+        canvas.set_viewport(1.0, Vec2::ZERO);
+        frame_shown(&ctx, &mut canvas, 0.0, Vec::new(), &on_wire());
+        let input = drawing.ports.iter().find(|port| port.input && port.name == to && !port.field.is_empty());
+        assert_eq!(input.map(|port| port.field.as_str()), Some(field), "{main}");
+        let (x, y, width, height) = input.and_then(|port| port.pill).unwrap();
+        let intents = tap(&ctx, &mut canvas, Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0, 1.0);
+        match (expected, intents.as_slice()) {
+            (Ok(from), [Intent::ListFields { offers, wire, current }]) => {
+                assert_eq!(**wire, wiring_of(from, to, true), "{main}");
+                assert!(current == field && offers.iter().any(|offer| offer.path == field && offer.fits()), "{offers:?}\n{main}");
+            }
+            (Err(why), [Intent::Say(said)]) => assert_eq!(said, why, "{main}"),
+            _ => panic!("{intents:?}\n{main}"),
+        }
+    }
+}
