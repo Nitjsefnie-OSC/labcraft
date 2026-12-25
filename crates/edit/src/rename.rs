@@ -159,7 +159,7 @@ pub(crate) fn by_label(edit: &mut Edit, line_name: Name, label: Name) {
 
 /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at a node of that name: the
 /// value `from` goes there, by the line `y = from` or an element of `y = [from, …]`, or as the output `y` of a node (spec 11).
-fn ends_at_output(function: &Function, from: &TerminalRef, to: &TerminalRef) -> bool {
+pub(crate) fn ends_at_output(function: &Function, from: &TerminalRef, to: &TerminalRef) -> bool {
     let output = to.node.name;
     if from.node.is_label || !function.signature.outputs.iter().any(|found| found.name == output) {
         return false;

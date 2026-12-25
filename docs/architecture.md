@@ -2174,8 +2174,9 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   where it reads it (R-3), gives a suffix to each name of a line and each label already taken in the function, and to each
   value, bound by a line or by the head of a structure, whose name R-1 refuses to it (a library, a type, an element), free of
   every name of the fragment (N-14), in one pass, moves its `node` and `wire` entries so that the top-left corner of its
-  nodes is at `at`, and adds the `use` lines whose library the text names. Both find the nodes through one index of how
-  `layout` names them, so that each stays near linear in the size of the function.
+  nodes is at `at`, and adds the `use` lines whose library the text names. Both find the nodes through one index of the
+  lines by their label and their name, and through it those that the entries of `layout` name (spec 11: a line that only gives a
+  new name leaves the name to a node), so that each stays near linear in the size of the function.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it

@@ -3,15 +3,15 @@
 //! that an agent, a text editor or a message reads it; what the selection reads from outside it is left out, or gets a
 //! hole (9.1), and what the fragment names that the function has already gets a suffix (N-14).
 //!
-//! Each runs in a time near linear in the size of the function: the nodes are found by how `layout` names them through
-//! one index, and the renames of a paste are one pass.
+//! Each runs in a time near linear in the size of the function: the nodes, and those that the entries of `layout` name, are found
+//! through one index of the lines, and the renames of a paste are one pass.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_format::{Lexer, NAMELESS, TokenKind, canonicalize, read};
 use labcraft_graph::{
     Arg, Attached, Body, Decl, File, Function, Layout, LayoutItem, LayoutKind, NodeRef, Operand, OrderRef, Rhs, Signature, Statement, StatementKind,
-    Target, Use,
+    Target, TerminalRef, Use,
 };
 use labcraft_types::{Name, Report};
 
@@ -22,6 +22,7 @@ use crate::model::Edit;
 use crate::names::{fresh, fresh_copy, taken};
 use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots, value_places, value_slots};
 use crate::refs::{NodeName, node};
+use crate::rename::ends_at_output;
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::{EditError, Edited, Judge, MAX_COORDINATE, Point, Renamed};
 
@@ -35,8 +36,8 @@ fn too_large(parameter: &'static str) -> EditError {
     EditError::new("file.too_large", format!("the text of the fragment is over the limit of {MAX_FRAGMENT} bytes")).of(parameter)
 }
 
-/// The statements of a function by how the `layout` section names a node (spec 11): by its label, or by the name of
-/// its line, each with every statement that bears it. A `collect` or an `until` is no node.
+/// The statements of a function by their label, or by the name of their line, each with every statement that bears it. A `collect`
+/// or an `until` is no node.
 pub(crate) type Index = HashMap<(bool, Name), Vec<Loc>>;
 
 pub(crate) fn index(function: &Function) -> Index {
@@ -55,7 +56,20 @@ pub(crate) fn index(function: &Function) -> Index {
     found
 }
 
-/// The one statement that a node of `layout` names, if it names one.
+/// `index` as the entries of `layout` read it (spec 11): of several lines of one name, a line that only gives a new name or that has
+/// a label leaves the name to the others, as [`crate::refs::designates`] says. A command that is given that name reads `index`,
+/// where it names several lines.
+pub(crate) fn entry_index(function: &Function, index: &Index) -> Index {
+    let values = scope::value_names(function);
+    let mut found = index.clone();
+    for ((is_label, _), locs) in found.iter_mut().filter(|(_, locs)| locs.len() > 1) {
+        let keeps = |line: &Statement| (*is_label || line.label.is_none()) && !scope::only_names(line, &values);
+        locs.retain(|loc| scope::statement(function, loc).is_some_and(keeps));
+    }
+    found
+}
+
+/// The one statement that `node` names in an index, if it names one.
 pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> {
     match index.get(&(node.is_label, node.name)).map(Vec::as_slice) {
         Some([one]) => Some(one),
@@ -63,7 +77,14 @@ pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> 
     }
 }
 
-/// How the `layout` section names the node at `loc`, as `layout::designation` does, through the index.
+/// The node where the `wire` entry `from -> to` ends, through `index` and its [`entry_index`]. Of several lines of the name of `to`,
+/// none when the entry ends at the output of the function that has that name.
+pub(crate) fn end_of<'i>(function: &Function, index: &'i Index, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<&'i Loc> {
+    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|_| !ends_at_output(function, from, to)))
+}
+
+/// How the `layout` section names the node at `loc`, as `layout::designation` does, through the index; through an [`entry_index`],
+/// also by a name that other lines leave to the node.
 pub(crate) fn designated(index: &Index, function: &Function, loc: &Loc) -> Option<Designation> {
     let statement = scope::statement(function, loc)?;
     if let Some(label) = statement.label {
@@ -295,6 +316,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
         .collect();
     let labels_inside: HashSet<Name> = scope::labels(function).into_iter().filter(|(_, loc)| held.contains(loc)).map(|(label, _)| label).collect();
 
+    let entries_of = entry_index(function, &nodes_of);
     // The entries of `layout` of what is copied, each read once: the place and the view of a node, the route of a wire
     // between the nodes selected or inside what they hold (an order wire from a label too), with whether it is in the
     // frame of the selection.
@@ -306,13 +328,13 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
         match &item.kind {
             LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => {}
             LayoutKind::Frame { node: Some(node), size } => {
-                let Some(loc) = named_by(&nodes_of, node).filter(|loc| held.contains(*loc)) else { continue };
+                let Some(loc) = named_by(&entries_of, node).filter(|loc| held.contains(*loc)) else { continue };
                 if let (Some(x), Some(y)) = (value_of(edit, &size.x), value_of(edit, &size.y)) {
                     sizes.insert(loc.clone(), Point { x, y });
                 }
             }
             LayoutKind::Node { node, at, size, view } => {
-                let Some(loc) = named_by(&nodes_of, node).filter(|loc| held.contains(*loc)) else { continue };
+                let Some(loc) = named_by(&entries_of, node).filter(|loc| held.contains(*loc)) else { continue };
                 let at = at.as_ref().and_then(|point| point_of(edit, point));
                 let size = size.as_ref().and_then(|size| point_of(edit, size));
                 entries.insert(loc.clone(), (at, Look { size, view: *view }));
@@ -329,7 +351,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
                 }
             }
             LayoutKind::Wire { from, to, .. } => {
-                let Some(loc) = named_by(&nodes_of, &to.node).filter(|loc| held.contains(*loc)) else { continue };
+                let Some(loc) = end_of(function, &nodes_of, &entries_of, from, to).filter(|loc| held.contains(*loc)) else { continue };
                 let source = if from.node.is_label { &labels_inside } else { &bound_inside };
                 if source.contains(&from.node.name) {
                     wires.push((item.clone(), loc.body.len() == frame));
@@ -412,7 +434,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
 
     // Its `layout`: a `node … at` entry for each node that has a name, and the routes of the wires between them.
     let clip_function = clip.body_function()?.clone();
-    let clip_nodes = index(&clip_function);
+    let clip_nodes = entry_index(&clip_function, &index(&clip_function));
     let mut items = Vec::new();
     let drawn = at.iter().any(|(loc, _, _)| loc.body.len() == frame);
     for (loc, point, look) in at {
@@ -507,7 +529,8 @@ fn unbound(function: &Function) -> (Vec<Name>, Vec<Name>) {
 
 /// Renames, in one pass, each line of the function of `edit` whose name `values` maps, with each reader that sees one
 /// of these lines (not the carry, the pattern or the clause of a structure that hides it, R-3), each label that
-/// `labels` maps with the `after:` that wait for it, and their entries of `layout`.
+/// `labels` maps with the `after:` that wait for it, their entries of `layout`, and the outputs of the function, which tell a
+/// `wire` entry that ends at one ([`end_of`]).
 fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, labels: &HashMap<Name, Name>) -> Result<(), EditError> {
     let function = edit.body_function()?.clone();
     // The names that the lines of each body bind.
@@ -579,6 +602,9 @@ fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, 
                 }
             }
         }
+    }
+    for output in &mut target.signature.outputs {
+        output.name = values.get(&output.name).copied().unwrap_or(output.name);
     }
     let of = |node: &mut NodeRef| {
         let map = if node.is_label { labels } else { values };
@@ -724,18 +750,19 @@ fn prepare(
     // its labels too); the rest stays behind.
     let function = edit.body_function()?.clone();
     let nodes_of = index(&function);
+    let entries_of = entry_index(&function, &nodes_of);
     let bound: HashSet<Name> = scope::values(&function).into_iter().filter(|value| value.bound != Bound::Input).map(|value| value.name).collect();
     let labels: HashSet<Name> = scope::labels(&function).into_iter().map(|(label, _)| label).collect();
     let mut kept: Vec<(LayoutItem, bool)> = Vec::new();
     let owned = crate::open::owners(edit, &function);
     for item in edit.file.layout.take().map(|layout| layout.items).unwrap_or_default() {
-        let (node, from) = match &item.kind {
+        let (loc, from) = match &item.kind {
             // The terminals of the frame of the clipboard are not those of this one.
             LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => {
                 continue;
             }
-            LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => (*node, None),
-            LayoutKind::Wire { from, to, .. } => (to.node, Some(from.node)),
+            LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => (named_by(&entries_of, node), None),
+            LayoutKind::Wire { from, to, .. } => (end_of(&function, &nodes_of, &entries_of, from, to), Some(from.node)),
             LayoutKind::OpenWire { from, .. } => {
                 match owned.get(from).map(|value| &value.bound) {
                     Some(Bound::Line(loc, _)) => kept.push((item, loc.body.is_empty())),
@@ -745,7 +772,7 @@ fn prepare(
                 continue;
             }
         };
-        let Some(loc) = named_by(&nodes_of, &node) else { continue };
+        let Some(loc) = loc else { continue };
         if from.is_some_and(|from| !(if from.is_label { &labels } else { &bound }).contains(&from.name)) {
             continue;
         }

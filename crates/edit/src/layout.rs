@@ -98,8 +98,8 @@ pub(crate) fn designate(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, Str
     Ok(found)
 }
 
-/// As [`designate`], but the entries stay as they are: for a structure or a call that takes the place of nodes, and for the nodes
-/// put in that structure. An entry of their name is that of the node before the command, which writes new ones.
+/// As [`designate`], but the entries stay as they are: for a structure or a call that takes the place of nodes. An entry of its name
+/// is that of one of those nodes, and would be a second one for the structure or the call (`LC5007`).
 pub(crate) fn designate_new(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
     let function = edit.body_function()?;
     if let Some(found) = designation(edit, function, loc) {

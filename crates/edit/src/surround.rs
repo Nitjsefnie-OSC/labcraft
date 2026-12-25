@@ -17,6 +17,7 @@ use crate::model::Edit;
 use crate::names::{fresh, rename, taken_for_a_value};
 use crate::places::{operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
+use crate::rename::ends_at_output;
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, names_in, node_name_of, type_now};
 use crate::{EditError, Edited, Judge, Point, Renamed, StructureKind, TypeKind, ValueType, VariantShape};
@@ -179,17 +180,8 @@ pub(crate) fn surround(
     let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     let mut held_values: HashSet<Name> = HashSet::new();
     let mut held_nodes: HashSet<Loc> = HashSet::new();
-    let mut nodes_named: HashMap<(Name, bool), Vec<Loc>> = HashMap::new();
     for loc in scope::all(&function) {
         let Some(statement) = scope::statement(&function, &loc) else { continue };
-        if let Some(label) = statement.label {
-            nodes_named.entry((label.name, true)).or_default().push(loc.clone());
-        }
-        if let Some(name) = scope::line_name(statement)
-            && !matches!(statement.kind, StatementKind::Gather(_, _) | StatementKind::Until(_))
-        {
-            nodes_named.entry((name, false)).or_default().push(loc.clone());
-        }
         let inside_it = in_selection(&loc);
         let mut reads: Vec<(Name, BodyPath)> = Vec::new();
         // Outside, only what the nodes make matters.
@@ -297,10 +289,11 @@ pub(crate) fn surround(
     // The places, before anything moves: of each node surrounded, its entry or where the drawing has it, and the entries
     // that go; each found through one index, so that a large selection stays near linear.
     let nodes_of = fragment::index(&function);
+    let entries_of = fragment::entry_index(&function, &nodes_of);
     let mut entry_at: HashMap<Loc, (usize, Option<Point>, Look)> = HashMap::new();
     for (index, item) in edit.file.layout.iter().flat_map(|layout| layout.items.iter().enumerate()) {
         let LayoutKind::Node { node, at, size, view } = &item.kind else { continue };
-        let Some(loc) = fragment::named_by(&nodes_of, node).filter(|loc| loc.body == frame && selected.contains(&loc.index)) else { continue };
+        let Some(loc) = fragment::named_by(&entries_of, node).filter(|loc| loc.body == frame && selected.contains(&loc.index)) else { continue };
         let at = at.as_ref().and_then(|point| point_of(edit, point));
         let look = Look { size: size.as_ref().and_then(|size| point_of(edit, size)), view: *view };
         entry_at.entry(loc.clone()).or_insert((index, at, look));
@@ -353,7 +346,11 @@ pub(crate) fn surround(
             }
             let LayoutKind::Wire { from, to, .. } = &item.kind else { return None };
             let from_inside = held_values.contains(&from.node.name);
-            let to_nodes = nodes_named.get(&(to.node.name, to.node.is_label)).map(Vec::as_slice).unwrap_or_default();
+            // Of several lines of its name, those that the entry can name: none when it ends at the output of that name.
+            let end = (to.node.is_label, to.node.name);
+            let several = nodes_of.get(&end).is_some_and(|lines| lines.len() > 1);
+            let to_nodes =
+                if several && ends_at_output(&function, from, to) { &[][..] } else { entries_of.get(&end).map(Vec::as_slice).unwrap_or_default() };
             let to_inside = !to_nodes.is_empty() && to_nodes.iter().all(|loc| held_nodes.contains(loc));
             let to_top = to_nodes.iter().all(|loc| selected.contains(&loc.index) && loc.body == frame);
             match (from_inside, to_inside) {
@@ -498,7 +495,7 @@ pub(crate) fn surround(
         // A label only where the section cannot name the node as it is.
         let named = match fragment::designated(&nodes_now, edit.body_function()?, &loc) {
             Some(named) => named,
-            None => designate_new(edit, &loc, &mut labelled)?,
+            None => designate(edit, &loc, &mut labelled)?,
         };
         let inner = Point { x: at.x - corner.x, y: at.y - corner.y };
         crate::add::in_range(inner, if given.at.is_some() { "at" } else { "nodes" })?;
