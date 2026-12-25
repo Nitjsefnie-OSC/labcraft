@@ -376,14 +376,14 @@ pub struct FrameTerminal {
     /// What a value that an arm binds is, of the value of the selector (notation 6.1): the variant whose values it takes
     /// and its place among them, or none for a wildcard, which binds the whole value.
     pub bound: Option<(Option<String>, usize)>,
-    /// For a notch, the body that defines the value read: that of its line for a second name (`m = s`), whose notch shows `s`. None for
-    /// another terminal.
-    pub defined_in: Option<usize>,
+    /// For a notch, where the value whose name the notch shows starts: its body, and its terminal there. For a second name (`m = s`) the
+    /// notch shows `s`, what the line reads, wherever that line is. None for another terminal.
+    pub shows: Option<(usize, End)>,
 }
 
 impl FrameTerminal {
     pub fn new(terminal: Terminal, edge: Edge) -> FrameTerminal {
-        FrameTerminal { terminal, edge, start: None, two_points: false, bound: None, defined_in: None }
+        FrameTerminal { terminal, edge, start: None, two_points: false, bound: None, shows: None }
     }
 }
 

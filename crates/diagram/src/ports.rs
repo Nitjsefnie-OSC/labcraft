@@ -446,7 +446,11 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     enlarges: false,
                     holds,
                     value,
-                    group: groups.get(&(body, end)).copied().filter(|_| terminal.edge != Edge::Notch),
+                    // A notch has the wire of the value that it shows, where that value starts.
+                    group: match terminal.shows {
+                        Some(shown) => leaving.get(&shown).copied(),
+                        None => groups.get(&(body, end)).copied(),
+                    },
                     style: style(terminal.terminal.family, body),
                     arm,
                     part,
@@ -461,8 +465,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     literal_type: None,
                 };
                 // An outer value read inside is the value of a body around (its notch shows where it crosses).
-                if let Some(defined_in) = terminal.defined_in {
-                    notches.push((ports.len(), defined_in));
+                if let Some((shown_in, _)) = terminal.shows {
+                    notches.push((ports.len(), shown_in));
                 }
                 ports.push(port);
             }
@@ -498,40 +502,17 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             port.name = name;
         }
     }
-    // The body of a notch is the one that defines the value read. The notch of a second name (`m = s`) shows the name that the line reads:
-    // when that body has a notch of the same text, and no line that binds the name (R-3), the value comes from further out. By the
-    // captions: two notches of one name in a frame have no name (above).
-    let notched: HashSet<(usize, String)> =
-        notches.iter().filter_map(|&(index, _)| ports.get(index)).map(|port| (port.body, port.caption.clone())).collect();
-    for (index, mut body) in notches {
-        let Some(name) = ports.get(index).map(|port| port.caption.clone()) else { continue };
-        let by_a_line = |body: usize| graph.undrawn_names.get(&body).is_some_and(|names| names.contains(value_of(&name)));
-        let mut steps = 0;
-        while notched.contains(&(body, name.clone())) && !by_a_line(body) && steps <= graph.bodies.len() {
-            let owner = graph.bodies.get(body).and_then(|of| of.owner).and_then(|owner| graph.nodes.get(owner));
-            let Some(owner) = owner else { break };
-            body = owner.body;
-            steps += 1;
-        }
+    // The body of a notch is the one that binds the name that the notch shows, once the names of each frame are counted.
+    for (index, shown_in) in notches {
         if let Some(port) = ports.get_mut(index) {
-            port.body = body;
+            port.body = shown_in;
         }
     }
-    drop(notched);
-    // A notch has the wire of its value in the body that binds it. A terminal whose value nothing reads has its open wire (spec 11).
-    // Both are found by the name of that value.
+    // A terminal whose value nothing reads has its open wire (spec 11), found by the name of that value.
     let mut groups: HashMap<(usize, &str), usize> = HashMap::new();
     for (index, group) in drawing.groups.iter().enumerate() {
         if let Some(wire) = &group.wire {
             groups.entry((wire.body, wire.value.as_str())).or_insert(index);
-        }
-    }
-    // A group bears one name: the other wires of its value may read it by a second name (`n = x`).
-    for (body, of) in graph.bodies.iter().enumerate() {
-        for (index, wire) in of.wires.iter().enumerate() {
-            if let Some(&group) = context.group_of.get(&(body, index)) {
-                groups.entry((body, value_of(&wire.name))).or_insert(group);
-            }
         }
     }
     // By node, for `Drawing::latent_order_of`.
@@ -540,7 +521,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     ports.shrink_to_fit();
     let is_open = |group: usize| drawing.groups.get(group).and_then(|group| group.wire.as_ref()).is_some_and(|wire| wire.open.is_some());
     for port in ports.iter_mut().filter(|port| !port.input && !port.value.is_empty() && port.group.is_none()) {
-        port.group = groups.get(&(port.body, port.value.as_str())).copied().filter(|&group| port.notch || is_open(group));
+        port.group = groups.get(&(port.body, port.value.as_str())).copied().filter(|&group| is_open(group));
     }
     types.fields.resize_with(types.keys.len(), Vec::new);
     drawing.fields = types.fields;

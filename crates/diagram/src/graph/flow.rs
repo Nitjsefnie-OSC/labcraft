@@ -31,6 +31,8 @@ pub(super) struct Flow {
     named: HashMap<Name, Option<(usize, Id)>>,
     /// The second names with something on the way from where their wire starts (`m = s.low`, then `n = m`), by what defines them.
     second_names: HashMap<Id, SecondName>,
+    /// What the line of each second name reads (`s` for `m = s`), by what defines the name: as [`Start::value`].
+    read_by_line: HashMap<Id, (usize, End)>,
     /// The output of the function that a name binds, by the id of that output.
     outputs: HashMap<Id, usize>,
     /// The outputs of the function that a line binds by giving a wire a second name (`n = x`), by their ids.
@@ -67,6 +69,8 @@ struct Start {
     named: Family,
     /// What the lines that give the name read put between the two.
     way: Way,
+    /// Where the value read is defined, in a body around the line or in that of the line: that body, and its terminal there.
+    value: (usize, End),
 }
 
 impl Flow {
@@ -563,10 +567,12 @@ impl<'a> Builder<'a> {
                             {
                                 flow.defs.insert(output, def.clone());
                                 flow.second_names.extend(second.clone().map(|second| (output, second)));
+                                flow.read_by_line.insert(output, start.value);
                                 flow.outputs_by_second_name.push(output);
                                 flow.by_output.insert(output);
                             }
                             flow.second_names.extend(second.map(|second| (*id, second)));
+                            flow.read_by_line.insert(*id, start.value);
                             if by_output {
                                 flow.by_output.insert(*id);
                             }
@@ -677,7 +683,8 @@ impl<'a> Builder<'a> {
             for (index, target) in targets.iter().enumerate() {
                 let family = graph.nodes.get(node).and_then(|found| found.outputs.get(index)).map_or(Family::ERROR, |terminal| terminal.family);
                 let name = self.target_text(target);
-                let start = Start { from: End::Node { node, terminal: index }, family, named: family, way: Way::default() };
+                let from = End::Node { node, terminal: index };
+                let start = Start { from, family, named: family, way: Way::default(), value: (body, from) };
                 self.bind(graph, flow, body, target, &start, &name, false);
             }
         }
@@ -804,7 +811,7 @@ impl<'a> Builder<'a> {
                         return Err(TooLarge(*counts));
                     }
                     let mut terminal = self.frame_terminal(value.clone(), ty, Edge::Notch);
-                    terminal.defined_in = Some(defined);
+                    terminal.shows = Some(flow.read_by_line.get(&def).copied().unwrap_or((defined, end)));
                     let Some(frame) = graph.bodies.get_mut(inner) else { return Ok(None) };
                     frame.left.push(terminal);
                     let notch = frame.left.len() - 1;
@@ -816,7 +823,7 @@ impl<'a> Builder<'a> {
             };
             from = End::Left(notch);
         }
-        Ok(Some(Start { from, family, named, way }))
+        Ok(Some(Start { from, family, named, way, value: (defined, end) }))
     }
 }
 

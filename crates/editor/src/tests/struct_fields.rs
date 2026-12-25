@@ -202,6 +202,8 @@ fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
     };
     let line = "            step = spare\n";
     let reads = |to: &str, name: &str| format!("            {to} = core.gt(volts, {name}.low)\n");
+    let clause = "    m = step\n    over = for step in steps {\n        s = step\n        ts = for x in xs {\n            t = core.gt(x, s.low)\n            collect t\n        }\n        u = core.gt(volts, m.low)\n        collect u\n    }\n";
+    let node = "            step = core.select(on, spare, spare)\n            s = step\n";
     check_pills(&[
         (one, arm(line, "m.low", no), "t.b", "low", Err(HIDDEN)),
         (many, looped("    m = step\n", "x", "        step = spare\n", "m.low"), "t.b", "low", Err(HIDDEN)),
@@ -229,5 +231,8 @@ fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
             "low",
             Ok("step"),
         ),
+        // The same where a clause binds the `step` that `s` reads, and where a node does.
+        ("step: Step, steps: [Step], volts: f64[V], xs: [f64[V]]", clause.to_owned(), "t.b", "low", Ok("step")),
+        (many, deep("    m = step\n", node, "s.low", &reads("u", "m")), "t.b", "low", Ok("step")),
     ]);
 }

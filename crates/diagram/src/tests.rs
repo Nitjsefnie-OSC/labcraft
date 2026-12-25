@@ -2296,6 +2296,41 @@ fn a_terminal_where_a_wire_starts_has_the_group_of_its_readers() {
     }
 }
 
+/// `Port::body`: the body of a notch is the one that binds the name that the notch shows, what the line of a second name reads, and
+/// `Port::group` is the wire of that value there. Of the notch of the inner `for`, by hand from spec R-3 and R-4: its text, and the
+/// structure that holds its body, none for the function.
+#[test]
+fn a_notch_has_the_body_and_the_wire_of_the_name_that_it_shows() {
+    let rows = [
+        ("", "i", "", "a", "i", ("a", None)),
+        ("    m = a\n", "i", "", "m", "i", ("a", None)),
+        ("", "i", "        k = a\n", "k", "i", ("a", None)),
+        ("    m = a\n", "i", "        n = m\n", "n", "i", ("m", None)),
+        ("", "i", "        k = i\n", "k", "i", ("i", Some("y"))),
+        // The outer `for` has a notch of the text `a` too, that of `m`, and binds `a` by a line, by its clause, by a node.
+        ("    m = a\n", "i", "        a = i\n        k = a\n", "k", "m", ("a", Some("y"))),
+        ("    m = a\n", "a", "        k = a\n", "k", "m", ("a", Some("y"))),
+        ("    m = a\n", "i", "        a = core.abs(i)\n        k = a\n", "k", "m", ("a", Some("y"))),
+    ];
+    let mut wrong = Vec::new();
+    for (outside, bound, inside, read, beside, expected) in rows {
+        let main = format!(
+            "labcraft 1\n\nuse core\n\nfn main(a: f64, xs: [f64]) -> (y: [f64]) {{\n{outside}    y = for {bound} in xs {{\n{inside}        ts = for j in xs {{\n            t = core.add(j, {read})\n            collect t\n        }}\n        u = core.neg({beside})\n        collect u\n    }}\n}}\n"
+        );
+        let drawing = drawing_of(&main);
+        let inner = drawing.placed.iter().position(|placed| placed.name == "ts").unwrap();
+        let notches: Vec<&crate::Port> = drawing.ports.iter().filter(|port| port.notch && port.placed == Some(inner)).collect();
+        let holder = |port: &crate::Port| drawing.bodies[port.body].owner.map(|owner| drawing.placed[owner].name.as_str());
+        let found: Vec<(&str, Option<&str>)> = notches.iter().map(|port| (port.caption.as_str(), holder(port))).collect();
+        let wire_in = |port: &crate::Port| Some(drawing.groups.get(port.group?)?.wire.as_ref()?.body);
+        if found != [expected] || notches.iter().any(|port| wire_in(port) != Some(port.body)) {
+            let wires: Vec<Option<usize>> = notches.iter().map(|port| wire_in(port)).collect();
+            wrong.push(format!("{main}found {found:?}, its wire in {wires:?}, expected {expected:?}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// `Port::group` of a program whose readers all read their value by its own name, a structure in it, worked out by hand: each terminal
 /// that a wire reaches or leaves with what the wire at it reaches; the notch `x` of the loop with the readers of `x` outside.
 #[test]
