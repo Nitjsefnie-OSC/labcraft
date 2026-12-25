@@ -1874,6 +1874,18 @@ fn delete_on_a_terminal_names_the_wires_of_every_name_of_its_value() {
     }
 }
 
+/// Notation 2.6: Delete on a notch has nothing to remove. The `for` has the notch `s.low`, which `m` names; the wire of `m` outside, to
+/// `z`, is not that of the notch.
+#[test]
+fn delete_on_the_notch_of_a_field_names_no_wire() {
+    let body = "    m = s.low\n    y = for x in xs {\n        t = core.add(x, m)\n        collect t\n    }\n    z = core.abs(m)\n";
+    let drawn = drawn_with_limits("(s: Limits, xs: [f64]) -> (y: [f64], z: f64)", body);
+    let (_, mut canvas) = canvas_of(&drawn);
+    canvas.port_focus = drawn.ports.iter().position(|port| port.notch && port.name == "s.low");
+    assert!(canvas.port_focus.is_some(), "no notch `s.low`");
+    assert_eq!(canvas.wires_of_terminal(None), []);
+}
+
 /// An output that only a second name reads is wired: its menu does not offer to make an output of the function from it (notation 2.6),
 /// and a branch of its wire starts there, the value that a command then names (2.5).
 #[test]

@@ -2297,8 +2297,8 @@ fn a_terminal_where_a_wire_starts_has_the_group_of_its_readers() {
 }
 
 /// `Port::body`: the body of a notch is the one that binds the name that the notch shows, what the line of a second name reads, and
-/// `Port::group` is the wire of that value there. Of the notch of the inner `for`, by hand from spec R-3 and R-4: its text, and the
-/// structure that holds its body, none for the function.
+/// `Port::group` is the wire of that value there (a notch that shows a field has none). Of the notch of the inner `for`, by hand from
+/// spec R-3 and R-4: its text, and the structure that holds its body, none for the function.
 #[test]
 fn a_notch_has_the_body_and_the_wire_of_the_name_that_it_shows() {
     let rows = [

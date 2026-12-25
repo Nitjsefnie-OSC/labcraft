@@ -446,9 +446,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     enlarges: false,
                     holds,
                     value,
-                    // A notch has the wire of the value that it shows, where that value starts.
+                    // A notch has the wire of the value that it shows, where that value starts; not a field (`s.low`), whose wire is of all `s`.
                     group: match terminal.shows {
-                        Some(shown) => leaving.get(&shown).copied(),
+                        Some(shown) => leaving.get(&shown).copied().filter(|_| !caption.contains('.')),
                         None => groups.get(&(body, end)).copied(),
                     },
                     style: style(terminal.terminal.family, body),

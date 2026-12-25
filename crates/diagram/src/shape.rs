@@ -798,7 +798,7 @@ pub struct Port {
     /// The value it gives, or that its wire carries; empty otherwise.
     pub value: String,
     /// The wire at it, by its group in [`Drawing::groups`]: the one that ends there, or the one of every wire that starts there, whatever
-    /// name each reader gives the value (`m = x`); for a notch, that of its value outside.
+    /// name each reader gives the value (`m = x`); for a notch, that of its value outside, none when the notch shows a field.
     pub group: Option<usize>,
     /// How a wire from it is drawn, in the style of its family (notation 4.1).
     pub style: WireStyle,
