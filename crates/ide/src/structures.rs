@@ -5,11 +5,11 @@
 use std::collections::BTreeSet;
 
 use labcraft_diagram::{FIRST_EVENT, Head, StructureKind};
-use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_type, unit_of_number};
+use labcraft_edit::{TypeKind, VariantShape, element_of, match_arms, of_type};
 use labcraft_editor::insertion::{Catalog, Wanted};
 use labcraft_editor::sources::with_value;
 use labcraft_editor::{InFrame, NewStructure, fresh};
-use labcraft_types::{FitKey, Limits, Unit};
+use labcraft_types::{FitKey, NumberKind, Unit};
 use serde_json::{Value, json};
 
 /// The library of a file of the project, by its folder (`stations.psu` for `stations/psu/read.lcf`); empty at the root.
@@ -132,10 +132,12 @@ pub fn on_a_wire(
     }
 }
 
-/// The unit of what the array of type `array` holds, `V` for `[f64[V]]`: none for an array of two dimensions, whose element is
-/// a row.
+/// The unit of the numbers that the array of type `array` holds, `V` for `[f64[V]]`: its text as the check writes it, which the
+/// drawing shows. The text is not parsed: the grammar of a unit does not read `0.001`, which the check writes for `mV/V`. None
+/// for any other array: the element of `[f64[V]; 2]` is a row.
 fn unit_of_element(array: &str) -> Option<String> {
-    unit_of_number(array.strip_prefix('[')?.strip_suffix(']')?, &Limits::default())
+    let (number, unit) = array.strip_prefix('[')?.strip_suffix("]]")?.split_once('[')?;
+    NumberKind::from_name(number).map(|_| unit.to_owned())
 }
 
 /// The parameters of `structure.surround` for a structure drawn by its two corners (commands.md 9.6): around `nodes`, in
@@ -179,7 +181,7 @@ pub fn write_arms(file: &str, structure: &str, arms: &[String]) -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use labcraft_editor::insertion::Listed;
-    use labcraft_types::{NumberKind, parse_unit};
+    use labcraft_types::parse_unit;
 
     use super::*;
 
