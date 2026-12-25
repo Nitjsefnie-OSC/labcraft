@@ -116,7 +116,7 @@ fn a_wire_from_a_field_is_judged_by_its_type() {
 fn a_click_on_the_pill_of_a_second_name_opens_the_fields_of_its_value() {
     let bench = "labcraft 1\n\ntype Bench = struct { step: Step }\n";
     let hidden = "`step` cannot be seen from there: a value of the same name hides it (R-3)";
-    let on_an_edge = "The line that gives a second name reads this field: change it in the view `Text`";
+    let on_an_edge = "A line outside the structure reads this field: change it in the view `Text`";
     let one = |lines: &str, read: &str| format!("    {lines}\n    over = core.gt(volts, {read})\n");
     let looped = |outside: &str, bound: &str, inside: &str, read: &str| {
         format!("{outside}    over = for {bound} in xs {{\n{inside}        t = core.gt({bound}, {read})\n        collect t\n    }}\n")

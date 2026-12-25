@@ -29,7 +29,7 @@ pub(super) struct Flow {
     /// The value that each name of the function names for an open wire (spec 11), its first one in the body that binds it;
     /// none for a name that several bodies bind, whose wire has no frame (`LC5006`).
     named: HashMap<Name, Option<(usize, Id)>>,
-    /// The second names whose line reads a field or converts (`m = s.low`), by what defines them.
+    /// The second names with something on the way from where their wire starts (`m = s.low`, then `n = m`), by what defines them.
     second_names: HashMap<Id, SecondName>,
     /// The output of the function that a name binds, by the id of that output.
     outputs: HashMap<Id, usize>,
@@ -50,7 +50,7 @@ pub(super) struct Flow {
     pub arm_notches: HashMap<(usize, usize), Vec<(usize, usize)>>,
 }
 
-/// A second name of a wire that starts at another value than the one it names (`m = s.low`).
+/// A second name whose value is not the one where its wire starts (`m = s.low`).
 #[derive(Clone)]
 struct SecondName {
     /// The family of the value where the wire starts (`s`).

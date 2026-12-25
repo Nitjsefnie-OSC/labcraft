@@ -519,8 +519,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
         }
     }
     drop(notched);
-    // A notch has the wire of its value in the body that binds it, and a terminal whose value nothing reads its open wire (spec 11):
-    // each by the name of that value.
+    // A notch has the wire of its value in the body that binds it. A terminal whose value nothing reads has its open wire (spec 11).
+    // Both are found by the name of that value.
     let mut groups: HashMap<(usize, &str), usize> = HashMap::new();
     for (index, group) in drawing.groups.iter().enumerate() {
         if let Some(wire) = &group.wire {

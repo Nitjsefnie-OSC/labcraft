@@ -35,7 +35,7 @@ pub(crate) fn on_an_edge(drawing: &Drawing, port: usize) -> bool {
 pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> {
     let unknown = || "Its value is of a type whose fields are not known".to_owned();
     if on_an_edge(drawing, port) {
-        return Err("The line that gives a second name reads this field: change it in the view `Text`".to_owned());
+        return Err("A line outside the structure reads this field: change it in the view `Text`".to_owned());
     }
     let input = drawing.ports.get(port).filter(|input| !input.field.is_empty() && !input.name.is_empty()).ok_or_else(unknown)?;
     let (source, from) = start_of(drawing, input).ok_or_else(unknown)?;
