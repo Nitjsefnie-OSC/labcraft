@@ -300,6 +300,17 @@ fn the_wire_that_a_node_reads_by_a_second_name_comes_with_the_node() {
     gives(TWO, paste(&text(&program), 400, 200), &pasted);
 }
 
+/// Spec 11: `wire k -> y.x` names the wire into the node `y` of the arm by its input, so `wire k -> y` is that of the output, which a
+/// copy does not take.
+#[test]
+fn a_copy_leaves_the_wire_whose_input_another_entry_names() {
+    let program = node_that_reads_beside_an_output("y")
+        .replace("    wire k -> y via (8, 32)\n", "    wire k -> y via (8, 32)\n    wire k -> y.x via (16, 16)\n");
+    let copied = copy(&program, &["n"]).unwrap_or_else(|error| panic!("{error:?}"));
+    let wires: Vec<&str> = copied.lines().filter(|line| line.contains("wire ")).collect();
+    assert_eq!(wires, ["    wire k -> y.x via (16, 16)"], "{copied}");
+}
+
 /// Whether an entry ends at an output is asked of one table of the wires. This test guards against a timeout: with this many
 /// entries into a node that has the name of an output, a walk of the body for each entry takes about a minute instead of a second. It
 /// asserts no bound on the cost.

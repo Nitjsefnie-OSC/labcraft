@@ -22,8 +22,7 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
     for loc in nodes.iter().filter(|loc| name_of(loc) == name) {
         destinations.entry(&loc.body).or_default().insert(loc.index);
     }
-    let values = scope::values(function);
-    let bindings = Bindings::of(&values);
+    let bindings = Bindings::of(scope::values(function));
     let wires = bindings.wires(function);
 
     let mut found = HashSet::new();
@@ -38,7 +37,7 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
         for read in statement_reads(edit, judge, statement, &loc) {
             let direct = at_node || (child && read.at_holder);
             if let Some(id) = bindings.read(read.name, &read.seen_in) {
-                if direct || values.get(id).is_some_and(|v| v.seen_in.len() <= depth) {
+                if direct || bindings.values.get(id).is_some_and(|v| v.seen_in.len() <= depth) {
                     reached.extend(wires.get(&id));
                 }
             } else if direct {
@@ -48,7 +47,7 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
         }
     }
     let of_a_wire_read = |id: usize| wires.get(&id).is_some_and(|wire| reached.contains(wire));
-    found.extend(values.iter().enumerate().filter(|(id, _)| of_a_wire_read(*id)).map(|(_, value)| value.name));
+    found.extend(bindings.values.iter().enumerate().filter(|(id, _)| of_a_wire_read(*id)).map(|(_, value)| value.name));
     found
 }
 

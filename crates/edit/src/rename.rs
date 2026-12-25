@@ -132,10 +132,10 @@ pub(crate) fn set_label(edit: &mut Edit, judge: &dyn Judge, line: u32, label: &s
 /// The `node` and `frame … size` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name
 /// it by `label`; a wire that starts at a value keeps its value, and one that ends at an output of the function its end (spec 11).
 /// `loc` is the node: of a value that goes to both, the output keeps the entry whose name its own line reads, and the node takes another
-/// one whose name the node reads ([`OutputWires::takes`]).
+/// one whose name it reads, where its label then names one wire that no other entry names ([`OutputWires::takes`]).
 pub(crate) fn by_label(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, line_name: Name, label: Name) {
     let Some(function) = edit.function() else { return };
-    let outputs = OutputWires::of(edit, judge, function);
+    let outputs = OutputWires::of(edit, judge, function, edit.file.layout.iter().flat_map(|layout| &layout.items));
     let ends_here = |item: &LayoutItem| {
         matches!(&item.kind, LayoutKind::Wire { from, to, .. }
             if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to, Some(loc)))

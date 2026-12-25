@@ -502,7 +502,7 @@ fn forget_held(edit: &mut Edit, judge: &dyn Judge, function: &labcraft_graph::Fu
         .collect();
     let is_held = |loc: Option<&Loc>| loc.is_some_and(|loc| held.contains(loc));
     let Some(mut layout) = edit.file.layout.take() else { return };
-    let outputs = OutputWires::of(edit, judge, function);
+    let outputs = OutputWires::of(edit, judge, function, &layout.items);
     layout.items.retain(|item| match &item.kind {
         LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => !is_held(fragment::named_by(&entries_of, node)),
         LayoutKind::Wire { from, to, .. } => {

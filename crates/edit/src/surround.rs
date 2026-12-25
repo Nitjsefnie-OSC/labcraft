@@ -365,7 +365,7 @@ pub(crate) fn surround(
     // frame, when the wire is in their frame), across the edge (gone), or neither. An open wire goes with the node
     // surrounded that gives its value (commands.md 9.11).
     let owned = crate::open::owners(edit, &function);
-    let output_wires = OutputWires::of(edit, judge, &function);
+    let output_wires = OutputWires::of(edit, judge, &function, edit.file.layout.iter().flat_map(|layout| &layout.items));
     // Asked once for many entries of the same ends.
     let mut known = HashMap::new();
     let classes: Vec<Option<bool>> = edit

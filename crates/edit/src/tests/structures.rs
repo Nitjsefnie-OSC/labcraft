@@ -2,7 +2,7 @@
 //! commands.md 9.6 and 9.2, spec 6 and 5.2 (the order of lines: by name among those ready, `collect` and `until` last in a
 //! loop body), and notation 2.4 (a value bound to an output takes the name of its node when it leaves it).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 
 use labcraft_types::{Diagnostic, Limits};
@@ -733,6 +733,14 @@ fn reads_beside_an_output(line: &str, entries: &str) -> String {
     )
 }
 
+/// `line`, on line 10, gives `y` in an arm and reads `z`, a second name of the value that `y = m` gives to the output `y`.
+pub(super) fn reads_the_value_of_an_output(line: &str, entries: &str) -> String {
+    format!(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n    n = match c {{\n        true => {{\n{line}            \
+         yield y\n        }}\n        false => yield x\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+    )
+}
+
 /// Commands.md 9.6: a node surrounded, whose name `d = x` has too, gives that name to the structure, or keeps it where nothing
 /// outside reads it. The structure in the first case, the node in the second, gets a label for that name. The structure and the
 /// node have one entry each (`LC5007`), and the wire that crosses the edge loses its route.
@@ -823,6 +831,58 @@ fn a_node_that_goes_takes_the_wire_that_it_reads_by_a_second_name() {
     let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
     let called = reads_beside_an_output("            #y: y = take(k)\n", "    node #y at (16, 24)\n");
     assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
+}
+
+/// Spec 11: `wire z -> y.x` names the wire into the node `y` by its input, so `wire z -> y` is that of the output. The node surrounded or
+/// extracted, the first goes and the second stays.
+#[test]
+fn a_node_that_goes_takes_only_the_entry_that_names_its_input() {
+    let judge = Drawn(typed(&[("y", TypeKind::Other), ("z", TypeKind::Other)]));
+    let node = "    node y at (16, 24) view compact\n    wire z -> y via (16, 16)\n    wire z -> y.x via (8, 8)\n";
+    let before = reads_the_value_of_an_output("            y = core.neg(z)\n", node);
+    let surrounded = reads_the_value_of_an_output(
+        "            #y: y = match ? {\n                _ => {\n                    y2 = core.neg(z)\n                    yield y2\n                }\n            }\n",
+        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n    wire z -> y via (16, 16)\n",
+    );
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@10"]), "?"), &surrounded);
+    let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
+    let called = reads_the_value_of_an_output("            #y: y = take(z)\n", "    node #y at (16, 24)\n    wire z -> y via (16, 16)\n");
+    assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
+}
+
+/// The judge of the table, which records each callee that it is asked about.
+struct Asked(RefCell<Vec<String>>);
+
+impl Judge for Asked {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.0.borrow_mut().push(call.to_owned());
+        Table.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        Table.errors(file, text)
+    }
+}
+
+/// A callee that the judge does not know can cost a check of the project. Each arm has a node `y` with such a callee of its own, and
+/// `wire z -> y` can end at each: a command on the node of one arm asks about no callee of another.
+#[test]
+fn a_command_on_a_node_asks_about_no_callee_of_another_arm() {
+    let arm = |pattern: &str, at: usize| format!("        {pattern} => {{\n            y = lib.f{at}(z)\n            yield y\n        }}\n");
+    let before = format!(
+        "use core\nuse lib\n\nfn f(x: f64, s: i32) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n    n = match s {{\n{}{}{}    }}\n    y = m\n}}\n\n\
+         layout {{\n    wire z -> y via (8, 8)\n}}\n",
+        arm("0", 0),
+        arm("1", 1),
+        arm("_", 2)
+    );
+    for op in
+        [Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "q".to_owned() }, with_selector(surround(StructureKind::Match, &["@11"]), "?")]
+    {
+        let judge = Asked(RefCell::default());
+        let edited = run_with(&judge, &before, op).unwrap_or_else(|error| panic!("{error:?}"));
+        let asked = judge.0.into_inner();
+        assert!(!asked.iter().any(|call| call == "lib.f1" || call == "lib.f2"), "{:?}: {asked:?}", edited.names);
+    }
 }
 
 /// Spec 11: each arm has a node `y`, and `wire k -> y` ends at the node that reads `k`. That node surrounded, the wire crosses the edge

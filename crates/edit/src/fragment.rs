@@ -326,7 +326,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
     let labels_inside: HashSet<Name> = scope::labels(function).into_iter().filter(|(_, loc)| held.contains(loc)).map(|(label, _)| label).collect();
 
     let entries_of = entry_index(function, &nodes_of);
-    let outputs = OutputWires::of(edit, judge, function);
+    let outputs = OutputWires::of(edit, judge, function, edit.file.layout.iter().flat_map(|layout| &layout.items));
     // The entries of `layout` of what is copied, each read once: the place and the view of a node, the route of a wire
     // between the nodes selected or inside what they hold (an order wire from a label too), with whether it is in the
     // frame of the selection.
@@ -766,7 +766,7 @@ fn prepare(
     let mut kept: Vec<(LayoutItem, bool)> = Vec::new();
     let owned = crate::open::owners(edit, &function);
     let entries = edit.file.layout.take().map(|layout| layout.items).unwrap_or_default();
-    let outputs = OutputWires::of(edit, judge, &function);
+    let outputs = OutputWires::of(edit, judge, &function, &entries);
     for item in entries {
         let (loc, from) = match &item.kind {
             // The terminals of the frame of the clipboard are not those of this one.

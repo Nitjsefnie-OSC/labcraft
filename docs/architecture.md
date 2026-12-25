@@ -2191,9 +2191,13 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   lines by their label and their name, and through it those that the entries of `layout` name (spec 11: a line that only gives a
   new name leaves the name to a node). Whether an entry ends at an output that has the name of a node is asked of one table of the
   wires, each with every name that a line `x = y` gives it (`OutputWires`, `bindings.rs`). When the line of the output reads the
-  value by another name, an entry without a number ends at the node that reads the value by the name of the entry, unless that node
-  is an array: canonical form keeps no entry that ends at its label there. One walk of the function finds what the nodes read, and
-  whether a value is on the wire of an output is kept, so a copy and a paste stay near linear in the size of the function.
+  value by another name, an entry without a number ends at the node that reads the value by the name of the entry, and follows its
+  label, where the label then names one wire that no other entry names, as `check` counts them: no entry with a terminal
+  carries that wire to a node of the name, and the value reaches one input of the node, or one input without a name. Any other
+  entry stays at the output, and so does one beside a node that is an array: canonical form keeps no entry that ends at its label
+  there. Only a node that is asked about is walked, once; the judge is asked only of a call in it with an argument that reads
+  the value and can be a unit, a category or an element; and what is found for a pair of names is kept, so a copy and a paste stay
+  near linear in the size of the function.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it
