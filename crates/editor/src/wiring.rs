@@ -1043,8 +1043,8 @@ pub(crate) fn notch_near<'d>(drawing: &'d Drawing, at: Pos2, reach: f32, visible
         .map(|port| (port, centre(port).distance(at)))
         .filter(|(_, distance)| *distance <= reach)
         .min_by(|a, b| a.1.total_cmp(&b.1))?;
-    // The value of that name that the frame of the structure sees, its own first; of an input and an output of the function,
-    // the input (R-2), since the node that gives the output is then named after itself.
+    // The value of that name in the body that binds it, which the notch says; of an input and an output of the function, the input
+    // (R-2), since the node that gives the output is then named after itself.
     let mut body = notch.body;
     for _ in 0..=drawing.bodies.len() {
         let gives = |port: &Port| !port.input && port.body == body && port.name == notch.caption;
@@ -1069,7 +1069,7 @@ pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
     let mut body = Some(input.body);
     let mut seen = 0;
     while let Some(at) = body {
-        let by_a_line = drawing.bodies.get(at).is_some_and(|here| here.undrawn_names.contains(&input.value));
+        let by_a_line = drawing.bodies.get(at).is_some_and(|here| here.undrawn_names.contains_key(&input.value));
         // The terminals before the line: a name that is an input and an output of the function reads the input, beside `err = e1` (R-2).
         // A notch of that name in a structure of the body then stands for the line, and gives no value.
         let gives = |port: &Port| !port.input && port.body == at && port.name == input.value && !port.name.is_empty() && !(port.notch && by_a_line);

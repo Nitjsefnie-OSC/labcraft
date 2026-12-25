@@ -4,7 +4,7 @@
 
 use crate::block::Block;
 use crate::constant::{self, Constant, Content, Enlarged, Form};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
@@ -559,8 +559,9 @@ pub struct Graph<'a> {
     pub vias: HashMap<(usize, usize), Vec<(i64, i64)>>,
     /// The open wires of the `layout` section (spec 11), by the body that holds them.
     pub opens: HashMap<usize, Vec<OpenWire>>,
-    /// The names that lines bind without drawing a node, by the body that holds them, as `BodyDrawn::undrawn_names` says.
-    pub undrawn_names: HashMap<usize, BTreeSet<String>>,
+    /// The names that lines bind without drawing a node, by the body that holds them, and what the notch of each shows, as
+    /// `BodyDrawn::undrawn_names` says.
+    pub undrawn_names: HashMap<usize, BTreeMap<String, (String, Option<String>)>>,
     /// The size of the frame of the function that `frame size` sets (spec 11), in hundredths, from its origin.
     pub frame_size: Option<(i64, i64)>,
     /// The heights of the terminals of the frame of the function that `input x at y` and `output x at y` set (spec 11).
@@ -1098,7 +1099,7 @@ impl<'a> Builder<'a> {
                 self.room = u64::MAX;
                 let Some(mut node) = built else {
                     if let Some(name) = first_name(statement) {
-                        graph.undrawn_names.entry(index).or_default().insert(self.names.resolve(name).to_owned());
+                        graph.undrawn_names.entry(index).or_default().entry(self.names.resolve(name).to_owned()).or_default();
                     }
                     continue;
                 };

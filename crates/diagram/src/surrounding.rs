@@ -10,6 +10,7 @@ use labcraft_format::fresh;
 use crate::Family;
 use crate::graph::StructureKind;
 use crate::place::{TerminalLabel, body_header, body_top, label_zone};
+use crate::ports::value_of;
 use crate::reframing::{Bound, Source, Spot, lifted, reads};
 use crate::route::channel_width;
 use crate::routing::{Anchor, Routing, Standing};
@@ -245,8 +246,8 @@ pub fn previewed(drawing: &Drawing, head: &Head, body: usize, area: (i64, i64, i
     crate::head_shapes(head, area, depth)
 }
 
-/// What crosses the edge of a structure put around some nodes of one body, each value once, by the width of its name with
-/// its unit.
+/// What crosses the edge of a structure put around some nodes of one body, each value once, by the width of what its terminal shows, a
+/// name and a unit.
 struct Crossing {
     /// The values that the nodes read from outside: the notches on its left.
     entering: Vec<i64>,
@@ -267,30 +268,45 @@ impl Crossing {
             Some(Spot { body: port.body, node: port.placed.filter(|_| !port.frame) })
         };
         let holds = |spot: Spot| lifted(drawing, &at, spot, body).is_some_and(|node| held.contains(&node));
+        let bound = Bound::of(drawing);
+        let by_ports = reads(drawing, &bound).into_iter().filter(|read| !read.order).filter_map(|read| {
+            let reader = drawing.ports.get(read.reader)?;
+            Some((read.source, reader.value.as_str(), spot(read.reader)?))
+        });
+        // The line of a second name (`k = x`) reads a value too, with no port: `x` leaves a structure around its node, or enters one
+        // around the structure that holds the line.
+        let lines = drawing.bodies.iter().enumerate().flat_map(|(line, found)| found.undrawn_names.values().map(move |(shown, _)| (line, shown)));
+        let by_lines = lines.filter_map(|(line, shown)| {
+            let name = value_of(shown);
+            Some((bound.resolve(drawing, line, name)?, name, Spot { body: line, node: None }))
+        });
         let (mut entering, mut leaving) = (BTreeSet::new(), BTreeSet::new());
-        for read in reads(drawing, &Bound::of(drawing)).iter().filter(|read| !read.order) {
-            let from = match read.source {
+        for (source, name, to) in by_ports.chain(by_lines) {
+            let from = match source {
                 Source::Port(source) => spot(source),
                 Source::Line(line) => Some(Spot { body: line, node: None }),
                 Source::Node(_) => None,
             };
-            let (Some(from), Some(to), Some(reader)) = (from, spot(read.reader), drawing.ports.get(read.reader)) else { continue };
-            let value = (read.source, reader.value.as_str());
+            let Some(from) = from else { continue };
             match (holds(from), holds(to)) {
-                (false, true) => entering.insert(value),
-                (true, false) => leaving.insert(value),
+                (false, true) => entering.insert((source, name)),
+                (true, false) => leaving.insert((source, name)),
                 _ => false,
             };
         }
-        // The line of a second name (`k = x`) has no port: the name read alone.
-        let unit = |source: Source| match source {
-            Source::Port(port) => drawing.ports.get(port)?.unit.as_deref(),
-            Source::Line(_) | Source::Node(_) => None,
+        // What the terminal of a value shows: its name, or for a second name (`k = x`) what its line reads; and its unit.
+        let label = |(source, name): (Source, &str)| {
+            let (shown, unit) = match source {
+                Source::Port(port) => (name, drawing.ports.get(port).and_then(|port| port.unit.as_deref())),
+                Source::Line(line) => match drawing.bodies.get(line).and_then(|found| found.undrawn_names.get(name)) {
+                    Some((shown, unit)) if !shown.is_empty() => (shown.as_str(), unit.as_deref()),
+                    _ => (name, None),
+                },
+                Source::Node(_) => (name, None),
+            };
+            TerminalLabel::new(shown, unit, None).width()
         };
-        let widths = |values: BTreeSet<(Source, &str)>| {
-            values.into_iter().map(|(source, name)| TerminalLabel::new(name, unit(source), None).width()).collect()
-        };
-        Crossing { entering: widths(entering), leaving: widths(leaving) }
+        Crossing { entering: entering.into_iter().map(label).collect(), leaving: leaving.into_iter().map(label).collect() }
     }
 
     /// What the names on the left of the body take, each with its unit: those of the values that enter, and in a `for` that

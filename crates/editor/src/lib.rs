@@ -1804,8 +1804,7 @@ impl Canvas {
             let port = pointer.and_then(|at| port_at(&frame.drawing, at, (6.0 / self.viewport.zoom).max(5.0), &visible));
             self.open_context = pointer.filter(|_| port.is_none()).and_then(|at| self.open_under(frame, at)).map(|(found, _)| found.end);
             // The notch of a value on a loop is a terminal, whose menu comes before that of its wire (notation 2.6).
-            let notch = pointer.and_then(|at| parts::notch_near(&frame.drawing, at, port, (6.0 / self.viewport.zoom).max(5.0), &visible));
-            let notched = notch.and_then(|port| parts::notch_of_a_loop(&frame.drawing, port, frame.hovered));
+            let notched = port.and_then(|port| parts::notch_of_a_loop(&frame.drawing, port, frame.hovered));
             // So is the terminal of a part of a structure, a carry, a clause, a `collect`, though its wire is routed by hand:
             // from here on, `notched` is the structure whose terminal has the menu.
             let notched = notched.or_else(|| port.and_then(|port| parts::structure_of_a_part(&frame.drawing, port)));
@@ -1850,7 +1849,7 @@ impl Canvas {
                     (tab.kind == TabKind::Tab && area.contains(at)).then(|| frame.drawing.arms.get(tab.arm).map(|arm| arm.arm)).flatten()
                 })
             });
-            self.context_port = notch.filter(|_| notched.is_some()).or(target);
+            self.context_port = port.filter(|_| notched.is_some()).or(target);
             // Nothing there: the list of quick insertion, or a menu first by the setting (notation 2.7).
             let held = self.open_context.is_some()
                 || self.wire_context.is_some()

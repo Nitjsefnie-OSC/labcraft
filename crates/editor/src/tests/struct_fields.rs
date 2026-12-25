@@ -123,7 +123,10 @@ fn click_on_the_pill(signature: &str, body: &str, to: &str, field: &str) -> Resu
     install_fonts(&ctx);
     let mut canvas = Canvas::new();
     let view = ViewState { fields: true, ..ViewState::default() };
-    let drawing = drawing_of(&[("main.lcf", &main), ("Step.lct", STEP), ("Bench.lct", bench)], &view);
+    let files = [("main.lcf", main.as_str()), ("Step.lct", STEP), ("Bench.lct", bench)];
+    let (checked, _) = checked_of(&files);
+    assert!(checked.report.diagnostics().is_empty(), "{main}{:?}", checked.report.diagnostics());
+    let drawing = drawing_of(&files, &view);
     canvas.set_drawing(drawing.clone(), false);
     canvas.set_viewport(1.0, Vec2::ZERO);
     frame_shown(&ctx, &mut canvas, 0.0, Vec::new(), &on_wire());
@@ -234,5 +237,24 @@ fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
         // The same where a clause binds the `step` that `s` reads, and where a node does.
         ("step: Step, steps: [Step], volts: f64[V], xs: [f64[V]]", clause.to_owned(), "t.b", "low", Ok("step")),
         (many, deep("    m = step\n", node, "s.low", &reads("u", "m")), "t.b", "low", Ok("step")),
+    ]);
+}
+
+/// Notation 2.7 and spec R-3: `t` reads the carry `n` by its own name, and the pill of its field opens the fields of the carry, also beside the
+/// notch of `r`, which shows the `n` that the line `r = n` reads outside. The pill of `r` says that the carry hides that `n`; when the carry has
+/// another name, that pill opens the fields of `n`.
+#[test]
+fn a_click_on_the_pill_of_a_carry_opens_its_fields_beside_a_notch_that_shows_its_name() {
+    let signature = "step: Step, spare: Step, xs: [f64[V]]";
+    let body = |carry: &str| {
+        format!(
+            "    n = spare\n    r = n\n    n2, over = for x in xs, carry {carry} = step {{\n        t = core.gt(x, {carry}.low)\n        ts = for z in xs {{\n            u = core.gt(z, r.low)\n            collect u\n        }}\n        next {carry} = {carry}\n        collect t\n    }}\n"
+        )
+    };
+    check_pills(&[
+        (signature, body("n"), "t.b", "low", Ok("n")),
+        (signature, body("n"), "u.b", "low", Err("`n` cannot be seen from there: a value of the same name hides it (R-3)")),
+        (signature, body("c"), "t.b", "low", Ok("c")),
+        (signature, body("c"), "u.b", "low", Ok("n")),
     ]);
 }

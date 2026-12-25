@@ -577,7 +577,15 @@ impl<'a> Builder<'a> {
                                 flow.by_output.insert(*id);
                             }
                             match target {
-                                Target::Name(..) => flow.define(*id, *bound, def),
+                                Target::Name(..) => {
+                                    let undrawn = graph.undrawn_names.get_mut(&body_index);
+                                    if let Some(shown) = undrawn.and_then(|names| names.get_mut(self.names.resolve(*bound))) {
+                                        // What a notch of this name shows, as `source` makes it.
+                                        let notch = self.frame_terminal(name.clone(), def.3, Edge::Notch).terminal;
+                                        *shown = (notch.name, notch.unit);
+                                    }
+                                    flow.define(*id, *bound, def);
+                                }
                                 _ => {
                                     flow.defs.insert(*id, def);
                                 }

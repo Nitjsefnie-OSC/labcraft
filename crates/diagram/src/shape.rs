@@ -4,7 +4,7 @@
 use crate::style;
 use labcraft_types::WireName;
 use labcraft_types::text::Ink;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A drawing as data, for the web viewer (feature `serde`).
 #[cfg(feature = "serde")]
@@ -777,7 +777,8 @@ pub struct Port {
     pub placed: Option<usize>,
     /// As [`Group::within`].
     pub within: Option<usize>,
-    /// The body where its wire lies, by its index in the graph.
+    /// The body where its wire lies, by its index in the graph; for a notch, and for the input of the structure where its value enters,
+    /// the one that binds the name that the notch shows.
     pub body: usize,
     /// Whether it takes a wire: an input of a node, its `after:`, an output of the function. Otherwise a wire starts
     /// there: an output of a node, an input of the function, a value that a frame gives its body.
@@ -1337,7 +1338,7 @@ impl Drawing {
     /// binds nothing: it stands for a value of a body around.
     pub fn binds<'p>(&self, body: usize, name: &str, named: impl IntoIterator<Item = &'p Port>) -> bool {
         named.into_iter().any(|port| port.body == body && !port.input && !port.notch)
-            || self.bodies.get(body).is_some_and(|found| found.undrawn_names.contains(name))
+            || self.bodies.get(body).is_some_and(|found| found.undrawn_names.contains_key(name))
     }
 
     /// Whether the body `inner` is `outer` or lies within it, by the structures that hold it: a value of `outer` is seen
@@ -1415,9 +1416,10 @@ pub struct BodyDrawn {
     pub arm: String,
     /// The names that its lines bind without drawing a node: a second name of a wire (`d = w`), a field read (`k = step.low`), an
     /// output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an outer one (R-3):
-    /// [`Drawing::binds`] asks for a terminal and for these names.
+    /// [`Drawing::binds`] asks for a terminal and for these names. With each, what its notch shows where a structure reads it: what the
+    /// line reads (`w`, `step.low`), empty when that has no value, and the unit.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub undrawn_names: BTreeSet<String>,
+    pub undrawn_names: BTreeMap<String, (String, Option<String>)>,
     /// The blocks and the labels of its nodes (x, y, width, height), from its origin, in hundredths: what the free corner
     /// of a wire with waypoints goes round (notation 2.2, #685), which [`crate::Walls`] reads. Kept for a body of any size,
     /// whose routing the drawing may not keep (`PREVIEW_WORK`). Not in the SVG.

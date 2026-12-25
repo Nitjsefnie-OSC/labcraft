@@ -3459,6 +3459,109 @@ fn a_line_that_binds_an_output_does_not_hide_the_input_of_its_name() {
     assert_eq!(code_of(&verdict_of(&drawing_of(main), "err", "e2.err")), "takes");
 }
 
+/// What the drawing says of a wire from the port `start`, by its index in [`crate::Drawing::ports`], to the input named `to`: `takes`, the code
+/// of the refusal, or `no wire` when none starts there.
+fn said_of(drawing: &crate::Drawing, start: usize, to: &str) -> &'static str {
+    let end = drawing.ports.iter().position(|port| port.input && port.name == to).unwrap_or_else(|| panic!("no input {to}"));
+    crate::wiring(drawing, start).into_iter().nth(end).flatten().map_or("no wire", |verdict| code_of(&verdict))
+}
+
+/// Spec R-3 and R-4: the notch of `m` shows `a`, what the line `m = a` reads, in a body that binds an `a` of its own: by a clause, a carry, a
+/// pattern, a node. That value keeps its name, goes to an input of its body, and hides the `a` of the function there.
+#[test]
+fn a_value_keeps_its_name_beside_a_notch_that_shows_it() {
+    let bodies = [
+        "    y = for a in xs {\n        t = core.abs(a)\n        u = core.add(t, m)\n        last u\n    }\n",
+        "    a2, y = for x in xs, carry a = 1.0 {\n        t = core.mul(x, a)\n        u = core.add(t, m)\n        next a = t\n        last u\n    }\n",
+        "    y = match one {\n        One.Value(a) => {\n            t = core.abs(a)\n            u = core.add(t, m)\n            yield u\n        }\n        One.Empty => yield 0.0\n    }\n",
+        "    y = for x in xs {\n        a = core.neg(x)\n        t = core.abs(a)\n        u = core.add(t, m)\n        last u\n    }\n",
+    ];
+    let mut wrong = Vec::new();
+    for body in bodies {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(a: f64, xs: [f64], one: One) -> (y: f64) {{\n    m = a\n{body}}}\n");
+        let drawing = drawing_with(&[("main.lcf", main.as_str()), ("One.lct", "labcraft 1\n\ntype One = enum { Value(f64), Empty }\n")]);
+        let value = |port: &crate::Port| !port.input && !port.notch && port.value == "a";
+        let own = drawing.ports.iter().position(|port| value(port) && port.body != 0).unwrap();
+        let outer = drawing.ports.iter().position(|port| value(port) && port.body == 0).unwrap();
+        let found = (drawing.ports[own].name.as_str(), said_of(&drawing, own, "u.a"), said_of(&drawing, outer, "u.a"));
+        if found != ("a", "takes", "wire.out_of_scope") {
+            wrong.push(format!("{body}{found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec R-3: in the arm, the node `spare` hides the input `spare` of the function, which the notch of `n` shows: neither goes to `t`, where the
+/// path would read the node. The output of the node keeps its name, and `step`, which the arm does not bind, goes to `t`.
+#[test]
+fn a_node_that_has_the_text_of_a_notch_hides_the_outer_value() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(step: Limits, spare: Limits, on: bool) -> (y: Limits) {\n    n = spare\n    y = match on {\n        true => {\n            spare = core.select(on, n, step)\n            t = core.select(on, spare, step)\n            yield t\n        }\n        false => yield step\n    }\n}\n";
+    let drawing = drawing_with(&[("main.lcf", main), ("Limits.lct", LIMITS)]);
+    let start = |of: &dyn Fn(&crate::Port) -> bool| drawing.ports.iter().position(|port| !port.input && of(port)).unwrap();
+    let of_the_function = |name: &'static str| start(&|port| port.placed.is_none() && port.caption == name);
+    let notch = start(&|port| port.notch && port.caption == "spare");
+    let said = [of_the_function("spare"), notch, of_the_function("step")].map(|from| said_of(&drawing, from, "t.if_false"));
+    assert_eq!(said, ["wire.out_of_scope", "wire.out_of_scope", "takes"]);
+    assert_eq!(drawing.ports[start(&|port| !port.frame && port.value == "spare")].name, "spare");
+}
+
+const LIMITS: &str = "labcraft 1\n\ntype Limits = struct { low: f64 }\n";
+
+/// Spec R-3: `step.low`, which the notch of `m` shows, is read by `step`. In a body that binds `step`, by a line, a clause, a carry, a pattern or a
+/// node, and in the bodies inside that one, the path would read another value: the notch goes to no input there. It goes to one where the
+/// name bound is another.
+#[test]
+fn a_name_bound_in_a_body_hides_the_path_of_a_notch() {
+    let arm = |lines: &str| format!("    y = match on {{\n        true => {{\n{lines}        }}\n        false => yield x\n    }}\n");
+    let rows = [
+        (arm("            NAME = spare\n            a = core.add(x, m)\n            b = core.add(a, step.low)\n            yield b\n"), "b.b"),
+        ("    y = for NAME in steps {\n        b = core.add(x, m)\n        last b\n    }\n".to_owned(), "b.a"),
+        (
+            "    s2, y = for z in xs, carry NAME = spare {\n        b = core.add(z, m)\n        next NAME = NAME\n        last b\n    }\n".to_owned(),
+            "b.a",
+        ),
+        (
+            "    y = match pick {\n        Pick.Value(NAME) => {\n            b = core.add(x, m)\n            yield b\n        }\n        Pick.Empty => yield x\n    }\n".to_owned(),
+            "b.a",
+        ),
+        (arm("            NAME = core.select(on, spare, spare)\n            b = core.add(x, m)\n            yield b\n"), "b.a"),
+        (
+            arm("            NAME = spare\n            ts = for z in xs {\n                b = core.add(z, m)\n                last b\n            }\n            yield ts\n"),
+            "b.a",
+        ),
+        // Two names of one path, each with its notch.
+        (format!("    n = step.low\n{}", arm("            NAME = spare\n            b = core.add(n, m)\n            yield b\n")), "b.a"),
+    ];
+    let mut wrong = Vec::new();
+    for (body, to) in &rows {
+        for (name, expected) in [("step", "wire.out_of_scope"), ("other", "takes")] {
+            let body = body.replace("NAME", name);
+            let main = format!(
+                "labcraft 1\n\nuse core\n\nfn main(step: Limits, spare: Limits, steps: [Limits], pick: Pick, on: bool, x: f64, xs: [f64]) -> (y: f64) {{\n    m = step.low\n{body}}}\n"
+            );
+            let pick = "labcraft 1\n\ntype Pick = enum { Value(Limits), Empty }\n";
+            let drawing = drawing_with(&[("main.lcf", main.as_str()), ("Limits.lct", LIMITS), ("Pick.lct", pick)]);
+            let notches = (0..drawing.ports.len()).filter(|&at| drawing.ports[at].notch && drawing.ports[at].caption == "step.low");
+            let said: Vec<&str> = notches.map(|from| said_of(&drawing, from, to)).collect();
+            if said.is_empty() || said.iter().any(|&said| said != expected) {
+                wrong.push(format!("{body}{said:?}, expected {expected}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 9.2: `x.high` names an output of the node `x`, one without a name (`_`), and is no path: the wire gives that output a name that
+/// nothing has (N-14), which the clause `x` of the `for` does not hide. The clause does hide `x`, the other output of that node (R-3).
+#[test]
+fn a_name_bound_in_a_body_does_not_hide_an_output_named_after_its_node() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(a: f64, xs: [f64]) -> (y: f64) {\n    x, _ = pair(a)\n    y = for x in xs {\n        b = core.add(x, 1.0)\n        last b\n    }\n}\n";
+    let pair = "labcraft 1\n\nfn pair(v: f64) -> (low: f64, high: f64) {\n    low = v\n    high = v\n}\n";
+    let drawing = drawing_with(&[("main.lcf", main), ("pair.lcf", pair)]);
+    let start = |name: &str| drawing.ports.iter().position(|port| !port.input && !port.frame && port.name == name).unwrap();
+    assert_eq!(["x.high", "x"].map(|from| said_of(&drawing, start(from), "b.a")), ["takes", "wire.out_of_scope"]);
+}
+
 /// Commands.md 6.7 and spec 5.2: a wire out of an arm gives the value as an output of its structure; to a node that
 /// feeds the selector of that structure, it closes a cycle, as `wire.connect` says after taking the value out.
 #[test]

@@ -2680,14 +2680,38 @@ fn a_match_drawn_around_a_node_does_not_count_its_selector_as_a_terminal() {
     assert_eq!(least.0, 14_400, "{after}");
 }
 
-/// A `for` of head `head`, over `over`, drawn around `b`, a node of the function `h` of `before` placed at (160, 160), between two
-/// corners over its block alone: written where it is previewed and at the size previewed. The text written, the width
-/// previewed, and the least that holds the node, in units, since the command keeps a size that is too large.
+/// A `for` drawn around the node `b`, as it is previewed and as it is written.
+struct AroundB {
+    /// The text written.
+    after: String,
+    /// The corner and the size, in units.
+    previewed: Value,
+    written: Value,
+    /// The width previewed, and the least that holds the node, since the command keeps a size that is too large.
+    width: i64,
+    least: i64,
+}
+
+/// [`around_b`], written where it is previewed and at the size previewed: the text written, the width previewed, and the least.
 #[track_caller]
 fn a_for_around_b(before: &str, head: &labcraft_diagram::Head, over: &str) -> (String, i64, i64) {
+    let AroundB { after, previewed, written, width, least } = around_b(before, head, over);
+    assert_eq!(written, previewed, "written, beside what is previewed: {after}");
+    (after, width, least)
+}
+
+/// A `for` of head `head`, over `over`, drawn around `b`, a node of the function `h` of `before` placed at (160, 160), between two
+/// corners over its block alone. `before` checks without a diagnostic.
+#[track_caller]
+fn around_b(before: &str, head: &labcraft_diagram::Head, over: &str) -> AroundB {
     let (mut session, memory) = session();
     memory.put("/p/make.lcf", "labcraft 1\n\nfn make(a: [f64]) -> (xs: [f64]) {\n    xs = a\n}\n");
+    memory.put("/p/Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64[V] }\n");
+    memory.put("/p/volts.lcf", "labcraft 1\n\nfn volts(x: f64[V]) -> (y: f64[V]) {\n    y = x\n}\n");
     memory.put("/p/h.lcf", before);
+    let report = ok(&mut session, "library.check", json!({}));
+    let found: Vec<&Value> = report["diagnostics"].as_array().unwrap().iter().filter(|found| found["file"] == "h.lcf").collect();
+    assert!(found.is_empty(), "{before}{found:?}");
     let drawing = drawn(&mut session, "h.lcf", before);
     let (ox, oy) = drawing.bodies[0].origin;
     let seen = labcraft_diagram::surrounding(&drawing, head, 0, (ox + 17_600, oy + 4_000), (ox + 17_600, oy + 30_000)).unwrap();
@@ -2697,10 +2721,14 @@ fn a_for_around_b(before: &str, head: &labcraft_diagram::Head, over: &str) -> (S
     let params = json!({ "file": "h.lcf", "kind": "for", "over": over, "nodes": names, "at": [at.0, at.1], "size": [size.0, size.1] });
     let result = ok(&mut session, "structure.surround", params);
     let after = text(&memory, "/p/h.lcf");
-    let written = (&result["names"]["at"], &result["names"]["size"]);
-    assert_eq!(written, (&json!([at.0, at.1]), &json!([size.0, size.1])), "written, beside what is previewed: {after}");
-    let least = drawn(&mut session, "h.lcf", &after).placed.iter().find(|placed| !placed.holds.is_empty()).unwrap().least;
-    (after, size.0, least.0 / 100)
+    let least = drawn(&mut session, "h.lcf", &after).placed.iter().find(|placed| !placed.holds.is_empty() && placed.body == 0).unwrap().least;
+    AroundB {
+        after,
+        previewed: json!([[at.0, at.1], [size.0, size.1]]),
+        written: json!([result["names"]["at"], result["names"]["size"]]),
+        width: size.0,
+        least: least.0 / 100,
+    }
 }
 
 /// The size of a `for` around one node counts the unit that the terminal of its element shows, which the type of its array
@@ -2742,6 +2770,34 @@ fn a_for_drawn_around_a_node_that_reads_a_second_name_is_written_as_previewed() 
     let (after, width, least) = a_for_around_b(before, &head, "xs");
     assert!(after.contains(" = for x in xs {") && after.contains("    k = a\n"), "{after}");
     assert_eq!((width, least), (112, 112), "{after}");
+}
+
+/// The preview of a `for` around one node has the size of the frame written, whatever a line names what crosses its edge (notation 2.7, "The
+/// preview is the frame itself"): the notch of a second name shows what its line reads, shorter or longer than that name, with the unit of
+/// the value. A line reads too: in the structure surrounded, what enters; outside, what the node gives. `tight`: the width previewed is the
+/// least that holds the node too, since the command keeps a preview that is too large; not where the pill of a field stands before the
+/// node, which goes out to the edge with its wire, nor where the node is a structure or gives its value.
+#[test]
+fn a_for_drawn_where_a_line_names_what_crosses_it_is_written_as_previewed() {
+    let match_b = "    b = match on {\n        true => {\n            k = ambient_level\n            t = g(k)\n            yield t\n        }\n        false => yield 0.0\n    }\n";
+    let rows = [
+        ("ambient_level: f64", "    k = ambient_level\n    b = g(k)\n", true),
+        ("a: f64", "    ambient_level = a\n    b = g(ambient_level)\n", true),
+        ("a: f64[V]", "    k = a\n    b = volts(k)\n", true),
+        ("limits: Limits", "    k = limits.low\n    b = volts(k)\n", false),
+        ("on: bool, ambient_level: f64", match_b, false),
+        ("a: f64", "    b = g(a)\n    k = b\n    c = g(k)\n", false),
+    ];
+    let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &BTreeSet::new());
+    let mut differ = Vec::new();
+    for (signature, lines, tight) in rows {
+        let before = format!("labcraft 1\n\nfn h({signature}, xs: [f64]) -> () {{\n{lines}}}\n\nlayout {{\n    node b at (160, 160)\n}}\n");
+        let AroundB { after, previewed, written, width, least } = around_b(&before, &head, "xs");
+        if written != previewed || least > width || (tight && least != width) {
+            differ.push(format!("previewed {previewed}, written {written}, at least {least} wide: {after}"));
+        }
+    }
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
 /// A `for` over an output without a name, around one node: the command names the output first, and the title and the size are

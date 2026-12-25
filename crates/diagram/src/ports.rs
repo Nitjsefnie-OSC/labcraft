@@ -51,8 +51,6 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     let mut types = PortTypes::default();
     // The `after:` that the calls do not have yet, after every other port (notation 2.7).
     let mut latent: Vec<Port> = Vec::new();
-    // The notches, and the body of the value each stands for.
-    let mut notches: Vec<(usize, usize)> = Vec::new();
     let style = |family: graph::Family, body: usize| {
         let depth = context.placement.frames.get(body).map_or(0, |frame| frame.depth);
         size::wire_style(family, crate::frame_fill(depth))
@@ -109,6 +107,17 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             };
             let value = terminal.reads.first().map(|(_, read)| value_of(read).to_owned()).unwrap_or_default();
             let holds = if terminal.reads.is_empty() { held(terminal) } else { Holds::Wire };
+            // Where an outer value crosses the edge of a structure, the body of the notch inside: the frame of the structure can bind the
+            // name that the notch shows for another value. The editor looks for the value of the notch from that body (`notch_near`).
+            let shown_in = match &node.kind {
+                Kind::Structure(found) if input >= found.own_inputs => {
+                    found.inputs_at.get(input).and_then(|at| at.first()).and_then(|&(at, notch)| {
+                        let inside = graph.bodies.get(*node.bodies.get(at)?)?;
+                        inside.left.get(notch)?.shows.map(|(shown_in, _)| shown_in)
+                    })
+                }
+                _ => None,
+            };
             // An outer value that crosses the edge of a structure is no wire of that input for a command: it has no group.
             let end = graph::End::Node { node: index, terminal: input };
             let group = entering.get(&(node.body, end)).copied().filter(|_| holds == Holds::Wire);
@@ -153,7 +162,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 y,
                 placed: Some(placed),
                 within: (context.within)(node.body),
-                body: node.body,
+                body: shown_in.unwrap_or(node.body),
                 input: true,
                 order: false,
                 frame: false,
@@ -403,7 +412,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     y: frame.y + height,
                     placed,
                     within: (context.within)(body),
-                    body,
+                    // An outer value read inside is the value of a body around, the one that binds the name that its notch shows.
+                    body: terminal.shows.map_or(body, |(shown_in, _)| shown_in),
                     input,
                     order: false,
                     frame: true,
@@ -464,25 +474,23 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     untyped_start: false,
                     literal_type: None,
                 };
-                // An outer value read inside is the value of a body around (its notch shows where it crosses).
-                if let Some((shown_in, _)) = terminal.shows {
-                    notches.push((ports.len(), shown_in));
-                }
                 ports.push(port);
             }
         }
     }
     // A name that two values of one body bear names neither (`edit.ambiguous`): an output of a node is then named after its
     // node, and a terminal of the frame of a structure not at all. Reading a name that is an input of the function and an
-    // output reads the input (R-2): the input keeps it, and a node that binds the output is named after its node.
+    // output reads the input (R-2): the input keeps it, and a node that binds the output is named after its node. A notch is no value
+    // of the frame: what it shows, also what the line of a second name reads (`n` for `r = n`), takes no name from one that is.
+    let gives = |port: &Port| !port.input && !port.notch && !port.name.is_empty();
     let mut counts: HashMap<(usize, &str), usize> = HashMap::new();
-    for port in ports.iter().filter(|port| !port.input && !port.name.is_empty()) {
+    for port in ports.iter().filter(|port| gives(port)) {
         *counts.entry((port.body, port.name.as_str())).or_insert(0) += 1;
     }
     let inputs: HashSet<&str> =
         ports.iter().filter(|port| port.frame && !port.input && port.placed.is_none()).map(|port| port.name.as_str()).collect();
     let mut renamed: Vec<(usize, String)> = Vec::new();
-    for (index, port) in ports.iter().enumerate().filter(|(_, port)| !port.input && !port.name.is_empty()) {
+    for (index, port) in ports.iter().enumerate().filter(|(_, port)| gives(port)) {
         if port.frame && port.placed.is_none() {
             continue;
         }
@@ -500,12 +508,6 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     for (index, name) in renamed {
         if let Some(port) = ports.get_mut(index) {
             port.name = name;
-        }
-    }
-    // The body of a notch is the one that binds the name that the notch shows, once the names of each frame are counted.
-    for (index, shown_in) in notches {
-        if let Some(port) = ports.get_mut(index) {
-            port.body = shown_in;
         }
     }
     // A terminal whose value nothing reads has its open wire (spec 11), found by the name of that value.
@@ -691,7 +693,7 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.
-fn value_of(name: &str) -> &str {
+pub(crate) fn value_of(name: &str) -> &str {
     name.split('.').next().unwrap_or_default()
 }
 
@@ -1011,12 +1013,13 @@ pub(crate) fn out_of_scope(drawing: &Drawing, values: &Values<'_>, source: &Port
     let of_target = chain(target.body);
     if let Some(at) = of_target.iter().position(|&body| body == source.body) {
         // A body between the two that binds the name for itself hides the value (R-3): a carry, a clause, a pattern, a
-        // line.
-        let hidden = of_target.iter().take(at).any(|&body| values.hides(body, value, source));
+        // line. A notch shows a path (`step.low`), which is read by its first name; `node.output` is no path.
+        let read: &str = if source.notch { value_of(value) } else { value };
+        let hidden = of_target.iter().take(at).any(|&body| values.hides(body, read, source));
         if hidden {
             return Err(Refusal {
                 code: "wire.out_of_scope",
-                message: format!("`{value}` cannot be seen from there: a value of the same name hides it (R-3)"),
+                message: format!("`{read}` cannot be seen from there: a value of the same name hides it (R-3)"),
             });
         }
         return Ok(Vec::new());

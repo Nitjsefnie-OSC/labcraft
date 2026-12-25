@@ -916,7 +916,7 @@ fn extent_and_margin(placement: &place::Placement, drawing: &mut Drawing) {
             events: false,
             handle: false,
             arm: String::new(),
-            undrawn_names: BTreeSet::new(),
+            undrawn_names: BTreeMap::new(),
             walls: Vec::new(),
             leaves: Vec::new(),
         })
