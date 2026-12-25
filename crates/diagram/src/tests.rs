@@ -3551,6 +3551,17 @@ fn a_name_bound_in_a_body_hides_the_path_of_a_notch() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Commands.md 9.2: `x.high` names an output of the node `x`, one without a name (`_`), and is no path: the wire gives that output a name that
+/// nothing has (N-14), which the clause `x` of the `for` does not hide. The clause does hide `x`, the other output of that node (R-3).
+#[test]
+fn a_name_bound_in_a_body_does_not_hide_an_output_named_after_its_node() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(a: f64, xs: [f64]) -> (y: f64) {\n    x, _ = pair(a)\n    y = for x in xs {\n        b = core.add(x, 1.0)\n        last b\n    }\n}\n";
+    let pair = "labcraft 1\n\nfn pair(v: f64) -> (low: f64, high: f64) {\n    low = v\n    high = v\n}\n";
+    let drawing = drawing_with(&[("main.lcf", main), ("pair.lcf", pair)]);
+    let start = |name: &str| drawing.ports.iter().position(|port| !port.input && !port.frame && port.name == name).unwrap();
+    assert_eq!(["x.high", "x"].map(|from| said_of(&drawing, start(from), "b.a")), ["takes", "wire.out_of_scope"]);
+}
+
 /// Commands.md 6.7 and spec 5.2: a wire out of an arm gives the value as an output of its structure; to a node that
 /// feeds the selector of that structure, it closes a cycle, as `wire.connect` says after taking the value out.
 #[test]

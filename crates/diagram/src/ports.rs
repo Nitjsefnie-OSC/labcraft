@@ -108,7 +108,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             let value = terminal.reads.first().map(|(_, read)| value_of(read).to_owned()).unwrap_or_default();
             let holds = if terminal.reads.is_empty() { held(terminal) } else { Holds::Wire };
             // Where an outer value crosses the edge of a structure, the body of the notch inside: the frame of the structure can bind the
-            // name that the notch shows for another value.
+            // name that the notch shows for another value. The editor looks for the value of the notch from that body (`notch_near`).
             let shown_in = match &node.kind {
                 Kind::Structure(found) if input >= found.own_inputs => {
                     found.inputs_at.get(input).and_then(|at| at.first()).and_then(|&(at, notch)| {
