@@ -37,7 +37,7 @@ pub(crate) struct Context<'a, 'g> {
     /// The pill of the field that each input reads, by node of the graph and input (notation 3.3).
     pub field_pills: &'a HashMap<(usize, usize), Area>,
     pub homes: &'a Homes,
-    /// The group that draws each wire, by body and wire of the graph.
+    /// The group that draws each wire, by body and wire of the graph, for [`Port::group`].
     pub group_of: &'a HashMap<(usize, usize), usize>,
 }
 
@@ -69,6 +69,18 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     // The field that each input of a node reads, from the pill of its wire (notation 3.3).
     let field_read: HashMap<(usize, usize), &graph::PillField> =
         graph.pills.values().filter_map(|pill| pill.field.as_ref()).filter_map(|field| Some((field.reader?, field))).collect();
+    // The group of the wires at each terminal, by their body and their end there, whatever name reads them: those that start there, and
+    // those that end there.
+    let mut leaving: HashMap<(usize, graph::End), usize> = HashMap::new();
+    let mut entering: HashMap<(usize, graph::End), usize> = HashMap::new();
+    for (body, of) in graph.bodies.iter().enumerate() {
+        for (index, wire) in of.wires.iter().enumerate() {
+            if let Some(&group) = context.group_of.get(&(body, index)) {
+                leaving.entry((body, wire.from)).or_insert(group);
+                entering.entry((body, wire.to)).or_insert(group);
+            }
+        }
+    }
     for (index, node) in graph.nodes.iter().enumerate() {
         let (Some(Some(at)), Some(&Some(placed))) = (context.terminals.get(index), context.placed_of.get(index)) else { continue };
         let structure = matches!(node.kind, Kind::Structure(_));
@@ -97,6 +109,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             };
             let value = terminal.reads.first().map(|(_, read)| value_of(read).to_owned()).unwrap_or_default();
             let holds = if terminal.reads.is_empty() { held(terminal) } else { Holds::Wire };
+            // An outer value that crosses the edge of a structure is no wire of that input for a command: it has no group.
+            let end = graph::End::Node { node: index, terminal: input };
+            let group = entering.get(&(node.body, end)).copied().filter(|_| holds == Holds::Wire);
             let mut never = String::new();
             let (mut meets, mut bound) = (false, None);
             // The type of an input of a type variable is that of the input that settles it, as a refusal writes it.
@@ -162,7 +177,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 enlarges: terminal.constant.as_ref().is_some_and(|constant| constant.form.enlarges()),
                 holds,
                 value,
-                group: None,
+                group,
                 style: style(terminal.family, node.body),
                 arm: String::new(),
                 part: String::new(),
@@ -195,6 +210,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 None if !name.is_empty() && !terminal.name.is_empty() && terminal.name != "_" => format!("{name}.{}", terminal.name),
                 None => String::new(),
             };
+            let end = graph::End::Node { node: index, terminal: rank };
+            let group = leaving.get(&(node.body, end)).copied().filter(|_| bound.is_some());
             let port = Port {
                 x,
                 y,
@@ -221,7 +238,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 enlarges: false,
                 holds: Holds::Nothing,
                 value: bound.unwrap_or_default(),
-                group: None,
+                group,
                 style: style(terminal.family, node.body),
                 arm: String::new(),
                 part: String::new(),
@@ -358,7 +375,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     }
                     _ => String::new(),
                 };
-                let wire = at_edge.get(&if right { graph::End::Right(index) } else { graph::End::Left(index) }).copied();
+                let (end, groups) = if right { (graph::End::Right(index), &entering) } else { (graph::End::Left(index), &leaving) };
+                let wire = at_edge.get(&end).copied();
                 let value = match (input, wire) {
                     (true, Some(wire)) => value_of(&wire.name).to_owned(),
                     (false, _) => terminal.terminal.name.clone(),
@@ -433,7 +451,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     enlarges: false,
                     holds,
                     value,
-                    group: None,
+                    group: groups.get(&(body, end)).copied().filter(|_| terminal.edge != Edge::Notch),
                     style: style(terminal.terminal.family, body),
                     arm,
                     part,
@@ -501,7 +519,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
         }
     }
     drop(notched);
-    // The wire at each port: that of its value in its body.
+    // A notch has the wire of its value in the body that binds it, and a terminal whose value nothing reads its open wire (spec 11):
+    // each by the name of that value.
     let mut groups: HashMap<(usize, &str), usize> = HashMap::new();
     for (index, group) in drawing.groups.iter().enumerate() {
         if let Some(wire) = &group.wire {
@@ -520,8 +539,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
     latent.sort_by_key(|port| port.placed);
     ports.append(&mut latent);
     ports.shrink_to_fit();
-    for port in ports.iter_mut().filter(|port| !port.value.is_empty()) {
-        port.group = groups.get(&(port.body, port.value.as_str())).copied();
+    let is_open = |group: usize| drawing.groups.get(group).and_then(|group| group.wire.as_ref()).is_some_and(|wire| wire.open.is_some());
+    for port in ports.iter_mut().filter(|port| !port.input && !port.value.is_empty() && port.group.is_none()) {
+        port.group = groups.get(&(port.body, port.value.as_str())).copied().filter(|&group| port.notch || is_open(group));
     }
     types.fields.resize_with(types.keys.len(), Vec::new);
     drawing.fields = types.fields;
