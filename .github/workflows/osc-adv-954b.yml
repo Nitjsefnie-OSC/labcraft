@@ -1,0 +1,76 @@
+# Times the preview cases of `cargo xtask bounds` on two versions in turns, on one runner. One job, by hand only.
+name: OSC paired preview timing
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character SHA of the version to judge'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character SHA to compare it with'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    name: paired ${{ matrix.turn }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        turn: [1, 2, 3]
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.base_ref }}
+        path: base
+        persist-credentials: false
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        path: head
+        persist-credentials: false
+    - name: Build both
+      shell: bash
+      run: |
+        for side in base head; do
+          cd "$GITHUB_WORKSPACE/$side"
+          echo "$side checked-out SHA: $(git rev-parse HEAD)"
+          rustup toolchain install --no-self-update
+          cargo test --locked --release --package labcraft-harness --test bounds --no-run --message-format=json \
+            | jq -r 'select(.executable != null and .target.name == "bounds") | .executable' | tail -1 > "$RUNNER_TEMP/$side.exe"
+          test -x "$(cat "$RUNNER_TEMP/$side.exe")"
+        done
+    - name: Time them in turns
+      shell: bash
+      run: |
+        lscpu | grep 'Model name'
+        for case in preview-of-a-node-under-the-budget preview-of-a-node-of-wide-wires preview-of-10-nodes-of-wide-wires; do
+          for turn in $(seq 1 30); do
+            sides="base head"; if [ $((turn % 2)) = 0 ]; then sides="head base"; fi
+            for side in $sides; do
+              cd "$GITHUB_WORKSPACE/$side/tests/harness"
+              LABCRAFT_BOUNDS_CASE="$case:preview" "$(cat "$RUNNER_TEMP/$side.exe")" one_case --exact --ignored --nocapture --test-threads=1 \
+                | sed -nE "s/.*bounds: ([0-9.e-]+) .*/$side $case \1/p" >> "$RUNNER_TEMP/times.txt"
+            done
+          done
+        done
+        python3 - "$RUNNER_TEMP/times.txt" <<'PY'
+        import statistics, sys
+        times = {}
+        for line in open(sys.argv[1]):
+            side, case, seconds = line.split()
+            times.setdefault((case, side), []).append(float(seconds) * 1000)
+        for (case, side), ms in sorted(times.items()):
+            print(f"PAIRED {case} {side} n={len(ms)} median={statistics.median(ms):.3f} min={min(ms):.3f} max={max(ms):.3f} ms")
+        assert len(times) == 6 and all(len(ms) == 30 for ms in times.values())
+        PY
