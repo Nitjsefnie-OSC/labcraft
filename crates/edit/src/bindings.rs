@@ -74,7 +74,8 @@ pub(crate) struct Read {
     pub name: Name,
     /// The body it is read in.
     pub seen_in: BodyPath,
-    /// Whether its wire ends at the structure whose body holds the statement: a `collect`, a `last`, an `until`, `next x = v`.
+    /// Whether its wire ends at the structure whose body holds the statement: a `collect`, a `last`, an `until`, `next x = v`, but not an
+    /// element of `next x = [v, 1.0]`.
     pub at_holder: bool,
     /// The input that its wire reaches: of the node of the statement, or of the structure whose body holds it.
     input: NodeInput,
@@ -286,9 +287,9 @@ impl<'e> OutputWires<'e> {
     }
 
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):
-    /// the node reads the value by that name; no entry with a terminal takes that wire to a node of the name, or the two could name one
-    /// wire (`LC5007`); and the value reaches one input of the node, or exactly one without a name, or `check` could not say which is
-    /// meant (`LC5006`).
+    /// the node reads the value by that name, no entry with a terminal takes that wire to a node of the name, and the value reaches one
+    /// input of the node in all, or exactly one without a name. Beside such an entry with a terminal, two entries could name one wire
+    /// (`LC5007`). With more inputs, `check` could not say which one is meant (`LC5006`).
     fn ends_at(&self, found: &Found, value: Name, output: Name, node: &Loc) -> bool {
         let Some(wires) = found.named.get(&value) else { return false };
         let with_terminal = self.wires_with_terminal(found).get(&output);
