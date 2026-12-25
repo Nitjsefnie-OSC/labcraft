@@ -242,6 +242,37 @@ pub(crate) fn surround(
     // the command has given there already.
     let mut chosen: BTreeSet<String> = taken_for_a_value(edit, judge);
     chosen.extend(event.iter().flat_map(|event| &event.binds).map(|name| edit.text(*name).to_owned()));
+
+    // The head, read from its text. It takes its names before the values inside: the preview shows them before it knows the nodes
+    // (notation 2.7).
+    let selector_value = given.wired_selector().map(|text| visible(edit, &function, text, &frame, "selector")).transpose()?;
+    let over = given.over.map(|text| over_or_hole(edit, &function, text, &frame)).transpose()?;
+    // A selector, a range or what a source reads that the nodes surrounded make: the structure would read its own output.
+    let made_inside = |name: Name| {
+        values.iter().any(|value| {
+            value.name == name && scope::sees(&function, value, &frame) && matches!(&value.bound, Bound::Line(loc, _) if in_selection(loc))
+        })
+    };
+    let read_names: Vec<(Name, &'static str)> = selector_value
+        .iter()
+        .map(|value| (value.name, "selector"))
+        .chain(over.iter().flat_map(|over| over.names.iter().map(|name| (*name, "over"))))
+        .chain(event.iter().flat_map(|event| event.reads.iter().map(|name| (*name, "arm"))))
+        .collect();
+    if let Some((name, parameter)) = read_names.iter().find(|(name, _)| made_inside(*name)) {
+        return Err(EditError::new(
+            "wire.cycle",
+            format!("`{}` is made by the nodes surrounded: the structure would read its own output", edit.text(*name)),
+        )
+        .of(parameter));
+    }
+    let head_type = |value: &Value| type_now(edit, judge, value);
+    let selector_type = selector_value.as_ref().map(&head_type);
+    let over_type = over.as_ref().map(|over| over.array.as_ref().map(&head_type).unwrap_or_default());
+    let selector_given = selector_value.as_ref().zip(selector_type);
+    let over_given = over.as_ref().zip(over_type);
+    let mut structure = head(edit, given, selector_given, over_given, &mut chosen)?;
+
     for (rank, loc) in locs.iter().enumerate() {
         let Some(statement) = scope::statement(&function, loc) else { continue };
         let StatementKind::Binding { targets, .. } = &statement.kind else { continue };
@@ -364,34 +395,7 @@ pub(crate) fn surround(
         })
         .collect();
 
-    // The head, read from its text, then the nodes put in it.
-    let selector_value = given.wired_selector().map(|text| visible(edit, &function, text, &frame, "selector")).transpose()?;
-    let over = given.over.map(|text| over_or_hole(edit, &function, text, &frame)).transpose()?;
-    // A selector, a range or what a source reads that the nodes surrounded make: the structure would read its own output.
-    let made_inside = |name: Name| {
-        values.iter().any(|value| {
-            value.name == name && scope::sees(&function, value, &frame) && matches!(&value.bound, Bound::Line(loc, _) if in_selection(loc))
-        })
-    };
-    let read_names: Vec<(Name, &'static str)> = selector_value
-        .iter()
-        .map(|value| (value.name, "selector"))
-        .chain(over.iter().flat_map(|over| over.names.iter().map(|name| (*name, "over"))))
-        .chain(event.iter().flat_map(|event| event.reads.iter().map(|name| (*name, "arm"))))
-        .collect();
-    if let Some((name, parameter)) = read_names.iter().find(|(name, _)| made_inside(*name)) {
-        return Err(EditError::new(
-            "wire.cycle",
-            format!("`{}` is made by the nodes surrounded: the structure would read its own output", edit.text(*name)),
-        )
-        .of(parameter));
-    }
-    let head_type = |value: &Value| type_now(edit, judge, value);
-    let selector_type = selector_value.as_ref().map(&head_type);
-    let over_type = over.as_ref().map(|over| over.array.as_ref().map(&head_type).unwrap_or_default());
-    let selector_given = selector_value.as_ref().zip(selector_type);
-    let over_given = over.as_ref().zip(over_type);
-    let mut structure = head(edit, given, selector_given, over_given, &mut chosen)?;
+    // The nodes, put in the arm or the body that takes them.
     let arm = arm_of(edit, &structure, given)?;
     let at = locs.first().map(|loc| loc.index).unwrap_or(0);
     {
