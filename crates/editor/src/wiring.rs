@@ -1069,16 +1069,17 @@ pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
     let mut body = Some(input.body);
     let mut seen = 0;
     while let Some(at) = body {
-        if let Some(found) = drawing.ports.iter().position(|port| !port.input && port.body == at && port.name == input.value && !port.name.is_empty())
-        {
+        let by_a_line = drawing.bodies.get(at).is_some_and(|here| here.undrawn_names.contains_key(&input.value));
+        // The terminals before the line: a name that is an input and an output of the function reads the input, beside `err = e1` (R-2).
+        // A notch of that name in a structure of the body then stands for the line, and gives no value.
+        let gives = |port: &Port| !port.input && port.body == at && port.name == input.value && !port.name.is_empty() && !(port.notch && by_a_line);
+        if let Some(found) = drawing.ports.iter().position(gives) {
             return Some(found);
         }
-        let here = drawing.bodies.get(at)?;
-        // After the terminals: a name that is an input and an output of the function reads the input, beside `err = e1` (R-2).
-        if here.undrawn_names.contains(&input.value) {
+        if by_a_line {
             return None;
         }
-        body = here.owner.and_then(|owner| drawing.placed.get(owner)).map(|node| node.body);
+        body = drawing.bodies.get(at)?.owner.and_then(|owner| drawing.placed.get(owner)).map(|node| node.body);
         seen += 1;
         if seen > drawing.bodies.len() {
             return None;

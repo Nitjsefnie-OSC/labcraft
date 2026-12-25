@@ -395,11 +395,6 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     (true, None, None) => held(&terminal.terminal),
                     (false, ..) => Holds::Nothing,
                 };
-                // An outer value read inside is the value of the body around (its notch shows where it crosses).
-                let bound_in = match terminal.edge {
-                    Edge::Notch => of.owner.and_then(|owner| graph.nodes.get(owner)).map_or(body, |owner| owner.body),
-                    _ => body,
-                };
                 let label = TerminalLabel::of(terminal);
                 let constant =
                     label.constant.as_ref().map(|boxed| (label.at(right, x).constant, boxed.top(frame.y + height), boxed.width, boxed.height));
@@ -465,8 +460,9 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     untyped_start: false,
                     literal_type: None,
                 };
-                if bound_in != body {
-                    notches.push((ports.len(), bound_in));
+                // An outer value read inside is the value of a body around (its notch shows where it crosses).
+                if let Some(defined_in) = terminal.defined_in {
+                    notches.push((ports.len(), defined_in));
                 }
                 ports.push(port);
             }
@@ -502,13 +498,16 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             port.name = name;
         }
     }
-    // A notch of a notch reads a value from further out: its body is the one that binds it.
+    // The body of a notch is the one that binds the name that the notch shows. A second name (`m = s`) shows the name that its line reads,
+    // which comes from further out when a notch of that body shows the name too, unless a line of that body binds it (R-3). By the
+    // captions: two notches of one name in a frame have no name (above).
     let notched: HashSet<(usize, String)> =
-        notches.iter().filter_map(|&(index, _)| ports.get(index)).map(|port| (port.body, port.name.clone())).collect();
+        notches.iter().filter_map(|&(index, _)| ports.get(index)).map(|port| (port.body, port.caption.clone())).collect();
     for (index, mut body) in notches {
-        let Some(name) = ports.get(index).map(|port| port.name.clone()) else { continue };
+        let Some(name) = ports.get(index).map(|port| port.caption.clone()) else { continue };
+        let by_a_line = |body: usize| graph.undrawn_names.get(&body).is_some_and(|names| names.contains_key(value_of(&name)));
         let mut steps = 0;
-        while notched.contains(&(body, name.clone())) && steps <= graph.bodies.len() {
+        while notched.contains(&(body, name.clone())) && !by_a_line(body) && steps <= graph.bodies.len() {
             let owner = graph.bodies.get(body).and_then(|of| of.owner).and_then(|owner| graph.nodes.get(owner));
             let Some(owner) = owner else { break };
             body = owner.body;
@@ -711,7 +710,7 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.
-fn value_of(name: &str) -> &str {
+pub(crate) fn value_of(name: &str) -> &str {
     name.split('.').next().unwrap_or_default()
 }
 
@@ -894,8 +893,9 @@ pub fn constant_wiring(drawing: &Drawing, from: usize) -> Vec<Option<Verdict>> {
 }
 
 /// The values of a drawing that a name gives in each body: the ports where a wire starts, notches left out, by body and
-/// name.
+/// name. The names of the lines that draw no node have no port: [`Values::hides`] asks the drawing for them.
 pub(crate) struct Values<'a> {
+    drawing: &'a Drawing,
     by_name: HashMap<(usize, &'a str), Vec<&'a Port>>,
 }
 
@@ -904,13 +904,14 @@ impl<'a> Values<'a> {
         Values::except(drawing, &|_| false)
     }
 
-    /// The values of the drawing but those of the ports that `left_out` takes out.
+    /// The values of the drawing but those of the ports that `left_out` takes out. The names of the lines that draw no node stay: those
+    /// lines stay when nodes move.
     pub(crate) fn except(drawing: &'a Drawing, left_out: &dyn Fn(&Port) -> bool) -> Values<'a> {
         let mut by_name: HashMap<(usize, &str), Vec<&Port>> = HashMap::new();
         for port in drawing.ports.iter().filter(|port| !port.input && !port.notch && !port.name.is_empty() && !left_out(port)) {
             by_name.entry((port.body, port.name.as_str())).or_default().push(port);
         }
-        Values { by_name }
+        Values { drawing, by_name }
     }
 
     /// The node that makes the value a wire from `source` carries, by its index in [`Drawing::placed`]: its own node,
@@ -923,9 +924,10 @@ impl<'a> Values<'a> {
         self.by_name.get(&(source.body, source.name.as_str()))?.iter().find(|port| !port.frame).and_then(|port| port.placed)
     }
 
-    /// Whether `body` binds the name for a value other than `source` (R-3).
+    /// Whether `body` binds the name for a value other than `source` (R-3), by a port or by a line that draws no node.
     fn hides(&self, body: usize, name: &str, source: &Port) -> bool {
-        self.by_name.get(&(body, name)).is_some_and(|ports| ports.iter().any(|port| !std::ptr::eq(*port, source)))
+        let others = self.by_name.get(&(body, name)).into_iter().flatten().copied().filter(|port| !std::ptr::eq(*port, source));
+        self.drawing.binds(body, name, others)
     }
 }
 

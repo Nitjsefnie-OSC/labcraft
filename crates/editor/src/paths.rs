@@ -40,7 +40,8 @@ pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> 
     let input = drawing.ports.get(port).filter(|input| !input.field.is_empty() && !input.name.is_empty()).ok_or_else(unknown)?;
     let (source, from) = start_of(drawing, input).ok_or_else(unknown)?;
     let value = from.split('.').next().unwrap_or_default();
-    if input.value != source.value && hidden(drawing, input, source, value) {
+    // An input that reads the value by its own name sees it; the name that a notch shows is that of a line outside.
+    if (source.notch || input.value != source.value) && hidden(drawing, input, source, value) {
         return Err(format!("`{value}` cannot be seen from there: a value of the same name hides it (R-3)"));
     }
     let offers: Vec<FieldFit> = fields_for(drawing, source, input);
@@ -61,8 +62,9 @@ pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> 
     Ok(Intent::ListFields { offers, wire: Box::new(wire), current: input.field.clone() })
 }
 
-/// The terminal of the value where the wire of `input` starts, and how `wire.connect` names that value: whatever name `input` reads it by;
-/// a notch by the path that it shows (`s`, `s.inner`), which a line outside reads.
+/// The terminal of the value where the wire of `input` starts, and how `wire.connect` names that value: whatever name `input` reads the
+/// value by; a notch by the path that the notch shows (`s`, `s.inner`), which a line outside reads. A line inside can give the name of
+/// that path again (`s = m`), and `input` read it: [`hidden`] says so.
 fn start_of<'d>(drawing: &'d Drawing, input: &Port) -> Option<(&'d Port, String)> {
     let wire = drawing.groups.get(input.group?)?.wire.as_ref()?;
     let start = wire.readers.first()?.1.first();
@@ -71,20 +73,22 @@ fn start_of<'d>(drawing: &'d Drawing, input: &Port) -> Option<(&'d Port, String)
         false => !port.input && port.group == input.group,
     };
     let found = drawing.ports.iter().find(gives)?;
-    if found.value == input.value {
-        let seen = drawing.ports.get(crate::wiring::source_of(drawing, input)?)?;
+    if found.value == input.value
+        && let Some(seen) = crate::wiring::source_of(drawing, input).and_then(|seen| drawing.ports.get(seen))
+    {
         return Some((seen, crate::wiring::start_name(drawing, seen)));
     }
     let from = if found.notch { found.value.clone() } else { crate::wiring::start_name(drawing, found) };
     (!from.is_empty()).then_some((found, from))
 }
 
-/// Whether a body from that of `input` out to the one that binds the value of `source` gives the name `value` to another value (R-3).
+/// Whether a body from that of `input` out to that of `source`, which is left out, gives the name `value` to another value (R-3), by a
+/// terminal or by a line that draws no node (`s = t`).
 fn hidden(drawing: &Drawing, input: &Port, source: &Port, value: &str) -> bool {
     let outer = |body: usize| drawing.bodies.get(body)?.owner.and_then(|owner| drawing.placed.get(owner)).map(|node| node.body);
     std::iter::successors(Some(input.body), |&body| outer(body))
         .take_while(|&body| body != source.body)
-        .any(|body| drawing.ports.iter().any(|port| !port.input && !port.notch && port.body == body && port.value == value))
+        .any(|body| drawing.binds(body, value, drawing.ports.iter().filter(|port| port.value == value)))
 }
 
 /// The fields that "Take a field ▸" offers on a terminal where a value of a struct starts, with their types.

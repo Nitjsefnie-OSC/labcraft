@@ -4,7 +4,8 @@
 
 use crate::block::Block;
 use crate::constant::{self, Constant, Content, Enlarged, Form};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use crate::shape::UndrawnName;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
@@ -376,11 +377,14 @@ pub struct FrameTerminal {
     /// What a value that an arm binds is, of the value of the selector (notation 6.1): the variant whose values it takes
     /// and its place among them, or none for a wildcard, which binds the whole value.
     pub bound: Option<(Option<String>, usize)>,
+    /// For a notch, the body that defines the value read: that of its line for a second name (`m = s`), whose notch shows `s`. None for
+    /// another terminal.
+    pub defined_in: Option<usize>,
 }
 
 impl FrameTerminal {
     pub fn new(terminal: Terminal, edge: Edge) -> FrameTerminal {
-        FrameTerminal { terminal, edge, start: None, two_points: false, bound: None }
+        FrameTerminal { terminal, edge, start: None, two_points: false, bound: None, defined_in: None }
     }
 }
 
@@ -553,7 +557,7 @@ pub struct Graph<'a> {
     /// The open wires of the `layout` section (spec 11), by the body that holds them.
     pub opens: HashMap<usize, Vec<OpenWire>>,
     /// The names that lines bind without drawing a node, by the body that holds them, as `BodyDrawn::undrawn_names` says.
-    pub undrawn_names: HashMap<usize, BTreeSet<String>>,
+    pub undrawn_names: HashMap<usize, BTreeMap<String, UndrawnName>>,
     /// The size of the frame of the function that `frame size` sets (spec 11), in hundredths, from its origin.
     pub frame_size: Option<(i64, i64)>,
     /// The heights of the terminals of the frame of the function that `input x at y` and `output x at y` set (spec 11).
@@ -1016,6 +1020,17 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// The name that a line without a node binds, and what that line reads; none for a line that binds no name (`next x = y`).
+    fn undrawn_name(&self, statement: &Statement) -> Option<(String, UndrawnName)> {
+        let StatementKind::Binding { targets, value: Rhs::Operand(Operand::Path(path)) } = &statement.kind else { return None };
+        let (id, name) = targets.iter().find_map(|target| match target {
+            Target::Name(id, name) => Some((*id, *name)),
+            _ => None,
+        })?;
+        let read = UndrawnName { path: cut_text(&path_text(path, self.names)).into_owned(), unit: unit(self.types(), self.resolved().ty(id)) };
+        Some((self.names.resolve(name).to_owned(), read))
+    }
+
     /// From the root, as `run` names it.
     fn qualified(&self, name: Name) -> String {
         let qualified = match self.own {
@@ -1079,8 +1094,8 @@ impl<'a> Builder<'a> {
                 let built = self.node(statement);
                 self.room = u64::MAX;
                 let Some(mut node) = built else {
-                    if let Some(name) = first_name(statement) {
-                        graph.undrawn_names.entry(index).or_default().insert(self.names.resolve(name).to_owned());
+                    if let Some((name, read)) = self.undrawn_name(statement) {
+                        graph.undrawn_names.entry(index).or_default().insert(name, read);
                     }
                     continue;
                 };

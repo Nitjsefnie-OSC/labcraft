@@ -803,7 +803,8 @@ impl<'a> Builder<'a> {
                     if counts.terminals > max_terminals {
                         return Err(TooLarge(*counts));
                     }
-                    let terminal = self.frame_terminal(value.clone(), ty, Edge::Notch);
+                    let mut terminal = self.frame_terminal(value.clone(), ty, Edge::Notch);
+                    terminal.defined_in = Some(defined);
                     let Some(frame) = graph.bodies.get_mut(inner) else { return Ok(None) };
                     frame.left.push(terminal);
                     let notch = frame.left.len() - 1;

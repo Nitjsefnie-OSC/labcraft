@@ -870,6 +870,7 @@ edge in the same way, with the mark of what it would make (`[•]`, `•]`, `↻
   the pill `.high` ([3.3](visual-notation.md)) opens the list again and changes the field, the route kept. When a line reads
   the field (`m = step.high`), the path takes the place of `m` where it was read, without its route, and the line stays; a
   click on the pill before the edge of a structure that `m` enters writes nothing, and says that a line outside reads the field;
+  a click where the name of the value is given to another value (R-3) writes nothing either, and says why;
 - past the pill, the wire takes the family and the color of the field, for a short stub up to its terminal. An image has
   the stub too;
 - "Take a field ▸", in the context menu of a wire of a struct, of an output of a node that gives one and of an input of

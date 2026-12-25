@@ -4,7 +4,7 @@
 use crate::style;
 use labcraft_types::WireName;
 use labcraft_types::text::Ink;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A drawing as data, for the web viewer (feature `serde`).
 #[cfg(feature = "serde")]
@@ -1279,6 +1279,14 @@ impl Drawing {
         Some((x - body.origin.0, y - body.origin.1))
     }
 
+    /// Whether `body` binds `name`, and so hides an outer value of that name (R-3): by a terminal where a value starts, among the ports
+    /// `named`, which bear the name as the caller compares it, or by a line that draws no node ([`BodyDrawn::undrawn_names`]). A notch
+    /// binds nothing: it stands for a value of a body around.
+    pub fn binds<'p>(&self, body: usize, name: &str, named: impl IntoIterator<Item = &'p Port>) -> bool {
+        named.into_iter().any(|port| port.body == body && !port.input && !port.notch)
+            || self.bodies.get(body).is_some_and(|found| found.undrawn_names.contains_key(name))
+    }
+
     /// Whether the body `inner` is `outer` or lies within it, by the structures that hold it: a value of `outer` is seen
     /// there (spec 6). Bodies by their index in [`Drawing::bodies`].
     pub fn body_within(&self, inner: usize, outer: usize) -> bool {
@@ -1352,10 +1360,11 @@ pub struct BodyDrawn {
     /// another body.
     #[cfg_attr(feature = "serde", serde(default))]
     pub arm: String,
-    /// The names that its lines bind without drawing a node: a second name of a wire (`d = w`), a field read (`k = step.low`), an
-    /// output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an outer one (R-3).
+    /// The names that its lines bind without drawing a node, each with what its line reads: a second name of a wire (`d = w`), a field
+    /// read (`k = step.low`), an output of the function that a wire reaches (`err = e1`). No terminal gives these values, which hide an
+    /// outer one (R-3): [`Drawing::binds`] asks for a terminal and for these names.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub undrawn_names: BTreeSet<String>,
+    pub undrawn_names: BTreeMap<String, UndrawnName>,
     /// The blocks and the labels of its nodes (x, y, width, height), from its origin, in hundredths: what the free corner
     /// of a wire with waypoints goes round (notation 2.2, #685), which [`crate::Walls`] reads. Kept for a body of any size,
     /// whose routing the drawing may not keep (`PREVIEW_WORK`). Not in the SVG.
@@ -1366,6 +1375,15 @@ pub struct BodyDrawn {
     /// [`crate::leaving`] reads. Kept for a body of any size, as `walls`. Not in the SVG.
     #[cfg_attr(feature = "serde", serde(default))]
     pub leaves: Vec<Vec<(i64, i64)>>,
+}
+
+/// What the line of a name of [`BodyDrawn::undrawn_names`] reads, as the notch of that name shows it on the frame of a structure that
+/// reads the name: `step.low` for `k = step.low`, and the unit of its value; none without one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct UndrawnName {
+    pub path: String,
+    pub unit: Option<String>,
 }
 
 /// A node placed: the top-left corner of its block, its size, and its place in the columns of its body.

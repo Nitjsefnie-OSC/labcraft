@@ -209,6 +209,8 @@ fn a_click_on_the_pill_of_a_second_name_says_when_a_line_hides_its_value() {
         // The arm has two notches that show `step`, those of `m` and of `n`.
         (many, deep("    m = step\n    n = step\n", line, "m.low", &reads("n")), "t.b", "low", Err(HIDDEN)),
         (one, arm("            step = m\n", "step.low", no), "t.b", "low", Err(HIDDEN)),
+        // The `for` has a notch of `s`, which shows the `step` of the arm.
+        (many, deep("    m = step\n", "            step = m\n            s = step\n", "s.low", &reads("step")), "u.b", "low", Err(HIDDEN)),
         (one, arm("", "m.low", other_arm), "t.b", "low", Ok("step")),
         (one, arm(line, "step.low", no), "t.b", "low", Ok("spare")),
         // `s` reads the `step` of the arm, which its `for` sees, beside the notch of `m`, which shows the outer `step`.

@@ -3,17 +3,18 @@
 //! tabs. The canvas previews it, and `structure.surround` is given it; the command judges it again on the drawing of what
 //! it writes, with the room of [`short_of`], and grows it where that drawing needs more.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use labcraft_format::fresh;
 
 use crate::Family;
 use crate::graph::StructureKind;
 use crate::place::{TerminalLabel, body_header, body_top, label_zone};
+use crate::ports::value_of;
 use crate::reframing::{Bound, Source, Spot, lifted, reads};
 use crate::route::channel_width;
 use crate::routing::{Anchor, Routing, Standing};
-use crate::shape::{Drawing, Placed, Shape};
+use crate::shape::{Drawing, Placed, Port, Shape};
 use crate::size;
 use crate::style;
 
@@ -262,26 +263,42 @@ impl Crossing {
         }
         let held: HashSet<usize> = nodes.iter().copied().collect();
         let at = |placed: usize| drawing.placed.get(placed).map_or(0, |found| found.body);
-        let spot = |port: usize| {
-            let port = drawing.ports.get(port)?;
-            Some(Spot { body: port.body, node: port.placed.filter(|_| !port.frame) })
-        };
+        let spot = |port: &Port| Spot { body: port.body, node: port.placed.filter(|_| !port.frame) };
+        let spot_of_line = |body: usize| Spot { body, node: None };
         let holds = |spot: Spot| lifted(drawing, &at, spot, body).is_some_and(|node| held.contains(&node));
-        let (mut entering, mut leaving) = (BTreeSet::new(), BTreeSet::new());
-        for read in reads(drawing, &Bound::of(drawing)).iter().filter(|read| !read.order) {
-            let Source::Port(source) = read.source else { continue };
-            let (Some(from), Some(to)) = (spot(source), spot(read.reader)) else { continue };
-            match (holds(from), holds(to)) {
-                (false, true) => entering.insert(source),
-                (true, false) => leaving.insert(source),
-                _ => false,
+        let bound = &Bound::of(drawing);
+        let by_ports = reads(drawing, bound).into_iter().filter(|read| !read.order).filter_map(|read| {
+            let reader = drawing.ports.get(read.reader)?;
+            Some((read.source, reader.value.as_str(), spot(reader)))
+        });
+        // The line of a second name (`k = x`) reads too, in its body, and has no port.
+        let by_lines = drawing.bodies.iter().enumerate().flat_map(|(line, found)| {
+            found.undrawn_names.values().filter_map(move |read| {
+                let value = value_of(&read.path);
+                Some((bound.resolve(drawing, line, value)?, value, spot_of_line(line)))
+            })
+        });
+        let (mut entering, mut leaving) = (BTreeMap::new(), BTreeMap::new());
+        for (source, value, to) in by_ports.chain(by_lines) {
+            // Where the value is given, and what a terminal of a frame shows of it: a second name shows what its line reads.
+            let given = match source {
+                Source::Port(port) => drawing.ports.get(port).map(|port| (spot(port), port.name.as_str(), port.unit.as_deref())),
+                Source::Line(line) => drawing
+                    .bodies
+                    .get(line)
+                    .and_then(|found| found.undrawn_names.get(value))
+                    .map(|read| (spot_of_line(line), read.path.as_str(), read.unit.as_deref())),
+                Source::Node(_) => None,
             };
+            let Some((from, name, unit)) = given else { continue };
+            let crossed = match (holds(from), holds(to)) {
+                (false, true) => &mut entering,
+                (true, false) => &mut leaving,
+                _ => continue,
+            };
+            crossed.entry((source, value)).or_insert_with(|| TerminalLabel::new(name, unit, None).width());
         }
-        let widths = |ports: BTreeSet<usize>| {
-            let named = ports.into_iter().filter_map(|port| drawing.ports.get(port));
-            named.map(|port| TerminalLabel::new(&port.name, port.unit.as_deref(), None).width()).collect()
-        };
-        Crossing { entering: widths(entering), leaving: widths(leaving) }
+        Crossing { entering: entering.into_values().collect(), leaving: leaving.into_values().collect() }
     }
 
     /// What the names on the left of the body take, each with its unit: those of the values that enter, and in a `for` that
