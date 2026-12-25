@@ -1736,6 +1736,15 @@ fn in_an_arm(lines: &str, rest: &str) -> String {
     format!("    n = match c {{\n        true => {{\n{lines}            yield y\n        }}\n        false => yield x\n    }}\n{rest}")
 }
 
+/// An arm binds `k = m`, the value of the output `y`. In the other arm, the body of the `for` named `y` binds a `k` of its own, then
+/// has `lines`.
+fn bound_twice(lines: &str) -> String {
+    format!(
+        "    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n            yield k\n        }}\n        false => {{\n            \
+         NODE = for i in 0..3 {{\n                k = core.abs(x)\n                {lines}\n            }}\n            yield y\n        }}\n    }}\n    y = m\n"
+    )
+}
+
 /// Spec 11: `z = m` gives the wire of `m` a second name. The wire that goes to the output `y` goes there by each of its names, so the
 /// entry keeps its end when a node `y` gets a label: through a chain, by a name bound in an arm, by the value of a field read, by the
 /// name that a line gives to the output of a node, and in a file under repair whose names wait for one another.
@@ -1798,10 +1807,6 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
     let by_k = |node: &str| format!("{m}{}", in_an_arm(&format!("            k = m\n            NODE = {node}\n"), "    y = m\n"));
     let by_z = |node: &str| format!("{m}    z = m\n{}", in_an_arm(&format!("            NODE = {node}\n"), "    y = m\n"));
     let block = |head: &str, line: &str| format!("{head} {{\n                {line}\n            }}");
-    let bound_twice = format!(
-        "{m}    n = match c {{\n        true => {{\n            k = m\n            yield k\n        }}\n        false => {{\n            NODE = for i in 0..3 {{\n                \
-         k = core.abs(x)\n                collect k\n            }}\n            yield y\n        }}\n    }}\n    y = m\n"
-    );
     let in_a_body = |line: &str| {
         format!(
             "match c {{\n                true => {{\n                    {line}\n                    yield j\n                }}\n                false => yield x\n            }}"
@@ -1824,17 +1829,17 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
         ("a structure that holds a node of its name", plain, by_z(&in_a_body("y = core.abs(z)").replace("yield j", "yield y")), "z -> y", "z -> #y"),
         ("a structure that yields the value", plain, by_k(&block("match c", "_ => yield k")), "k -> y", "k -> #y"),
         ("a structure that collects the value", array, by_k(&block("for i in 0..3", "collect k")), "k -> y", "k -> #y"),
-        ("a structure that collects a value of its body, whose name another arm binds too", array, bound_twice, "k -> y", "k -> #y"),
+        ("a structure that collects a value of its body, whose name another arm binds too", array, bound_twice("collect k"), "k -> y", "k -> #y"),
     ] {
         labels_the_node(case, (signature, body.as_str()), before, after);
     }
 }
 
 /// Spec 11: the wire keeps its end at the output `y` when the line of the output reads its name, whatever the node `y` of the arm reads;
-/// when that node reads the value by another name than that of the entry; when the entry numbers an element of the output; when the node
-/// only has a unit of the name of the value (R-5); and when the line that gives the output is itself the node, in a file under repair
-/// whose lines wait for one another. An array of an arm leaves the wire to the output too: canonical form keeps no entry that ends at
-/// the label of that array.
+/// when that node reads the value by another name than that of the entry; when only a node inside it reads that name, bound inside it too;
+/// when the entry numbers an element of the output; when the node only has a unit of the name of the value (R-5); and when the line that
+/// gives the output is itself the node, in a file under repair whose lines wait for one another. An array of an arm leaves the wire to
+/// the output too: canonical form keeps no entry that ends at the label of that array.
 #[test]
 fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
     let plain = "(x: f64, c: bool) -> (y: f64)";
@@ -1846,6 +1851,7 @@ fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
         ("the name that the output reads", plain, beside("            NODE = core.neg(m)\n", "    y = m\n"), "m -> y"),
         ("another name than the node reads", plain, beside("            NODE = core.neg(m)\n", "    z = m\n    y = m\n"), "z -> y"),
         ("a name that neither line reads", plain, beside("            k = m\n            NODE = core.neg(k)\n", "    z = m\n    y = z\n"), "m -> y"),
+        ("a value that stays in the structure", array, bound_twice("j = core.abs(k)\n                collect j"), "k -> y"),
         ("a number", array, beside("            NODE = match m {\n                _ => yield x\n            }\n", numbered), "m -> y.0"),
         ("a number, beside an array", array, beside("            NODE = [m, 1.0]\n", numbered), "m -> y.0"),
         ("an array", array, beside("            k = m\n            NODE = [k, 1.0]\n", "    y = m\n"), "k -> y"),
