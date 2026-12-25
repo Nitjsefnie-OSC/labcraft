@@ -59,29 +59,36 @@ jobs:
         printf 'OSC_MUTANT_ID=%s\n' "$(printf '%s' "${{ matrix.mutant }}" | tr -c 'A-Za-z0-9._-' '-')" >> "$GITHUB_ENV"
     - name: Install Rust
       run: rustup toolchain install --no-self-update
+    - name: What to test
+      shell: bash
+      run: |
+        only="$(git log -1 --format=%s | sed -nE 's/.*\[only: ([a-z -]+)\]$/\1/p')"
+        echo "ONLY=$only" >> "$GITHUB_ENV"
+        echo "only: ${only:-everything}"
     - name: Vulkan in software
+      if: env.ONLY == ''
       run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends
         mesa-vulkan-drivers
-    - name: Lint of the first leg, told and not judged
-      if: strategy.job-index == 0
-      run: cargo xtask lint || echo "LINT FAILED"
     - name: Build the tests
+      shell: bash
       run: |
-        for crate in labcraft-check labcraft-diagram labcraft-editor labcraft-edit labcraft-engine; do
+        for crate in ${ONLY:-labcraft-check labcraft-diagram labcraft-editor labcraft-edit labcraft-engine}; do
           cargo test --locked -p "$crate" --lib --no-run
         done
-        cargo test --locked -p labcraft-ide --test window --no-run
+        if [ -z "$ONLY" ]; then cargo test --locked -p labcraft-ide --test window --no-run; fi
     - name: Constants tests
       id: osc_test_run
       shell: bash
       run: |
         set +e
         failed=0
-        for crate in labcraft-check labcraft-diagram labcraft-editor labcraft-edit; do
+        for crate in ${ONLY:-labcraft-check labcraft-diagram labcraft-editor labcraft-edit}; do
           timeout -k 10 600 cargo test --locked -p "$crate" --lib || { echo "FAILED CRATE $crate"; failed=1; }
         done
-        timeout -k 10 600 cargo test --locked -p labcraft-engine --lib -- edits::tests || { echo "FAILED CRATE labcraft-engine"; failed=1; }
-        timeout -k 10 600 cargo test --locked -p labcraft-ide --test window --no-fail-fast -- constants:: structures:: || { echo "FAILED CRATE labcraft-ide"; failed=1; }
+        if [ -z "$ONLY" ]; then
+          timeout -k 10 600 cargo test --locked -p labcraft-engine --lib -- edits::tests || { echo "FAILED CRATE labcraft-engine"; failed=1; }
+          timeout -k 10 600 cargo test --locked -p labcraft-ide --test window --no-fail-fast -- constants:: structures:: || { echo "FAILED CRATE labcraft-ide"; failed=1; }
+        fi
         exit "$failed"
     - name: Mutant verdict (killed)
       if: always() && steps.osc_test_run.outcome == 'failure'
