@@ -76,8 +76,8 @@ jobs:
         arm = ["    zm = match c {", "        true => {", "            y = [" + ", ".join(v) + "]", "            yield y",
                "        }", "        false => yield [x]", "    }"]
         fill = [f"    w{i:05} = core.abs(x)" for i in range(lines - many - len(arm) - 2)]
-        text = head + "fn f(x: f64, c: bool) -> (y: [f64]) {\n    solo = core.abs(x)\n" + "\n".join(body + fill + arm) + "\n    y = zm\n}\n\nlayout {\n"
-        text += "    node solo at (40, 40)\n" + "".join(f"    wire {name} -> y.{i} via (8, {8 + i})\n" for i, name in enumerate(v)) + "}\n"
+        text = head + "fn f(x: f64, c: bool) -> (y: [f64]) {\n    a0 = core.abs(x)\n" + "\n".join(body + fill + arm) + "\n    y = zm\n}\n\nlayout {\n"
+        text += "    node a0 at (40, 40)\n" + "".join(f"    wire {name} -> y.{i} via (8, {8 + i})\n" for i, name in enumerate(v)) + "}\n"
         open(out + "/output.lcf", "w").write(text)
         # Many entries into nodes whose names a line of an arm has too: about 20,000 lines, 20,000 entries.
         for nodes, file in ((1000, "small"), (10000, "twins")):
@@ -85,7 +85,7 @@ jobs:
             read = lambda i, back: d[i - back] if i % 50 >= back else "x"
             body = [f"    {d[i]} = core.add({read(i, 2)}, {read(i, 1)})" for i in range(nodes)]
             arm = ["    zm = match c {", "        true => {"] + [f"            {name} = x" for name in d] + ["            yield x", "        }", "        false => yield x", "    }"]
-            text = head + "fn f(x: f64, c: bool) -> (y: f64) {\n    solo = core.abs(x)\n" + "\n".join(body + arm) + "\n    y = zm\n}\n\nlayout {\n    node solo at (40, 40)\n"
+            text = head + "fn f(x: f64, c: bool) -> (y: f64) {\n    a0 = core.abs(x)\n" + "\n".join(body + arm) + "\n    y = zm\n}\n\nlayout {\n    node a0 at (40, 40)\n"
             for i in range(nodes):
                 for back, name in ((2, "a"), (1, "b")):
                     if i % 50 >= back:
@@ -112,10 +112,10 @@ jobs:
             if [ $code -ne 0 ]; then failed=1; break; fi
           done
         }
-        one copy output fragment.copy '{"file":"output.lcf","nodes":["solo"]}'
-        one move-1000 small node.move '{"file":"small.lcf","nodes":["solo"],"by":[8,8]}'
-        one move-10000 twins node.move '{"file":"twins.lcf","nodes":["solo"],"by":[8,8]}'
-        one route-10000 twins wire.route '{"file":"twins.lcf","wire":"x -> solo.x","via":[[16,16]]}'
+        one copy output fragment.copy '{"file":"output.lcf","nodes":["a0"]}'
+        one move-1000 small node.move '{"file":"small.lcf","nodes":["a0"],"by":[8,8]}'
+        one move-10000 twins node.move '{"file":"twins.lcf","nodes":["a0"],"by":[8,8]}'
+        one route-10000 twins wire.route '{"file":"twins.lcf","wire":"x -> a0.x","via":[[16,16]]}'
         exit $failed
       id: osc_test_run
     - name: Mutant verdict (killed)
