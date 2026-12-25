@@ -1,0 +1,42 @@
+# OSC: the snapshots of the harness written again by a branch, kept as a patch.
+name: OSC snapshots written again
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: Write the snapshots again
+      shell: bash
+      run: |
+        set -euo pipefail
+        LABCRAFT_BLESS=1 cargo test --locked -p labcraft-harness
+        git status --short
+        git add -A tests/harness/snapshots
+        git diff --cached --binary > "$RUNNER_TEMP/snapshots.patch"
+        git diff --cached --stat
+    - uses: actions/upload-artifact@v4
+      with:
+        name: snapshots
+        path: ${{ runner.temp }}/snapshots.patch
