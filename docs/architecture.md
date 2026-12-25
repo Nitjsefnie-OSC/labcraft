@@ -2191,8 +2191,9 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   lines by their label and their name, and through it those that the entries of `layout` name (spec 11: a line that only gives a
   new name leaves the name to a node). Whether an entry ends at an output that has the name of a node is asked of one table of the
   wires, each with every name that a line `x = y` gives it (`OutputWires`, `bindings.rs`). When the line of the output reads the
-  value by another name, the entry ends at the node that reads that value too, found in one walk of the nodes that have the name of
-  an output. The answer for a value and an end is kept, so a copy and a paste stay near linear in the size of the function.
+  value by another name, the entry ends at the node that reads that value too: one walk of the function finds what the nodes that
+  have the name of an output read. The answer for a value and an end is kept, so a copy and a paste stay near linear in the size
+  of the function.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it

@@ -382,12 +382,15 @@ pub(crate) fn surround(
             let end = (to.node.is_label, to.node.name);
             *known.entry((from.node.is_label, from.node.name, end, to.terminal)).or_insert_with(|| {
                 let from_inside = held_values.contains(&from.node.name);
-                // Of several lines of its name, those where the entry ends: none when it ends at the output of that name.
+                // Of several lines of its name, those where the entry ends: none when it ends at the output of that name whatever these
+                // lines read, which is asked once for all of them.
                 let several = nodes_of.get(&end).is_some_and(|lines| lines.len() > 1);
-                let lines = entries_of.get(&end).map(Vec::as_slice).unwrap_or_default();
-                let to_nodes = if several { output_wires.ends(from, to, lines) } else { lines.iter().collect() };
-                let to_inside = !to_nodes.is_empty() && to_nodes.iter().all(|loc| held_nodes.contains(*loc));
-                let to_top = to_nodes.iter().all(|loc| selected.contains(&loc.index) && loc.body == frame);
+                let taken = several && output_wires.takes(from, to, None);
+                let lines = if taken { &[][..] } else { entries_of.get(&end).map(Vec::as_slice).unwrap_or_default() };
+                let ends_here = |loc: &&Loc| !several || !output_wires.takes(from, to, Some(*loc));
+                let to_nodes = lines.iter().filter(ends_here);
+                let to_inside = to_nodes.clone().next().is_some() && to_nodes.clone().all(|loc| held_nodes.contains(loc));
+                let to_top = to_nodes.clone().all(|loc| selected.contains(&loc.index) && loc.body == frame);
                 match (from_inside, to_inside) {
                     (true, true) => Some(to_top),
                     (false, false) => None,

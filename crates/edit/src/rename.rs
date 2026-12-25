@@ -137,7 +137,7 @@ pub(crate) fn by_label(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, line_name:
     let outputs = OutputWires::of(edit, judge, function);
     let ends_here = |item: &LayoutItem| {
         matches!(&item.kind, LayoutKind::Wire { from, to, .. }
-            if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to, loc))
+            if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to, Some(loc)))
     };
     let ends: Vec<bool> = edit.file.layout.iter().flat_map(|layout| &layout.items).map(ends_here).collect();
     for (item, ends) in edit.file.layout.iter_mut().flat_map(|layout| &mut layout.items).zip(ends) {

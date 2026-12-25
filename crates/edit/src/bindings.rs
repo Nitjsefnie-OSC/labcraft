@@ -1,6 +1,6 @@
 //! What each name of a function reads where it stands (spec R-2, R-3), and the values that are one wire, since a line `x = y`
-//! gives the wire of `y` a second name (spec 5.1, 11). From these, the `wire` entries of `layout` that end at an output, and those that
-//! end at a node of its name.
+//! gives the wire of `y` a second name (spec 5.1, 11). From these, the `wire` entries of `layout` that end at an output, not at a
+//! node of its name.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::hash_map::Entry;
@@ -15,6 +15,7 @@ use crate::fragment::read_names;
 use crate::model::Edit;
 use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
+use crate::wire::{edit_node_text, names_in};
 use crate::{Input, Judge, Kind};
 
 /// The values of a function ([`scope::values`]), each known by its index among them, by the body where it is seen.
@@ -81,7 +82,7 @@ pub(crate) struct Read {
 
 /// What a statement reads: its operands, its `after:` and the sources of its arms (spec 6.5). A unit, an error category and an element of
 /// the panel are no values, whatever values have their name (R-1, R-5, R-23).
-pub(crate) fn reads_of(edit: &Edit, judge: &dyn Judge, statement: &Statement, loc: &Loc) -> Vec<Read> {
+pub(crate) fn statement_reads(edit: &Edit, judge: &dyn Judge, statement: &Statement, loc: &Loc) -> Vec<Read> {
     let next = matches!(&statement.kind, StatementKind::Binding { targets, value: Rhs::Operand(_) }
         if matches!(targets.as_ref(), [Target::Next(..)]));
     let mut found = Vec::new();
@@ -93,7 +94,7 @@ pub(crate) fn reads_of(edit: &Edit, judge: &dyn Judge, statement: &Statement, lo
             continue;
         }
         if let Some(value) = operand(statement, slot) {
-            crate::wire::names_in(value, &mut names);
+            names_in(value, &mut names);
         }
         let at_holder = matches!(slot, Slot::Collect | Slot::Until) || (next && slot == Slot::Value);
         found.extend(names.drain(..).map(|name| Read { name, seen_in: seen_in.clone(), slot: Some(slot), at_holder }));
@@ -113,36 +114,24 @@ pub(crate) fn reads_of(edit: &Edit, judge: &dyn Judge, statement: &Statement, lo
     found
 }
 
-/// A value by its name, a node by its index in [`Readers::nodes`], and the number of an input when an entry gives one.
-type Asked = (Name, usize, Option<u32>);
+/// A node, with the number of one of its inputs without a name (spec 11), or none for any of its inputs.
+type Reader = (Loc, Option<u32>);
 
-/// The nodes that each wire reaches, by their index in [`Readers::nodes`].
-type Reached = HashMap<usize, HashSet<usize>>;
-
-/// Which `wire` entries end at an output of the function, and which at a node that has its name. The wires of the outputs are found
-/// once, for the first entry that needs them, and so is what the nodes read. The answer for a value and an end is kept, so that many
-/// entries stay near linear.
+/// Which `wire` entries end at an output of the function that has the name of a node too. The wires of the outputs are found once, for
+/// the first entry that needs them, and so is what the nodes read. The answer for a value and an end is kept, so that many entries stay
+/// near linear.
 pub(crate) struct OutputWires<'e> {
     edit: &'e Edit,
     judge: &'e dyn Judge,
     function: &'e Function,
     outputs: HashSet<Name>,
     found: OnceCell<Found>,
-    readers: OnceCell<Readers>,
+    /// The wires that end at each node that has the name of an output, but for the line that gives the output.
+    readers: OnceCell<HashMap<Reader, HashSet<usize>>>,
     /// Whether a value, by its name, is on the wire of an output.
     on_the_wire: RefCell<HashMap<(Name, Name), bool>>,
-    /// Whether the node reads the value.
-    read: RefCell<HashMap<Asked, bool>>,
-}
-
-/// Where an entry ends.
-enum End {
-    /// At the output of the function.
-    Output,
-    /// At each node of the name.
-    Node,
-    /// At the nodes of the name that read the value, at the input of this number if the entry gives one; at the output beside the others.
-    Reader(Option<u32>),
+    /// Whether a value, by its name, reaches a node.
+    read: RefCell<HashMap<(Name, Reader), bool>>,
 }
 
 struct Found {
@@ -167,15 +156,6 @@ struct Given {
     array: bool,
 }
 
-/// The nodes that have the name of an output, but for the line that gives it, and the wires that end at them (spec 11).
-#[derive(Default)]
-struct Readers {
-    /// Each node with its name, in the order of [`scope::all`].
-    nodes: Vec<(Loc, Name)>,
-    /// What reaches the nodes of a name: at any input, and at the input of a number.
-    reached: HashMap<(Name, Option<u32>), Reached>,
-}
-
 impl<'e> OutputWires<'e> {
     pub fn of(edit: &'e Edit, judge: &'e dyn Judge, function: &'e Function) -> OutputWires<'e> {
         OutputWires {
@@ -193,78 +173,31 @@ impl<'e> OutputWires<'e> {
     /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at `node`, a line of that name.
     /// `from` names, in some body, the wire that goes there, by the line `y = m`, a field of it (`y = m.low`) or an element of
     /// `y = [m, …]`, or the output `y` of a node (spec 11). When that line takes the wire by another name alone, the entry ends at
-    /// `node` if the node reads the value too.
-    pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: &Loc) -> bool {
-        match self.end(from, to) {
-            End::Output => true,
-            End::Node => false,
-            End::Reader(place) => !self.reads(from.node.name, node, place),
-        }
-    }
-
-    /// The nodes where the entry `from -> to` ends, among `lines`, those of the name of `to` in the order of [`scope::all`]: none when it
-    /// ends at the output of that name, as [`OutputWires::takes`] says of each.
-    pub fn ends<'i>(&self, from: &TerminalRef, to: &TerminalRef, lines: &'i [Loc]) -> Vec<&'i Loc> {
-        match self.end(from, to) {
-            End::Output => Vec::new(),
-            End::Node => lines.iter().collect(),
-            End::Reader(place) => {
-                let nodes = &self.readers().nodes;
-                let line_of = |id: &usize| lines.get(lines.binary_search(&nodes.get(*id)?.0).ok()?);
-                self.reached(from.node.name, to.node.name, place).into_iter().flatten().filter_map(line_of).collect()
-            }
-        }
-    }
-
-    fn end(&self, from: &TerminalRef, to: &TerminalRef) -> End {
+    /// `node` if the node reads the value too. Without a `node`, whether it ends at the output whatever the nodes read.
+    pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: Option<&Loc>) -> bool {
         let (value, output) = (from.node.name, to.node.name);
         let place = match to.terminal {
             None => None,
             Some(Terminal::Place(place)) => Some(place),
-            Some(Terminal::Name(_) | Terminal::Value { .. }) => return End::Node,
+            Some(Terminal::Name(_) | Terminal::Value { .. }) => return false,
         };
         if from.node.is_label || !self.outputs.contains(&output) {
-            return End::Node;
+            return false;
         }
-        let found = self.found();
-        let Some(given) = found.given.get(&output) else {
-            return if place.is_none() && value == output { End::Output } else { End::Node };
-        };
+        let found = self.found.get_or_init(|| Found::of(self.function, &self.outputs));
+        let Some(given) = found.given.get(&output) else { return place.is_none() && value == output };
         if place.is_some() && !given.array {
-            return End::Node;
+            return false;
         }
         if given.names.contains(&value) {
-            return End::Output;
+            return true;
         }
-        let on_the_wire = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&given.wires));
-        if *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(on_the_wire) { End::Reader(place) } else { End::Node }
-    }
-
-    /// Whether `node` reads a value named `value`, at the input numbered `place` if there is one.
-    fn reads(&self, value: Name, node: &Loc, place: Option<u32>) -> bool {
-        let nodes = &self.readers().nodes;
-        let Ok(id) = nodes.binary_search_by(|(loc, _)| loc.cmp(node)) else { return false };
-        let Some((_, name)) = nodes.get(id) else { return false };
-        let read = || self.reached(value, *name, place).into_iter().any(|nodes| nodes.contains(&id));
-        *self.read.borrow_mut().entry((value, id, place)).or_insert_with(read)
-    }
-
-    /// For each wire that has the name `value` and that ends at nodes named `node`, those nodes. The shorter list is gone through.
-    fn reached(&self, value: Name, node: Name, place: Option<u32>) -> Vec<&HashSet<usize>> {
-        let (Some(named), Some(reached)) = (self.found().named.get(&value), self.readers().reached.get(&(node, place))) else { return Vec::new() };
-        if named.len() <= reached.len() {
-            named.iter().filter_map(|wire| reached.get(wire)).collect()
-        } else {
-            reached.iter().filter(|(wire, _)| named.contains(*wire)).map(|(_, nodes)| nodes).collect()
-        }
-    }
-
-    fn found(&self) -> &Found {
-        self.found.get_or_init(|| Found::of(self.function, &self.outputs))
-    }
-
-    fn readers(&self) -> &Readers {
-        self.readers.get_or_init(|| Readers::of(self.edit, self.judge, self.function, self.found()))
+        let Some(named) = found.named.get(&value) else { return false };
+        let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(|| !named.is_disjoint(&given.wires));
+        let Some(node) = node.filter(|_| on_the_wire) else { return false };
+        let readers = self.readers.get_or_init(|| found.readers(self.edit, self.judge, self.function));
+        let reads = |(_, reader): &(Name, Reader)| readers.get(reader).is_some_and(|wires| !wires.is_disjoint(named));
+        !*self.read.borrow_mut().entry((value, (node.clone(), place))).or_insert_with_key(reads)
     }
 }
 
@@ -301,27 +234,26 @@ impl Found {
         }
         Found { values, wires, named, given }
     }
-}
 
-impl Readers {
-    /// In one walk of the function, whatever nodes hold one another.
-    fn of(edit: &Edit, judge: &dyn Judge, function: &Function, found: &Found) -> Readers {
-        let bindings = Bindings::of(&found.values);
-        let names: HashSet<Name> = found.values.iter().map(|value| value.name).collect();
-        let mut readers = Readers::default();
-        // The nodes that hold each body, by their index, with their name and how deep the body that they are in is.
-        let mut holders: HashMap<BodyPath, Vec<(usize, Name, usize)>> = HashMap::new();
+    /// The wires that end at each node that has the name of an output, in one walk of the function, whatever nodes hold one another.
+    fn readers(&self, edit: &Edit, judge: &dyn Judge, function: &Function) -> HashMap<Reader, HashSet<usize>> {
+        let bindings = Bindings::of(&self.values);
+        let names: HashSet<Name> = self.values.iter().map(|value| value.name).collect();
+        let mut readers: HashMap<Reader, HashSet<usize>> = HashMap::new();
+        // The nodes that hold each body.
+        let mut holders: HashMap<BodyPath, Vec<Loc>> = HashMap::new();
+        // Whether each callee is a variant: one answer of the judge can take a check of the whole project.
+        let mut variants: HashMap<String, bool> = HashMap::new();
         for loc in scope::all(function) {
             let Some(statement) = scope::statement(function, &loc) else { continue };
             let mut around = holders.get(&loc.body).cloned().unwrap_or_default();
             // A line that only gives a new name is no node.
             let output = scope::line_name(statement)
                 .filter(|_| !scope::only_names(statement, &names))
-                .and_then(|name| found.given.get(&name).map(|given| (name, given)))
-                .filter(|(_, given)| given.line != loc);
-            if let Some((name, _)) = output {
-                around.push((readers.nodes.len(), name, loc.body.len()));
-                readers.nodes.push((loc.clone(), name));
+                .and_then(|name| self.given.get(&name))
+                .filter(|given| given.line != loc);
+            if output.is_some() {
+                around.push(loc.clone());
             }
             if around.is_empty() {
                 continue;
@@ -329,23 +261,26 @@ impl Readers {
             for sub in 0..scope::subs(statement).len() {
                 holders.insert(loc.sub(sub), around.clone());
             }
-            // Only an entry into an array of an output has a number: the judge is not asked for the nodes of another one.
-            let variant = output.is_some_and(|(_, given)| given.array)
-                && args(statement).is_some()
-                && callee(edit, judge, statement).is_some_and(|callable| callable.kind == Kind::Variant);
-            for read in reads_of(edit, judge, statement, &loc) {
+            // Only an entry into an array of an output has a number.
+            let variant = match &statement.kind {
+                StatementKind::Binding { value: Rhs::Call(call), .. } if output.is_some_and(|given| given.array) => *variants
+                    .entry(edit_node_text(edit, call))
+                    .or_insert_with(|| callee(edit, judge, statement).is_some_and(|callable| callable.kind == Kind::Variant)),
+                _ => false,
+            };
+            for read in statement_reads(edit, judge, statement, &loc) {
                 let Some(id) = bindings.read(read.name, &read.seen_in) else { continue };
-                let (Some(wire), Some(value)) = (found.wires.get(&id), found.values.get(id)) else { continue };
-                for &(node, name, depth) in &around {
-                    let itself = depth == loc.body.len();
+                let (Some(wire), Some(value)) = (self.wires.get(&id), self.values.get(id)) else { continue };
+                for node in &around {
+                    let itself = *node == loc;
                     // A value bound inside a structure and read there by a node is no wire of the structure.
-                    let from_outside = value.seen_in.len() <= depth;
-                    if !(itself || from_outside || (read.at_holder && depth + 1 == loc.body.len())) {
+                    let from_outside = value.seen_in.len() <= node.body.len();
+                    if !(itself || from_outside || (read.at_holder && node.body.len() + 1 == loc.body.len())) {
                         continue;
                     }
-                    let place = if itself { read.slot.and_then(|slot| place_of(slot, variant)) } else { None };
-                    for place in [None].into_iter().chain(place.map(Some)) {
-                        readers.reached.entry((name, place)).or_default().entry(*wire).or_default().insert(node);
+                    let number = read.slot.filter(|_| itself).and_then(|slot| place_of(slot, variant));
+                    for place in [None, number] {
+                        readers.entry((node.clone(), place)).or_default().insert(*wire);
                     }
                 }
             }

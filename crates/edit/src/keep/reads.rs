@@ -6,7 +6,7 @@ use labcraft_graph::Function;
 use labcraft_types::Name;
 
 use crate::Judge;
-use crate::bindings::{Bindings, reads_of};
+use crate::bindings::{Bindings, statement_reads};
 use crate::fragment::Index;
 use crate::model::Edit;
 use crate::scope::{self, Loc, Step};
@@ -35,7 +35,7 @@ pub(super) fn of(edit: &Edit, judge: &dyn Judge, function: &Function, index: &In
         // for values defined outside it; reading a local value elsewhere in the body does not reach the loop.
         let at_node = loc.body.len() == depth;
         let child = loc.body.len() == depth + 1;
-        for read in reads_of(edit, judge, statement, &loc) {
+        for read in statement_reads(edit, judge, statement, &loc) {
             let direct = at_node || (child && read.at_holder);
             if let Some(id) = bindings.read(read.name, &read.seen_in) {
                 if direct || values.get(id).is_some_and(|v| v.seen_in.len() <= depth) {

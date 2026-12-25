@@ -89,7 +89,7 @@ pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> 
 /// The node where the `wire` entry `from -> to` ends, through `index` and its [`entry_index`]. Of several lines of the name of `to`,
 /// none when the entry ends at the output of the function that has that name, not at the node ([`OutputWires::takes`]).
 pub(crate) fn end_of<'i>(outputs: &OutputWires<'_>, index: &'i Index, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<&'i Loc> {
-    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|loc| !outputs.takes(from, to, loc)))
+    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|loc| !outputs.takes(from, to, Some(*loc))))
 }
 
 /// How the `layout` section names the node at `loc`, as `layout::designation` does, through the index; through an [`entry_index`],

@@ -319,7 +319,7 @@ fn a_copy_beside_many_wires_into_a_node_that_has_the_name_of_an_output_is_linear
 
 /// An array gives the output `y`, and the line `y = w` of an arm only gives a name, so each entry asks whether it ends at the output.
 /// This test guards against a timeout: 14,000 bodies bind `v`, and comparing their wires with those of the output for each of the 80,000
-/// entries takes minutes instead of seconds. It asserts no bound on the cost.
+/// entries takes far longer. It asserts no bound on the cost.
 #[test]
 fn a_copy_beside_many_wires_of_a_name_that_many_bodies_bind_is_linear() {
     let (bodies, entries) = (14_000, 80_000);
