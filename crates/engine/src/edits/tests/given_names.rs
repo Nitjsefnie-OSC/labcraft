@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::{bench, ok, text};
+use super::{bench, drawn, ok, text};
 use crate::{Memory, Session};
 
 /// `main.lcf` in the tests of `node.add`: `y` alone.
@@ -395,4 +395,29 @@ fn a_name_that_the_caller_gives_and_a_label_keep_the_name_of_a_type() {
     let done = run(labelled, &[beep[0], ty, q2], "fragment.paste", fragment);
     assert!(done.main.contains("    #q2: dev.x()\n") && done.main.contains("    #x: dev.x()\n"), "{}", done.main);
     assert_eq!(done.codes, Vec::<String>::new(), "{}", done.main);
+}
+
+/// The output of a variant construction that no name binds: `wire.connect` and `structure.surround` take it under the name that the
+/// drawing gives it, which the canvas offers as the start of a wire (commands.md 9.2, `node.output`; 9.6).
+#[test]
+fn the_output_of_a_variant_without_a_name_is_taken_under_the_name_that_the_drawing_gives_it() {
+    let state = ("State.lct", "type State = enum { Value(f64), Missing }\n");
+    let main = "use core\n\nfn main() -> (same: bool) {\n    #n: _ = State.Value(1.0)\n    same = core.eq(?, State.Missing)\n}\n";
+    let (mut session, _) = project(main, &[state]);
+    let drawing = drawn(&mut session, "main.lcf", &format!("labcraft 1\n\n{main}"));
+    let of_the_variant = |port: &&labcraft_diagram::Port| {
+        !port.input && port.placed.and_then(|placed| drawing.placed.get(placed)).is_some_and(|placed| placed.name == "#n")
+    };
+    let from = drawing.ports.iter().find(of_the_variant).unwrap().name.as_str();
+    let refused: Vec<String> = [
+        ("wire.connect", json!({ "file": "main.lcf", "from": from, "to": "same.a" })),
+        ("structure.surround", json!({ "file": "main.lcf", "kind": "match", "selector": from })),
+    ]
+    .into_iter()
+    .filter_map(|(id, params)| {
+        let (mut session, _) = project(main, &[state]);
+        session.execute(id, &params).err().map(|error| format!("{id} from `{from}`: {}", error.to_json()))
+    })
+    .collect();
+    assert_eq!(refused, Vec::<String>::new());
 }
