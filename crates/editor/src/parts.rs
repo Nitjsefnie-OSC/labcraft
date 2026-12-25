@@ -174,17 +174,6 @@ pub(crate) fn why_not_inline(drawing: &Drawing, placed: usize, carry: &Port) -> 
     hidden.then(|| format!("A reader of the carry `{name}` stands where the body binds another `{outer}` (R-3): it would read that one"))
 }
 
-/// The notch within `reach` units of `at`: `named`, the terminal there, or one without a name, since a value read under two
-/// names has two, which name neither.
-pub(crate) fn notch_near(drawing: &Drawing, at: Pos2, named: Option<usize>, reach: f32, visible: &dyn Fn(Option<usize>) -> bool) -> Option<usize> {
-    let unnamed = || {
-        let notches = drawing.ports.iter().enumerate().filter(|(_, port)| port.notch && visible(port.within));
-        let near = notches.map(|(index, port)| (index, centre(port).distance(at))).filter(|(_, distance)| *distance <= reach);
-        near.min_by(|a, b| a.1.total_cmp(&b.1)).map(|(index, _)| index)
-    };
-    named.or_else(unnamed)
-}
-
 /// The loop whose edge has the notch `port`, where an outer value enters it; an arm has none of its own (notation 5.2).
 /// None when `under`, the node under the pointer, is another one than that loop or the structure around it: the reach of
 /// a terminal covers it at a small zoom.

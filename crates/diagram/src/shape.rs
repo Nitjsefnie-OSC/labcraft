@@ -724,7 +724,8 @@ pub struct Port {
     pub placed: Option<usize>,
     /// As [`Group::within`].
     pub within: Option<usize>,
-    /// The body where its wire lies, by its index in the graph.
+    /// The body where its wire lies, by its index in the graph; for a notch, and for the input of the structure where its value enters,
+    /// the one that binds the name that the notch shows.
     pub body: usize,
     /// Whether it takes a wire: an input of a node, its `after:`, an output of the function. Otherwise a wire starts
     /// there: an output of a node, an input of the function, a value that a frame gives its body.
