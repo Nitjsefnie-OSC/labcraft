@@ -1819,7 +1819,8 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
             "match c {{\n                true => {{\n                    {line}\n                    yield j\n                }}\n                false => yield x\n            }}"
         )
     };
-    let selected_and_read = block("match z", "_ => {\n                    j = core.abs(z)\n                    yield j\n                }");
+    let arm_that_reads_z =
+        |pattern: &str| format!("{pattern} => {{\n                    j = core.abs(z)\n                    yield j\n                }}");
     for (case, signature, body, before, after) in [
         ("a second name bound in the arm", plain, by_k("core.neg(k)"), "k -> y", "k -> #y"),
         ("a second name bound in the body", plain, by_z("core.neg(z)"), "z -> y", "z -> #y"),
@@ -1839,7 +1840,9 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
         ("a structure that collects the value", array, by_k(&block("for i in 0..3", "collect k")), "k -> y", "k -> #y"),
         ("a structure that collects a value of its body, whose name another arm binds too", array, bound_twice("collect k"), "k -> y", "k -> #y"),
         ("both ends of a range, which are one input", array, by_k(&block("for i in k..k", "collect i")), "k -> y", "k -> #y"),
-        ("a selector, the one input without a name, that an arm reads too", plain, by_z(&selected_and_read), "z -> y", "z -> #y"),
+        ("a selector, the one input without a name, beside a reader", plain, by_z(&block("match z", &arm_that_reads_z("_"))), "z -> y", "z -> #y"),
+        ("a duration, beside a reader", plain, by_z(&block("events", &arm_that_reads_z("timeout z"))), "z -> y", "z -> #y"),
+        ("an `until`, beside a reader", plain, by_z(&block("loop", "j = core.abs(z)\n                until z")), "z -> y", "z -> #y"),
         (
             "an argument, beside a numbered element of the output",
             array,
@@ -1890,6 +1893,7 @@ fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
             format!("{m}    z = m\n{}", in_an_arm("            k = m\n            NODE = core.add(z, k)\n", "    y = m\n")),
             "z -> y",
         ),
+        ("two fields", plain, by_z("Point { x: z, y: z }"), "z -> y"),
         ("an argument and an order wire", plain, by_z("core.abs(z, after: z)"), "z -> y"),
         ("a source that the body reads too", array, by_z(&block("for i in z", "j = core.abs(z)", "collect j")), "z -> y"),
         ("a next value from outside, in an array", array, by_z(&block("loop carry s = [0.0]", "next s = [z, 1.0]", "until c")), "z -> y"),

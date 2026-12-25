@@ -864,24 +864,31 @@ impl Judge for Asked {
 }
 
 /// A callee that the judge does not know can cost a check of the project. Each arm has a node `y` with such a callee of its own, and
-/// `wire z -> y` can end at each: a command on the node of one arm asks about no callee of another.
+/// `wire z -> y` ends at a node that reads `z`. A label asks about none of these callees, whose arguments are plain names. A node
+/// surrounded asks about none of another arm: not when it takes the entry, and not when it does not, though `[z]` in the others can be a
+/// unit.
 #[test]
 fn a_command_on_a_node_asks_about_no_callee_of_another_arm() {
-    let arm = |pattern: &str, at: usize| format!("        {pattern} => {{\n            y = lib.f{at}(z)\n            yield y\n        }}\n");
-    let before = format!(
-        "use core\nuse lib\n\nfn f(x: f64, s: i32) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n    n = match s {{\n{}{}{}    }}\n    y = m\n}}\n\n\
-         layout {{\n    wire z -> y via (8, 8)\n}}\n",
-        arm("0", 0),
-        arm("1", 1),
-        arm("_", 2)
-    );
-    for op in
-        [Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "q".to_owned() }, with_selector(surround(StructureKind::Match, &["@11"]), "?")]
-    {
+    let program = |first: &str, others: &str| {
+        let arm = |pattern: &str, at: usize, read: &str| {
+            format!("        {pattern} => {{\n            y = lib.f{at}({read})\n            yield y\n        }}\n")
+        };
+        let arms = [arm("0", 0, first), arm("1", 1, others), arm("_", 2, others)].concat();
+        format!(
+            "use core\nuse lib\n\nfn f(x: f64, s: i32) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n    n = match s {{\n{arms}    }}\n    y = m\n}}\n\n\
+             layout {{\n    wire z -> y via (8, 8)\n}}\n"
+        )
+    };
+    let asked = |before: &str, op: Op| {
         let judge = Asked(RefCell::default());
-        let edited = run_with(&judge, &before, op).unwrap_or_else(|error| panic!("{error:?}"));
-        let asked = judge.0.into_inner();
-        assert!(!asked.iter().any(|call| call == "lib.f1" || call == "lib.f2"), "{:?}: {asked:?}", edited.names);
+        run_with(&judge, before, op).unwrap_or_else(|error| panic!("{error:?}"));
+        judge.0.into_inner()
+    };
+    let label = Op::NodeSetLabel { file: FILE.to_owned(), line: 11, label: "q".to_owned() };
+    assert_eq!(asked(&program("z", "z"), label), Vec::<String>::new());
+    for (first, others) in [("z", "z"), ("x", "[z]")] {
+        let asked = asked(&program(first, others), with_selector(surround(StructureKind::Match, &["@11"]), "?"));
+        assert!(!asked.iter().any(|call| call == "lib.f1" || call == "lib.f2"), "{first}, {others}: {asked:?}");
     }
 }
 
