@@ -2248,26 +2248,24 @@ fn a_wire_named_by_the_line_of_its_node_has_one_entry_beside_another_wire_of_its
 }
 
 /// Commands.md 9.2: "Arrange this wire" by a name that several nodes have is refused, one of them with a label too, unless an entry
-/// says which wire it is: `wire a -> d.a` designates the one into the node without a label (spec 11), and goes. The line `d = x` draws
-/// no node, so `d` is the name of one. A wire drawn by the name given, here to an element of the output `y`, is that wire.
+/// has that name, its input given or left out as typed: `wire a -> d.a` designates the wire into the node without a label (spec 11),
+/// and goes. The line `d = x` draws no node, so `d` is the name of one. A wire drawn by the name given, here to an element of the
+/// output `y`, is that wire.
 #[test]
 fn a_wire_is_arranged_by_a_name_of_several_nodes_only_when_it_has_an_entry() {
     let program = |entries: &str| structures::beside_a_second_name("    a = core.abs(x)\n    d = core.add(a, 1)\n", "d", entries);
-    let (alone, routed) = ("    node a at (40, 80)\n", "    node a at (40, 80)\n    wire a -> d.a via (120, 96)\n");
+    let alone = "    node a at (40, 80)\n";
+    let routed = |wire: &str| beside_a_node_with_a_label(&program(&format!("{alone}    wire {wire} via (120, 96)\n")));
     let arm = "            y = core.abs(x)\n            yield y\n        }\n";
     let array = format!(
         "use core\n\nfn f(x: f64, c: bool) -> (y: [f64]) {{\n    m = match c {{\n        true => {{\n{arm}        false => {{\n{arm}    }}\n    y = [m, 1.0]\n}}\n"
     );
-    let ambiguous = Err(("edit.ambiguous", Some("wires")));
+    let ambiguous: Result<Option<String>, _> = Err(("edit.ambiguous", Some("wires")));
     for (case, before, drawn, wire, after) in [
-        ("two nodes", beside_a_node_with_a_label(&program(alone)), "a -> @7.a", "a -> d.a", ambiguous),
-        (
-            "two nodes, with an entry",
-            beside_a_node_with_a_label(&program(routed)),
-            "a -> @7.a",
-            "a -> d.a",
-            Ok(Some(text(&beside_a_node_with_a_label(&program(alone))))),
-        ),
+        ("two nodes", beside_a_node_with_a_label(&program(alone)), "a -> @7.a", "a -> d.a", ambiguous.clone()),
+        ("two nodes, the entry without the input", routed("a -> d"), "a -> @7.a", "a -> d.a", ambiguous.clone()),
+        ("two nodes, the entry alone with the input", routed("a -> d.a"), "a -> @7.a", "a -> d", ambiguous.clone()),
+        ("two nodes, with the entry", routed("a -> d.a"), "a -> @7.a", "a -> d.a", Ok(Some(text(&beside_a_node_with_a_label(&program(alone)))))),
         ("one node", program(alone), "a -> @7.a", "a -> d.a", Ok(None)),
         ("a wire of that name", array, "m -> y.0", "m -> y.0", Ok(None)),
     ] {
@@ -2275,6 +2273,24 @@ fn a_wire_is_arranged_by_a_name_of_several_nodes_only_when_it_has_an_entry() {
         let arranged = arranged.map(|edited| edited.texts.get(FILE).cloned()).map_err(|error| (error.code, error.parameter));
         assert_eq!(arranged, after, "{case}");
     }
+}
+
+/// Notation 2.5: when the wire that a junction lay on goes with its reader, the junction goes too, since another wire of its value is
+/// left and does not go through it. The wire of the entry `wire a -> d.a` is no other one: the drawing names it `a -> @9.a` before the
+/// command and `a -> @8.a` after, when a line above `d` went.
+#[test]
+fn a_junction_goes_with_its_trunk_when_the_line_of_its_node_changes() {
+    let program = |lines: &str, via: &str| {
+        let lines = format!("    a = core.abs(x)\n{lines}    d = core.add(a, 1)\n");
+        structures::beside_a_second_name(&lines, "d", &format!("    wire a -> d.a via {via}\n"))
+    };
+    let other = drawn("a -> c.x", &[(0, 60), (40, 60)]);
+    let into_d = |name: &str| drawn(name, &[(0, 40), (8, 40), (8, 88), (40, 88)]);
+    let before = vec![drawn("a -> b.x", &[(0, 40), (40, 40)]), other.clone(), into_d("a -> @9.a")];
+    let judge = Drawn { by_text: vec![("    b = core.abs(a)\n", before), ("fn f", vec![other, into_d("a -> @8.a")])] };
+    let text_before = program("    b = core.abs(a)\n    c = core.abs(a)\n", "(8, 40) (8, 88)");
+    let edited = run_judged(&judge, &text_before, delete(&["b"])).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&text(&program("    c = core.abs(a)\n", "(8, 88)"))));
 }
 
 /// After a command, the wire of each entry with waypoints is found through one index of the nodes. This test guards against a
