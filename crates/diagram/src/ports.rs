@@ -693,7 +693,7 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.
-fn value_of(name: &str) -> &str {
+pub(crate) fn value_of(name: &str) -> &str {
     name.split('.').next().unwrap_or_default()
 }
 

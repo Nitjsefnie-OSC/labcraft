@@ -271,7 +271,7 @@ impl<'a> Bound<'a> {
     /// What `name` names in `body`, in the nearest body around that binds the name: the port of a value, or the line of a second name
     /// (`k = x`), which hides an outer value of that name (R-3). A port comes before a line: a name that is an input and an output of the
     /// function reads the input, beside `err = e1` (R-2).
-    fn resolve(&self, drawing: &Drawing, body: usize, name: &str) -> Option<Source> {
+    pub(crate) fn resolve(&self, drawing: &Drawing, body: usize, name: &str) -> Option<Source> {
         chain(drawing, body).into_iter().find_map(|found| match self.by_name.get(&(found, name)) {
             Some(&port) => Some(Source::Port(port)),
             None => self.binds(drawing, found, name).then_some(Source::Line(found)),
