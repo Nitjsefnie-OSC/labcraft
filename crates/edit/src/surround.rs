@@ -366,6 +366,8 @@ pub(crate) fn surround(
     // surrounded that gives its value (commands.md 9.11).
     let owned = crate::open::owners(edit, &function);
     let output_wires = OutputWires::of(edit, judge, &function, edit.file.layout.iter().flat_map(|layout| &layout.items));
+    // The lines of each name where an entry can end, those surrounded apart from the others.
+    let mut lines_of: HashMap<_, (Vec<&Loc>, Vec<&Loc>)> = HashMap::new();
     // Asked once for many entries of the same ends.
     let mut known = HashMap::new();
     let classes: Vec<Option<bool>> = edit
@@ -386,11 +388,13 @@ pub(crate) fn surround(
                 // lines read, which is asked once for all of them.
                 let several = nodes_of.get(&end).is_some_and(|lines| lines.len() > 1);
                 let taken = several && output_wires.takes(from, to, None);
-                let lines = if taken { &[][..] } else { entries_of.get(&end).map(Vec::as_slice).unwrap_or_default() };
-                let ends_here = |loc: &&Loc| !several || !output_wires.takes(from, to, Some(*loc));
-                let to_nodes = lines.iter().filter(ends_here);
-                let to_inside = to_nodes.clone().next().is_some() && to_nodes.clone().all(|loc| held_nodes.contains(loc));
-                let to_top = to_nodes.clone().all(|loc| selected.contains(&loc.index) && loc.body == frame);
+                let (surrounded, others) =
+                    lines_of.entry(end).or_insert_with(|| entries_of.get(&end).into_iter().flatten().partition(|loc| held_nodes.contains(*loc)));
+                let ends_here = |loc: &Loc| !several || !output_wires.takes(from, to, Some(loc));
+                let to_nodes: Vec<&Loc> = surrounded.iter().copied().filter(|&loc| !taken && ends_here(loc)).collect();
+                // The others are asked only of an entry that ends at one surrounded.
+                let to_inside = !to_nodes.is_empty() && !others.iter().any(|&loc| ends_here(loc));
+                let to_top = to_nodes.iter().all(|loc| selected.contains(&loc.index) && loc.body == frame);
                 match (from_inside, to_inside) {
                     (true, true) => Some(to_top),
                     (false, false) => None,
