@@ -713,8 +713,18 @@ fn a_constant_detached_leaves_the_name_of_a_line_that_nothing_reads() {
     assert!(layout.starts_with("\nlayout {\n    node duration2 at (") && layout.lines().count() == 4, "{dropped}");
 }
 
+/// The middle of the box that the named constant whose value is written `literal` would have on the input `to`: its right edge is
+/// 8 before a dot of 3 (3.2).
+fn at_home(harness: &Harness<'_, State>, by: (&str, &str), literal: &str, to: &str) -> egui::Pos2 {
+    middle(harness, by, |drawing| {
+        let (_, _, width, height) = drawing.placed.iter().find(|node| node.literal == literal)?.constant?;
+        let port = drawing.ports.iter().find(|port| port.input && port.name == to)?;
+        Some((port.x - 300 - 800 - width, port.y - height / 2, width, height))
+    })
+}
+
 /// Notation 2.6 and 2.7, "Moving": a name chosen goes back by the menu; the drag to the place that the box would have on its
-/// terminal, its right edge 8 before a dot of 3, only moves the constant: its entry of `layout` changes, no line does.
+/// terminal only moves the constant: its entry of `layout` changes, no line does.
 #[test]
 fn a_name_chosen_goes_back_by_the_menu_and_not_by_the_drag() {
     let limit = waits("    limit = 1 s\n    err = time.wait(limit)\n");
@@ -724,16 +734,66 @@ fn a_name_chosen_goes_back_by_the_menu_and_not_by_the_drag() {
     in_one_step(&mut harness, &limit, &waits("    err = time.wait(1 s)\n"));
     let placed = format!("{limit}\nlayout {{\n    node limit at (0, 80)\n}}\n");
     let mut harness = on(&placed);
-    let from = on_constant(&harness, ERR, "1 s");
-    let home = middle(&harness, ERR, |drawing| {
-        let (_, _, width, height) = drawing.placed.iter().find(|node| node.name == "limit")?.constant?;
-        let port = drawing.ports.iter().find(|port| port.input && port.name == "err.duration")?;
-        Some((port.x - 300 - 800 - width, port.y - height / 2, width, height))
-    });
+    let (from, home) = (on_constant(&harness, ERR, "1 s"), at_home(&harness, ERR, "1 s", "err.duration"));
     drag(&mut harness, from, home, Some("constants-name-chosen-dragged"));
     let moved = text_of(&harness, path());
     assert_ne!(moved, placed, "the drag moved it");
     assert!(moved.strip_prefix(limit.as_str()).is_some_and(|layout| layout.starts_with("\nlayout {\n    node limit at (")), "{moved}");
+}
+
+const E1: (&str, &str) = ("e1", "e1, time.wait");
+
+/// Notation 2.6 and 2.7, "Moving": in an arm, `duration = w` gives a wire the name of the constant, and hides the constant there
+/// (R-3), whether the call of that arm reads the name or not. The menu and the drag write the value of the constant on the one
+/// input that reads it, and a move gives the constant a label, since two lines have its name (commands.md 9.2). Each is one
+/// step, and changes no other line.
+#[test]
+fn a_constant_whose_name_an_arm_gives_to_a_wire_goes_back_and_moves() {
+    for inner in ["duration", "1 s"] {
+        let text = |line: &str, read: &str| {
+            format!(
+                "labcraft 1\n\nuse time\n\nfn main(armed: bool, w: duration) -> (err: error) {{\n{line}    e1 = time.wait({read})\n    \
+                 err = match armed {{\n        true => {{\n            duration = w\n            e2 = time.wait({inner}, err: e1)\n            \
+                 yield e2\n        }}\n        false => yield e1\n    }}\n}}\n"
+            )
+        };
+        let (named, inline) = (text("    duration = 200 ms\n", "duration"), text("", "200 ms"));
+        let mut harness = on(&named);
+        assert_eq!(errors(&harness), Vec::<String>::new(), "`check` accepts it");
+        let at = on_constant(&harness, E1, "200 ms");
+        from_the_menu(&mut harness, at, ATTACH, None);
+        in_one_step(&mut harness, &named, &inline);
+        let mut harness = on(&named);
+        let (from, home) = (on_constant(&harness, E1, "200 ms"), at_home(&harness, E1, "200 ms", "e1.duration"));
+        drag(&mut harness, from, home, None);
+        in_one_step(&mut harness, &named, &inline);
+        let mut harness = on(&named);
+        let (from, to_screen) = (on_constant(&harness, E1, "200 ms"), screen_of(&harness, E1.0, E1.1));
+        drag(&mut harness, from, from + (to_screen(egui::pos2(0.0, 48.0)) - to_screen(egui::pos2(0.0, 0.0))), None);
+        let (moved, labelled) = (text_of(&harness, path()), text("    #duration: duration = 200 ms\n", "duration"));
+        let layout = moved.strip_prefix(labelled.as_str()).unwrap_or_else(|| panic!("the body:\n{moved}"));
+        assert!(layout.starts_with("\nlayout {\n    node #duration at (") && layout.lines().count() == 4, "{moved}");
+        undo(&mut harness);
+        assert_eq!(text_of(&harness, path()), named);
+    }
+}
+
+/// Notation 2.7, "Moving": an open wire leaves the constant, so the drag to its terminal only moves the constant: the entry of
+/// its place changes, and the open wire and every line of the function stay.
+#[test]
+fn a_constant_that_an_open_wire_leaves_is_not_put_back() {
+    let function = waits("    duration = 200 ms\n    err = time.wait(duration)\n");
+    let open = "    wire duration -> ? at (220, 96)\n";
+    let placed = format!("{function}\nlayout {{\n    node duration at (0, 120)\n{open}}}\n");
+    let mut harness = on(&placed);
+    let found = errors(&harness);
+    assert!(matches!(found.as_slice(), [one] if one.contains("LC5025")), "the open wire alone: {found:?}");
+    let (from, home) = (on_constant(&harness, ERR, "200 ms"), at_home(&harness, ERR, "200 ms", "err.duration"));
+    drag(&mut harness, from, home, None);
+    let moved = text_of(&harness, path());
+    assert_ne!(moved, placed, "the drag moved it");
+    let layout = moved.strip_prefix(function.as_str()).unwrap_or_else(|| panic!("the body:\n{moved}"));
+    assert!(layout.starts_with("\nlayout {\n    node duration at (") && layout.ends_with(&format!(")\n{open}}}\n")), "{moved}");
 }
 
 /// Notation 2.6: a constant whose box has a size goes back by the menu, its entry of `layout` with it (commands.md 6.7,

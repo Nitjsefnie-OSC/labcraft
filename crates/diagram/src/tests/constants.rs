@@ -637,6 +637,54 @@ fn a_constant_does_not_go_back_onto_an_input_that_does_not_take_it() {
     assert_eq!(home("t: string", "\"V\"", "t = string.format(constant)"), None);
 }
 
+/// 2.7, "Moving": an open wire that starts from the name of a constant keeps that constant where it is, also when two bodies
+/// bind the name, and nothing says which value the wire carries (`LC5006`). The open wire of another value stops nothing.
+#[test]
+fn a_constant_that_an_open_wire_leaves_does_not_go_back() {
+    let one = "    duration = 200 ms\n    e1 = time.wait(duration)\n    err = time.wait(1 s, err: e1)\n";
+    let two = "    duration = 200 ms\n    e1 = time.wait(duration)\n    err = match armed {\n        true => {\n            duration = w\n            \
+               e2 = time.wait(duration, err: e1)\n            yield e2\n        }\n        false => yield e1\n    }\n";
+    let home = |body: &str, from: &str, codes: &[&str]| {
+        let main = format!(
+            "labcraft 1\n\nuse time\n\nfn main(armed: bool, w: duration) -> (err: error) {{\n{body}}}\n\nlayout {{\n    \
+             wire {from} -> ? at (220, 96)\n}}\n"
+        );
+        let drawing = drawing_that_says(&[("main.lcf", &main)], codes);
+        drawing.placed.into_iter().find(|node| node.literal == "200 ms").unwrap().home.map(|home| home.to)
+    };
+    assert_eq!(home(one, "duration", &["LC5025"]), None);
+    assert_eq!(home(two, "duration", &["LC5006", "LC5025"]), None);
+    assert_eq!(home(one, "e1", &["LC5025"]), Some("e1.duration".to_owned()));
+    assert_eq!(home(two, "w", &["LC5025"]), Some("e1.duration".to_owned()));
+}
+
+/// commands.md 9.2: a command finds a node by its name when no other line has that name, also a line that draws no node: one
+/// that gives a wire a second name (`duration = w`), that reads a field (`k = step.low`) or that gives a wire to an output of
+/// the function (`n = m`). The node is then named by its line. A name of one line stays the name of its node.
+#[test]
+fn a_node_is_named_by_its_line_when_another_line_has_its_name() {
+    let second_name = "labcraft 1\n\nuse time\n\nfn main(armed: bool, w: duration) -> (err: error) {\n    duration = 200 ms\n    \
+                       e1 = time.wait(duration)\n    err = match armed {\n        true => {\n            duration = w\n            \
+                       e2 = time.wait(duration, err: e1)\n            yield e2\n        }\n        false => yield e1\n    }\n}\n";
+    let field = "labcraft 1\n\nuse core\n\nfn main(on: bool, step: Step) -> (y: f64) {\n    k = 1.5\n    a = core.add(k, 1.0)\n    \
+                 y = match on {\n        true => {\n            k = step.low\n            b = core.add(k, a)\n            yield b\n        }\n        \
+                 false => yield a\n    }\n}\n";
+    let output = "labcraft 1\n\nuse core\n\nfn main(on: bool, x: f64) -> (n: f64) {\n    m = match on {\n        true => {\n            \
+                  n = core.neg(x)\n            yield n\n        }\n        false => yield x\n    }\n    n = m\n}\n";
+    let step = ("Step.lct", "labcraft 1\n\ntype Step = struct { low: f64 }\n");
+    let rows: [(&str, &[(u32, &str)]); 3] = [
+        (second_name, &[(6, "@6"), (7, "e1"), (8, "err"), (11, "e2")]),
+        (field, &[(6, "@6"), (7, "a"), (8, "y"), (11, "b")]),
+        (output, &[(6, "m"), (8, "@8")]),
+    ];
+    for (main, expected) in rows {
+        let drawing = drawing_that_says(&[("main.lcf", main), step], &[]);
+        let mut names: Vec<(u32, &str)> = drawing.placed.iter().map(|node| (node.line, node.name.as_str())).collect();
+        names.sort_unstable();
+        assert_eq!(names, expected, "{main}");
+    }
+}
+
 /// 2.7, "Size": an enlarged array tells each element it shows, a line of 16 each from the top of its box, and the
 /// element as written, and its `+`; 64 high holds 4 lines: 3 elements of 3, or 3 of 6 and `…`.
 #[test]

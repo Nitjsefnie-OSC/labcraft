@@ -292,10 +292,11 @@ fn a_library_that_the_file_does_not_import_is_known_by_its_name() {
 
 #[test]
 fn a_line_that_reads_a_field_is_its_value_and_no_node() {
-    // `k = s.low` draws no node (spec 11), so it does not count among the nodes of its name either.
+    // `k = s.low` draws no node (spec 11). A command finds two lines by the name `k` all the same, so the node is `@12`
+    // (commands.md 9.2).
     let text = "labcraft 1\n\nuse core\n\nfn f(s: Step, go: bool) -> (y: f64) {\n    y = match go {\n        true => {\n            k = s.low\n            yield k\n        }\n        false => {\n            k = core.neg(s.low)\n            yield k\n        }\n    }\n}\n";
     let (checked, names) = checked(vec![file("Step.lct", ONE_STEP), file("f.lcf", text)], Vec::new());
-    assert_eq!(uses(&checked, &names, "Step.lct", Some("low"), 200).0, ["f.lcf:8 value k", "f.lcf:12 k"]);
+    assert_eq!(uses(&checked, &names, "Step.lct", Some("low"), 200).0, ["f.lcf:8 value k", "f.lcf:12 @12"]);
 }
 
 #[test]

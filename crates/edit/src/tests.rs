@@ -1594,6 +1594,13 @@ fn a_node_that_the_section_cannot_name_gets_a_label() {
     assert_eq!(edited.renamed, vec![crate::Renamed { file: FILE.to_owned(), from: "@8".to_owned(), to: "#d".to_owned() }]);
     let edited = moves(&twice("#d: ", "", ""), placing("@12", 0, 0), vec![], &twice("#d: ", "#d2: ", "\nlayout {\n    node #d2 at (0, 0)\n}\n"));
     assert_eq!(edited.names.get("node").map(String::as_str), Some("#d2"));
+    // `#d` is designated by its label alone (spec 11), so `node d` is the entry of the other one, and follows the label it gets.
+    moves(
+        &twice("#d: ", "", "\nlayout {\n    node d at (40, 64) view compact\n}\n"),
+        moving(&["@12"], 8, 0),
+        vec![place_of(12, "@12", 40, 64)],
+        &twice("#d: ", "#d2: ", "\nlayout {\n    node #d2 at (48, 64) view compact\n}\n"),
+    );
     // A call with no output is labelled from what it calls.
     moves(
         "use sound\n\nfn f(x: f64) -> (y: f64) {\n    sound.beep()\n    y = x\n}\n",
@@ -1601,6 +1608,34 @@ fn a_node_that_the_section_cannot_name_gets_a_label() {
         vec![],
         "use sound\n\nfn f(x: f64) -> (y: f64) {\n    #beep: sound.beep()\n    y = x\n}\n\nlayout {\n    node #beep at (40, 40)\n}\n",
     );
+}
+
+/// Spec 11: `parts = w` gives a wire a second name, `parts = helper` names a function, `parts = step.low` reads a field, and none
+/// of these lines designates a node: a path of one name never does, whatever it names, for `check` and canonical form too. So
+/// `node parts` is the entry of the constant: a move of the constant, which takes a label since two lines have its name
+/// (commands.md 9.2), changes the place in that entry and keeps the size. `parts = Mode.Fast` is a node of its own: the entry
+/// named two nodes, so the constant moved gets an entry of its own, and the first one is left to `Mode.Fast`, which has no size.
+#[test]
+fn a_constant_whose_name_a_line_gives_to_a_wire_keeps_its_entry_when_it_moves() {
+    let program = |label: &str, line: &str, entries: &str| {
+        format!(
+            "use string\n\nfn f(on: bool, step: Step, w: string) -> (t: string) {{\n    {label}parts = \"CONF\"\n    \
+             a = string.concat(parts, \"A\")\n    t = match on {{\n        true => {{\n            \
+             b = string.concat(a, \"B\")\n            {line}\n            yield b\n        }}\n        false => yield a\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    for (line, after) in [
+        ("parts = w", "    node #parts at (32, 56) size (96, 48)\n"),
+        ("parts = helper", "    node #parts at (32, 56) size (96, 48)\n"),
+        ("parts = step.low", "    node #parts at (32, 56) size (96, 48)\n"),
+        ("parts = Mode.Fast", "    node #parts at (32, 56)\n    node parts at (24, 40)\n"),
+    ] {
+        // Its place in the drawing is the one that the entry gives.
+        let edited =
+            run_with(&program("", line, "    node parts at (24, 40) size (96, 48)\n"), moving(&["@6"], 8, 16), vec![place_of(6, "@6", 24, 40)])
+                .unwrap_or_else(|error| panic!("{line}: {error:?}"));
+        assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(text(&program("#parts: ", line, after)).as_str()), "{line}");
+    }
 }
 
 #[test]
@@ -1989,6 +2024,22 @@ fn a_wire_to_a_node_with_a_label_is_routed_again_in_place() {
     )
     .unwrap();
     assert_eq!(arranged.texts.get(FILE).map(String::as_str), Some(text(LABELLED).as_str()));
+}
+
+/// "Arrange this wire" names the wire as the drawing does, `x -> @6.a`, since `d = x` in the arm has the name of the node too
+/// (commands.md 9.2). The entry says `wire x -> d.a`, which designates that wire all the same (spec 11), and goes.
+#[test]
+fn a_wire_to_a_node_named_by_its_line_is_arranged() {
+    let program = |entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    d = core.add(x, 1)\n    m = match c {{\n        true => {{\n            \
+             d = x\n            yield d\n        }}\n        false => yield d\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let judge = Drawn { by_text: vec![("fn f", vec![drawn("x -> @6.a", &[(0, 40), (40, 40)])])] };
+    let before = program("    node d at (40, 80)\n    wire x -> d.a via (8, 88)\n");
+    let edited = run_judged(&judge, &before, arranging(None, &["x -> @6.a"])).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(text(&program("    node d at (40, 80)\n")).as_str()));
 }
 
 /// From inside a structure, `s -> z` is the wire to `until`, the input without a name, not the one into the loop
