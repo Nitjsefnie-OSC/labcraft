@@ -3468,6 +3468,27 @@ fn a_wire_out_of_an_arm_to_what_feeds_its_structure_is_a_cycle() {
     assert_eq!(code_of(&verdict_of(&drawing, "d", "s.b")), "wire.cycle");
 }
 
+/// Commands.md 6.7 and spec 5.2: a wire from a notch to the node that makes the value read there closes a cycle, whether the notch shows a name
+/// (`s`) or a path (`s.low`). By hand: `v` of the node `s` would read `s`.
+#[test]
+fn a_wire_from_a_notch_to_the_node_that_makes_its_value_is_a_cycle() {
+    let files = [
+        ("Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64 }\n"),
+        ("limits_of.lcf", "labcraft 1\n\nfn limits_of(v: f64) -> (made: Limits) {\n    made = Limits { low: v }\n}\n"),
+        ("number_of.lcf", "labcraft 1\n\nfn number_of(v: f64) -> (made: f64) {\n    made = v\n}\n"),
+    ];
+    let judged = [("number_of", "s"), ("limits_of", "s.low")].map(|(call, shown)| {
+        let main = format!(
+            "labcraft 1\n\nuse core\n\nfn main(x: f64, xs: [f64]) -> (y: f64) {{\n    s = {call}(x)\n    m = {shown}\n    y = for z in xs {{\n        b = core.add(z, m)\n        last b\n    }}\n}}\n"
+        );
+        let drawing = drawing_with(&[("main.lcf", main.as_str()), files[0], files[1], files[2]]);
+        let notch = drawing.ports.iter().position(|port| port.notch && port.caption == shown).unwrap();
+        let end = drawing.ports.iter().position(|port| port.input && port.name == "s.v").unwrap();
+        (shown, crate::wiring(&drawing, notch).into_iter().nth(end).flatten().map(|verdict| code_of(&verdict)))
+    });
+    assert_eq!(judged, [("s", Some("wire.cycle")), ("s.low", Some("wire.cycle"))]);
+}
+
 /// Spec 3.4: two number types that meet in one operation give the smallest type that both widen to, so an input of a
 /// type variable that the other input settles takes a value that meets it, not only one that fits it: `u16` and `i32`
 /// give an `i32`; `i64` and `f64` have none; a change of scale on integers goes through an `f64`. The bound of the
