@@ -197,7 +197,7 @@ jobs:
     - name: WASM
       run: cargo xtask wasm
     - name: Figures of the viewer
-      run: cargo xtask figures --against tests/figures/m1-blocks-740.md >> "$GITHUB_STEP_SUMMARY"
+      run: cargo xtask figures --against tests/figures/m1-wires-840.md >> "$GITHUB_STEP_SUMMARY"
   web:
     needs: changes
     if: needs.changes.outputs.code == 'true'
