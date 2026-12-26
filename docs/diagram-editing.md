@@ -890,8 +890,8 @@ edge in the same way, with the mark of what it would make (`[•]`, `•]`, `↻
   the field (`m = step.high`), the path takes the place of `m` where it was read, without its route, and the line stays; a
   click on the pill before the edge of a structure that `m` enters writes nothing, and says that a line outside reads the field;
   a click where the name of the value is given to another value (R-3) writes nothing either, and says why;
-- where several wires reach one input, each has its own pill ([3.3](visual-notation.md)), with the list of the fields of its
-  own value. The field picked on the pill of a bound of a range replaces that bound, `y.i` or `y.i.1`
+- where several wires reach one input, each field read has its own pill ([3.3](visual-notation.md)), with the list of the
+  fields of its own value. The field picked on the pill of a bound of a range replaces that bound, `y.i` or `y.i.1`
   ([commands.md](commands.md) 9.2), and the other one stays as it is written. An element of an array written in a call or in
   a clause (`same([s.low, s.high])`) has no name for a command: a click on its pill writes nothing, and says so;
 - past the pill, the wire takes the family and the color of the field, for a short stub up to its terminal; of several pills,
