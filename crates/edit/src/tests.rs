@@ -1782,25 +1782,28 @@ fn a_label_moves_no_entry_after_too_many_names_of_a_wire_that_many_nodes_read() 
 
 /// Spec 11: `wire k -> t.b` and `wire x -> t.a00` designate wires into the outermost node `t` alone, and follow its label, but not when the
 /// nodes of the name are more than a command may read (`OutputWires`). Each `t` holds the next one, and the innermost an array that reads
-/// `x`, so a reading of them all passes the array once for each: 15 times 20,000 elements are past what is allowed, 2 times 2 are not. No
-/// entry is judged from the nodes that could still be read: another one could take the same entry.
+/// `x`, so a reading of them all passes the array once for each: 15 times 20,000 elements are past what is allowed, 2 times 2 are not.
+/// When `t` is an output too, given here by the outermost node, a node can be read twice, so 15 times 10,000 are past it. No entry is judged
+/// from the nodes that could still be read: another one could take the same entry.
 #[test]
 fn a_label_moves_no_entry_to_nodes_of_one_name_nested_around_too_many_reads() {
-    let program = |(depth, reads): (usize, usize), node: &str, end: &str| {
+    let program = |output: &str, (depth, reads): (usize, usize), node: &str, end: &str| {
         let indent = |level: usize| "    ".repeat(level + 1);
         let heads: String = (1..depth).map(|level| format!("{}t = loop carry a{level:02} = x {{\n", indent(level))).collect();
         let ends: String = (0..depth).rev().map(|level| format!("{}until true\n{}}}\n", indent(level + 1), indent(level))).collect();
+        let last = if output == "t" { "" } else { "    y = x\n" };
         format!(
-            "fn f(x: f64, k: f64) -> (y: f64) {{\n    {node} = loop carry a00 = x, carry b = k {{\n{heads}{}r = [{}]\n{ends}    y = x\n}}\n\n\
+            "fn f(x: f64, k: f64) -> ({output}: f64) {{\n    {node} = loop carry a00 = x, carry b = k {{\n{heads}{}r = [{}]\n{ends}{last}}}\n\n\
              layout {{\n    wire k -> {end}.b via (8, 8)\n    wire x -> {end}.a00 via (8, 8)\n}}\n",
             indent(depth),
             vec!["x"; reads].join(", ")
         )
     };
-    for (size, end) in [((2, 2), "#q"), ((15, 20_000), "t")] {
+    for (output, size, end) in [("y", (2, 2), "#q"), ("y", (15, 20_000), "t"), ("t", (2, 2), "#q"), ("t", (15, 10_000), "t")] {
         let op = Op::NodeSetLabel { file: FILE.to_owned(), line: 4, label: "q".to_owned() };
-        let edited = run_with(&program(size, "t", "t"), op, vec![]).unwrap_or_else(|error| panic!("{error:?}"));
-        assert!(edited.texts.get(FILE) == Some(&text(&program(size, "#q: t", end))), "{size:?}: the text is not that of `wire x -> {end}.a00`");
+        let edited = run_with(&program(output, size, "t", "t"), op, vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+        let wanted = text(&program(output, size, "#q: t", end));
+        assert!(edited.texts.get(FILE) == Some(&wanted), "output {output}, {size:?}: the text is not that of `wire x -> {end}.a00`");
     }
 }
 
