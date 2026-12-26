@@ -193,6 +193,7 @@ fn shift_f5_aborts_a_run_behind_a_question() {
     harness.key_press(Key::F5);
     steps(&mut harness, 4);
     assert_eq!(sent(&harness, "run.start"), 2, "F5 once the question is closed");
+    assert!(running(&harness), "the second run goes on");
     harness.key_press_modifiers(Modifiers::SHIFT, Key::F5);
     assert_eq!(ended(&mut harness).as_deref(), Some("aborted"), "Shift+F5 once the question is closed");
 }
