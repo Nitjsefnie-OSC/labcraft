@@ -69,7 +69,8 @@ pub(in crate::declare) fn only_this_pass(code: Code) -> bool {
 }
 
 /// Judges the sections of one function, or of an `extern`, which has no diagram. `sources`: where the value of each open
-/// wire starts, as pass 5 knows it. `resolved` learns which `wire` entries designate nothing.
+/// wire starts, as pass 5 knows it. `resolved` learns which `wire` entries match no wire or several, or
+/// start at a terminal.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn judge_sections<'a>(
     pass: &mut Pass<'a>,
@@ -557,6 +558,7 @@ impl<'a> Sections<'_, 'a> {
             let message =
                 format!("`wire {start}.{terminal} -> …` names no wire: a wire starts at the name of the value it carries, without a terminal (11)");
             self.say(Code::Lc5004, message, item.id, Vec::new());
+            self.resolved.refuse_wire(item.id);
             return None;
         }
         let Some(starts) = wires.starts.get(&(from.node.name, from.node.is_label)) else {

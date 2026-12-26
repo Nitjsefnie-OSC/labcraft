@@ -155,9 +155,10 @@ fn an_entry_follows_its_wire_when_two_nodes_and_an_output_have_the_name_of_its_r
 /// that reads it in each arm; an outer value that the `t` of each arm reads; an array in each arm, whose places count as one wire for
 /// each node; two named inputs of one `t`; a value that one `t` reads by its second name `v`; a label that a `t` waits for in its own
 /// body and another in a body inside; an array and the output `t`, neither of which has a name for its input. No wire matches
-/// `s -> t.s`, which has `LC5006` too: what goes to `next s` has no name (spec 11).
+/// `s -> t.s`, which has `LC5006` too: what goes to `next s` has no name (spec 11). Nor `w.a -> t.a`, since a wire starts at a value,
+/// without a terminal (`LC5004`).
 #[test]
-fn an_entry_that_several_wires_match_routes_none() {
+fn an_entry_that_no_wire_or_several_match_routes_none() {
     let reads = "w = core.abs(x)\nt = core.add(w, 1)\nyield t";
     let outer = "t = core.add(x, 1)\nyield t";
     let twice = "t = [x, x]\nyield t";
@@ -166,20 +167,22 @@ fn an_entry_that_several_wires_match_routes_none() {
     let waits = "#go: w = core.abs(x)\nt = core.add(w, 1, after: #go)\nr = match c {\n    true => {\n        t = core.add(x, 2, after: #go)\n        \
                  yield t\n    }\n    false => yield x\n}\nu = core.add(r, t)\nyield u";
     let rows = [
-        ("f64", [reads, reads], "w -> t.a"),
-        ("f64", [reads, reads], "w -> t"),
-        ("f64", [outer, outer], "x -> t.a"),
-        ("[f64]", [twice, twice], "x -> t"),
-        ("[f64]", [twice, twice], "x -> t.0"),
-        ("f64", [both, neg], "w -> t"),
-        ("f64", [outer, "v = x\nt = core.add(v, 1)\nyield t"], "x -> t.a"),
-        ("f64", [waits, neg], "#go -> t"),
-        ("f64", ["t = for v in xs, carry s = x {\n    next s = core.add(s, v)\n}\nyield t", neg], "s -> t.s"),
+        ("f64", [reads, reads], "w -> t.a", "LC5006"),
+        ("f64", [reads, reads], "w -> t", "LC5006"),
+        ("f64", [outer, outer], "x -> t.a", "LC5006"),
+        ("[f64]", [twice, twice], "x -> t", "LC5006"),
+        ("[f64]", [twice, twice], "x -> t.0", "LC5006"),
+        ("f64", [both, neg], "w -> t", "LC5006"),
+        ("f64", [outer, "v = x\nt = core.add(v, 1)\nyield t"], "x -> t.a", "LC5006"),
+        ("f64", [waits, neg], "#go -> t", "LC5006"),
+        ("f64", ["t = for v in xs, carry s = x {\n    next s = core.add(s, v)\n}\nyield t", neg], "s -> t.s", "LC5006"),
+        ("f64", [reads, neg], "w.a -> t.a", "LC5004"),
     ];
     let with_output = "labcraft 1\n\nuse core\n\nfn main(x: f64, c: bool) -> (y: [f64], t: f64) {\n    y = match c {\n        true => {\n            \
                        t = [x, x]\n            yield t\n        }\n        false => {\n            t = core.neg(x)\n            u = [t, t]\n            \
                        yield u\n        }\n    }\n    t = x\n}\n\nlayout {\n    wire x -> t via (16, 8)\n}\n";
-    let mains = rows.iter().map(|&(ty, arms, entry)| two_arms(ty, arms, entry)).chain([with_output.to_owned()]);
-    let wrong: Vec<_> = mains.map(|main| (routed(&main), main)).filter(|(found, _)| *found != (vec!["LC5006"], Vec::new())).collect();
+    let mains = rows.iter().map(|&(ty, arms, entry, code)| (two_arms(ty, arms, entry), code)).chain([(with_output.to_owned(), "LC5006")]);
+    let wrong: Vec<_> =
+        mains.map(|(main, code)| (routed(&main), code, main)).filter(|(found, code, _)| *found != (vec![*code], Vec::new())).collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
