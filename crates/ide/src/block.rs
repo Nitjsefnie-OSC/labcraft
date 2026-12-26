@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use egui::{Color32, RichText};
-use kit_shell::behind;
+use kit_shell::{behind, lines};
 use labcraft_diagram::{BlockFields, Drawing, MAX_PLACES, OutlineChoice, OwnBlock, style};
 use labcraft_editor::sources::{clicked_elsewhere, in_front};
 use labcraft_editor::{BlockIntent, BlockView, Theme, swatch};
@@ -407,7 +407,7 @@ fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Sizing), shown: u32
             ui.push_id("behind a dialog", |ui| ui.add(field));
             if in_front(ui.ctx(), ui.layer_id()) {
                 editing.shut_out = false;
-                behind::give_back(ui, id);
+                lines::focus(ui, id);
             }
         } else {
             let response = ui.add(field);

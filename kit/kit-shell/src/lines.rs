@@ -75,7 +75,8 @@ pub enum Step {
     Turn,
 }
 
-/// The keys of a list: they go to its lines, and not to egui, which would look for a widget in that direction.
+/// The keys of a list, and of a text field: they go to its lines or to its cursor, and not to egui, which would look for a
+/// widget in that direction.
 const KEYS: EventFilter = EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: false };
 
 /// What `key` does from the line `at` of `lines`, `page` lines showing at once.
@@ -124,7 +125,7 @@ pub fn next_key(ui: &egui::Ui, also: &[Key]) -> Option<(Key, Modifiers, bool)> {
     })
 }
 
-/// Gives the keyboard to the line `id`.
+/// Gives the keyboard to `id`, a line or a text field, with its arrows from the next frame on.
 pub fn focus(ui: &egui::Ui, id: Id) {
     ui.memory_mut(|memory| memory.request_focus_with_filter(id, KEYS));
 }
