@@ -414,25 +414,16 @@ pub(crate) fn rename_after(args: &mut [Arg], from: Name, to: Name) {
 }
 
 /// Renames every value of the function named `from`, wherever it is bound (a line, a pattern, an `in` clause, a carry
-/// and its `next` lines), with every reader of that name and the entries of `layout`, in one walk of the function. Only
+/// and its `next` lines), with every reader of that name ([`rename_where_read`]) and the entries of `layout`. Only
 /// for a name that all its values give up for the same `to`: then no reader needs to know which value it sees, and
 /// what hid what still does (R-3). A path `from.x` is renamed as a read of the value, so a library must not bear the name
 /// in the function yet: `fragment.paste` renames before the fragment comes in. A read that reaches no value of the name
 /// (an error of `check`) is renamed too, and stays an error.
 pub(crate) fn rename_everywhere(edit: &mut Edit, judge: &dyn Judge, from: Name, to: Name) -> Result<(), EditError> {
-    let places = value_places(edit, judge, edit.body_function()?, |name, _| name == from);
+    rename_where_read(edit, judge, (from, to), true, |_| true)?;
     let function = edit.body_function_mut()?;
-    for (loc, read) in places {
+    for loc in scope::all(function) {
         let Some(statement) = scope::statement_mut(function, &loc) else { continue };
-        for (slot, _) in read {
-            if let Some(operand) = operand_mut(statement, slot) {
-                rename_read(operand, from, to);
-            }
-        }
-        if let Some(args) = args_mut(statement) {
-            rename_after(args, from, to);
-        }
-        rename_sources(statement, from, to);
         if let StatementKind::Binding { targets, .. } = &mut statement.kind {
             for target in targets.iter_mut() {
                 if let Target::Name(_, name) = target
