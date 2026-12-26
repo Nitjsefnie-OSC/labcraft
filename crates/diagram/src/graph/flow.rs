@@ -29,7 +29,8 @@ pub(super) struct Flow {
     /// The value that each name of the function names for an open wire (spec 11), its first one in the body that binds it;
     /// none for a name that several bodies bind, whose wire has no frame (`LC5006`).
     named: HashMap<Name, Option<(usize, Id)>>,
-    /// The second names with something on the way from where their wire starts (`m = s.low`, then `n = m`), by what defines them.
+    /// The names with something on the way from where their wire starts, by what defines them: second names (`m = s.low`, then `n = m`), and
+    /// the outputs of the function that a node gives converted (`n = core.abs(x)`, spec 3.3).
     second_names: HashMap<Id, SecondName>,
     /// What the line of each second name reads (`s` for `m = s`), by what defines the name: as [`Start::value`].
     read_by_line: HashMap<Id, (usize, End)>,
@@ -52,7 +53,7 @@ pub(super) struct Flow {
     pub arm_notches: HashMap<(usize, usize), Vec<(usize, usize)>>,
 }
 
-/// A second name whose value is not the one where its wire starts (`m = s.low`).
+/// A name whose value is not the one where its wire starts (`m = s.low`).
 #[derive(Clone)]
 struct SecondName {
     /// The family of the value where the wire starts (`s`).
@@ -64,10 +65,9 @@ struct SecondName {
 /// Where the wire of what a line reads starts, in the body of the line.
 struct Start {
     from: End,
-    /// The family of the value that stands there, and that of the value that the name read names (`m`).
+    /// The family of the value that stands there.
     family: Family,
-    named: Family,
-    /// What the lines that give the name read put between the two.
+    /// What stands between that value and the one that the name read names (`m`).
     way: Way,
     /// Where the value read is defined, in a body around the line or in that of the line: that body, and its terminal there.
     value: (usize, End),
@@ -511,6 +511,11 @@ impl<'a> Builder<'a> {
                         && flow.outputs.contains_key(&output)
                     {
                         flow.defs.insert(output, entry.clone());
+                        // The node gives the value before its conversion into the output, which the wire of each reader shows (notation 4.2).
+                        if let Some(way) = self.way(&Way::default(), "", *id) {
+                            let family = super::family(self.types(), &self.checked.libraries, entry.3, &self.holds);
+                            flow.second_names.insert(output, SecondName { family, way: *way });
+                        }
                     }
                     match target {
                         Target::Name(..) => flow.define(*id, *name, entry),
@@ -543,12 +548,8 @@ impl<'a> Builder<'a> {
                             StatementKind::Until(_) => until,
                             _ => collect_of.get(&statement.id).copied(),
                         };
-                        for (read, name) in self.reads(operand) {
-                            if let (Some(right), Some(start)) = (right, self.source(graph, flow, body_index, read, counts, max_terminals)?) {
-                                let by_output = self.reads_an_output(flow, read);
-                                let (from, to, family) = (start.from, End::Right(right), start.named);
-                                push(graph, body_index, Wire { from, to, family, name, read: None, way: None, by_output });
-                            }
+                        if let Some(right) = right {
+                            self.wires_into(graph, flow, body_index, self.reads(operand), End::Right(right), counts, max_terminals)?;
                         }
                     }
                     StatementKind::Binding { targets, value: Rhs::Operand(operand) } if !super::is_constant(operand, self.resolved()) => {
@@ -605,13 +606,7 @@ impl<'a> Builder<'a> {
                 && let Some(arm) = value.arms().get(*number)
             {
                 for (index, value) in arm.yields.values.iter().enumerate() {
-                    for (read, name) in self.reads(value) {
-                        if let Some(start) = self.source(graph, flow, body_index, read, counts, max_terminals)? {
-                            let by_output = self.reads_an_output(flow, read);
-                            let (from, to, family) = (start.from, End::Right(index), start.named);
-                            push(graph, body_index, Wire { from, to, family, name, read: None, way: None, by_output });
-                        }
-                    }
+                    self.wires_into(graph, flow, body_index, self.reads(value), End::Right(index), counts, max_terminals)?;
                 }
             }
         }
@@ -636,14 +631,8 @@ impl<'a> Builder<'a> {
             .get(node)
             .map(|found| found.inputs.iter().enumerate().map(|(index, terminal)| (index, terminal.reads.clone())).collect())
             .unwrap_or_default();
-        for (terminal, ids) in reads {
-            for (read, name) in ids {
-                if let Some(Start { from, family, way, .. }) = self.source(graph, flow, body, read, counts, max_terminals)? {
-                    let by_output = self.reads_an_output(flow, read);
-                    let way = self.way(&way, &name, read);
-                    push(graph, body, Wire { from, to: End::Node { node, terminal }, family, name, read: Some(read), way, by_output });
-                }
-            }
+        for (terminal, reads) in reads {
+            self.wires_into(graph, flow, body, reads, End::Node { node, terminal }, counts, max_terminals)?;
         }
         // `after:` (R-15): from a value, or from the node of a label.
         let call = match &statement.kind {
@@ -692,8 +681,31 @@ impl<'a> Builder<'a> {
                 let family = graph.nodes.get(node).and_then(|found| found.outputs.get(index)).map_or(Family::ERROR, |terminal| terminal.family);
                 let name = self.target_text(target);
                 let from = End::Node { node, terminal: index };
-                let start = Start { from, family, named: family, way: Way::default(), value: (body, from) };
+                let start = Start { from, family, way: Way::default(), value: (body, from) };
                 self.bind(graph, flow, body, target, &start, &name, false);
+            }
+        }
+        Ok(())
+    }
+
+    /// The wires into `to`, an input of a node or a terminal on the right edge of the frame of `body`: one for each of `reads`, with what
+    /// stands on it before `to`.
+    #[allow(clippy::too_many_arguments)]
+    fn wires_into(
+        &self,
+        graph: &mut Graph<'a>,
+        flow: &mut Flow,
+        body: usize,
+        reads: Vec<(Id, String)>,
+        to: End,
+        counts: &mut Counts,
+        max_terminals: u64,
+    ) -> Result<(), TooLarge> {
+        for (read, name) in reads {
+            if let Some(Start { from, family, way, .. }) = self.source(graph, flow, body, read, counts, max_terminals)? {
+                let by_output = self.reads_an_output(flow, read);
+                let way = self.way(&way, &name, read);
+                push(graph, body, Wire { from, to, family, name, read: Some(read), way, by_output });
             }
         }
         Ok(())
@@ -831,7 +843,7 @@ impl<'a> Builder<'a> {
             };
             from = End::Left(notch);
         }
-        Ok(Some(Start { from, family, named, way, value: (defined, end) }))
+        Ok(Some(Start { from, family, way, value: (defined, end) }))
     }
 }
 

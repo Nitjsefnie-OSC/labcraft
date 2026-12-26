@@ -1949,6 +1949,7 @@ fn wire_groups(
     // family up to the terminal (notation 2.7, "A field of a struct").
     let mut stubs: HashMap<usize, routing::FieldStub> = HashMap::new();
     let mut placed: PillsPlaced = Vec::new();
+    let on_the_right = right_pills(graph, body);
     for routed in routes {
         for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
             let (Some(pill), Some(&(x, y))) = (graph.pills.get(&(body, wire)), branch.last()) else { continue };
@@ -1961,6 +1962,7 @@ fn wire_groups(
             // (#680); on a terminal of the top or the bottom side, above or below the block, about the last vertical of the
             // wire, where a constant would be (#568).
             let kept = reader.and_then(|(found, terminal)| found.reaches.get(terminal)).copied().flatten();
+            let kept = kept.or_else(|| on_the_right.get(&wire).map(|&reach| (reach, 0)));
             let (reach, down) = kept.unwrap_or_else(|| (pill_reach(&pill.text), 0));
             let (start, middle) = (x - reach, y + down);
             obstacles.rect(start, middle - style::pill_height() / 2, start + size::pill_width(&text), middle + style::pill_height() / 2);
@@ -2277,6 +2279,21 @@ fn overlapping(graph: &Graph<'_>, sized: &[size::Sized], placement: &place::Plac
 /// How far the pill of a wire, with this text, reaches left of the terminal it leads to.
 fn pill_reach(text: &str) -> i64 {
     style::terminal() / 2 + style::grid() + size::pill_width(&Text::new(text, crate::size::label_line(), crate::size::medium()))
+}
+
+/// How far left of its terminal the pill of each wire into the right edge of the frame of `body` starts, by wire. The pills of the wires into
+/// one terminal (`yield [s.low, s.high]`) stand in the order of the text, each stepping outward past the one before.
+pub(crate) fn right_pills(graph: &Graph<'_>, body: usize) -> BTreeMap<usize, i64> {
+    let mut reaches = BTreeMap::new();
+    let mut outermost: HashMap<usize, i64> = HashMap::new();
+    for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
+        let (graph::End::Right(terminal), Some(pill)) = (wire.to, graph.pills.get(&(body, index))) else { continue };
+        let alone = pill_reach(&pill.text);
+        let reach = outermost.get(&terminal).map_or(alone, |before| before + alone - style::terminal() / 2);
+        outermost.insert(terminal, reach);
+        reaches.insert(index, reach);
+    }
+    reaches
 }
 
 /// The terminals of a frame as obstacles to the names of wires: each terminal, which reaches past the edge, and, when

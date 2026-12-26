@@ -826,11 +826,14 @@ colours are the developer's. The guidance, for whoever draws one:
 ### 3.3 Field access, structs, variants
 
 - **Field access** (`step.low`): no node. The wire starts at `step` and carries, just before the
-  terminal, a `.low` pill. This is what the text says: a path, as an argument or in a line that gives a second name
-  (`m = step.low`), not a call. The wire of `m` starts at `step` too, and has one pill, with every field read on its way
+  terminal, a `.low` pill. This is what the text says: a path, as an argument, in what a body gives its structure (a
+  `yield`, a `collect`, a `last`, an `until`, a `next`) or in a line that gives a second name (`m = step.low`), not a
+  call. The wire of `m` starts at `step` too, and has one pill, with every field read on its way
   (`.inner.low`), before what reads `m`, or before the edge of the structure that `m` enters (section 5). A pill of a
   wire, a field or a conversion (4.2), is cut at 10 cells (`text.label_line`), and steps outward past the pill of a
-  neighbour as an inline constant does (3.2).
+  neighbour as an inline constant does (3.2). Before a terminal on the right edge of a frame, it stands left of the name of
+  the terminal, in room that the frame keeps for it; the pills of one terminal (`yield [s.low, s.high]`) go from the name
+  outward, in the order of the text.
 - **An array of wires** (`y = [a, b]`): a block `[ ]` with one input per element, in order, one output,
   as the IR builds it; an array of constants is an inline constant.
 - **Construction** (`StepResult { name: n, … }`): block with the header `StepResult { }`, one
@@ -919,8 +922,9 @@ trunk, whichever reader comes first (#284).
   that receives it, in `mark.coercion` on a ground without outline, never a round mark: a **widening that keeps the
   value** (`i16→i32`, `f32→f64`, the unit unchanged) is an **arrow alone**, `→`; a **change of scale** shows the unit it
   arrives in, `→V` for `mV→V`; any other change the type it arrives in, `→f64[s]` for `duration→f64[s]`. The start is
-  the type of the wire where it starts, or of the field that it reads: a line that gives a second name (`n = x`) can convert
-  before the reader does, and one pill then goes from the first type to the last, none when they are one type.
+  the type of the wire where it starts, or of the field that it reads: a line that gives a second name (`n = x`), or a
+  node that gives an output of the function (`n = core.abs(x)`), can convert before a reader of `n` does, and one pill
+  then goes from the first type to the last, none when they are one type.
   The tooltip of the terminal gives the whole conversion (`converted: f64[mV]→f64[V]`).
 - Unit error at edit time (`V + A`): the wire is drawn in `mark.invalid`, interrupted at the
   terminal, with the message in the tooltip. An exported image draws the wire again in `mark.invalid`, over

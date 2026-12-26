@@ -22,7 +22,7 @@ use crate::constant::{self, Constant, ConstantBox};
 use crate::graph::{BodyOf, Edge, End, Family, FrameTerminal, Graph, Kind, Node, StructureKind, Terminal};
 use crate::route::{self, At, Routed, Side};
 use crate::routing::{Anchor, Routing, Standing};
-use crate::size::{self, Sized, Text, pill_width};
+use crate::size::{self, Sized, Text};
 use crate::style;
 /// Sweeps of barycentres, each one way then the other.
 const SWEEPS: usize = 4;
@@ -1330,11 +1330,9 @@ fn layout_body(
     let zone = |terminals: &[FrameTerminal]| label_zone(terminals.iter().map(|terminal| TerminalLabel::of(terminal).width()).max());
     let left_zone = zone(&frame.left);
     let mut right_zone = zone(&frame.right);
-    // The pill of a conversion into a terminal on the right, before its name.
-    for (wire_index, wire) in wires.iter().enumerate() {
-        if let (End::Right(at), Some(pill), Some(terminal)) = (wire.to, graph.pills.get(&(index, wire_index)), wire_right(frame, wire)) {
-            let _ = at;
-            let reach = style::terminal() / 2 + style::grid() + pill_width(&Text::new(&pill.text, crate::size::label_line(), crate::size::medium()));
+    // The pills of the wires into a terminal on the right, before its name.
+    for (wire, reach) in crate::right_pills(graph, index) {
+        if let Some(terminal) = wires.get(wire).and_then(|wire| wire_right(frame, wire)) {
             right_zone = right_zone.max(style::label_start() + TerminalLabel::of(terminal).width() + style::padding() + reach + style::grid());
         }
     }

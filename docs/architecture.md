@@ -2721,8 +2721,9 @@ The contract is in
   judges a value (`refusal_of`); `field_wiring` judges a wire from a field. The editor asks them (`editor/src/paths.rs`),
   once when a wire starts (`Wiring::field_fits`), and computes neither.
 - **The stub** is drawn by `wire_groups` of `diagram`, from the field that `graph` puts on the pill (`PillField`): the wire
-  stops at the pill of a field of another family, and a wire of that family goes on to the terminal. The pill is kept on
-  its input (`Port::pill`), which a click opens the list on. What it shows is `Wire::way`, all that the reader and the lines
-  that give a second name put between the value where the wire starts and its end.
+  stops at the pill of a field of another family, and a wire of that family goes on to the terminal. A pill before an input
+  is kept on it (`Port::pill`), which a click opens the list on; one before the right edge of a frame has no input
+  (`PillField::reader`). What a pill shows is `Wire::way`, all that the reader, the lines that give a second name and the
+  node that gives an output of the function converted put between the value where the wire starts and its end.
 - **The list** is opened by `Intent::ListFields` and drawn by `ide/src/field_list.rs`, on the frame of `ide/src/list.rs`; the
   field chosen is the `Intent::Wire` it holds, from the path.

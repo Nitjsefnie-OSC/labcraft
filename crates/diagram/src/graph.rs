@@ -418,9 +418,9 @@ pub struct Wire {
     pub family: Family,
     /// The value it carries, as the diagram writes it on the wire: `dmm`, `step.low`.
     pub name: String,
-    /// Where a line reads it, for a wire into a node.
+    /// Where a line reads it, or the target that a line binds it to; none for an order and at the edge of a structure, which no line reads.
     pub read: Option<Id>,
-    /// What stands on it, which its pill shows; none too where what it reaches shows no pill (an `after:`, a `yield`).
+    /// What stands on it, which its pill shows; none too for an `after:`, which shows no pill.
     pub way: Option<Box<Way>>,
     /// Whether what it reaches reads an output of the function that a line binds by a second name (`n = x`), by its name or by a
     /// further one (`j = n`). Such a wire names its group only when every wire of the group is one.
@@ -629,7 +629,8 @@ pub struct Pill {
 
 /// The field that a pill shows (notation 3.3): its path after the value where the wire starts (`low`, `source.limit`), the family of
 /// its type, when it is known, of which the wire is a stub past the pill (notation 2.7, "A field of a struct"), and the input of a
-/// node that takes it, by the node and its input: that of a reader, or of a structure where an outer value enters.
+/// node that takes it, by the node and its input: that of a reader, or of a structure where an outer value enters; none before the right
+/// edge of a frame (`yield s.low`), where no gesture gives a field.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PillField {
     pub path: String,
