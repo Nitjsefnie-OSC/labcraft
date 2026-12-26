@@ -18,12 +18,18 @@ use crate::select::Index;
 /// takes the focus, so that the arrows that choose a row never move the focus onto the rows.
 pub const ARROWS: egui::EventFilter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: false, escape: false };
 
+/// Whether no dialog, nor the command palette, is in front of `layer` (ide.md 2, "Dialogs"), which egui tells from the frame
+/// after the dialog comes.
+pub(crate) fn in_front(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+    ctx.memory(|memory| memory.allows_interaction(layer))
+}
+
 /// Takes a press of `key` without Ctrl or Command, whatever Shift and Alt are, out of the input, for the list drawn in the
 /// foreground area of the id `area`. False, and the press left in the input, while a dialog or the command palette is in
-/// front of that area (ide.md 2, "Dialogs"), which egui tells from the frame after the dialog comes.
+/// front of that area.
 pub fn take_key(ctx: &egui::Context, area: &str, key: egui::Key) -> bool {
     let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(area));
-    ctx.memory(|memory| memory.allows_interaction(layer)) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+    in_front(ctx, layer) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
 }
 
 /// The rows shown at most *(proposed)*, as the other lists: what is typed narrows them.
