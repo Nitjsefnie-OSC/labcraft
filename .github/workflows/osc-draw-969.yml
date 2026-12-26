@@ -72,6 +72,9 @@ jobs:
         program(root, "range_same", "(s: Ends) -> (y: [i32])", loop("s.n..s.n"))
         program(root, "array", "(s: Ends) -> (y: [i32])", ["y = same([s.n, s.last_index])"])
         program(root, "array_three", "(s: Ends, t: Ends) -> (y: [i32])", ["y = same([s.n, t.last_index, s.k])"])
+        program(root, "one_bound", "(s: Ends) -> (y: [i32])", loop("0..s.n"))
+        program(root, "one_element", "(s: Ends) -> (y: [i32])", ["y = same([s.n])"])
+        program(root, "beside_plain", "(s: Ends, k: i32) -> (y: [i32])", ["y = same([s.n, k])"])
         program(root, "yield_array", "(s: Limits, on: bool, z: [f64]) -> (y: [f64])", ["y = match on {", "    true => yield [s.low, s.low]", "    false => yield z", "}"])
         fields = ["s.n", "s.k", "s.last_index"]
         for n in (1000, 10000):
