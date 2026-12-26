@@ -2328,16 +2328,17 @@ fn overlapping(graph: &Graph<'_>, sized: &[size::Sized], placement: &place::Plac
 /// How far left of its terminal the pill of each wire into the right edge of the frame of `body` starts, by wire. The pills of the wires into
 /// one terminal (`yield [s.low, s.high]`) stand as those into one input do ([`size::beside`]).
 pub(crate) fn right_pills(graph: &Graph<'_>, body: usize) -> BTreeMap<usize, i64> {
-    let mut into: BTreeMap<usize, Vec<(usize, (i64, i64))>> = BTreeMap::new();
+    let mut into: BTreeMap<usize, Vec<(usize, &graph::Pill)>> = BTreeMap::new();
     for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
         if let (graph::End::Right(terminal), Some(pill)) = (wire.to, graph.pills.get(&(body, index))) {
-            into.entry(terminal).or_default().push((index, size::pill_size(&pill.text)));
+            into.entry(terminal).or_default().push((index, pill));
         }
     }
     let near = -style::terminal() / 2 - style::grid();
     into.into_values()
         .flat_map(|pills| {
-            let starts = size::beside(&mut Vec::new(), 0, near, pills.iter().map(|&(_, size)| size), labcraft_graph::BlockSide::Left);
+            let sizes = pills.iter().map(|(_, pill)| size::pill_size(&pill.text));
+            let starts = size::beside(&mut Vec::new(), 0, near, sizes, labcraft_graph::BlockSide::Left);
             pills.into_iter().zip(starts).map(|((wire, _), start)| (wire, -start))
         })
         .collect()
