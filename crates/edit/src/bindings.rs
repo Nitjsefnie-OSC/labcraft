@@ -18,25 +18,43 @@ use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::wire::names_in;
 use crate::{Input, Judge};
 
-/// The values of a function ([`scope::values`]), each known by its index among them, by the body where it is seen.
+/// The values of a function ([`scope::values`]), each known by its index among them.
 pub(crate) struct Bindings {
     pub values: Vec<Value>,
-    bodies: HashMap<BodyPath, HashMap<Name, usize>>,
+    /// The values of each name, one for each body that binds the name, in the order of the bodies ([`Value::seen_in`]).
+    named: HashMap<Name, Vec<usize>>,
 }
 
 impl Bindings {
     pub fn of(values: Vec<Value>) -> Bindings {
-        let mut bodies: HashMap<BodyPath, HashMap<Name, usize>> = HashMap::new();
+        let mut named: HashMap<Name, Vec<usize>> = HashMap::new();
         for (id, value) in values.iter().enumerate() {
-            // Inputs come first: when the same name is an output as well, a read in the body reads the input (R-2).
-            bodies.entry(value.seen_in.clone()).or_default().entry(value.name).or_insert(id);
+            named.entry(value.name).or_default().push(id);
         }
-        Bindings { values, bodies }
+        let body = |id: &usize| values.get(*id).map(|value| &value.seen_in);
+        for ids in named.values_mut() {
+            // The first value of a body stays. Inputs come first: when the same name is an output as well, a read in the body reads the
+            // input (R-2).
+            ids.sort_by_key(body);
+            ids.dedup_by_key(|id| body(id));
+        }
+        Bindings { values, named }
     }
 
     /// The value that `name` reads in the body `frame`: that of the innermost body that binds the name (R-3).
     pub fn read(&self, name: Name, frame: &[Step]) -> Option<usize> {
-        (0..=frame.len()).rev().find_map(|depth| self.bodies.get(frame.get(..depth)?)?.get(&name).copied())
+        let ids = self.named.get(&name)?;
+        let body = |id: usize| self.values.get(id).map_or(&[][..], |value| value.seen_in.as_slice());
+        let mut around = frame;
+        loop {
+            // Each body that holds `around` and binds the name is the last one up to `around`, or holds that one too.
+            let id = *ids.get(ids.partition_point(|id| body(*id) <= around).checked_sub(1)?)?;
+            let shared = scope::common_depth(body(id), around);
+            if shared == body(id).len() {
+                return Some(id);
+            }
+            around = around.get(..shared)?;
+        }
     }
 
     /// The wire of each value, named by the first of its values: a line `x = y` puts `x` on the wire of `y`, and `k = step.low` gives a
@@ -261,29 +279,54 @@ impl<'e> OutputWires<'e> {
     /// `node` if [`OutputWires::ends_at`] says so, unless the entry numbers an element of the output or `node` gives the output.
     /// Without a `node`, whether it ends at the output whatever the nodes read.
     pub fn takes(&self, from: &TerminalRef, to: &TerminalRef, node: Option<&Loc>) -> bool {
+        self.takes_by_name(from, to).unwrap_or_else(|| {
+            let (value, output, found) = (from.node.name, to.node.name, self.found());
+            let gives = |node: &Loc| found.given.get(&output).is_some_and(|given| *node == given.line);
+            node.is_some_and(|node| gives(node) || !self.ends_at(found, value, output, node))
+        })
+    }
+
+    /// [`OutputWires::takes`] where it is the same for every line of the name of `to`; none where it depends on what the line reads.
+    pub fn takes_by_name(&self, from: &TerminalRef, to: &TerminalRef) -> Option<bool> {
         let (value, output) = (from.node.name, to.node.name);
         let numbered = match to.terminal {
             None => false,
             Some(Terminal::Place(_)) => true,
-            Some(Terminal::Name(_) | Terminal::Value { .. }) => return false,
+            Some(Terminal::Name(_) | Terminal::Value { .. }) => return Some(false),
         };
         if from.node.is_label || !self.outputs.contains(&output) {
-            return false;
+            return Some(false);
         }
-        let found = self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs));
-        let Some(given) = found.given.get(&output) else { return !numbered && value == output };
+        let found = self.found();
+        let Some(given) = found.given.get(&output) else { return Some(!numbered && value == output) };
         if numbered && !given.array {
-            return false;
+            return Some(false);
         }
         if given.names.contains(&value) {
-            return true;
+            return Some(true);
         }
         let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&given.wires));
         let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(shared);
-        if numbered || !on_the_wire {
-            return on_the_wire;
+        (numbered || !on_the_wire).then_some(on_the_wire)
+    }
+
+    /// The nodes of `nodes`, all of one name, that read each name: where an entry of that name can end, when [`OutputWires::takes_by_name`]
+    /// does not say. Each node is walked once, and the judge is not asked, so [`OutputWires::takes`] still decides for each node.
+    pub fn readers<'n>(&self, nodes: &[&'n Loc]) -> HashMap<Name, Vec<&'n Loc>> {
+        let found = self.found();
+        let mut known = self.nodes.borrow_mut();
+        let mut readers: HashMap<Name, Vec<&Loc>> = HashMap::new();
+        for &node in nodes {
+            let reads = known.entry(node.clone()).or_insert_with_key(|node| found.node_reads(self.edit, self.function, node));
+            for name in &reads.names {
+                readers.entry(*name).or_default().push(node);
+            }
         }
-        node.is_some_and(|node| *node == given.line || !self.ends_at(found, value, output, node))
+        readers
+    }
+
+    fn found(&self) -> &Found {
+        self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs))
     }
 
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):
@@ -434,6 +477,40 @@ impl Found {
             Operand::Bracket(..) => true,
             Operand::Path(path) => !path.rest.is_empty() || self.elements.contains(&path.first),
             _ => false,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use labcraft_types::Interner;
+
+    use super::*;
+
+    /// Spec R-2 and R-3: a name reads the value of the innermost body around the reader that binds it, the first one when that body binds
+    /// the name twice. A body beside the reader is not around it, whatever the order of the two.
+    #[test]
+    fn a_name_reads_the_innermost_body_around_the_reader() {
+        let mut names = Interner::new();
+        let (x, k, z) = (names.intern("x"), names.intern("k"), names.intern("z"));
+        let value = |name, seen_in: &[Step]| Value { name, bound: Bound::Input, seen_in: seen_in.to_vec() };
+        let step = |stmt, sub| Step { stmt, sub };
+        let (first, second) = (step(1, 0), step(1, 1));
+        let of_x = [value(x, &[]), value(x, &[]), value(x, &[second, step(0, 0)]), value(x, &[second])];
+        let others = [value(k, &[]), value(k, &[first]), value(z, &[first])];
+        let bindings = Bindings::of(of_x.into_iter().chain(others).collect());
+        for (name, frame, read) in [
+            (x, &[][..], Some(0)),
+            (x, &[first], Some(0)),
+            (x, &[second], Some(3)),
+            (x, &[second, step(0, 0)], Some(2)),
+            (x, &[second, step(2, 0)], Some(3)),
+            (k, &[first, step(2, 0)], Some(5)),
+            (k, &[second, step(2, 0)], Some(4)),
+            (z, &[second, step(2, 0)], None),
+            (z, &[], None),
+        ] {
+            assert_eq!(bindings.read(name, frame), read, "{frame:?}");
         }
     }
 }

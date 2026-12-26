@@ -714,6 +714,483 @@ fn a_route_between_two_nodes_surrounded_is_kept_with_their_names_inside() {
     );
 }
 
+/// Commands.md 9.6: the entries of the nodes surrounded are rewritten in the new frame, and the size of the new structure is
+/// automatic. The `for` read outside takes the name `ys2` inside, so the size of its frame goes to `ys2`, not to the `match`.
+#[test]
+fn a_structure_surrounded_keeps_the_size_of_its_frame() {
+    gives_with(
+        &typed(&[]),
+        "fn f() -> (y: [f64]) {\n    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n    y = ys\n}\n\nlayout {\n    frame ys size (320, 200)\n    node ys at (40, 80)\n}\n",
+        with_selector(surround(StructureKind::Match, &["ys"]), "?"),
+        "fn f() -> (y: [f64]) {\n    ys = match ? {\n        _ => {\n            ys2 = for item in [1.0, 2.0] {\n                collect item\n            }\n            yield ys2\n        }\n    }\n    y = ys\n}\n\nlayout {\n    frame ys2 size (320, 200)\n    node ys at (40, 80)\n    node ys2 at (0, 0)\n}\n",
+    );
+}
+
+/// Spec 11: the points of a wire are in the frame of the wire, so a structure that moves moves what it holds, and the entries of that
+/// do not change. The wire between two nodes of the `for` keeps its route when a `match` surrounds the `for`.
+#[test]
+fn a_route_inside_a_structure_surrounded_stays() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f() -> () {\n    ys = for item in [1.0, 2.0] {\n        a = core.abs(item)\n        b = core.abs(a)\n        collect b\n    }\n}\n\nlayout {\n    node a at (16, 24)\n    node b at (120, 64)\n    node ys at (40, 80)\n    wire a -> b via (80, 48)\n}\n",
+        with_selector(surround(StructureKind::Match, &["ys"]), "?"),
+        "use core\n\nfn f() -> () {\n    #match_node: _ = match ? {\n        _ => {\n            ys = for item in [1.0, 2.0] {\n                a = core.abs(item)\n                b = core.abs(a)\n                collect b\n            }\n        }\n    }\n}\n\nlayout {\n    node #match_node at (40, 80)\n    node a at (16, 24)\n    node b at (120, 64)\n    node ys at (0, 0)\n    wire a -> b via (80, 48)\n}\n",
+    );
+}
+
+/// Commands.md 9.6 and spec 11: the size of a structure surrounded is that of the same structure after the command, by the name or the
+/// label that designates it, its comment with it, also when it has no `node` entry and is not drawn. The new structure has a size
+/// only when `size` gives one, and then has one `frame` entry (`LC5007`). Without `size`, a line that has a label leaves its name to
+/// the `for` of an arm, whose size stays.
+#[test]
+fn the_size_of_a_frame_stays_with_its_structure() {
+    let alone = "fn f() -> (y: [f64]) {\n    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n    y = ys\n}\n";
+    let around = "fn f() -> (y: [f64]) {\n    ys = match ? {\n        _ => {\n            ys2 = for item in [1.0, 2.0] {\n                collect item\n            }\n            yield ys2\n        }\n    }\n    y = ys\n}\n";
+    // A line of an arm gives a wire the name `ys` too.
+    let second =
+        "    m = match c {\n        true => {\n            ys = v\n            yield ys\n        }\n        false => yield ys\n    }\n    y = m\n}\n";
+    let beside = format!("fn f(v: [f64], c: bool) -> (y: [f64]) {{\n    ys = for item in [1.0, 2.0] {{\n        collect item\n    }}\n{second}");
+    let labelled = format!(
+        "fn f(v: [f64], c: bool) -> (y: [f64]) {{\n    #ys: ys = match ? {{\n        _ => {{\n            ys2 = for item in [1.0, 2.0] {{\n                collect item\n            }}\n            yield ys2\n        }}\n    }}\n{second}"
+    );
+    let unread = "    #match_node: _ = match ? {\n        _ => {\n            ys = for item in [1.0, 2.0] {\n                collect item\n            }\n        }\n    }\n";
+    let kept = SIZED.replace("    node ys at (40, 80)\n", "");
+    // The `for` of an arm has the size: the node outside has the label `#a`.
+    let in_an_arm = "fn f(v: [f64], c: bool) -> (y: [f64], z: [f64]) {\n    m = match c {\n        true => {\n            ys = for item in v {\n                collect item\n            }\n            yield ys\n        }\n        false => yield v\n    }\n    y = g(m)\n";
+    let (at, area) = (Some((16, 40)), Some((400, 320)));
+    for (before, node, (corner, size), after) in [
+        (
+            format!("{alone}\nlayout {{\n    frame ys size (320, 200)\n    node ys at (40, 80)\n}}\n"),
+            "ys",
+            (at, area),
+            format!(
+                "{around}\nlayout {{\n    frame ys size (400, 320)\n    frame ys2 size (320, 200)\n    node ys at (16, 40)\n    node ys2 at (24, 40)\n}}\n"
+            ),
+        ),
+        (
+            format!("{beside}\nlayout {{\n    frame ys size (320, 200)\n    node ys at (40, 80)\n}}\n"),
+            "@4",
+            (at, area),
+            format!(
+                "{labelled}\nlayout {{\n    frame #ys size (400, 320)\n    frame ys2 size (320, 200)\n    node #ys at (16, 40)\n    node ys2 at (24, 40)\n}}\n"
+            ),
+        ),
+        (
+            format!("{alone}\nlayout {{\n    // Wide enough for the plot.\n    frame ys size (320, 200)\n}}\n"),
+            "ys",
+            (None, None),
+            format!("{around}\nlayout {{\n    // Wide enough for the plot.\n    frame ys2 size (320, 200)\n}}\n"),
+        ),
+        // Named by its label, which is not the value `a`: the label stays.
+        (
+            "fn f() -> (y: [f64]) {\n    #a: a = for item in [1.0, 2.0] {\n        collect item\n    }\n    y = a\n}\n\nlayout {\n    frame #a size (320, 200)\n    node #a at (40, 80)\n}\n".to_owned(),
+            "#a",
+            (None, None),
+            "fn f() -> (y: [f64]) {\n    a = match ? {\n        _ => {\n            #a: a2 = for item in [1.0, 2.0] {\n                collect item\n            }\n            yield a2\n        }\n    }\n    y = a\n}\n\nlayout {\n    frame #a size (320, 200)\n    node #a at (0, 0)\n    node a at (40, 80)\n}\n".to_owned(),
+        ),
+        (kept.clone(), "@11", (None, None), kept.replace("    ys = for item in [1.0, 2.0] {\n        collect item\n    }\n", unread)),
+        (
+            format!("{in_an_arm}    #a: ys = g(v)\n    z = g(ys)\n}}\n\nlayout {{\n    frame ys size (320, 200)\n    node #a at (40, 80)\n}}\n"),
+            "#a",
+            (None, None),
+            format!(
+                "{in_an_arm}    #ys: ys = match ? {{\n        _ => {{\n            #a: ys2 = g(v)\n            yield ys2\n        }}\n    }}\n    z = g(ys)\n}}\n\nlayout {{\n    frame ys size (320, 200)\n    node #a at (0, 0)\n    node #ys at (40, 80)\n}}\n"
+            ),
+        ),
+    ] {
+        let op = placed(with_selector(surround(StructureKind::Match, &[node]), "?"), corner, size);
+        gives_with(&typed(&[]), &before, op, &after);
+    }
+}
+
+/// Commands.md 9.6 and spec 11, one entry per frame: `a -> m`, between two nodes surrounded, is counted from the corner (40, 80);
+/// `a -> b`, from the edge of `m` to a node in it, and `b -> m`, from that node to the `yield`, are in the frame of the arm and stay.
+/// Each names `a` and `m` by their names inside. `m -> y` crosses the edge of the new structure, and goes. Around `a` alone, `a -> m`
+/// and `a -> b`, which start at the new structure now, go, and the other wires, which are outside, do not change.
+#[test]
+fn a_route_into_a_structure_surrounded_takes_the_names_inside() {
+    let m = "    m = match c {\n        true => {\n            b = core.add(a, 1)\n            yield b\n        }\n        false => yield x\n    }\n";
+    let m2 = "            m2 = match c {\n                true => {\n                    b = core.add(a2, 1)\n                    yield b\n                }\n                false => yield x\n            }\n";
+    let function = |lines: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {{\n{lines}    y = core.abs(m)\n    z = core.abs(a)\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let before = function(
+        &format!("    a = core.abs(x)\n{m}"),
+        "    node a at (40, 80)\n    node b at (16, 24)\n    node m at (200, 80)\n    wire a -> b via (8, 40)\n    wire a -> m via (160, 96)\n    wire b -> m via (80, 48)\n    wire m -> y via (300, 96)\n",
+    );
+    let both = function(
+        &format!("    a, m = match ? {{\n        _ => {{\n            a2 = core.abs(x)\n{m2}            yield (a2, m2)\n        }}\n    }}\n"),
+        "    node a at (40, 80)\n    node a2 at (0, 0)\n    node b at (16, 24)\n    node m2 at (160, 0)\n    wire a2 -> b via (8, 40)\n    wire a2 -> m2 via (120, 16)\n    wire b -> m2 via (80, 48)\n",
+    );
+    let alone = function(
+        &format!("    a = match ? {{\n        _ => {{\n            a2 = core.abs(x)\n            yield a2\n        }}\n    }}\n{m}"),
+        "    node a at (40, 80)\n    node a2 at (0, 0)\n    node b at (16, 24)\n    node m at (200, 80)\n    wire b -> m via (80, 48)\n    wire m -> y via (300, 96)\n",
+    );
+    for (nodes, after) in [(&["a", "m"][..], both), (&["a"], alone)] {
+        gives_with(&typed(&[]), &before, with_selector(surround(StructureKind::Match, nodes), "?"), &after);
+    }
+}
+
+/// Spec 11: `wire #a -> b.after`, an order wire, starts at a label, and `wire k -> #a` ends at one. The line of `#a` gives the value `a`,
+/// which takes the name `a2` inside; its label stays, and so do the two ends.
+#[test]
+fn a_route_from_a_label_or_to_one_keeps_the_label_inside() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64) -> (y: f64, z: f64) {\n    k = core.abs(x)\n    #a: a = core.abs(k)\n    b = core.add(a, 1, after: #a)\n    y = core.abs(a)\n    z = core.abs(b)\n}\n\nlayout {\n    node #a at (200, 80)\n    node b at (360, 80)\n    node k at (40, 80)\n    wire #a -> b.after via (320, 120)\n    wire k -> #a via (120, 96)\n}\n",
+        with_selector(surround(StructureKind::Match, &["k", "#a", "b"]), "?"),
+        "use core\n\nfn f(x: f64) -> (y: f64, z: f64) {\n    a, b = match ? {\n        _ => {\n            k = core.abs(x)\n            #a: a2 = core.abs(k)\n            b2 = core.add(a2, 1, after: #a)\n            yield (a2, b2)\n        }\n    }\n    y = core.abs(a)\n    z = core.abs(b)\n}\n\nlayout {\n    node #a at (160, 0)\n    node a at (40, 80)\n    node b2 at (320, 0)\n    node k at (0, 0)\n    wire #a -> b2.after via (280, 40)\n    wire k -> #a via (80, 16)\n}\n",
+    );
+}
+
+/// Spec 11: the wire of a value from outside has one entry per frame. `x -> m.x` enters `m` in the frame that the nodes leave: it crosses
+/// the edge of the new structure, and goes. `x -> b`, from the edge of `m` to a node, and `x -> m`, to the `yield` of the other arm, are
+/// in frames that `m` holds: they stay as written. So does `k -> n.s`, from the edge of a loop to its `next s`, while `k -> n.k` goes.
+#[test]
+fn a_route_inside_a_structure_surrounded_stays_when_its_value_comes_from_outside() {
+    let surrounded = |before: &str, node: &str, after: &str| {
+        gives_with(&typed(&[]), before, with_selector(surround(StructureKind::Match, &[node]), "?"), after);
+    };
+    surrounded(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = match c {\n        true => {\n            b = core.add(x, 1)\n            yield b\n        }\n        false => yield x\n    }\n    y = core.abs(m)\n}\n\nlayout {\n    node b at (64, 24)\n    node m at (200, 80)\n    wire x -> b via (24, 40)\n    wire x -> m via (100, 150)\n    wire x -> m.x via (120, 96)\n}\n",
+        "m",
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = match ? {\n        _ => {\n            m2 = match c {\n                true => {\n                    b = core.add(x, 1)\n                    yield b\n                }\n                false => yield x\n            }\n            yield m2\n        }\n    }\n    y = core.abs(m)\n}\n\nlayout {\n    node b at (64, 24)\n    node m at (200, 80)\n    node m2 at (0, 0)\n    wire x -> b via (24, 40)\n    wire x -> m2 via (100, 150)\n}\n",
+    );
+    surrounded(
+        "use core\n\nfn f(x: f64) -> (y: f64) {\n    k = core.abs(x)\n    n = loop carry s = 0.0 {\n        next s = k\n        until true\n    }\n    y = core.abs(n)\n}\n\nlayout {\n    node k at (40, 80)\n    node n at (200, 80)\n    wire k -> n.k via (160, 96)\n    wire k -> n.s via (24, 40)\n}\n",
+        "n",
+        "use core\n\nfn f(x: f64) -> (y: f64) {\n    k = core.abs(x)\n    n = match ? {\n        _ => {\n            n2 = loop carry s = 0.0 {\n                next s = k\n                until true\n            }\n            yield n2\n        }\n    }\n    y = core.abs(n)\n}\n\nlayout {\n    node k at (40, 80)\n    node n at (200, 80)\n    node n2 at (0, 0)\n    wire k -> n2.s via (24, 40)\n}\n",
+    );
+}
+
+/// Commands.md 9.6, "The error chain": in a loop, what reads the error `e1` that enters reads the carry `err2`, so the wires in the arms
+/// of the `match` surrounded carry `err2` and their entries name it (spec 11). An order wire, of `after: e1`, still starts at `e1`: into
+/// `#close`, which reads the error too, into `t`, which only waits, and into `ws`, where a node only waits. `es` reads the error in the
+/// `collect` that it holds. In a `match` there is no carry, and every entry keeps `e1`. `e1 -> e2.e1`, which enters the `match`
+/// surrounded from outside, goes.
+#[test]
+fn a_route_from_the_error_that_enters_a_loop_takes_the_name_of_its_carry() {
+    let judge = typed(&[("e1", TypeKind::Error), ("e2", TypeKind::Error), ("e3", TypeKind::Error)]);
+    let function = |line: &str, entries: &str| {
+        format!(
+            "use time\nuse visa\n\nfn f(r: string, ok: bool, v: [f64]) -> (err: error) {{\n    s, e1 = visa.open(r)\n{line}    err = e2\n}}\n\nlayout {{\n    node #close at (64, 24)\n    node e2 at (240, 80)\n{entries}}}\n"
+        )
+    };
+    let before = function(
+        "    e2 = match ok {\n        true => {\n            #close: e3 = visa.close(s, err: e1, after: e1)\n            es = for item in v {\n                collect e1\n            }\n            t = time.now(after: e1)\n            ws = for item in v {\n                u = time.now(after: e1)\n                collect u\n            }\n            yield e3\n        }\n        false => yield e1\n    }\n",
+        "    node t at (64, 120)\n    wire e1 -> #close.after via (24, 64)\n    wire e1 -> #close.err via (24, 40)\n    wire e1 -> e2 via (100, 150)\n    wire e1 -> e2.e1 via (200, 96)\n    wire e1 -> es via (24, 200)\n    wire e1 -> t via (24, 136)\n    wire e1 -> ws via (24, 240)\n",
+    );
+    let in_a_loop = function(
+        "    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                #close: e3 = visa.close(s, err: err2, after: e1)\n                es = for item in v {\n                    collect err2\n                }\n                t = time.now(after: e1)\n                ws = for item in v {\n                    u = time.now(after: e1)\n                    collect u\n                }\n                yield e3\n            }\n            false => yield err2\n        }\n        next err2 = e2_2\n        until ?\n    }\n",
+        "    node e2_2 at (0, 0)\n    node t at (64, 120)\n    wire e1 -> #close.after via (24, 64)\n    wire e1 -> t via (24, 136)\n    wire e1 -> ws via (24, 240)\n    wire err2 -> #close.err via (24, 40)\n    wire err2 -> e2_2 via (100, 150)\n    wire err2 -> es via (24, 200)\n",
+    );
+    let in_a_match = function(
+        "    e2 = match ? {\n        _ => {\n            e2_2 = match ok {\n                true => {\n                    #close: e3 = visa.close(s, err: e1, after: e1)\n                    es = for item in v {\n                        collect e1\n                    }\n                    t = time.now(after: e1)\n                    ws = for item in v {\n                        u = time.now(after: e1)\n                        collect u\n                    }\n                    yield e3\n                }\n                false => yield e1\n            }\n            yield e2_2\n        }\n    }\n",
+        "    node e2_2 at (0, 0)\n    node t at (64, 120)\n    wire e1 -> #close.after via (24, 64)\n    wire e1 -> #close.err via (24, 40)\n    wire e1 -> e2_2 via (100, 150)\n    wire e1 -> es via (24, 200)\n    wire e1 -> t via (24, 136)\n    wire e1 -> ws via (24, 240)\n",
+    );
+    gives_with(&judge, &before, surround(StructureKind::Loop, &["e2"]), &in_a_loop);
+    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["e2"]), "?"), &in_a_match);
+}
+
+/// Spec 11: `z = e1` gives the wire of the error a second name. In a loop, that line reads the carry, and so the wire into `e3` is no more
+/// one of `e1`: the command does not follow it by its new name, and the entry goes, rather than name no wire (`LC5006`).
+#[test]
+fn a_route_from_the_error_to_what_reads_its_second_name_goes() {
+    let kinds = ["e1", "e2", "e3", "z"].map(|name| (name, TypeKind::Error));
+    gives_with(
+        &typed(&kinds),
+        "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = match ok {\n        true => {\n            z = e1\n            e3 = visa.close(s, err: z)\n            yield e3\n        }\n        false => yield e1\n    }\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    wire e1 -> e3 via (24, 40)\n}\n",
+        surround(StructureKind::Loop, &["e2"]),
+        "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                z = err2\n                e3 = visa.close(s, err: z)\n                yield e3\n            }\n            false => yield err2\n        }\n        next err2 = e2_2\n        until ?\n    }\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    node e2_2 at (0, 0)\n}\n",
+    );
+}
+
+/// Commands.md 9.6 and spec 11: with `z = e1`, a node can read the error by one name and wait for it by the other. In a loop `z` is the
+/// carry, and `after: e1` still waits for `e1`. `e1 -> e3.after`, and `e1 -> #h.e1` to the node that waits in the arm of `#h`, stay;
+/// `e1 -> e3.err` and `e1 -> #h`, the selector, which are read as `z`, go. `c` reads the carry, and waits for it as `z`: its
+/// entry names the carry. `d -> t` goes: `t` waits for `e1`, and `d = e1`, in the other arm, is the carry.
+#[test]
+fn a_route_from_an_error_read_by_one_name_and_waited_for_by_another_is_that_of_its_input() {
+    let kinds = ["c", "e1", "e2", "e3", "z"].map(|name| (name, TypeKind::Error));
+    gives_with(
+        &typed(&kinds),
+        "use time\nuse visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = match ok {\n        true => {\n            z = e1\n            c = visa.close(s, err: e1, after: z)\n            e3 = visa.close(s, err: z, after: e1)\n            #h: _ = handle z {\n                ok => {\n                    t = time.now(after: e1)\n                }\n                _(other) => {\n                }\n            }\n            yield e3\n        }\n        false => {\n            d = e1\n            yield d\n        }\n    }\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    wire d -> t via (24, 136)\n    wire e1 -> #h via (24, 200)\n    wire e1 -> #h.e1 via (24, 216)\n    wire e1 -> c.after via (24, 40)\n    wire e1 -> e3.after via (24, 120)\n    wire e1 -> e3.err via (24, 104)\n}\n",
+        surround(StructureKind::Loop, &["e2"]),
+        "use time\nuse visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                z = err2\n                c = visa.close(s, err: err2, after: z)\n                e3 = visa.close(s, err: z, after: e1)\n                #h: _ = handle z {\n                    ok => {\n                        t = time.now(after: e1)\n                    }\n                    _(other) => {\n                    }\n                }\n                yield e3\n            }\n            false => {\n                d = err2\n                yield d\n            }\n        }\n        next err2 = e2_2\n        until ?\n    }\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    node e2_2 at (0, 0)\n    wire e1 -> #h.e1 via (24, 216)\n    wire e1 -> e3.after via (24, 120)\n    wire err2 -> c.after via (24, 40)\n}\n",
+    );
+}
+
+/// Spec 11: outside, `q = e1` and `z = a` give a wire a second name. The entries by that name, `q -> e3` and `a -> n.z`, would name no wire
+/// (`LC5006`, `LC5004`) once `e3` reads the carry, and once `z` has another name inside: they go. Between two nodes surrounded, `a -> b`
+/// still names the wire that `b` reads as `z`, and stays. `d -> b` goes: `d = a` is in an arm surrounded, which `b` does not see.
+#[test]
+fn a_route_inside_by_a_second_name_goes() {
+    let kinds = ["e1", "e2", "e3"].map(|name| (name, TypeKind::Error));
+    gives_with(
+        &typed(&kinds),
+        "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = match ok {\n        true => {\n            e3 = visa.close(s, err: e1)\n            yield e3\n        }\n        false => yield e1\n    }\n    q = e1\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    wire q -> e3 via (24, 40)\n}\n",
+        surround(StructureKind::Loop, &["e2"]),
+        "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {\n    s, e1 = visa.open(r)\n    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                e3 = visa.close(s, err: err2)\n                yield e3\n            }\n            false => yield err2\n        }\n        next err2 = e2_2\n        until ?\n    }\n    q = e1\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    node e2_2 at (0, 0)\n}\n",
+    );
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64], p: f64, q: f64) {\n    a = core.abs(x)\n    p = core.abs(a)\n    z = a\n    m = match c {\n        true => {\n            n = for item in v {\n                w = core.add(a, z)\n                collect w\n            }\n            yield n\n        }\n        false => yield v\n    }\n    q = core.abs(z)\n    y = g(m)\n}\n\nlayout {\n    node a at (40, 80)\n    node m at (200, 80)\n    wire a -> n.z via (8, 40)\n}\n",
+        with_selector(surround(StructureKind::Match, &["a", "z", "m"]), "?"),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64], p: f64, q: f64) {\n    a, z, m = match ? {\n        _ => {\n            a2 = core.abs(x)\n            z2 = a2\n            m2 = match c {\n                true => {\n                    n = for item in v {\n                        w = core.add(a2, z2)\n                        collect w\n                    }\n                    yield n\n                }\n                false => yield v\n            }\n            yield (a2, z2, m2)\n        }\n    }\n    p = core.abs(a)\n    q = core.abs(z)\n    y = g(m)\n}\n\nlayout {\n    node a at (40, 80)\n    node a2 at (0, 0)\n    node m2 at (160, 0)\n}\n",
+    );
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64) -> (p: f64, q: f64) {\n    a = core.abs(x)\n    p = core.abs(a)\n    z = a\n    b = core.abs(z)\n    q = core.abs(b)\n}\n\nlayout {\n    node a at (40, 80)\n    node b at (200, 80)\n    wire a -> b via (120, 96)\n}\n",
+        with_selector(surround(StructureKind::Match, &["a", "z", "b"]), "?"),
+        "use core\n\nfn f(x: f64) -> (p: f64, q: f64) {\n    a, b = match ? {\n        _ => {\n            a2 = core.abs(x)\n            z = a2\n            b2 = core.abs(z)\n            yield (a2, b2)\n        }\n    }\n    p = core.abs(a)\n    q = core.abs(b)\n}\n\nlayout {\n    node a at (40, 80)\n    node a2 at (0, 0)\n    node b2 at (160, 0)\n    wire a2 -> b2 via (80, 16)\n}\n",
+    );
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    a = core.abs(x)\n    b = core.abs(a)\n    m = match c {\n        true => {\n            d = a\n            e = core.abs(d)\n            yield e\n        }\n        false => yield x\n    }\n    y = core.add(b, m)\n}\n\nlayout {\n    node a at (40, 80)\n    node m at (200, 80)\n    wire d -> b via (24, 40)\n}\n",
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    a, m = match ? {\n        _ => {\n            a2 = core.abs(x)\n            m2 = match c {\n                true => {\n                    d = a2\n                    e = core.abs(d)\n                    yield e\n                }\n                false => yield x\n            }\n            yield (a2, m2)\n        }\n    }\n    b = core.abs(a)\n    y = core.add(b, m)\n}\n\nlayout {\n    node a at (40, 80)\n    node a2 at (0, 0)\n    node m2 at (160, 0)\n}\n",
+    );
+}
+
+/// Commands.md 9.6 and spec 11: what a structure reads is judged apart from what its neighbours read, in all its arms. `l` and `o`, on each
+/// side of `n`, read the value `a` by its name, `o` in its second arm, and their routes stay; `n` reads it as `b`, of the line `b = a`, and
+/// the route of `a -> n` goes. `k -> o` ends at the `yield` of that second arm, which holds `k`: it stays too.
+#[test]
+fn a_route_to_a_structure_inside_is_not_judged_by_its_neighbours() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {\n    m = match c {\n        true => {\n            a = core.abs(x)\n            b = a\n            l = for item in v {\n                collect a\n            }\n            n = for item in v {\n                collect b\n            }\n            o = match c {\n                true => yield v\n                false => {\n                    k = g(a)\n                    yield k\n                }\n            }\n            yield n\n        }\n        false => yield v\n    }\n    y = g(m)\n}\n\nlayout {\n    node m at (200, 80)\n    wire a -> l via (24, 40)\n    wire a -> n via (24, 104)\n    wire a -> o.a via (24, 168)\n    wire k -> o via (96, 24)\n}\n",
+        with_selector(surround(StructureKind::Match, &["m"]), "?"),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64]) {\n    m = match ? {\n        _ => {\n            m2 = match c {\n                true => {\n                    a = core.abs(x)\n                    b = a\n                    l = for item in v {\n                        collect a\n                    }\n                    n = for item in v {\n                        collect b\n                    }\n                    o = match c {\n                        true => yield v\n                        false => {\n                            k = g(a)\n                            yield k\n                        }\n                    }\n                    yield n\n                }\n                false => yield v\n            }\n            yield m2\n        }\n    }\n    y = g(m)\n}\n\nlayout {\n    node m at (200, 80)\n    node m2 at (0, 0)\n    wire a -> l via (24, 40)\n    wire a -> o.a via (24, 168)\n    wire k -> o via (96, 24)\n}\n",
+    );
+}
+
+/// Spec 11 and 6.5: the notifier of an arm is an input of its `events`, by its name, `quit -> h.quit`, though no operand reads it. Its
+/// route, in the arm of `m`, stays.
+#[test]
+fn a_route_from_the_notifier_of_an_events_inside_stays() {
+    gives_with(
+        &typed(&[]),
+        "use notifier\n\nfn f(c: bool) -> (y: bool) {\n    quit = notifier.new(initial: false)\n    m = match c {\n        true => {\n            h = events {\n                quit(q) => yield q\n            }\n            yield h\n        }\n        false => yield c\n    }\n    y = m\n}\n\nlayout {\n    node m at (200, 80)\n    wire quit -> h.quit via (24, 40)\n}\n",
+        with_selector(surround(StructureKind::Match, &["m"]), "?"),
+        "use notifier\n\nfn f(c: bool) -> (y: bool) {\n    quit = notifier.new(initial: false)\n    m = match ? {\n        _ => {\n            m2 = match c {\n                true => {\n                    h = events {\n                        quit(q) => yield q\n                    }\n                    yield h\n                }\n                false => yield c\n            }\n            yield m2\n        }\n    }\n    y = m\n}\n\nlayout {\n    node m at (200, 80)\n    node m2 at (0, 0)\n    wire quit -> h.quit via (24, 40)\n}\n",
+    );
+}
+
+/// Commands.md 9.6 and spec 11: `wire a -> b`, where two arms have a node `b`, does not say which one its wire reaches. `a` takes another
+/// name inside, and the entry goes. The same around nodes of the function and of an arm, and when one of the nodes `b` is outside, where
+/// the wire of `a` crosses the edge.
+#[test]
+fn a_route_to_a_node_of_a_name_of_two_arms_goes() {
+    let judge = typed(&[]);
+    let before = "    node a at (40, 80)\n    node m at (200, 80)\n    wire a -> b via (8, 40)\n}\n";
+    let after = "    node a at (40, 80)\n    node a2 at (0, 0)\n    node m2 at (160, 0)\n}\n";
+    let function = |lines: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {{\n{lines}    y = core.abs(m)\n    z = core.abs(a)\n}}\n\nlayout {{\n{entries}"
+        )
+    };
+    gives_with(
+        &judge,
+        &function(
+            "    a = core.abs(x)\n    m = match c {\n        true => {\n            b = core.add(a, 1)\n            yield b\n        }\n        false => {\n            b = core.abs(x)\n            yield b\n        }\n    }\n",
+            before,
+        ),
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        &function(
+            "    a, m = match ? {\n        _ => {\n            a2 = core.abs(x)\n            m2 = match c {\n                true => {\n                    b = core.add(a2, 1)\n                    yield b\n                }\n                false => {\n                    b = core.abs(x)\n                    yield b\n                }\n            }\n            yield (a2, m2)\n        }\n    }\n",
+            after,
+        ),
+    );
+    let arm = |lines: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    p = match c {{\n        true => {{\n{lines}            z = core.add(a, m)\n            yield z\n        }}\n        false => yield x\n    }}\n    y = core.abs(p)\n}}\n\nlayout {{\n{entries}"
+        )
+    };
+    gives_with(
+        &judge,
+        &arm(
+            "            a = core.abs(x)\n            m = match c {\n                true => {\n                    b = core.add(a, 1)\n                    yield b\n                }\n                false => {\n                    b = core.abs(x)\n                    yield b\n                }\n            }\n",
+            before,
+        ),
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        &arm(
+            "            a, m = match ? {\n                _ => {\n                    a2 = core.abs(x)\n                    m2 = match c {\n                        true => {\n                            b = core.add(a2, 1)\n                            yield b\n                        }\n                        false => {\n                            b = core.abs(x)\n                            yield b\n                        }\n                    }\n                    yield (a2, m2)\n                }\n            }\n",
+            after,
+        ),
+    );
+    gives_with(
+        &judge,
+        &arm(
+            "            a = core.abs(x)\n            b = core.mul(a, 2)\n            m = match c {\n                true => {\n                    b = core.add(x, 1)\n                    yield x\n                }\n                false => yield x\n            }\n",
+            before,
+        ),
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        &arm(
+            "            a, m = match ? {\n                _ => {\n                    a2 = core.abs(x)\n                    m2 = match c {\n                        true => {\n                            b = core.add(x, 1)\n                            yield x\n                        }\n                        false => yield x\n                    }\n                    yield (a2, m2)\n                }\n            }\n            b = core.mul(a, 2)\n",
+            after,
+        ),
+    );
+}
+
+/// Spec 11: an input of a structure bears the name of the value that crosses its edge, `n.a`, and so the name that the value takes
+/// inside, also when a line of another arm, `n = v`, has the name of the structure. `a -> n` is the part inside, to the `collect`, or
+/// to the `yield` of a `match`. The input of a carry bears the name of the carry, `a` in `carry a = a`, which stays.
+#[test]
+fn a_route_into_a_structure_inside_names_its_input_by_the_name_inside() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64], z: f64) {\n    a = core.abs(x)\n    m = match c {\n        true => {\n            n = for item in v {\n                collect a\n            }\n            yield n\n        }\n        false => {\n            n = v\n            yield n\n        }\n    }\n    y = g(m)\n    z = core.abs(a)\n}\n\nlayout {\n    node a at (40, 80)\n    node m at (200, 80)\n    wire a -> n via (24, 60)\n    wire a -> n.a via (8, 40)\n}\n",
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        "use core\n\nfn f(x: f64, v: [f64], c: bool) -> (y: [f64], z: f64) {\n    a, m = match ? {\n        _ => {\n            a2 = core.abs(x)\n            m2 = match c {\n                true => {\n                    n = for item in v {\n                        collect a2\n                    }\n                    yield n\n                }\n                false => {\n                    n = v\n                    yield n\n                }\n            }\n            yield (a2, m2)\n        }\n    }\n    y = g(m)\n    z = core.abs(a)\n}\n\nlayout {\n    node a at (40, 80)\n    node a2 at (0, 0)\n    node m2 at (160, 0)\n    wire a2 -> n via (24, 60)\n    wire a2 -> n.a2 via (8, 40)\n}\n",
+    );
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    m = match c {\n        true => {\n            n = loop carry a = a {\n                b = core.add(a, 1)\n                next a = b\n                until true\n            }\n            yield n\n        }\n        false => yield x\n    }\n    y = core.abs(m)\n    z = core.abs(a)\n}\n\nlayout {\n    node a at (40, 80)\n    node m at (200, 80)\n    wire a -> n.a via (8, 40)\n}\n",
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {\n    a, m = match ? {\n        _ => {\n            a2 = core.abs(x)\n            m2 = match c {\n                true => {\n                    n = loop carry a = a2 {\n                        b = core.add(a, 1)\n                        next a = b\n                        until true\n                    }\n                    yield n\n                }\n                false => yield x\n            }\n            yield (a2, m2)\n        }\n    }\n    y = core.abs(m)\n    z = core.abs(a)\n}\n\nlayout {\n    node a at (40, 80)\n    node a2 at (0, 0)\n    node m2 at (160, 0)\n    wire a2 -> n.a via (8, 40)\n}\n",
+    );
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    m = match c {\n        true => {\n            n = match c {\n                true => yield a\n                false => yield x\n            }\n            yield n\n        }\n        false => yield x\n    }\n    y = core.abs(m)\n    z = core.abs(a)\n}\n\nlayout {\n    node a at (40, 80)\n    node m at (200, 80)\n    wire a -> n via (24, 60)\n    wire a -> n.a via (8, 40)\n}\n",
+        with_selector(surround(StructureKind::Match, &["a", "m"]), "?"),
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {\n    a, m = match ? {\n        _ => {\n            a2 = core.abs(x)\n            m2 = match c {\n                true => {\n                    n = match c {\n                        true => yield a2\n                        false => yield x\n                    }\n                    yield n\n                }\n                false => yield x\n            }\n            yield (a2, m2)\n        }\n    }\n    y = core.abs(m)\n    z = core.abs(a)\n}\n\nlayout {\n    node a at (40, 80)\n    node a2 at (0, 0)\n    node m2 at (160, 0)\n    wire a2 -> n via (24, 60)\n    wire a2 -> n.a2 via (8, 40)\n}\n",
+    );
+}
+
+/// [`Typed`], which records the calls that it is asked for.
+struct AskedOfTyped(Typed, RefCell<Vec<String>>);
+
+impl Judge for AskedOfTyped {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.1.borrow_mut().push(call.to_owned());
+        self.0.callable(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        self.0.errors(file, text)
+    }
+    fn value_type(&self, file: &str, text: &str, line: u32, name: &str) -> ValueType {
+        self.0.value_type(file, text, line, name)
+    }
+}
+
+/// A callee that the check does not know can cost a check of the project: the command asks for `visa.close`, which reads what it
+/// renames, and not for `g`, a call outside that reads nothing of the nodes, though it rewrites two entries.
+#[test]
+fn a_call_outside_that_reads_nothing_of_the_nodes_surrounded_is_not_asked_for() {
+    let kinds = ["e1", "e2", "e3"].map(|name| (name, TypeKind::Error));
+    let judge = AskedOfTyped(typed(&kinds), RefCell::default());
+    let before = "use visa\n\nfn f(r: string, x: f64, ok: bool) -> (w: f64, err: error) {\n    s, e1 = visa.open(r)\n    e2 = match ok {\n        true => {\n            e3 = visa.close(s, err: e1)\n            yield e3\n        }\n        false => yield e1\n    }\n    w = g(x)\n    err = e2\n}\n\nlayout {\n    node e2 at (240, 80)\n    wire e1 -> e2 via (100, 150)\n    wire e1 -> e3 via (24, 40)\n}\n";
+    let edited = run_with(&judge, before, surround(StructureKind::Loop, &["e2"])).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+    assert!(after.contains("    wire err2 -> e2_2 via (100, 150)\n    wire err2 -> e3 via (24, 40)\n"), "{after}");
+    let asked = judge.1.into_inner();
+    assert!(asked.contains(&"visa.close".to_owned()) && !asked.contains(&"g".to_owned()), "{asked:?}");
+}
+
+/// Spec 11: from inside a loop, a wire to its `next` or its `until` ends at the loop, `next s` at its input `s`, and its points are in
+/// the frame of the loop: they stay. `stop -> n` is the part inside, from the notch to `until`, and `stop -> n.stop` the part outside,
+/// counted from the corner (40, 80) as the wires to the first values of the carries are.
+#[test]
+fn a_route_to_a_part_of_a_loop_surrounded_stays_in_the_frame_of_the_loop() {
+    let function = |lines: &str, entries: &str| {
+        format!("use core\n\nfn f(x: f64) -> (y: f64) {{\n{lines}    y = core.add(n, u)\n}}\n\nlayout {{\n{entries}}}\n")
+    };
+    let n = "    n, u = loop carry r = k, carry s = k {\n        t = core.add(r, s)\n        #inc: next r = core.abs(t)\n        next s = t\n        until stop\n    }\n";
+    let n2 = "            n2, u2 = loop carry r = k, carry s = k {\n                t = core.add(r, s)\n                #inc: next r = core.abs(t)\n                next s = t\n                until stop\n            }\n";
+    let before = function(
+        &format!("    k = core.abs(x)\n    stop = core.lt(k, 1)\n{n}"),
+        "    node k at (40, 80)\n    node n at (280, 80)\n    node stop at (160, 120)\n    node t at (64, 24)\n    wire #inc -> n.r via (200, 40)\n    wire k -> n.r via (240, 100)\n    wire k -> n.s via (240, 116)\n    wire stop -> n via (16, 160)\n    wire stop -> n.stop via (260, 130)\n    wire t -> n.s via (180, 72)\n",
+    );
+    let all = function(
+        &format!(
+            "    n, u = match ? {{\n        _ => {{\n            k = core.abs(x)\n            stop = core.lt(k, 1)\n{n2}            yield (n2, u2)\n        }}\n    }}\n"
+        ),
+        "    node k at (0, 0)\n    node n at (40, 80)\n    node n2 at (240, 0)\n    node stop at (120, 40)\n    node t at (64, 24)\n    wire #inc -> n2.r via (200, 40)\n    wire k -> n2.r via (200, 20)\n    wire k -> n2.s via (200, 36)\n    wire stop -> n2 via (16, 160)\n    wire stop -> n2.stop via (220, 50)\n    wire t -> n2.s via (180, 72)\n",
+    );
+    gives_with(&typed(&[]), &before, with_selector(surround(StructureKind::Match, &["k", "n", "stop"]), "?"), &all);
+}
+
+/// Spec 6 (R-3) and 11: a value or a node of an arm that has the name of one renamed inside is another one, so the entries of its wires
+/// keep the name `a` or `b`, in the frame of the arm, also when `m` stays outside. `x -> b` goes when both nodes `b` are
+/// surrounded. A wire outside, `a -> z`, stays when the nodes surrounded hold another `a`.
+#[test]
+fn a_route_from_a_value_that_shares_a_name_renamed_keeps_the_name() {
+    let judge = typed(&[]);
+    let m = "    m = match c {\n        true => {\n            a = core.add(x, 1)\n            b = core.abs(a)\n            yield b\n        }\n        false => yield x\n    }\n";
+    let m2 = "            m2 = match c {\n                true => {\n                    a = core.add(x, 1)\n                    b = core.abs(a)\n                    yield b\n                }\n                false => yield x\n            }\n";
+    let function = |lines: &str, read: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64, z: f64) {{\n{lines}    y = core.abs(m)\n    z = core.abs({read})\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    for (before, nodes, after) in [
+        (
+            function(&format!("    a = core.abs(x)\n{m}"), "a", "    node b at (120, 24)\n    node m at (200, 80)\n    wire a -> b via (80, 48)\n"),
+            &["@6", "m"][..],
+            function(
+                &format!(
+                    "    #a: a, m = match ? {{\n        _ => {{\n            a2 = core.abs(x)\n{m2}            yield (a2, m2)\n        }}\n    }}\n"
+                ),
+                "a",
+                "    node #a at (200, 80)\n    node b at (120, 24)\n    node m2 at (0, 0)\n    wire a -> b via (80, 48)\n",
+            ),
+        ),
+        (
+            function(
+                &format!("    #k: b = core.abs(x)\n{m}"),
+                "b",
+                "    node #k at (40, 80)\n    node b at (120, 24)\n    node m at (200, 80)\n    wire a -> b via (80, 48)\n    wire b -> m via (160, 32)\n",
+            ),
+            &["#k", "m"],
+            function(
+                &format!(
+                    "    #b: b, m = match ? {{\n        _ => {{\n            #k: b2 = core.abs(x)\n{m2}            yield (b2, m2)\n        }}\n    }}\n"
+                ),
+                "b",
+                "    node #b at (40, 80)\n    node #k at (0, 0)\n    node b at (120, 24)\n    node m2 at (160, 0)\n    wire a -> b via (80, 48)\n    wire b -> m2 via (160, 32)\n",
+            ),
+        ),
+        (
+            function(
+                &format!("    #k: b = core.abs(x)\n{m}"),
+                "b",
+                "    node #k at (40, 80)\n    node b at (120, 24)\n    node m at (200, 80)\n    wire a -> b via (80, 48)\n    wire b -> m via (160, 32)\n",
+            ),
+            &["#k"],
+            function(
+                &format!("    #b: b = match ? {{\n        _ => {{\n            #k: b2 = core.abs(x)\n            yield b2\n        }}\n    }}\n{m}"),
+                "b",
+                "    node #b at (40, 80)\n    node #k at (0, 0)\n    node b at (120, 24)\n    node m at (200, 80)\n    wire a -> b via (80, 48)\n    wire b -> m via (160, 32)\n",
+            ),
+        ),
+        (
+            function(&format!("    b = core.abs(x)\n{m}"), "b", "    node m at (200, 80)\n    wire x -> b via (24, 96)\n"),
+            &["@6", "m"],
+            function(
+                &format!(
+                    "    #b: b, m = match ? {{\n        _ => {{\n            b2 = core.abs(x)\n{m2}            yield (b2, m2)\n        }}\n    }}\n"
+                ),
+                "b",
+                "    node #b at (200, 80)\n    node m2 at (0, 0)\n",
+            ),
+        ),
+        (
+            function(&format!("    a = core.abs(x)\n{m}"), "a", "    node m at (200, 80)\n    wire a -> z via (300, 200)\n"),
+            &["m"],
+            function(
+                &format!("    a = core.abs(x)\n    m = match ? {{\n        _ => {{\n{m2}            yield m2\n        }}\n    }}\n"),
+                "a",
+                "    node m at (200, 80)\n    node m2 at (0, 0)\n    wire a -> z via (300, 200)\n",
+            ),
+        ),
+    ] {
+        gives_with(&judge, &before, with_selector(surround(StructureKind::Match, nodes), "?"), &after);
+    }
+}
+
 /// `line` before a `match` where the line `d = x` of an arm gives a wire a second name, and the other arm yields `read`.
 pub(super) fn beside_a_second_name(line: &str, read: &str, entries: &str) -> String {
     format!(
@@ -954,6 +1431,100 @@ fn a_node_surrounded_takes_the_wire_that_it_reads_beside_another_node_of_its_nam
     let both_read_z =
         |first: &str| program(first, &node("z"), "").replace("    n = match", "    z = m\n    n = match").replace("wire m -> y", "wire z -> y");
     gives_with(&typed(&[]), &both_read_z(&node("z")), around("@11"), &both_read_z(&surrounded("z")));
+}
+
+/// Commands.md 9.6 and spec 11: two arms have a node `y`, and `y = m` gives the output `y`. `wire z -> y`, by the second name of `m`, ends at a
+/// node `y` that reads `z`, and at the output beside nodes that do not. The structure of both arms surrounded, the entry of the output
+/// stays, though another node reads `z` there, and that of a node inside goes.
+#[test]
+fn a_route_to_an_output_beside_several_nodes_of_its_name_inside_stays() {
+    let function = |structure: &str, entry: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    z = m\n{structure}    y = m\n}}\n\nlayout {{\n    wire m -> y via (200, 40)\n{entry}}}\n"
+        )
+    };
+    let entry = "    wire z -> y via (8, 32)\n";
+    for (first, second, kept) in [("x", "x", entry), ("z", "x", ""), ("x", "z", ""), ("z", "z", "")] {
+        let n = |pad: &str| {
+            format!(
+                "{pad}n = match c {{\n{pad}    true => {{\n{pad}        w = core.neg(z)\n{pad}        y = core.abs({first})\n{pad}        yield y\n{pad}    }}\n{pad}    false => {{\n{pad}        y = core.abs({second})\n{pad}        yield y\n{pad}    }}\n{pad}}}\n"
+            )
+        };
+        let around = format!("    #match_node: _ = match ? {{\n        _ => {{\n{}        }}\n    }}\n", n("            "));
+        let op = with_selector(surround(StructureKind::Match, &["n"]), "?");
+        gives_with(&typed(&[]), &function(&n("    "), entry), op, &function(&around, kept));
+    }
+}
+
+/// Commands.md 9.6 and spec 11: of the two nodes `y`, one in each arm, `wire k -> y` ends at the one that reads `k`. The line `k = m`
+/// surrounded with that node, the wire is between two of the nodes surrounded, and its route stays, by the name inside. The entry goes
+/// when a node `y` deeper inside reads `k` too, since it can end at both. `wire x -> y.x` can end at the node `y` of the other arm, and stays.
+#[test]
+fn a_route_to_one_of_several_nodes_of_the_name_of_an_output_stays_with_that_node() {
+    let function = |arm: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    n = match c {{\n        true => {{\n{arm}            yield y\n        }}\n        false => {{\n            y = core.abs(x)\n            yield y\n        }}\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let around = |lines: &str, read: &str| {
+        format!(
+            "            #y: y = match ? {{\n                _ => {{\n{lines}                    y2 = core.abs({read})\n                    yield y2\n                }}\n            }}\n"
+        )
+    };
+    let deeper = |pad: &str| {
+        format!(
+            "{pad}s = match c {{\n{pad}    true => {{\n{pad}        y = core.abs(k)\n{pad}        yield y\n{pad}    }}\n{pad}    false => yield x\n{pad}}}\n"
+        )
+    };
+    let (k, k_inside) = ("            k = m\n", "                    k = m\n");
+    let to_output = "    wire m -> y via (200, 40)\n";
+    let by_k = |end: &str| format!("    wire k -> {end} via (8, 32)\n{to_output}");
+    let by_input = format!("{to_output}    wire x -> y.x via (8, 32)\n");
+    for (arm, entries, nodes, arm_after, entries_after) in [
+        (format!("{k}            y = core.abs(k)\n"), by_k("y"), &["k", "@10"][..], around(k_inside, "k"), by_k("y2")),
+        (
+            format!("{k}{}            y = core.abs(k)\n", deeper("            ")),
+            by_k("y"),
+            &["k", "s", "@17"],
+            around(&format!("{k_inside}{}", deeper("                    ")), "k"),
+            to_output.to_owned(),
+        ),
+        (format!("{k}            y = core.abs(x)\n"), by_input.clone(), &["@10"], format!("{k}{}", around("", "x")), by_input),
+    ] {
+        let op = with_selector(surround(StructureKind::Match, nodes), "?");
+        gives_with(&typed(&[]), &function(&arm, &entries), op, &function(&arm_after, &entries_after));
+    }
+}
+
+/// Commands.md 9.6, spec 11 and R-3: `wire k -> y` ends at the node `y` of the arm, which reads the `k` of the arm. Its line `k = m` surrounded,
+/// the wire crosses the edge and the entry goes, though the function binds a `k` too. Another `k`, in a node surrounded, changes nothing.
+#[test]
+fn a_route_to_a_node_outside_starts_at_the_value_that_the_node_reads() {
+    let entry = "    wire k -> y via (8, 32)\n";
+    let y = "            y = core.abs(k)\n";
+    let outer = |program: String| program.replace("    m = core.abs(x)\n", "    k = core.neg(x)\n    m = core.abs(x)\n");
+    let around_k = "            #k: k = match ? {\n                _ => {\n                    k2 = m\n                    yield k2\n                }\n            }\n";
+    gives_with(
+        &typed(&[]),
+        &outer(reads_beside_an_output(y, entry)),
+        with_selector(surround(StructureKind::Match, &["@10"]), "?"),
+        &outer(reads_beside_an_output(y, "")).replace("            k = m\n", around_k),
+    );
+    let p = |pad: &str| {
+        format!(
+            "{pad}p = match c {{\n{pad}    true => {{\n{pad}        k = core.neg(x)\n{pad}        yield k\n{pad}    }}\n{pad}    false => yield x\n{pad}}}\n"
+        )
+    };
+    let around_p = format!(
+        "            #match_node: _ = match ? {{\n                _ => {{\n{}                }}\n            }}\n",
+        p("                    ")
+    );
+    gives_with(
+        &typed(&[]),
+        &reads_beside_an_output(&format!("{}{y}", p("            ")), entry),
+        with_selector(surround(StructureKind::Match, &["p"]), "?"),
+        &reads_beside_an_output(&format!("{around_p}{y}"), entry),
+    );
 }
 
 /// Commands.md 9.6: a size given is that of the new structure, its one `frame` entry (`LC5007`), also when the structure takes the
