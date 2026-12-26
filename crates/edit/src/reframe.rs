@@ -622,8 +622,8 @@ fn through_of<'t>(edit: &Edit, through: &'t BTreeMap<String, Through>, name: Nam
 /// A value of a body that the frame `depth` deep does not see: each structure around it gives it, up to that body, as
 /// `wire.connect` lifts a wire (commands.md 6.7), the arms of a `match` yielding it and a hole, a loop as `through` says.
 /// A value of a line takes a suffix inside, or the name its node would have had when it was bound to an output of the
-/// function, unless the caller gave it that name already, and the last output its name `before` the move, when nothing else bears it.
-/// The name it has in each body, from its own.
+/// function; the caller may have given it that name already. The last output takes the name that the value had before the move
+/// (`before`), when nothing else bears that name. The name it has in each body, from its own.
 #[allow(clippy::too_many_arguments)]
 fn lift(
     edit: &mut Edit,

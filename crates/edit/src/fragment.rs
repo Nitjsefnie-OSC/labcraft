@@ -180,9 +180,9 @@ pub(crate) fn read_names(operand: &Operand, bare: bool, found: &mut Vec<Name>) {
     }
 }
 
-/// Every name that the function reads, and whether it is the source of an arm: in the operands at the slots that `places` gives of a
-/// statement and in its `after:`, and at the arms that `notifiers` gives, by their place among the arms. And every label that an
-/// `after:` waits for. Each once, in the order of the text.
+/// Two lists, each entry once, in the order of the text: every name that the function reads, with whether it is the source of an arm,
+/// and every label that an `after:` waits for. The names are those of the operands at the slots that `places` gives of a statement,
+/// those of its `after:`, and those that `notifiers` gives, each with the place of its arm.
 fn reads_of(
     function: &Function,
     bare: bool,
