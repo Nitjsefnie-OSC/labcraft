@@ -64,6 +64,23 @@ fn a_copy_keeps_the_category_that_has_the_name_of_a_value_outside() {
     assert_eq!(copy(before, &["made"]).as_deref(), Ok(copied));
 }
 
+/// Commands.md 6.7 and 9.1: the arm of an `events` keeps the name of the notifier that it waits on, which is not in the copy nor in the paste.
+/// Of a node that reads `x` and then that notifier, `x` gives way to a hole, and the notifier, the last argument, is left out.
+#[test]
+fn a_copy_and_a_paste_keep_the_notifier_that_an_events_waits_on() {
+    let waits = |z: &str| {
+        format!(
+            "    #wait: _ = loop {{\n        stop = events {{\n            quit(q) => yield q\n            timeout 1 s => yield false\n        }}\n        z = {z}\n        until stop\n    }}\n"
+        )
+    };
+    let clipboard = |z: &str| format!("labcraft 1\n\nfn clipboard() -> () {{\n{}}}\n", waits(z));
+    let before =
+        format!("use notifier\n\nfn f(x: f64) -> (y: f64) {{\n    quit = notifier.new(initial: false)\n{}    y = x\n}}\n", waits("g(x, quit)"));
+    assert_eq!(copy(&before, &["#wait"]).as_deref(), Ok(clipboard("g(?)").as_str()));
+    let after = format!("use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{}    y = b\n}}\n", waits("g(?)"));
+    gives(TWO, paste(&clipboard("g(x, quit)"), 0, 0), &after);
+}
+
 /// `ui.get(stop)` names an element parameter of the function (spec 10.1), which is no value that the copy reads from outside.
 #[test]
 fn a_copy_keeps_the_element_parameter_that_a_node_names() {

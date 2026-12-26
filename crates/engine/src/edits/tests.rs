@@ -1522,6 +1522,70 @@ fn a_structure_leaves_each_node_the_value_that_it_reads() {
     }
 }
 
+/// Moving a node into an arm (`node.reframe`), into a new structure that looks at an input (`structure.surround`) and into a new function
+/// (`function.extract`) leaves each node the value that it reads: the input `v`, `ok` or `err` that has the name of an output (spec R-2), and
+/// the notifier that an arm of an `events` waits on (6.5), whether the notifier or the `events` goes, unless a value of the loop hides that
+/// notifier (R-3). The inputs of a new function are in the order of the text (commands.md 9.8).
+#[test]
+fn a_node_that_changes_its_frame_leaves_each_node_the_value_that_it_reads() {
+    let own = "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    v = core.add(v, 1)\n    y = match ok {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield x\n    }\n}\n";
+    let beside = "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (v: f64, w: f64, y: f64) {\n    v = core.abs(x)\n    w = core.add(v, 1)\n    y = match ok {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield x\n    }\n}\n";
+    let close = "use time\n\nfn h(x: f64, ok: bool, err: error) -> (y: f64, err: error) {\n    err = time.wait(1 s, err: err)\n    y = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n}\n";
+    let selector = "use core\n\nfn h(ok: bool, x: f64) -> (ok: bool, y: f64) {\n    ok = core.lt(x, 1)\n    y = core.abs(x)\n}\n";
+    let handled = "use time\n\nfn h(err: error) -> (err: error) {\n    err = time.wait(1 s, err: err)\n}\n";
+    let waits =
+        |first: &str, arms: &str| format!("    #wait: _ = loop {{\n{first}        stop = events {{\n{arms}        }}\n        until stop\n    }}\n");
+    let on_quit = waits("", "            quit(q) => yield q\n            timeout 1 s => yield false\n");
+    let on_its_own = waits("        quit = notifier.new(initial: true)\n", "            quit(q) => yield q\n");
+    let on_two = waits("", "            quit(q) => yield q\n            timeout d => yield x\n            other => yield y\n")
+        .replace("        until stop\n", "        z = notifier.latest(quit)\n        until stop\n");
+    let made = "    #q: quit = notifier.new(initial: false)\n";
+    let function = |signature: &str, lines: &str| format!("use notifier\n\nfn h{signature} {{\n{lines}}}\n");
+    let notify = function("() -> ()", &format!("{made}{on_quit}"));
+    let both = function("() -> ()", &format!("{made}    e = notifier.send(quit, true)\n{on_quit}"));
+    let hidden = function("() -> ()", &format!("{made}{on_its_own}"));
+    let ordered = function("(d: duration, x: bool, y: bool, other: notifier<bool>) -> ()", &format!("{made}{on_two}"));
+    let given = function("(quit: notifier<bool>) -> (quit: notifier<bool>)", &format!("{made}{on_quit}"));
+    let into_y = |nodes: &[&str]| json!({ "file": "h.lcf", "nodes": nodes, "inside": "y", "arm": "true" });
+    let as_made = |nodes: &[&str]| json!({ "file": "h.lcf", "nodes": nodes, "name": "made" });
+    let around = |kind: &str, name: &str| json!({ "file": "h.lcf", "kind": kind, "selector": name, "nodes": [name] });
+    let mut wrong = Vec::new();
+    for (case, before, id, params, written, codes) in [
+        ("own", own, "node.reframe", into_y(&["v"]), "            sum = core.add(v, 1)\n", &["LC2101"][..]),
+        ("beside", beside, "node.reframe", into_y(&["v", "w"]), "            sum = core.add(v, 1)\n", &["LC2101", "LC2101"]),
+        ("close", close, "node.reframe", into_y(&["err"]), "            err2 = time.wait(1 s, err: err)\n", &["LC2101"]),
+        ("selector", selector, "structure.surround", around("match", "ok"), "    ok = match ok {\n", &["LC2101"]),
+        ("handled", handled, "structure.surround", around("handle", "err"), "    err = handle err {\n", &[]),
+        ("notify", notify.as_str(), "function.extract", as_made(&["#q"]), "    quit = made()\n", &[]),
+        ("both", both.as_str(), "function.extract", as_made(&["#q"]), "    quit = made()\n", &[]),
+        ("hidden outside", hidden.as_str(), "function.extract", as_made(&["#q"]), "    #made: made()\n", &[]),
+        ("waits", notify.as_str(), "function.extract", as_made(&["#wait"]), "    #made: made(quit)\n", &[]),
+        ("together", notify.as_str(), "function.extract", as_made(&["#q", "#wait"]), "    #made: made()\n", &[]),
+        ("hidden inside", hidden.as_str(), "function.extract", as_made(&["#wait"]), "    #made: made()\n", &[]),
+        ("ordered", ordered.as_str(), "function.extract", as_made(&["#wait"]), "    #made: made(quit, d, x, other, y)\n", &[]),
+        ("given", given.as_str(), "function.extract", as_made(&["#q", "#wait"]), "    quit = made(quit)\n", &[]),
+    ] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", format!("labcraft 1\n\n{before}"));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{case}: {report}");
+        let given = session.execute(id, &params).map_err(|error| error.to_json().to_string());
+        let after = text(&memory, "/p/h.lcf");
+        let report = ok(&mut session, "library.check", json!({}));
+        let found: Vec<String> = report["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|found| found["severity"] == "error")
+            .map(|found| found["code"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        if !after.contains(written) || found != codes {
+            wrong.push(format!("=== {case}: {id}, errors {found:?}\n{given:?}\n{after}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A wire out of a loop takes the value out as a carry of its type, which the check gives, or as a `last` (commands.md
 /// 6.7, `through`); a part of a structure is one step, undone at once.
 #[test]
