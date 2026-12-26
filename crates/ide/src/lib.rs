@@ -483,6 +483,8 @@ pub struct Ide {
     recovery: Option<Reply>,
     recovery_asked: bool,
     callables: panels::Callables,
+    /// The node that the `Inspector` showed last, by function.
+    inspected: HashMap<String, panels::Inspected>,
     problems: panels::ProblemsFilter,
     /// The field of "New function" in `Project`, and the answer it waits for (ide.md 4).
     new_function: panels::NewFunction,
@@ -737,6 +739,7 @@ impl Ide {
             recovery: None,
             recovery_asked: false,
             callables: panels::Callables::default(),
+            inspected: HashMap::new(),
             problems: panels::ProblemsFilter::default(),
             new_function: panels::NewFunction::default(),
             project_tree: project::Tree::default(),
@@ -1809,6 +1812,7 @@ impl Ide {
         self.recovery = None;
         self.recovery_asked = false;
         self.callables = panels::Callables::default();
+        self.inspected.clear();
         self.asking_show = None;
         self.brought = None;
         self.focus = None;
@@ -2133,6 +2137,9 @@ impl Ide {
         // A node named by its line that a command gave a label stays selected by its label (decision of the owner,
         // 2026-11-17), and one whose value the `Inspector` renamed by its new name.
         for (function, renamed) in relabelled {
+            if let Some(inspected) = self.inspected.get_mut(&function) {
+                inspected.follow(&renamed);
+            }
             let Some(window) = view.window_of(&function) else { continue };
             let selection = &window.selection;
             if renamed.is_empty()
@@ -6008,7 +6015,7 @@ impl Content<'_> {
             }
             Pane::Inspector => {
                 let editable = view.main.function.as_deref().is_some_and(|function| self.ide.panel_editable(view, function));
-                panels::inspector(ui, view, &view.main, &self.ide.callables, editable)
+                panels::inspector(ui, view, &view.main, &self.ide.callables, &mut self.ide.inspected, editable)
             }
             Pane::Problems => {
                 let unparsed: Vec<panels::Unparsed<'_>> = self
@@ -6309,7 +6316,7 @@ impl Content<'_> {
             egui::Panel::right(("ide-detached-inspector", function)).resizable(true).default_size(260.0).show(ui, |ui| {
                 egui::Frame::new().inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
                     let editable = self.ide.panel_editable(view, function);
-                    self.asked.extend(panels::inspector(ui, view, shown, &self.ide.callables, editable));
+                    self.asked.extend(panels::inspector(ui, view, shown, &self.ide.callables, &mut self.ide.inspected, editable));
                 });
             });
         }
