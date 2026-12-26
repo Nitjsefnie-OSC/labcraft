@@ -8,7 +8,8 @@
 //!   barycentres gives, ties broken by the canonical order of lines;
 //! - **the terminals of the frame** in their order, each at the height of what it feeds or what feeds it, as far as
 //!   the order allows, `err` on the axis;
-//! - **the `layout` section**: a node that it places keeps its place, the others move up out of its way;
+//! - **the `layout` section**: a node that it places keeps its place; a node that it does not place goes right of what
+//!   feeds it, and one off the chain that would cover another node moves up above that node;
 //! - **the notches** of each frame in the order of the height of what feeds them outside (S1, notation 5): once with
 //!   the order of the text, then once more with that order when it differs.
 //!
@@ -1397,7 +1398,7 @@ fn layout_body(
         placed.push((node, NodeAt { x: x_of.get(local).copied().unwrap_or(0), y: body.top(local) + shift, column: column as u32, rank }));
     }
     let mut width = width;
-    keep_placed(graph, &body, &mut placed, &members, &chain_of, &columns);
+    keep_placed(&body, &mut placed, &members, &chain_of, &columns, (wires, &incoming), &plan);
     let mut highest = header + style::frame_pad();
     for (local, (_, at)) in placed.iter().enumerate() {
         let Some(sized) = body.sized.get(local) else { continue };
@@ -2212,88 +2213,194 @@ pub(crate) fn resolve(prefer: &[Option<i64>], pinned: &[bool], caps: &[Option<i6
     heights
 }
 
-/// The nodes that the `layout` section places keep their place; a node of the chain that one off the chain covers slides
-/// right with its column and those after it (`slide_chain`); a node that it does not place, and that would cover one, moves up
-/// above it, and those above it in its column as far as needed (notation 2.1). So does a node that would
-/// cover what the frame of a structure below it in its column grows upward (`Sized::over`): the stacking counts it
-/// already (#315), and this keeps it when a node that the file places moves the column. The frame that holds them grows
-/// upward to hold them (spec 11).
+/// The nodes that the `layout` section places keep their place. A node of the chain that one off the chain covers slides
+/// right with its column and those after it (`slide_chain`), then each node that the section does not place goes right of
+/// what feeds it (`right_of_sources`). A node off the chain that would cover another node then moves up above that node,
+/// and the nodes stacked above it move up as far as needed (`move_up`, notation 2.1): first the nodes that did not go
+/// right, out of the way of the placed nodes and of the chain; then the nodes that went right, out of the way of all the
+/// others. What the frame of a structure grows upward (`Sized::over`) counts as part of that structure: the stacking counts
+/// it already (#315), and `move_up` keeps the nodes of a column above it when a placed node moves the column. The frame
+/// that holds the nodes grows upward to hold them (spec 11).
 fn keep_placed(
-    graph: &Graph<'_>,
     body: &Body<'_>,
     placed: &mut [(usize, NodeAt)],
     members: &[Vec<usize>],
     chain_of: &[Option<(usize, i64)>],
     columns: &[usize],
+    (wires, incoming): (&[crate::graph::Wire], &[Vec<usize>]),
+    plan: &route::Plan,
 ) {
-    let fixed: Vec<usize> = (0..placed.len())
-        .filter(|&local| body.nodes.get(local).and_then(|&node| graph.nodes.get(node)).is_some_and(|node| node.at.is_some()))
-        .collect();
+    let entry = |local: usize| body.nodes.get(local).and_then(|&node| body.graph.nodes.get(node)).and_then(|node| node.at);
+    let is_fixed: Vec<bool> = (0..placed.len()).map(|local| entry(local).is_some()).collect();
+    let fixed: Vec<usize> = (0..placed.len()).filter(|&local| entry(local).is_some()).collect();
     let risen = body.sized.iter().any(|sized| sized.over > 0);
     if fixed.is_empty() && !risen {
         return;
     }
-    let mut is_fixed = vec![false; placed.len()];
     for &local in &fixed {
-        if let Some(flag) = is_fixed.get_mut(local) {
-            *flag = true;
-        }
-    }
-    for &local in &fixed {
-        let at = body.nodes.get(local).and_then(|&node| graph.nodes.get(node)).and_then(|node| node.at);
-        if let (Some((_, slot)), Some((x, y))) = (placed.get_mut(local), at) {
+        if let (Some((_, slot)), Some((x, y))) = (placed.get_mut(local), entry(local)) {
             // Its corner; what its frame grows to the left stands before it (`Sized::back`).
             slot.x = x - body.sized.get(local).map_or(0, |sized| sized.back);
             slot.y = y;
         }
     }
-    let span = |local: usize, placed: &[(usize, NodeAt)]| reach_of(body, local, placed);
     slide_chain(body, placed, &is_fixed, &fixed, chain_of, columns);
-    // Across, from the left: the placed nodes that reach into each column, found in one sweep, so that the work follows
-    // the overlaps rather than the columns times the placed nodes.
-    let mut spans: Vec<(i64, i64, usize)> = members
+    let went_right = right_of_sources(body, placed, &is_fixed, chain_of, columns, (wires, incoming), plan);
+    let is = |flags: &[bool], local: usize| flags.get(local).copied().unwrap_or(false);
+    let stayed: Vec<Vec<usize>> =
+        members.iter().map(|list| list.iter().copied().filter(|&local| !is(&is_fixed, local) && !is(&went_right, local)).collect()).collect();
+    let chain = chain_of.iter().flatten().map(|&(local, _)| local).filter(|&local| !is(&is_fixed, local));
+    let standing: Vec<usize> = fixed.iter().copied().chain(chain).collect();
+    move_up(body, placed, &stayed, &standing);
+    // Those that went right to one place across make one stack, whatever their columns, the lowest first.
+    let mut right: Vec<usize> = members.iter().flatten().copied().filter(|&local| is(&went_right, local)).collect();
+    right.sort_by_key(|&local| placed.get(local).map(|(_, at)| (at.x, Reverse(at.y + body.reach_down(local)))));
+    let across = |local: usize| placed.get(local).map(|(_, at)| at.x);
+    let stacks: Vec<Vec<usize>> = right.chunk_by(|&one, &other| across(one) == across(other)).map(<[usize]>::to_vec).collect();
+    let standing: Vec<usize> = (0..placed.len()).filter(|&local| !is(&went_right, local)).collect();
+    move_up(body, placed, &stacks, &standing);
+}
+
+/// Moves right each free node, one that the file does not place, that has too little room after the nodes that feed it,
+/// until the channel of the automatic placement before its column fits between them, on the grid of 8 of its frame; a free
+/// node with that room stays (notation 2.1, "A partial `layout` section", #881). Column by column, so that the readers of a
+/// node that went right go right in turn. A free node of the chain goes on past the placed nodes that cover it there, by
+/// the narrowest channel, but stops the narrowest channel before the next node of the chain that the file places, with room
+/// for the free nodes of the chain between the two, so that the chain never runs backward. Says which nodes off the chain
+/// went right.
+fn right_of_sources(
+    body: &Body<'_>,
+    placed: &mut [(usize, NodeAt)],
+    is_fixed: &[bool],
+    chain_of: &[Option<(usize, i64)>],
+    columns: &[usize],
+    (wires, incoming): (&[crate::graph::Wire], &[Vec<usize>]),
+    plan: &route::Plan,
+) -> Vec<bool> {
+    let fixed = |local: usize| is_fixed.get(local).copied().unwrap_or(true);
+    let channel = |column: usize| plan.channel(column + 1);
+    // `furthest`: how far right each free node of the chain may stand, worked out from the last node of the chain back to
+    // the first. `wall`: how far right the node of the chain that comes next in that walk may reach. `highest` and `lowest`:
+    // what the free nodes of the chain reach, up and down.
+    let mut furthest: Vec<Option<i64>> = vec![None; placed.len()];
+    let mut wall: Option<i64> = None;
+    let (mut highest, mut lowest) = (i64::MAX, i64::MIN);
+    for (column, on_chain) in chain_of.iter().enumerate().rev() {
+        let Some((local, _)) = *on_chain else { continue };
+        let (Some((left, right, top, bottom)), Some((_, at))) = (reach_of(body, local, placed), placed.get(local)) else { continue };
+        if fixed(local) {
+            wall = Some(left - style::min_channel());
+            continue;
+        }
+        let last = wall.map(|wall| wall - (right - at.x)).map(|last| last - last.rem_euclid(style::grid()));
+        wall = last.map(|last| last - (at.x - left) - channel(column));
+        if let Some(slot) = furthest.get_mut(local) {
+            *slot = Some(last.unwrap_or(i64::MAX));
+        }
+        (highest, lowest) = (highest.min(top), lowest.max(bottom));
+    }
+    // The placed nodes that can cover a free node of the chain, by their left; `reached` holds, for each, the furthest right
+    // that it and the placed nodes before it reach. A search in `reached` finds the first placed node that can cover a node
+    // of the chain, and the walk from there ends at the right of that node of the chain. The filter by height (`highest`,
+    // `lowest`) only saves work: `end_of_cover` compares the heights again, with those of the node of the chain itself.
+    let mut by_left: Vec<(i64, i64, i64, i64)> = (0..placed.len())
+        .filter(|&local| fixed(local))
+        .filter_map(|local| reach_of(body, local, placed))
+        .filter(|&(_, _, top, bottom)| top < lowest && highest < bottom)
+        .collect();
+    by_left.sort_unstable();
+    let mut most = i64::MIN;
+    let mut reached: Vec<i64> = Vec::with_capacity(by_left.len());
+    for &(_, right, _, _) in &by_left {
+        most = most.max(right);
+        reached.push(most);
+    }
+    // Where the placed nodes that cover this reach end on the right.
+    let end_of_cover = |(x0, x1, y0, y1): (i64, i64, i64, i64)| {
+        let first = reached.partition_point(|&right| right <= x0);
+        let near = by_left.iter().skip(first).take_while(|&&(left, ..)| left < x1);
+        near.filter(|&&(_, right, top, bottom)| right > x0 && top < y1 && y0 < bottom).map(|&(_, right, _, _)| right).max()
+    };
+    let mut order: Vec<usize> = (0..placed.len()).filter(|&local| !fixed(local)).collect();
+    order.sort_by_key(|&local| columns.get(local).copied());
+    let mut went_right = vec![false; placed.len()];
+    for local in order {
+        let (Some(&column), Some((left, right, top, bottom))) = (columns.get(local), reach_of(body, local, placed)) else { continue };
+        // Only what stands in a column before: a body that cannot be ordered goes one way too.
+        let feeding = incoming
+            .get(local)
+            .into_iter()
+            .flatten()
+            .filter_map(|&wire| body.local_of(&wires.get(wire)?.from))
+            .filter(|&source| columns.get(source).is_some_and(|&before| before < column))
+            .filter_map(|source| reach_of(body, source, placed))
+            .map(|(_, end, _, _)| end)
+            .max();
+        let (Some(end), Some((_, at))) = (feeding, placed.get_mut(local)) else { continue };
+        let (before, after) = (at.x - left, right - at.x);
+        let mut x = size::up(end + channel(column) + before);
+        if x <= at.x {
+            continue;
+        }
+        if let Some(last) = furthest.get(local).copied().flatten() {
+            while x < last
+                && let Some(end) = end_of_cover((x - before, x + after, top, bottom))
+            {
+                x = size::up(end + style::min_channel() + before);
+            }
+            // Never back.
+            at.x = at.x.max(x.min(last));
+        } else {
+            at.x = x;
+            if let Some(flag) = went_right.get_mut(local) {
+                *flag = true;
+            }
+        }
+    }
+    went_right
+}
+
+/// Moves the nodes of each stack of `stacks`, given from the lowest, up out of the way of the nodes of `standing`, and of
+/// the stacks further left, as far as needed: a node that covers one of them goes `place.stack` above it, and those above
+/// it in its stack give way in turn. Across, from the left: the nodes that reach into each stack, found in one sweep, so
+/// that the work follows the overlaps rather than the stacks times the nodes.
+fn move_up(body: &Body<'_>, placed: &mut [(usize, NodeAt)], stacks: &[Vec<usize>], standing: &[usize]) {
+    let mut spans: Vec<(i64, i64, usize)> = stacks
         .iter()
         .enumerate()
-        .filter_map(|(column, list)| {
-            let reach = list.iter().filter(|&&local| !is_fixed.get(local).copied().unwrap_or(false)).filter_map(|&local| span(local, placed));
+        .filter_map(|(stack, list)| {
+            let reach = list.iter().filter_map(|&local| reach_of(body, local, placed));
             let (left, right) = reach.fold((i64::MAX, i64::MIN), |(left, right), (x0, x1, _, _)| (left.min(x0), right.max(x1)));
-            (left < right).then_some((left, right, column))
+            (left < right).then_some((left, right, stack))
         })
         .collect();
     spans.sort_unstable();
-    let mut by_left: Vec<(i64, i64, i64, i64)> = fixed.iter().filter_map(|&local| span(local, placed)).collect();
+    let mut by_left: Vec<(i64, i64, i64, i64)> = standing.iter().filter_map(|&local| reach_of(body, local, placed)).collect();
     by_left.sort_unstable();
-    let mut waiting = by_left.into_iter().peekable();
-    let mut reaching: BinaryHeap<Reverse<(i64, i64, i64)>> = BinaryHeap::new();
-    for (left, right, column) in spans {
-        let Some(list) = members.get(column) else { continue };
-        while let Some(&(x0, x1, y0, y1)) = waiting.peek() {
-            if x0 >= right {
+    // `after`: the nodes of `standing` that start right of the left of the stack. `reaching`: the nodes of `standing` that
+    // start before the stack and reach past its left, and the nodes of the stacks already moved.
+    let mut after = by_left.as_slice();
+    let mut reaching: BinaryHeap<Reverse<(i64, i64, i64, i64)>> = BinaryHeap::new();
+    for (left, right, stack) in spans {
+        let Some(list) = stacks.get(stack) else { continue };
+        while let Some((&(x0, x1, y0, y1), rest)) = after.split_first() {
+            if x0 > left {
                 break;
             }
-            reaching.push(Reverse((x1, y0, y1)));
-            waiting.next();
+            reaching.push(Reverse((x1, x0, y0, y1)));
+            after = rest;
         }
-        while reaching.peek().is_some_and(|Reverse((x1, _, _))| *x1 <= left) {
+        while reaching.peek().is_some_and(|Reverse((x1, ..))| *x1 <= left) {
             reaching.pop();
         }
-        // The placed nodes in the way of this column, the lowest first.
-        let mut obstacles: Vec<(i64, i64)> = reaching.iter().map(|Reverse((_, y0, y1))| (y0 - style::stack(), y1 + style::stack())).collect();
+        // The nodes in the way of this stack, the lowest first.
+        let before = reaching.iter().map(|&Reverse((_, x0, y0, y1))| (x0, y0, y1)).filter(|&(x0, _, _)| x0 < right);
+        let inside = after.iter().map(|&(x0, _, y0, y1)| (x0, y0, y1)).take_while(|&(x0, _, _)| x0 < right);
+        let mut obstacles: Vec<(i64, i64)> = before.chain(inside).map(|(_, y0, y1)| (y0 - style::stack(), y1 + style::stack())).collect();
         obstacles.sort_by(|a, b| b.1.cmp(&a.1).then(b.0.cmp(&a.0)));
         let mut next = 0;
-        // Above the node of the chain at the bottom of the column, all of it: what its frame grows upward included. One
-        // that the file places is an obstacle above, where it stands across.
-        let mut limit = chain_of
-            .get(column)
-            .copied()
-            .flatten()
-            .filter(|&(local, _)| columns.get(local) == Some(&column) && !is_fixed.get(local).copied().unwrap_or(false))
-            .and_then(|(local, _)| Some(placed.get(local)?.1.y - body.reach_up(local) - style::stack()))
-            .unwrap_or(i64::MAX);
+        let mut limit = i64::MAX;
         for &local in list {
-            if is_fixed.get(local).copied().unwrap_or(false) {
-                continue;
-            }
             let (Some(sized), Some(at)) = (body.sized.get(local), placed.get(local).map(|slot| slot.1)) else { continue };
             // Its label below it counts, as its label above does (notation 3.2).
             let mut bottom = (at.y + sized.height + sized.below).min(limit);
@@ -2314,6 +2421,9 @@ fn keep_placed(
                 slot.1.y = y;
             }
             limit = y - sized.reach_up() - style::stack();
+            if let Some((x0, x1, y0, y1)) = reach_of(body, local, placed) {
+                reaching.push(Reverse((x1, x0, y0, y1)));
+            }
         }
     }
 }

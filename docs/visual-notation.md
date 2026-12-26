@@ -186,9 +186,20 @@ are the nodes that a `layout` section does not place (spec 11).
   moving only the nodes of the chain, which would pull the columns apart around them, or taking the node off the axis
   (#316). Only a real overlap counts: a placed node that comes near the node of
   the chain without covering it moves nothing. When several placed nodes cover it, it slides until none does, and a
-  structure on the chain slides as any node. A node of the chain that the file places pushes nothing: the node of the
-  chain before it stops the narrowest channel before it, on the grid, so that the chain never runs backward, and when
-  a placed node still covers it there, `diagram` warns (`LC7006`) so that the author moves one.
+  structure on the chain slides as any node. No node slides out from under a node of the chain that the file places: the
+  node of the chain before that placed node stops the narrowest channel before it, on the grid, so that the chain never
+  runs backward, and when a placed node still covers it there, `diagram` warns (`LC7006`) so that the author moves one.
+  An unplaced node goes right when a node that feeds it leaves it too little room. The room between the two, their pills
+  and terminals left out, is at least a channel: the one that the automatic placement puts before the column of the
+  unplaced node. The block of the unplaced node stays on the grid of its frame. When a node that the unplaced node feeds
+  is placed too far left, the unplaced node still goes right of what feeds it. Apart from the slide above, which moves
+  the column of the covered node and every column after it, an unplaced node that has its room keeps its place across,
+  even when another node of its column goes right. An unplaced node off the chain that goes right covers no other
+  node: the unplaced node goes up above the nodes that stand there, placed or not. An unplaced node of the chain goes
+  right along the axis, and on past the placed nodes that cover it there. The unplaced node of the chain stops the
+  narrowest channel before the next node of the chain that the file places, with room for the unplaced nodes of the
+  chain between the two, even when it then stands too near a node that feeds it, or left of that node. An unplaced
+  node off the chain that a node of the chain comes to cover goes up above that node of the chain.
 - **When the file changes**, in the live viewer, the nodes glide from their old place to the new one in
   about 150 ms, so that one sees what moved. There is no glide when the setting
   `appearance.reduced_motion` is on, nor on the web page when the system asks for reduced motion, as long as the page keeps
