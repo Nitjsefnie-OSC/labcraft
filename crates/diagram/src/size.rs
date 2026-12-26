@@ -1631,7 +1631,7 @@ impl Sizer {
             .zip(&node.inputs)
             .map(|((at, &(x, y)), terminal_of)| {
                 // Its own pills too, those of an array written there included, whose box is a constant; another constant has none.
-                let wired = terminal_of.constant.is_none() || !terminal_of.seldom().pills.is_empty();
+                let wired = terminal_of.constant.is_none() || terminal_of.seldom().pills.len() > 1;
                 let past = (at.0 == BlockSide::Right && wired)
                     .then(|| placed.iter().filter(|&&(other, ..)| other <= y).map(|&(.., end)| end - x + style::grid()).max())
                     .flatten();
