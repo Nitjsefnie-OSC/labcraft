@@ -104,6 +104,8 @@ pub struct Resolved {
     reads_panel_live: bool,
     /// The panel elements whose `format:` cannot show their type (`LC5021`), by the id of the item.
     refused_formats: HashSet<Id>,
+    /// The `wire` entries of the `layout` section that match no wire or several (`LC5006`), by the id of the item.
+    refused_wires: HashSet<Id>,
 }
 
 impl Resolved {
@@ -118,6 +120,7 @@ impl Resolved {
             leans_elsewhere: false,
             reads_panel_live: false,
             refused_formats: HashSet::new(),
+            refused_wires: HashSet::new(),
         }
     }
 
@@ -166,6 +169,16 @@ impl Resolved {
     /// The `format:` of the panel element of this id cannot show its type (`LC5021`): it is drawn as if it were not written.
     pub fn format_refused(&self, item: Id) -> bool {
         self.refused_formats.contains(&item)
+    }
+
+    pub(crate) fn refuse_wire(&mut self, item: Id) {
+        self.refused_wires.insert(item);
+    }
+
+    /// The `wire` entry of this id matches no wire or several (`LC5006`, spec 11), whatever the reports list. False too when `check`
+    /// did not judge it: in a function with an error, or past a budget.
+    pub fn wire_refused(&self, item: Id) -> bool {
+        self.refused_wires.contains(&item)
     }
 
     /// What each id of the file means, by the index of the id.

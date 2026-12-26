@@ -1324,6 +1324,11 @@ impl<'a> Builder<'a> {
             let input = entry.and_then(Reference::name).map(|name| self.names.resolve(name).to_owned());
             let name = (to.node.is_label, to.node.name);
             let several = flow.designations.get(&name).is_some_and(|nodes| nodes.len() > 1);
+            // `check` also counts wires that the graph does not have under this name: those of a second name of the value, and of
+            // a label from an outer body.
+            if several && self.resolved().wire_refused(item.id) {
+                continue;
+            }
             // The wires of that value to the nodes of that name, or to that output: an index made once, so that each entry
             // costs the wires it may name, not all of them, nor a search for each node.
             let index = index.get_or_insert_with(|| {
