@@ -225,7 +225,7 @@ struct Callee {
 struct Argument {
     /// Whether it reads no value, whatever value has its name (R-1, R-5).
     no_value: bool,
-    /// The input that it fills, as an entry writes it: `b`, `0`, `parts.2`. None when only an unknown callee tells.
+    /// The input that it fills, as an entry writes it: `b`, `0`, `parts.2`. None for an `after:`, and when only an unknown callee tells.
     input: Option<String>,
 }
 
@@ -498,7 +498,9 @@ impl WireReads<'_> {
 }
 
 /// The nodes that an entry can mean by one name, and which of them each entry ends at, read as `check` reads it (spec 11): it counts the
-/// wires of all these nodes for one entry, so no node can be asked alone.
+/// wires of all these nodes for one entry, so no node can be asked alone. `check` itself cannot be asked: it judges no entry of a function
+/// that has another error, such as a hole, and a command also labels the nodes of a function under repair. A change of `wire_entry` in
+/// `labcraft-check` has to be made here too.
 pub(crate) struct Namesakes<'o, 'e, 'n> {
     outputs: &'o OutputWires<'e>,
     /// The nodes in order, an outer one before those inside it, with the line of each and what it reads.

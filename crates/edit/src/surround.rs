@@ -130,7 +130,7 @@ enum End<'a> {
     Node(&'a Loc),
     /// Only inside the nodes surrounded, where several nodes have that name: the entry goes, since the command does not follow it there.
     Inside,
-    /// At an output of the function, or at a node outside, of several of that name.
+    /// At an output of the function, or at no one node: no wire matches the entry, or several do.
     Elsewhere,
 }
 

@@ -1022,6 +1022,27 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// `check` judges no entry of a function that has another error, here a hole. A label takes the routes of its node alone there too.
+#[test]
+fn a_label_takes_the_routes_of_its_node_in_a_function_with_a_hole() {
+    let program = with_two_arms(
+        "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    q = core.abs(?)\n    y = match c {",
+        "w = core.abs(x); t = core.add(w, 1); yield t",
+        "t = core.neg(x); yield t",
+        "",
+    );
+    let mut wrong = Vec::new();
+    for (line, after) in [(10, "w -> #t.a"), (14, "w -> t.a")] {
+        for (id, params) in commands_that_label(line, "t") {
+            let (before, wires, said) = routes_after(&program, &["w -> t.a"], id, params);
+            if before.is_empty() || said != before || wires != wire_lines(&[after]) {
+                wrong.push(format!("{id} of @{line}: {before:?}, {wires:?}, {said:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What [`with_two_arms`] takes for two nodes `y` that read `k`, a call and an array, beside an output `y`.
 const ARRAY_BESIDE: (&str, &str, &str, &str) = (
     "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    n = match c {",
