@@ -2,9 +2,10 @@
 //! "Dialogs"): the question writes nothing, and neither does a key pressed behind it, nor the click that answers it. Once it is
 //! closed, a field has the keyboard again, its text and its selection as they were, and its key writes it. A `CONTROL` that
 //! fails says nothing of the question; a `DEFECT` is what the question wrote. Each text expected is written by hand, from the
-//! text of the file before the question and the command that the field sends (commands.md 6.7, 9.4 and 9.9).
+//! text of the file before the question and the command that the field sends (commands.md 6.7, 9.4 and 9.9). The last tests are of
+//! a field of the `Inspector` whose node is renamed, with a question or none.
 
-use super::dialogs::{ASKED, close_question, press, question, says, typed};
+use super::dialogs::{ASKED, close_question, on_a_button, press, question, says, typed};
 use super::*;
 use egui::accesskit::Role;
 
@@ -267,6 +268,31 @@ fn the_palette_over_a_control_sends_its_value() {
     assert_eq!(gains(&harness), [json!(5)]);
 }
 
+/// Quick insertion opens in front of the question, by its command, and what is typed goes to its search.
+fn list_in_front(harness: &mut Harness<'static, State>, name: &str) {
+    harness.state_mut().ide.ask("ide.quick_insert");
+    steps(harness, 4);
+    typed(harness, "mul");
+    assert!(says(harness, ASKED) && holds(harness, "mul"), "CONTROL, {name}: the list is open in front of the question, and has the keyboard");
+}
+
+/// The value typed goes to the run once, as on a click elsewhere, when the question is closed and a list has the keyboard: the list
+/// keeps it. The diagram beside the panel is where quick insertion opens.
+#[test]
+fn a_control_leaves_the_keyboard_to_a_list_in_use() {
+    let mut harness = running();
+    let beside = json!({ "function": "live", "view": "panel", "split": "diagram" });
+    harness.state().host.session.borrow_mut().execute("view.set_view", &beside).unwrap();
+    steps(&mut harness, 4);
+    type_into(&mut harness, "gain", "5");
+    question_over_the_run(&mut harness);
+    list_in_front(&mut harness, "gain");
+    close_question(&mut harness);
+    typed(&mut harness, "zz");
+    steps(&mut harness, 2);
+    assert_eq!((holds(&harness, "mulzz"), gains(&harness)), (true, vec![json!(5)]), "whether the list holds what is typed, and what the run gets");
+}
+
 /// The field "Top" of the view `Block`, which [`SET`] writes as 5 places.
 #[test]
 fn the_size_of_a_block_is_not_written() {
@@ -447,6 +473,73 @@ fn a_click_in_the_palette_writes_no_colour() {
     let (mut harness, picker) = picking_a_colour();
     click_in_the_palette(&mut harness, picker);
     done_writes_the_colour(harness);
+}
+
+/// What the view `Block` holds and has not written: its name in the messages, and the window that shows it.
+type Held = (&'static str, fn() -> Harness<'static, State>);
+
+/// `7` typed in the size `label` of the view `Block`, and not entered.
+fn size_typed(label: &str) -> Harness<'static, State> {
+    let mut harness = size_open(block_harness(), label);
+    typed(&mut harness, "7");
+    assert!(holds(&harness, "7"), "CONTROL, {label}: the field holds what is typed");
+    harness
+}
+
+/// A size typed or a colour picked goes away when an agent shows something else in place of its view behind the question:
+/// nothing is written, no agent waits for it (architecture 12.5), and the view shown again has the block as the file writes it.
+#[test]
+fn a_size_or_a_colour_goes_with_its_view() {
+    let held: [Held; 3] = [("Top", || size_typed("Top")), ("Left", || size_typed("Left")), ("a colour", || picking_a_colour().0)];
+    let hides = [("view.show_function", json!({ "function": "main" })), ("view.set_view", json!({ "function": "psu.set", "view": "diagram" }))];
+    let shows = |harness: &mut Harness<'static, State>, command: &str, params: &Value| {
+        harness.state().host.session.borrow_mut().execute(command, params).unwrap();
+        steps(harness, 6);
+    };
+    let by_the_agent = SET.replace("    top 5\n", "    top 12\n");
+    let mut wrong = Vec::new();
+    for (name, open) in held {
+        for &(command, ref params) in &hides {
+            let mut harness = open();
+            question_comes(&mut harness, &[("/p/psu/set.lcf", Some(SET))]);
+            assert_eq!(gesture(&harness), Some(labcraft_engine::Gesture::Field), "CONTROL, {name}: the window says that it is held");
+            shows(&mut harness, command, params);
+            close_question(&mut harness);
+            let lock = gesture(&harness);
+            agent_does(&mut harness, "block.set_size", &json!({ "file": "psu/set.lcf", "top": 12 }));
+            shows(&mut harness, "view.show_function", &json!({ "function": "psu.set" }));
+            shows(&mut harness, "view.set_view", &json!({ "function": "psu.set", "view": "block" }));
+            assert!(says(&harness, "Reset the block"), "CONTROL, {name}: the view is shown again");
+            let back = holds(&harness, "7 places") || harness.query_by_label("Done").is_some();
+            let text = text_of(&harness, "/p/psu/set.lcf");
+            if lock.is_some() || back || text != by_the_agent {
+                wrong.push(format!("{name}, {command}: the gesture: {lock:?}, held still: {back}, the file holds {text:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A click of the user that shows another view is a click elsewhere: it writes the size typed and the colour picked, once.
+#[test]
+fn a_click_on_another_view_writes_the_size_and_the_colour() {
+    let held: [(Held, &str, &str); 2] = [
+        (("Top", || size_typed("Top")), "block.set_size", "    top 7\n"),
+        (("a colour", || picking_a_colour().0), "block.set_color", "    color \"#0A"),
+    ];
+    let mut wrong = Vec::new();
+    for ((name, open), command, written) in held {
+        let mut harness = open();
+        let diagram = harness.get_by_role_and_label(Role::Button, "Diagram").rect().center();
+        click_at(&mut harness, diagram, Modifiers::NONE);
+        steps(&mut harness, 4);
+        assert!(!harness.state().host.snapshot().view.tabs.contains_key("psu.set"), "CONTROL, {name}: the diagram alone is shown");
+        let (text, times) = (text_of(&harness, "/p/psu/set.lcf"), sent(&harness, command));
+        if !text.contains(written) || times != 1 || gesture(&harness).is_some() {
+            wrong.push(format!("{name}: sent {times} times, the gesture: {:?}, the file holds {text:?}", gesture(&harness)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Escape behind the question, which this question does not take, is not the picker's.
@@ -671,13 +764,27 @@ fn definition_of_a_type() -> Harness<'static, State> {
     harness
 }
 
-/// A click opens the field with its number selected.
-fn top_of_a_block() -> Harness<'static, State> {
-    let mut harness = block_harness();
-    let field = harness.query_all_by_role(Role::SpinButton).find(|node| node.value().as_deref() == Some("5 places"));
-    let field = field.expect("CONTROL: the field of the top side").rect();
+/// A click opens the field of the size `label` with its number selected.
+fn size_open(mut harness: Harness<'static, State>, label: &str) -> Harness<'static, State> {
+    let fields: Vec<egui::Rect> = harness.query_all_by_role(Role::SpinButton).map(|node| node.rect()).collect();
+    let beside = |label: egui::Rect| fields.iter().find(|field| field.left() > label.right() && field.y_range().contains(label.center().y));
+    let field = harness.query_all_by_label(label).find_map(|node| beside(node.rect())).expect("CONTROL: the field of the size");
     click_at(&mut harness, field.center(), Modifiers::NONE);
     harness
+}
+
+fn top_of_a_block() -> Harness<'static, State> {
+    size_open(block_harness(), "Top")
+}
+
+/// [`top_of_a_block`], once its diagram was drawn: the canvas, where quick insertion opens, has a place in the window.
+fn top_after_the_diagram() -> Harness<'static, State> {
+    let mut harness = block_harness();
+    for view in ["diagram", "block"] {
+        harness.state().host.session.borrow_mut().execute("view.set_view", &json!({ "function": "psu.set", "view": view })).unwrap();
+        steps(&mut harness, 4);
+    }
+    size_open(harness, "Top")
 }
 
 /// [`PANELLED`] once its element `x`, which shows the input `x`, is renamed.
@@ -802,11 +909,87 @@ fn a_field_out_of_the_canvas_goes_on_once_a_question_is_closed() {
                 wrong.push(format!("{key:?}, {found}"));
                 continue;
             }
+            // A button that goes away with the question takes the keyboard from no field.
+            assert!(key != (Some(Key::Tab), 4) || on_a_button(&harness), "CONTROL, {}: Tab goes to a button of the question", field.name);
             close_question(&mut harness);
             typed(&mut harness, field.over);
             (field.end)(&mut harness);
             steps(&mut harness, 4);
             wrong.extend(field.wrong(&harness, &field.typed_over()).map(|found| format!("{key:?}, {found}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A list opened in front of the question keeps the keyboard once the question is closed, and the edit of the field behind ends as
+/// on a click elsewhere, which writes it once.
+#[test]
+fn a_field_out_of_the_canvas_leaves_the_keyboard_to_a_list_in_use() {
+    let mut fields = [
+        "the documentation of a function",
+        "the width of an element",
+        "the name of an element in the inspector",
+        "the name of an element on the panel",
+        "the top size of a block",
+    ]
+    .map(outside_named);
+    fields[4].open = top_after_the_diagram;
+    let mut wrong = Vec::new();
+    for field in fields {
+        let mut harness = field.with_text();
+        question(&mut harness);
+        steps(&mut harness, 4);
+        assert_eq!(sent(&harness, field.command), 0, "CONTROL, {}: the question wrote nothing", field.name);
+        list_in_front(&mut harness, field.name);
+        assert_eq!(sent(&harness, field.command), 0, "CONTROL, {}: the list wrote nothing", field.name);
+        close_question(&mut harness);
+        typed(&mut harness, "zz");
+        steps(&mut harness, 4);
+        let (kept, lock) = (holds(&harness, "mulzz"), gesture(&harness));
+        if !kept || lock.is_some() {
+            wrong.push(format!("{}: the list holds what is typed: {kept}, the gesture: {lock:?}", field.name));
+        }
+        wrong.extend(field.wrong(&harness, field.typed));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What closing the window to install an update stops (ide.md 2): a text typed and not written, in whichever field it is, and
+/// nothing for a field left as it was.
+#[test]
+fn an_update_says_that_a_text_typed_is_not_written() {
+    use labcraft_ide::updates::{Found, Release};
+    let mut wrong = Vec::new();
+    for name in [
+        "the documentation of a function",
+        "the width of an element",
+        "the name of an element on the panel",
+        "the documentation of a type",
+        "the name of a member of a type",
+    ] {
+        let field = outside_named(name);
+        for text in [None, Some(field.typed)] {
+            let mut harness = (field.open)();
+            if let Some(text) = text {
+                typed(&mut harness, text);
+            }
+            question(&mut harness);
+            steps(&mut harness, 4);
+            assert!(says(&harness, ASKED), "CONTROL, {name}: the question is open");
+            harness.state_mut().ide.set_checks_updates(true);
+            harness.state_mut().ide.ask("ide.check_updates");
+            steps(&mut harness, 3);
+            let release = Release { version: "9.1.0".to_owned(), notes: String::new(), page: String::new(), installs: true };
+            harness.state_mut().ide.update_found(Found::Newer(release), true);
+            steps(&mut harness, 3);
+            harness.get_by_label("Install now").click();
+            steps(&mut harness, 3);
+            assert!(says(&harness, "Install LabCraft 9.1.0"), "CONTROL, {name}: the dialog says what the update stops");
+            assert!(text.is_none_or(|text| holds(&harness, text)), "CONTROL, {name}: the field holds what is typed");
+            let said = says(&harness, "a text typed and not written");
+            if said != text.is_some() {
+                wrong.push(format!("{name}, typed {text:?}: said: {said}"));
+            }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -1183,6 +1366,12 @@ fn save_over_a_question_enters_the_fields_out_of_the_canvas() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// One node or one element of `function`, by its `kind`, is what is selected.
+fn select(harness: &mut Harness<'static, State>, function: &str, kind: &str, name: &str) {
+    harness.state().host.send("view.select", json!({ "function": function, kind: [name] })).take().unwrap().unwrap();
+    steps(harness, 4);
+}
+
 /// `984` is typed in a field of the `Inspector` of `first`, one of the `kind` of `function`, when the question comes, and an agent
 /// selects `other` behind the question: the text goes away with its field, and is never written, neither there nor once
 /// `first` is selected again.
@@ -1190,15 +1379,11 @@ fn goes_with_its_field(mut harness: Harness<'static, State>, files: Files<'_>, f
     typed(&mut harness, "984");
     assert!(holds(&harness, "984"), "CONTROL: the field holds what is typed");
     question_comes(&mut harness, files);
-    let select = |harness: &mut Harness<'static, State>, name: &str| {
-        harness.state().host.send("view.select", json!({ "function": function, kind: [name] })).take().unwrap().unwrap();
-        steps(harness, 4);
-    };
-    select(&mut harness, other);
+    select(&mut harness, function, kind, other);
     close_question(&mut harness);
     assert!(!holds(&harness, "984"), "the text of `{first}` is in the field of `{other}`");
     press(&mut harness, &[Key::Enter]);
-    select(&mut harness, first);
+    select(&mut harness, function, kind, first);
     assert!(!holds(&harness, "984"), "the text of `{first}` came back");
     press(&mut harness, &[Key::Enter]);
     assert_files(&harness, files, "nothing is written");
@@ -1218,4 +1403,88 @@ fn a_place_typed_never_goes_to_the_node_selected_behind_a_question() {
     let field = field_beside(&harness, "X");
     all_selected(&mut harness, field.center());
     goes_with_its_field(harness, &[("/p/main.lcf", Some(MAIN))], "main", ("nodes", "a", "y"));
+}
+
+/// A wait that the file does not name, which its first place gives the label `#wait` (commands.md 9.3), and a node with a name and
+/// a place.
+const WAITS: &str = "labcraft 1\n\nuse core\nuse time\n\nfn main(x: f64) -> (y: f64) {\n    time.wait(10 ms)\n    y = core.add(x, 1.0)\n}\n";
+const NAMED: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    a = core.mul(x, 2.0)\n    y = core.add(a, 1.0)\n}\n\nlayout {\n    node a at (200, 80)\n}\n";
+
+/// The `Inspector` of the node `name` of `main`, whose file holds `text`.
+fn inspected(text: &str, name: &str) -> Harness<'static, State> {
+    let mut harness = harness(fake_with(&[("/p/main.lcf", text)]));
+    select(&mut harness, "main", "nodes", name);
+    harness
+}
+
+/// `text` typed over the one of the field `label` of the `Inspector`, and not entered.
+fn typed_over(harness: &mut Harness<'static, State>, label: &str, text: &str) {
+    let field = field_beside(harness, label);
+    all_selected(harness, field.center());
+    typed(harness, text);
+    assert!(holds(harness, text), "CONTROL, {label}: the field holds what is typed");
+}
+
+/// The first edit of a node renames it, and the user goes on in its next field, by Tab or by a click: the field has the keyboard,
+/// and what is typed in it is written, also when the session answers the first edit only once it is typed.
+#[test]
+fn the_next_field_of_a_node_that_an_edit_renames_has_the_keyboard() {
+    type Edit<'a> = (&'a str, &'a str);
+    type Goes = fn(&mut Harness<'static, State>, &str);
+    /// The file and the node, its first field and what is typed in it, how the user goes to the next one and what is typed there,
+    /// whether the answer of the session comes late, and the file that comes out.
+    type Case<'a> = (Edit<'a>, Edit<'a>, Goes, Edit<'a>, bool, &'a str);
+    let by_tab = |harness: &mut Harness<'static, State>, _: &str| {
+        press(harness, &[Key::Tab]);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        steps(harness, 1);
+    };
+    let by_a_click = |harness: &mut Harness<'static, State>, label: &str| {
+        let field = field_beside(harness, label);
+        all_selected(harness, field.center());
+    };
+    let labelled = WAITS.replace("    time.wait(", "    #wait: time.wait(") + "\nlayout {\n    node #wait at (400, 300)\n}\n";
+    let volts = NAMED.replace("a = core.mul", "volts = core.mul").replace("add(a, ", "add(volts, ").replace("node a at (200", "node volts at (640");
+    let cases: [Case<'_>; 4] = [
+        ((WAITS, "@7"), ("X", "400"), by_tab, ("Y", "300"), false, &labelled),
+        ((NAMED, "a"), ("Node", "volts"), by_tab, ("X", "640"), false, &volts),
+        ((NAMED, "a"), ("Node", "volts"), by_a_click, ("X", "640"), false, &volts),
+        ((NAMED, "a"), ("Node", "volts"), by_a_click, ("X", "640"), true, &volts),
+    ];
+    let mut wrong = Vec::new();
+    for ((text, node), (first, value), goes, (next, then), late, expected) in cases {
+        let mut harness = inspected(text, node);
+        typed_over(&mut harness, first, value);
+        *harness.state().host.hold.borrow_mut() = late.then_some("value.rename");
+        goes(&mut harness, next);
+        typed(&mut harness, then);
+        assert_eq!(harness.state().host.held.borrow().len(), usize::from(late), "CONTROL: whether an answer is held");
+        *harness.state().host.hold.borrow_mut() = None;
+        harness.state().host.release();
+        steps(&mut harness, 4);
+        press(&mut harness, &[Key::Enter]);
+        steps(&mut harness, 4);
+        let found = text_of(&harness, "/p/main.lcf");
+        if found != expected {
+            wrong.push(format!("{first} of {node}, then {next}, the answer late: {late}: the file holds {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The name that a node had before the user renamed it can go to another one: what is typed for the first never goes there.
+#[test]
+fn a_place_typed_never_goes_to_the_node_that_takes_the_name_of_a_node_renamed() {
+    let two =
+        "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    a = core.mul(x, 2.0)\n    b = core.mul(x, 3.0)\n    y = core.add(a, b)\n}\n";
+    let mut harness = inspected(two, "a");
+    typed_over(&mut harness, "Node", "volts");
+    press(&mut harness, &[Key::Enter]);
+    steps(&mut harness, 4);
+    agent_does(&mut harness, "value.rename", &json!({ "file": "main.lcf", "value": "b", "name": "a" }));
+    let renamed = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    a = core.mul(x, 3.0)\n    volts = core.mul(x, 2.0)\n    y = core.add(volts, a)\n}\n";
+    assert_eq!(text_of(&harness, "/p/main.lcf"), renamed, "CONTROL: both are renamed");
+    let field = field_beside(&harness, "X");
+    all_selected(&mut harness, field.center());
+    goes_with_its_field(harness, &[("/p/main.lcf", Some(renamed))], "main", ("nodes", "volts", "a"));
 }

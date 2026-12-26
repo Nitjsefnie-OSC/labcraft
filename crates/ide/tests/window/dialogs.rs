@@ -692,7 +692,7 @@ fn holds(harness: &Harness<'_, State>, text: &str) -> bool {
 }
 
 /// Whether a button has the keyboard.
-fn on_a_button(harness: &Harness<'_, State>) -> bool {
+pub(super) fn on_a_button(harness: &Harness<'_, State>) -> bool {
     harness.query_all_by_role(egui::accesskit::Role::Button).any(|node| node.is_focused())
 }
 
