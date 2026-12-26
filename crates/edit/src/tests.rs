@@ -1751,6 +1751,59 @@ fn a_command_that_labels_many_nodes_of_one_name_beside_many_entries_is_linear() 
     assert!(edited.texts.get(FILE) == Some(&text(&program(true))), "an entry follows the label of another node, or none");
 }
 
+/// Spec 11: `wire w -> t.a` designates the wire into the first node `t` and follows its label, but not when what a command may read of the
+/// nodes of one name is spent before it (`OutputWires`). Each `vI` is a name of the wire of `x`, which every other node `t` reads, so each
+/// `wire vI -> t` designates none of them and needs a reading of them all: 450 names of 450 nodes are past what is allowed, 2 of 2 are not.
+/// An entry that is not read stays as it is.
+#[test]
+fn a_label_moves_no_entry_after_too_many_names_of_a_wire_that_many_nodes_read() {
+    let program = |many: usize, node: &str, end: &str| {
+        let names: String = (0..many).map(|at| format!("    v{at:03} = x\n")).collect();
+        let arms: String = (1..=many)
+            .map(|at| {
+                let pattern = if at == many { "_".to_owned() } else { at.to_string() };
+                format!("        {pattern} => {{\n            t = core.abs(x)\n            yield t\n        }}\n")
+            })
+            .collect();
+        let entries: String = (0..many).map(|at| format!("    wire v{at:03} -> t via (8, 8)\n")).collect();
+        format!(
+            "use core\n\nfn f(x: f64, s: i32) -> (y: f64) {{\n{names}    y = match s {{\n        0 => {{\n            w = core.abs(x)\n            \
+             {node} = core.add(w, 1)\n            yield t\n        }}\n{arms}    }}\n}}\n\nlayout {{\n{entries}    wire w -> {end}.a via (8, 8)\n}}\n"
+        )
+    };
+    for (many, end) in [(2, "#q"), (450, "t")] {
+        // The names start on line 6, and the node is on the fourth line after them.
+        let line = u32::try_from(9 + many).unwrap();
+        let op = Op::NodeSetLabel { file: FILE.to_owned(), line, label: "q".to_owned() };
+        let edited = run_with(&program(many, "t", "t"), op, vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+        assert!(edited.texts.get(FILE) == Some(&text(&program(many, "#q: t", end))), "{many} names: the text is not that of `wire w -> {end}.a`");
+    }
+}
+
+/// Spec 11: `wire k -> t.b` and `wire x -> t.a00` designate wires into the outermost node `t` alone, and follow its label, but not when the
+/// nodes of the name are more than a command may read (`OutputWires`). Each `t` holds the next one, and the innermost an array that reads
+/// `x`, so a reading of them all passes the array once for each: 15 times 20,000 elements are past what is allowed, 2 times 2 are not. No
+/// entry is judged from the nodes that could still be read: another one could take the same entry.
+#[test]
+fn a_label_moves_no_entry_to_nodes_of_one_name_nested_around_too_many_reads() {
+    let program = |(depth, reads): (usize, usize), node: &str, end: &str| {
+        let indent = |level: usize| "    ".repeat(level + 1);
+        let heads: String = (1..depth).map(|level| format!("{}t = loop carry a{level:02} = x {{\n", indent(level))).collect();
+        let ends: String = (0..depth).rev().map(|level| format!("{}until true\n{}}}\n", indent(level + 1), indent(level))).collect();
+        format!(
+            "fn f(x: f64, k: f64) -> (y: f64) {{\n    {node} = loop carry a00 = x, carry b = k {{\n{heads}{}r = [{}]\n{ends}    y = x\n}}\n\n\
+             layout {{\n    wire k -> {end}.b via (8, 8)\n    wire x -> {end}.a00 via (8, 8)\n}}\n",
+            indent(depth),
+            vec!["x"; reads].join(", ")
+        )
+    };
+    for (size, end) in [((2, 2), "#q"), ((15, 20_000), "t")] {
+        let op = Op::NodeSetLabel { file: FILE.to_owned(), line: 4, label: "q".to_owned() };
+        let edited = run_with(&program(size, "t", "t"), op, vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+        assert!(edited.texts.get(FILE) == Some(&text(&program(size, "#q: t", end))), "{size:?}: the text is not that of `wire x -> {end}.a00`");
+    }
+}
+
 /// The node `y` of the line `NODE = …` of `body` gets the label `#y`: the text that this gives, and the one where the entry `wire {before}`
 /// says `wire {after}`.
 #[track_caller]
