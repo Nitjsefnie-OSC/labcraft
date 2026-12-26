@@ -246,6 +246,30 @@ fn escape_right_after_a_question_cancels_the_value_of_a_control() {
     assert_ne!(spoken(&harness, "gain").as_deref(), Some("5"), "the control shows its value");
 }
 
+/// Escape in the very frame in which a field takes the keyboard back, one frame before [`just_closed`]: nothing had the keyboard, so
+/// it was pressed for what was in front.
+fn escape_as_a_field_takes_the_keyboard(harness: &mut Harness<'_, State>, name: &str) {
+    harness.state_mut().ide.set_agent_questions(Vec::new());
+    steps(harness, 1);
+    for pressed in [true, false] {
+        let event = egui::Event::Key { key: Key::Escape, physical_key: Some(Key::Escape), pressed, repeat: false, modifiers: Modifiers::NONE };
+        harness.input_mut().events.push(event);
+    }
+    steps(harness, 1);
+    assert!(harness.ctx.memory(|memory| memory.focused()).is_some(), "CONTROL, {name}: the field takes the keyboard in this frame");
+    steps(harness, 3);
+}
+
+#[test]
+fn escape_as_a_control_takes_the_keyboard_keeps_its_value() {
+    let mut harness = gain_typed();
+    question_over_the_run(&mut harness);
+    escape_as_a_field_takes_the_keyboard(&mut harness, "gain");
+    assert_eq!(spoken(&harness, "gain").as_deref(), Some("5"), "the field holds what is typed");
+    press(&mut harness, &[Key::Enter]);
+    assert_eq!(gains(&harness), [json!(5)]);
+}
+
 /// A run that ends behind the question takes the value typed with it, as a run that ends always does.
 #[test]
 fn a_value_typed_is_forgotten_when_its_run_ends_behind_a_question() {
@@ -921,10 +945,8 @@ fn a_field_out_of_the_canvas_goes_on_once_a_question_is_closed() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A list opened in front of the question keeps the keyboard once the question is closed, and the edit of the field behind ends as
-/// on a click elsewhere, which writes it once.
-#[test]
-fn a_field_out_of_the_canvas_leaves_the_keyboard_to_a_list_in_use() {
+/// The fields of [`outside`] beside which quick insertion opens.
+fn under_a_list() -> [Outside; 5] {
     let mut fields = [
         "the documentation of a function",
         "the width of an element",
@@ -934,8 +956,15 @@ fn a_field_out_of_the_canvas_leaves_the_keyboard_to_a_list_in_use() {
     ]
     .map(outside_named);
     fields[4].open = top_after_the_diagram;
+    fields
+}
+
+/// A list opened in front of the question keeps the keyboard once the question is closed, and the edit of the field behind ends as
+/// on a click elsewhere, which writes it once.
+#[test]
+fn a_field_out_of_the_canvas_leaves_the_keyboard_to_a_list_in_use() {
     let mut wrong = Vec::new();
-    for field in fields {
+    for field in under_a_list() {
         let mut harness = field.with_text();
         question(&mut harness);
         steps(&mut harness, 4);
@@ -950,6 +979,33 @@ fn a_field_out_of_the_canvas_leaves_the_keyboard_to_a_list_in_use() {
             wrong.push(format!("{}: the list holds what is typed: {kept}, the gesture: {lock:?}", field.name));
         }
         wrong.extend(field.wrong(&harness, field.typed));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Escape in the frame in which a field takes the keyboard back closes the list in front, if there is one, and not the field: its key
+/// still writes what was typed.
+#[test]
+fn escape_as_a_field_out_of_the_canvas_takes_the_keyboard_keeps_its_text() {
+    let mut wrong = Vec::new();
+    let alone = outside().into_iter().map(|field| (field, false));
+    for (field, list) in alone.chain(under_a_list().map(|field| (field, true))) {
+        let mut harness = field.with_text();
+        question(&mut harness);
+        steps(&mut harness, 4);
+        assert!(says(&harness, ASKED), "CONTROL, {}: the question is open", field.name);
+        if list {
+            list_in_front(&mut harness, field.name);
+        }
+        escape_as_a_field_takes_the_keyboard(&mut harness, field.name);
+        assert!(!list || !holds(&harness, "mul"), "CONTROL, {}: the list is closed", field.name);
+        if sent(&harness, field.command) != 0 || !holds(&harness, field.typed) {
+            wrong.push(format!("{}, a list: {list}: sent {} times, or its text lost", field.name, sent(&harness, field.command)));
+            continue;
+        }
+        (field.end)(&mut harness);
+        steps(&mut harness, 4);
+        wrong.extend(field.wrong(&harness, field.typed).map(|found| format!("a list: {list}, {found}")));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
