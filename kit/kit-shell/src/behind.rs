@@ -54,7 +54,8 @@ impl Behind {
         let field = &output.response.response;
         self.range = output.cursor_range.or(self.range);
         self.shut_out |= shut_out(ui, field.id);
-        if self.shut_out && in_front(ui) {
+        // Not while another window has the focus: `Response::has_focus` is false there, and a field that goes by it would end.
+        if self.shut_out && in_front(ui) && ui.input(|input| input.focused) {
             self.shut_out = false;
             if let Some(range) = self.range {
                 self.select(ui, field.id, range);
