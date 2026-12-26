@@ -218,12 +218,9 @@ pub(crate) fn reframe(
     if !outputs_of_inputs.is_empty() {
         let mut chosen = taken_for_a_value(edit, judge);
         for value in outputs_of_inputs {
-            let Bound::Line(loc, target) = &value.bound else { continue };
             let inner = node_name_of(edit, judge, &function, value, &chosen);
             let inner_name = edit.intern(&inner);
-            if let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc) {
-                rename_target(statement, *target, inner_name);
-            }
+            rename_target(edit, value, inner_name)?;
             names_inside.insert(value.name, inner_name);
             edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(value.name).to_owned(), to: inner.clone() });
             chosen.insert(inner);

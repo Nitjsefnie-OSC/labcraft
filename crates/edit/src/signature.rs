@@ -6,13 +6,13 @@ use std::collections::BTreeSet;
 
 use labcraft_format::{format, is_name};
 use labcraft_graph::{
-    Arg, Attached, Comment, CommentKind, Constant, LayoutKind, Operand, Output, Param, Rhs, StatementKind, Target, Terminal as Entry, TypeExpr,
+    Arg, Attached, Comment, CommentKind, Constant, LayoutKind, Operand, Output, Param, Rhs, StatementKind, Terminal as Entry, TypeExpr,
 };
 use labcraft_types::{Code, Limits, Name};
 
 use crate::delete::{readers, take_out};
 use crate::model::Edit;
-use crate::names::{rename, rename_reads, taken_for_a_value};
+use crate::names::{rename, rename_reads, rename_target, taken_for_a_value};
 use crate::places::args_mut;
 use crate::scope::{self, Bound, Value};
 use crate::wire::{edit_node_text, node_name_of, statement_node};
@@ -206,19 +206,6 @@ fn gives_unread_output(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph
         && matches!(value.bound, Bound::Line(..))
         && function.signature.outputs.iter().any(|output| output.name == value.name)
         && readers(edit, judge, function, value, &[]).is_empty()
-}
-
-/// The target of the line of `value` named `to`, and nothing else: an output that shares its name with an input, whose
-/// readers read the input (R-2).
-fn rename_target(edit: &mut Edit, value: &Value, to: Name) -> Result<(), EditError> {
-    if let Bound::Line(loc, index) = &value.bound
-        && let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc)
-        && let StatementKind::Binding { targets, .. } = &mut statement.kind
-        && let Some(Target::Name(_, name)) = targets.get_mut(*index)
-    {
-        *name = to;
-    }
-    Ok(())
 }
 
 /// The `wire` entries of `layout` that end at the output `from` (`wire e3 -> err`, spec 11): renamed to `to`, or taken out
