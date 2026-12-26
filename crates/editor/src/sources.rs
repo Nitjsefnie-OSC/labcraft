@@ -32,6 +32,13 @@ pub fn take_key(ctx: &egui::Context, area: &str, key: egui::Key) -> bool {
     in_front(ctx, layer) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
 }
 
+/// Whether a click ended outside `area`, the response of the area of a list open over the window: it closes the list. False
+/// while a dialog or the command palette is in front of that area, whose click it is.
+pub fn clicked_elsewhere(ctx: &egui::Context, area: &egui::Response) -> bool {
+    let clicked = ctx.input(|input| input.pointer.any_click().then(|| input.pointer.interact_pos()).flatten());
+    in_front(ctx, area.layer_id) && clicked.is_some_and(|at| !area.rect.contains(at))
+}
+
 /// The rows shown at most *(proposed)*, as the other lists: what is typed narrows them.
 const SHOWN: usize = 200;
 

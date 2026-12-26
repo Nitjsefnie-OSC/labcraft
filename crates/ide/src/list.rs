@@ -37,7 +37,7 @@ pub struct Shown {
     pub typed: bool,
     /// The line at the bottom clicked.
     pub foot: bool,
-    /// A click elsewhere, which closes the list.
+    /// A click elsewhere, not on a dialog in front of the list: it closes the list.
     pub elsewhere: bool,
 }
 
@@ -88,8 +88,7 @@ impl Popup<'_> {
             });
             popup.inner
         });
-        let clicked = ctx.input(|input| input.pointer.any_click().then(|| input.pointer.interact_pos()).flatten());
-        let elsewhere = !first && clicked.is_some_and(|at| !area.response.rect.contains(at));
+        let elsewhere = !first && labcraft_editor::sources::clicked_elsewhere(ctx, &area.response);
         Shown { field: area.inner, typed, foot: foot_clicked, elsewhere }
     }
 }

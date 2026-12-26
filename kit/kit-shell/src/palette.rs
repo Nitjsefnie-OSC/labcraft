@@ -10,6 +10,7 @@ use egui::{Color32, Key, RichText};
 use serde_json::{Map, Value};
 
 use crate::Planned;
+use crate::behind::in_front;
 use crate::fuzzy;
 
 /// At most this many rows are listed *(proposed)*: the search narrows the rest.
@@ -251,7 +252,9 @@ impl Palette {
             };
             ui.label(RichText::new(text).color(color));
         }
-        let (up, down, enter) = ui.input(|input| (input.key_pressed(Key::ArrowUp), input.key_pressed(Key::ArrowDown), input.key_pressed(Key::Enter)));
+        // Behind a dialog, its keys are the dialog's (ide.md 2).
+        let pressed = |key: Key| in_front(ui) && ui.input(|input| input.key_pressed(key));
+        let (up, down, enter) = (pressed(Key::ArrowUp), pressed(Key::ArrowDown), pressed(Key::Enter));
         if down {
             self.selected = (self.selected + 1).min(rows.len().saturating_sub(1));
         }
@@ -318,7 +321,7 @@ impl Palette {
         if let Some(problem) = &form.problem {
             ui.label(RichText::new(problem).color(ui.visuals().warn_fg_color));
         }
-        let mut run = ui.input(|input| input.key_pressed(Key::Enter));
+        let mut run = in_front(ui) && ui.input(|input| input.key_pressed(Key::Enter));
         ui.horizontal(|ui| {
             run |= ui.button("Run").clicked();
             if ui.button("Back").clicked() {

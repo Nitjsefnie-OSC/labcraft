@@ -9,7 +9,7 @@ use std::sync::Arc;
 use egui::{Color32, RichText};
 use kit_shell::behind;
 use labcraft_diagram::{BlockFields, Drawing, MAX_PLACES, OutlineChoice, OwnBlock, style};
-use labcraft_editor::sources::in_front;
+use labcraft_editor::sources::{clicked_elsewhere, in_front};
 use labcraft_editor::{BlockIntent, BlockView, Theme, swatch};
 use labcraft_types::{Diagnostic, Severity};
 use serde_json::{Value, json};
@@ -343,15 +343,14 @@ impl BlockPane {
                 });
             });
         let swatch_again = open && response.clicked();
-        let clicked_elsewhere = ui.ctx().input(|input| {
-            input.pointer.any_click()
-                && input.pointer.interact_pos().is_some_and(|at| !area.response.rect.contains(at) && !response.rect.contains(at))
-        });
-        let escape = ui.ctx().input(|input| input.key_pressed(egui::Key::Escape));
+        let on_the_swatch = ui.ctx().input(|input| input.pointer.interact_pos().is_some_and(|at| response.rect.contains(at)));
+        let elsewhere = clicked_elsewhere(ui.ctx(), &area.response) && !on_the_swatch;
+        // Behind a dialog, Escape is the dialog's.
+        let escape = in_front(ui.ctx(), area.response.layer_id) && ui.ctx().input(|input| input.key_pressed(egui::Key::Escape));
         if remove {
             asked.push(Asked::Command(role.command(), json!({ role.word(): Value::Null })));
             self.picking = None;
-        } else if close || swatch_again || clicked_elsewhere || escape {
+        } else if close || swatch_again || elsewhere || escape {
             if picking.changed && !escape {
                 asked.push(Asked::Command(role.command(), json!({ role.word(): hex(picking.colour) })));
             }
