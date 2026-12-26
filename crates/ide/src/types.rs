@@ -9,6 +9,7 @@ use egui::RichText;
 use labcraft_edit::DefaultReading;
 use labcraft_editor::NoType;
 use labcraft_editor::insertion::Catalog;
+use labcraft_editor::sources::take_key;
 use serde_json::{Value, json};
 
 /// The types of the language first (spec 3.1), the frequent ones at the top, then numbers with the units of an
@@ -74,6 +75,9 @@ fn units_for(query: &str) -> Vec<String> {
 
 /// At most this many rows show.
 const SHOWN: usize = 40;
+
+/// The id of the area of the list.
+const AREA: &str = "labcraft-type-list";
 
 /// What the type chosen is for.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -361,14 +365,8 @@ impl TypeList {
 
     pub fn show(&mut self, ctx: &egui::Context) -> Closed {
         let rows = self.rows();
-        let (down, up, enter, escape) = ctx.input_mut(|input| {
-            (
-                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-            )
-        });
+        let key = |key: egui::Key| take_key(ctx, AREA, key);
+        let (down, up, enter, escape) = (key(egui::Key::ArrowDown), key(egui::Key::ArrowUp), key(egui::Key::Enter), key(egui::Key::Escape));
         if escape {
             return self.dismissed();
         }
@@ -404,7 +402,7 @@ impl TypeList {
             Purpose::CarryType { carry, .. } => format!("A new type for the carry {carry}"),
         };
         let hint = if let Purpose::Unit { .. } | Purpose::MemberUnit { .. } = self.purpose { "Search a unit" } else { "Search a type" };
-        let area = egui::Area::new(egui::Id::unique("labcraft-type-list")).order(egui::Order::Foreground).fixed_pos(self.at).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique(AREA)).order(egui::Order::Foreground).fixed_pos(self.at).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_width(260.0);
                 ui.label(RichText::new(title).small().weak());

@@ -7,7 +7,7 @@
 
 use egui::RichText;
 use labcraft_editor::Seen;
-use labcraft_editor::sources::Offers;
+use labcraft_editor::sources::{Offers, take_key};
 use serde_json::{Value, json};
 
 /// What the value is for: nodes of one frame surrounded, or a clause.
@@ -41,6 +41,9 @@ pub struct ValueList {
 
 /// The rows the list shows at most *(proposed)*, as quick insertion's: the search narrows them.
 const SHOWN: usize = 200;
+
+/// The id of the area of the list, of the values or of the sources.
+const AREA: &str = "labcraft-structure-value";
 
 /// What the list says after a frame.
 pub enum Chosen {
@@ -116,14 +119,8 @@ impl ValueList {
             return chosen;
         }
         let rows = self.rows();
-        let (down, up, enter, escape) = ctx.input_mut(|input| {
-            (
-                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-            )
-        });
+        let key = |key: egui::Key| take_key(ctx, AREA, key);
+        let (down, up, enter, escape) = (key(egui::Key::ArrowDown), key(egui::Key::ArrowUp), key(egui::Key::Enter), key(egui::Key::Escape));
         if escape {
             return Chosen::Cancelled;
         }
@@ -139,40 +136,39 @@ impl ValueList {
         // The frame where the list opens still sees the click that opened it, on a menu item that may lie outside the
         // list (#328): that click does not close it.
         let first = !self.focused;
-        let area =
-            egui::Area::new(egui::Id::unique("labcraft-structure-value")).order(egui::Order::Foreground).fixed_pos(self.screen).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(320.0);
-                    let before = self.query.clone();
-                    let field = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(hint(self.kind)).desired_width(f32::INFINITY));
-                    if !self.focused {
-                        ui.memory_mut(|memory| memory.request_focus_with_filter(field.id, labcraft_editor::sources::ARROWS));
-                        self.focused = true;
+        let area = egui::Area::new(egui::Id::unique(AREA)).order(egui::Order::Foreground).fixed_pos(self.screen).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(320.0);
+                let before = self.query.clone();
+                let field = ui.add(egui::TextEdit::singleline(&mut self.query).hint_text(hint(self.kind)).desired_width(f32::INFINITY));
+                if !self.focused {
+                    ui.memory_mut(|memory| memory.request_focus_with_filter(field.id, labcraft_editor::sources::ARROWS));
+                    self.focused = true;
+                }
+                if self.query != before {
+                    self.chosen = 0;
+                }
+                egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
+                    if rows.is_empty() {
+                        ui.label(RichText::new(nothing(self.kind)).weak());
                     }
-                    if self.query != before {
-                        self.chosen = 0;
+                    for (at, row) in rows.iter().enumerate() {
+                        let text = match row.and_then(|index| self.values.get(index)) {
+                            Some(value) if value.ty.is_empty() => value.name.clone(),
+                            Some(value) => format!("{}: {}", value.name, value.ty),
+                            None => self.query.trim().to_owned(),
+                        };
+                        let response = ui.selectable_label(at == self.chosen, RichText::new(text).monospace());
+                        if at == self.chosen && (down || up) {
+                            response.scroll_to_me(None);
+                        }
+                        if response.clicked() {
+                            clicked = Some(at);
+                        }
                     }
-                    egui::ScrollArea::vertical().max_height(280.0).show(ui, |ui| {
-                        if rows.is_empty() {
-                            ui.label(RichText::new(nothing(self.kind)).weak());
-                        }
-                        for (at, row) in rows.iter().enumerate() {
-                            let text = match row.and_then(|index| self.values.get(index)) {
-                                Some(value) if value.ty.is_empty() => value.name.clone(),
-                                Some(value) => format!("{}: {}", value.name, value.ty),
-                                None => self.query.trim().to_owned(),
-                            };
-                            let response = ui.selectable_label(at == self.chosen, RichText::new(text).monospace());
-                            if at == self.chosen && (down || up) {
-                                response.scroll_to_me(None);
-                            }
-                            if response.clicked() {
-                                clicked = Some(at);
-                            }
-                        }
-                    });
                 });
             });
+        });
         if let Some(row) = clicked.or(enter.then_some(self.chosen)).and_then(|at| rows.get(at)) {
             return self.chosen_text(*row).map_or(Chosen::Cancelled, Chosen::Value);
         }
@@ -188,28 +184,27 @@ impl ValueList {
     /// The field of the source of an `events`, over its list: the arrows choose a row, Enter on it or a click writes its
     /// name; Enter with no row chosen makes the structure with what the field holds.
     fn show_sources(&mut self, ctx: &egui::Context, offers: &mut Offers) -> Chosen {
-        if ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+        if take_key(ctx, AREA, egui::Key::Escape) {
             return Chosen::Cancelled;
         }
-        self.refocus |= offers.keys(ctx, &mut self.query);
-        let enter = ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
+        self.refocus |= offers.keys(ctx, AREA, &mut self.query);
+        let enter = take_key(ctx, AREA, egui::Key::Enter);
         let first = !self.focused;
-        let area =
-            egui::Area::new(egui::Id::unique("labcraft-structure-value")).order(egui::Order::Foreground).fixed_pos(self.screen).show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(320.0);
-                    let output = egui::TextEdit::singleline(&mut self.query).hint_text(hint(self.kind)).desired_width(f32::INFINITY).show(ui);
-                    if !self.focused || self.refocus {
-                        ui.memory_mut(|memory| memory.request_focus_with_filter(output.response.id, labcraft_editor::sources::ARROWS));
-                        let mut state = output.state;
-                        state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.query.chars().count()))));
-                        state.store(ui.ctx(), output.response.id);
-                        self.focused = true;
-                        self.refocus = false;
-                    }
-                    self.refocus |= offers.show(ui, &mut self.query);
-                });
+        let area = egui::Area::new(egui::Id::unique(AREA)).order(egui::Order::Foreground).fixed_pos(self.screen).show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(320.0);
+                let output = egui::TextEdit::singleline(&mut self.query).hint_text(hint(self.kind)).desired_width(f32::INFINITY).show(ui);
+                if !self.focused || self.refocus {
+                    ui.memory_mut(|memory| memory.request_focus_with_filter(output.response.id, labcraft_editor::sources::ARROWS));
+                    let mut state = output.state;
+                    state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(self.query.chars().count()))));
+                    state.store(ui.ctx(), output.response.id);
+                    self.focused = true;
+                    self.refocus = false;
+                }
+                self.refocus |= offers.show(ui, &mut self.query);
             });
+        });
         let typed = self.query.trim();
         if enter && !typed.is_empty() {
             return Chosen::Value(typed.to_owned());

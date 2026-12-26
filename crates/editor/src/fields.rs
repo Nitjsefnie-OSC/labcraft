@@ -928,10 +928,11 @@ impl Canvas {
         let zoom = self.viewport.zoom;
         let origin = self.viewport.origin;
         let offset = frame.offset_of(field.placed);
-        // A row of the list of sources chosen with the arrows: Enter writes its name, and the field keeps the keyboard.
+        // A row of the list of sources chosen with the arrows: Enter writes its name, and the field keeps the keyboard. The
+        // field of a source has no box, so `over_the_canvas` draws the list.
         if !field.pending
             && let Some(offers) = &mut field.offers
-            && offers.keys(&frame.ctx, &mut field.text)
+            && offers.keys(&frame.ctx, OVER_THE_CANVAS, &mut field.text)
         {
             field.refocus = true;
         }
@@ -1177,12 +1178,15 @@ fn in_its_box(field: &mut Field, frame: &Frame, boxed: &Boxed, (min, max): (Pos2
     (did, rect)
 }
 
+/// The id of the area of the field that [`over_the_canvas`] draws.
+const OVER_THE_CANVAS: &str = "labcraft-field-in-place";
+
 /// The field in a popup over the canvas, its corner at `corner` on the screen: below the zoom where a constant is edited
 /// in its box, and for what has no box. What it did, and where it is.
 fn over_the_canvas(field: &mut Field, frame: &Frame, corner: Pos2) -> (Did, Rect) {
     let red = frame.theme.color("mark.invalid");
     let mut did = Did::Nothing;
-    let area = egui::Area::new(egui::Id::unique("labcraft-field-in-place")).order(egui::Order::Foreground).fixed_pos(corner).show(&frame.ctx, |ui| {
+    let area = egui::Area::new(egui::Id::unique(OVER_THE_CANVAS)).order(egui::Order::Foreground).fixed_pos(corner).show(&frame.ctx, |ui| {
         let mut popup = egui::Frame::popup(ui.style());
         if field.error.is_some() {
             popup = popup.stroke(egui::Stroke::new(1.5, red));

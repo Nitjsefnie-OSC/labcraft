@@ -5,9 +5,10 @@
 
 use std::collections::BTreeSet;
 
-use egui::{Align2, FontId, Key, Modifiers, Pos2, Rect, RichText, TextWrapMode, Vec2, WidgetText};
+use egui::{Align2, FontId, Key, Pos2, Rect, RichText, TextWrapMode, Vec2, WidgetText};
 use labcraft_diagram::StructureKind;
 use labcraft_editor::insertion::{Catalog, Entry, EntryKind, Row, SlotTy, Wanted, by_library, constant_type};
+use labcraft_editor::sources::take_key;
 use labcraft_editor::{CTRL, Quick, Source, Theme};
 use labcraft_types::FitKey;
 use serde_json::{Map, Value, json};
@@ -65,6 +66,8 @@ const BUTTONS: f32 = 30.0;
 /// The room of the rows at least, when the window has it on a side of the pointer (notation 2.7): ten rows under their
 /// titles and the buttons.
 const LEAST: f32 = 10.0 * ROW + BUTTONS + 2.0 * TITLE;
+/// The id of the area of the list.
+const AREA: &str = "labcraft-quick-insertion";
 
 /// One line of the list, in its order.
 #[derive(Clone, Debug, PartialEq)]
@@ -268,7 +271,7 @@ impl QuickList {
     pub fn show(&mut self, ctx: &egui::Context, shows: Shows<'_>) -> Closed {
         let Shows { catalog, recent, theme, block } = shows;
         let rest = self.query.trim().is_empty();
-        let key = |key: Key| ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+        let key = |key: Key| take_key(ctx, AREA, key);
         let (down, up, enter, escape) = (key(Key::ArrowDown), key(Key::ArrowUp), key(Key::Enter), key(Key::Escape));
         // Once something is typed, Left and Right are those of the field.
         let (left, right) = if rest { (key(Key::ArrowLeft), key(Key::ArrowRight)) } else { (false, false) };
@@ -297,16 +300,7 @@ impl QuickList {
         };
         let mut clicked: Option<Line> = None;
         let (beside, hint) = (Rect::from_pos(self.quick.screen), hint(&self.quick.source));
-        let popup = Popup {
-            id: "labcraft-quick-insertion",
-            beside,
-            width: WIDTH,
-            least: LEAST,
-            most: MOST,
-            hint,
-            foot,
-            keys: &[("Enter", "insert"), ("Esc", "close")],
-        };
+        let popup = Popup { id: AREA, beside, width: WIDTH, least: LEAST, most: MOST, hint, foot, keys: &[("Enter", "insert"), ("Esc", "close")] };
         let (mut query, mut focused) = (std::mem::take(&mut self.query), self.focused);
         let shown = popup.show(ctx, &mut query, &mut focused, |ui| {
             for (index, line) in listed.iter().enumerate() {

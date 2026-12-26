@@ -3,9 +3,10 @@
 //! Enter or a click writes the one chosen, one step, as the field of the constant would write it; Escape or a click
 //! elsewhere writes nothing.
 
-use egui::{Align2, FontId, Key, Modifiers, Rect, RichText, Vec2};
+use egui::{Align2, FontId, Key, Rect, RichText, Vec2};
 use labcraft_editor::FieldKind;
 use labcraft_editor::insertion::{Catalog, EntryKind};
+use labcraft_editor::sources::take_key;
 
 use crate::list::{self, MOST, Popup, ROW};
 
@@ -13,6 +14,8 @@ use crate::list::{self, MOST, Popup, ROW};
 const SHOWN: usize = 200;
 /// Its width.
 const WIDTH: f32 = 280.0;
+/// The id of the area of the list.
+const AREA: &str = "labcraft-constant-values";
 
 /// The list, open on a function.
 pub struct PickList {
@@ -109,7 +112,7 @@ impl PickList {
     /// Draws the list. The arrows move in it, Enter or a click writes the row chosen, Escape or a click elsewhere closes
     /// it.
     pub fn show(&mut self, ctx: &egui::Context) -> Picked {
-        let key = |key: Key| ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+        let key = |key: Key| take_key(ctx, AREA, key);
         let (down, up, enter, escape) = (key(Key::ArrowDown), key(Key::ArrowUp), key(Key::Enter), key(Key::Escape));
         if escape {
             return Picked::Cancelled;
@@ -119,7 +122,7 @@ impl PickList {
         let chosen = self.chosen;
         let height = (rows.len().max(1) as f32 * ROW).min(MOST);
         let popup = Popup {
-            id: "labcraft-constant-values",
+            id: AREA,
             beside: self.beside,
             width: WIDTH,
             least: height,

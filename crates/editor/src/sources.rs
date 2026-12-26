@@ -18,6 +18,14 @@ use crate::select::Index;
 /// takes the focus, so that the arrows that choose a row never move the focus onto the rows.
 pub const ARROWS: egui::EventFilter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: false, escape: false };
 
+/// Takes a press of `key` without Ctrl or Command, whatever Shift and Alt are, out of the input, for the list drawn in the
+/// foreground area of the id `area`. False, and the press left in the input, while a dialog or the command palette is in
+/// front of that area (ide.md 2, "Dialogs"), which egui tells from the frame after the dialog comes.
+pub fn take_key(ctx: &egui::Context, area: &str, key: egui::Key) -> bool {
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(area));
+    ctx.memory(|memory| memory.allows_interaction(layer)) && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key))
+}
+
 /// The rows shown at most *(proposed)*, as the other lists: what is typed narrows them.
 const SHOWN: usize = 200;
 
@@ -207,14 +215,13 @@ impl Offers {
         self.names.iter().zip(&self.lower).filter(|(_, lower)| lower.starts_with(&typed)).map(|(name, _)| name.clone()).take(SHOWN).collect()
     }
 
-    /// The keys, before the field takes them: the arrows choose a row, and Enter on a row chosen writes its name in
-    /// `text`, Enter then not reaching the field. True when it wrote one.
-    pub fn keys(&mut self, ctx: &egui::Context, text: &mut String) -> bool {
+    /// The keys, before the field takes them, for the list in the area `area` ([`take_key`]): the arrows choose a row, and
+    /// Enter on a row chosen writes its name in `text`, Enter then not reaching the field. True when it wrote one.
+    pub fn keys(&mut self, ctx: &egui::Context, area: &str, text: &mut String) -> bool {
+        let key = |key: egui::Key| take_key(ctx, area, key);
         self.follow(text);
         let rows = self.rows(text);
-        let (down, up) = ctx.input_mut(|input| {
-            (input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp))
-        });
+        let (down, up) = (key(egui::Key::ArrowDown), key(egui::Key::ArrowUp));
         let count = rows.len();
         self.chosen = match (self.chosen.filter(|&at| at < count), down, up) {
             _ if count == 0 => None,
@@ -225,7 +232,7 @@ impl Offers {
             (chosen, ..) => chosen,
         };
         let Some(name) = self.chosen.and_then(|at| rows.get(at)) else { return false };
-        if !ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+        if !key(egui::Key::Enter) {
             return false;
         }
         name.clone_into(text);
