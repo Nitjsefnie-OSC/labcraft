@@ -492,6 +492,46 @@ fn a_source_outside_that_is_no_value_of_the_nodes_gives_no_output() {
     }
 }
 
+/// What each node of a structure surrounded reads is found through one table of the values (R-3), for the carry of the error that enters.
+/// This test guards against a timeout: an arm holds 20,000 nodes that read the error, and a walk of that arm for each read makes the command
+/// quadratic. It asserts no bound on the cost.
+#[test]
+fn a_loop_around_an_arm_of_many_nodes_that_read_the_error_is_linear() {
+    let arm = |by: &str, error: &str| -> String {
+        let lines: String = (0..20_000).map(|at| format!("{by}        a{at:06} = visa.close(s, err: {error})\n")).collect();
+        format!("match ok {{\n{by}    true => {{\n{lines}{by}        yield a000000\n{by}    }}\n{by}    false => yield {error}\n{by}}}\n")
+    };
+    let program = |line: &str| format!("use visa\n\nfn f(s: visa.Session, ok: bool, err: error) -> (err: error) {{\n    err = {line}}}\n");
+    let before = program(&arm("    ", "err"));
+    let edited = run_with(&typed(&[("err", TypeKind::Error)]), &before, surround(StructureKind::Loop, &["err"]));
+    let edited = edited.unwrap_or_else(|error| panic!("{error:?}"));
+    let value = arm("        ", "err2");
+    let after = text(&program(&format!("loop carry err2 = err {{\n        value = {value}        next err2 = value\n        until ?\n    }}\n")));
+    assert!(edited.texts.get(FILE) == Some(&after), "a node does not read the carry, or another line changed");
+}
+
+/// What each node outside the structure reads is found through one table of the values (R-3), to tell which values become outputs. This test
+/// guards against a timeout: a loop outside holds 20,000 nodes that read a `quit` of that loop, after 20,000 other lines, and a walk of that
+/// loop for each read makes the command quadratic. It asserts no bound on the cost.
+#[test]
+fn a_structure_beside_many_nodes_that_read_a_value_of_the_same_name_is_linear() {
+    let many = 20_000;
+    let others: String = (0..many).map(|at| format!("        a{at:06} = core.abs(x)\n")).collect();
+    let readers: String = (0..many).map(|at| format!("        s{at:06} = notifier.send(quit, true)\n")).collect();
+    let program = |lines: &str| {
+        text(&format!(
+            "use core\nuse notifier\n\nfn f(x: f64) -> () {{\n{lines}    #wait: _ = loop {{\n{others}        quit = notifier.new(initial: true)\n{readers}        until true\n    }}\n}}\n"
+        ))
+    };
+    let before = program("    #q: quit = notifier.new(initial: false)\n");
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let op = with_selector(surround(StructureKind::Match, &["#q"]), "?");
+    let edited = apply(&files, &op, &typed(&[]), &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = program("    #match_node: _ = match ? {\n        _ => {\n            #q: quit = notifier.new(initial: false)\n        }\n    }\n");
+    assert!(edited.texts.get(FILE) == Some(&after), "the `quit` of the loop made an output, or another line changed");
+}
+
 /// [`Typed`], which knows no type of a value that a line makes while the line is 0: the check gives lines only to a file
 /// whose lines are in canonical order (`Edit::lines` is empty otherwise).
 struct Unlined(Typed);
