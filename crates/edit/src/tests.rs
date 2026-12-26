@@ -1893,7 +1893,7 @@ fn a_wire_of_another_value_ends_at_the_node_that_has_the_name_of_an_output() {
 /// Spec 11: a value goes to the output `y` and, by a second name, to the node `y` of an arm. The entry of the name that the node reads,
 /// and that the line of the output does not, ends at the node, and follows the label: the node reads the value as an argument, as an
 /// element of an array, in an `after:`, as the source of an arm, or for its bodies, whose readers, `yield` and `collect` take it through its
-/// edge.
+/// edge. An array that reads the value twice has one wire for an entry that numbers no place.
 #[test]
 fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
     let plain = "(x: f64, c: bool) -> (y: f64)";
@@ -1915,6 +1915,7 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
         ("a second name bound in the arm", plain, by_k("core.neg(k)"), "k -> y", "k -> #y"),
         ("a second name bound in the body", plain, by_z("core.neg(z)"), "z -> y", "z -> #y"),
         ("an element of an array", array, by_k("[k, 1.0]"), "k -> y", "k -> #y"),
+        ("two elements of an array", array, by_k("[k, k]"), "k -> y", "k -> #y"),
         (
             "a named input, beside the wire of the output by another name",
             plain,
@@ -1956,7 +1957,7 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
 /// value (R-1, R-5); and when the line that gives the output is itself the node, in a file under repair whose lines wait for one another.
 /// A line of the arm that only gives a new name, or that reads a field, is no node, and leaves the wire to the output. So does a node whose
 /// label would name a wire that another entry names (`LC5007`), or several wires, unless exactly one of them reaches an input without a name
-/// (`LC5006`): an array that reads the value twice has two such inputs.
+/// (`LC5006`).
 #[test]
 fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
     let plain = "(x: f64, c: bool) -> (y: f64)";
@@ -1975,7 +1976,6 @@ fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
         ("a value that stays in the structure", array, bound_twice("j = core.abs(k)\n                collect j"), "k -> y"),
         ("a number", array, beside("            NODE = match m {\n                _ => yield x\n            }\n", numbered), "m -> y.0"),
         ("a number, beside an array", array, beside("            NODE = [m, 1.0]\n", numbered), "m -> y.0"),
-        ("two elements of an array", array, beside("            k = m\n            NODE = [k, k]\n", "    y = m\n"), "k -> y"),
         ("a line that only gives a new name", plain, beside("            k = m\n            NODE = k\n", "    y = m\n"), "k -> y"),
         (
             "a line that reads a field",

@@ -131,6 +131,16 @@ enum NodeInput {
     Unnamed(Option<usize>),
 }
 
+impl NodeInput {
+    /// The input as an entry that numbers no place counts it: the elements of an array are one (spec 11).
+    fn unplaced(self) -> NodeInput {
+        match self {
+            NodeInput::Slot(Slot::Element(_)) => NodeInput::Slot(Slot::Element(0)),
+            input => input,
+        }
+    }
+}
+
 /// What a statement reads: its operands, its `after:` and the sources of its arms (spec 6.5). A unit, an error category and an element of
 /// the panel are no values, whatever values have their name (R-1, R-5, R-23).
 pub(crate) fn statement_reads(edit: &Edit, judge: &dyn Judge, statement: &Statement, loc: &Loc) -> Vec<Read> {
@@ -507,7 +517,8 @@ impl<'e> OutputWires<'e> {
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):
     /// the node reads the value by that name, no entry with a terminal takes that wire to a node of the name, and the value reaches one
     /// input of the node in all, or exactly one without a name. Beside such an entry with a terminal, two entries could name one wire
-    /// (`LC5007`). With more inputs, `check` could not say which one is meant (`LC5006`).
+    /// (`LC5007`). With more inputs, the label could name several wires (`LC5006`). The elements of an array count as one input, as for
+    /// `check`. Each value of a variant or of a variadic parameter counts as its own, since the arguments of a call are not told apart here.
     fn ends_at(&self, found: &Found, value: Name, output: Name, node: &Loc) -> bool {
         let Some(wires) = found.named.get(&value) else { return false };
         let with_terminal = self.wires_with_terminal(found).get(&output);
@@ -558,7 +569,7 @@ impl WireReads<'_> {
             let (mut names, mut inputs) = (HashSet::new(), HashSet::new());
             for read in self.reads.iter().filter(|read| outputs.is_value(read)) {
                 names.insert(read.name);
-                inputs.insert(read.input);
+                inputs.insert(read.input.unplaced());
             }
             let unnamed = inputs.iter().filter(|input| matches!(input, NodeInput::Nameless | NodeInput::Unnamed(_))).count();
             Taken { names, named: inputs.len() - unnamed, unnamed }
@@ -708,8 +719,7 @@ impl<'n> Namesakes<'_, '_, 'n> {
     /// `input` if it has no name. The places of the elements of an array, or of the values of a variant, count as one (spec 11).
     fn without_a_name(&self, at: usize, input: NodeInput) -> Option<NodeInput> {
         match input {
-            NodeInput::Nameless | NodeInput::Unnamed(_) | NodeInput::Slot(Slot::Value) => Some(input),
-            NodeInput::Slot(Slot::Element(_)) => Some(NodeInput::Slot(Slot::Element(0))),
+            NodeInput::Nameless | NodeInput::Unnamed(_) | NodeInput::Slot(Slot::Value | Slot::Element(_)) => Some(input.unplaced()),
             NodeInput::Slot(Slot::Arg(_)) => {
                 let numbered = self.written(at, input).is_some_and(|text| Terminal::place_of(&text).is_some());
                 numbered.then_some(NodeInput::Slot(Slot::Arg(0)))
