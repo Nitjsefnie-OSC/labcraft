@@ -432,9 +432,10 @@ palette (*(planned)*, the field of the top bar), the arrows of the top bar for B
 project.
 
 **A field in place** writes on Enter, and on a click elsewhere: what was typed is never lost; Escape writes nothing.
-A dialog that comes up over the field, as the question of an agent does by itself, does not write it: behind the
-dialog, the field keeps its text, and once the dialog is closed, the field has the keyboard again, its cursor where it
-was. The command palette opened over the field writes it, as a click elsewhere does.
+A dialog that comes up over the field with no click, as the question of an agent does, does not write it: behind the
+dialog, the field keeps its text, and once the dialog is closed, the field has the keyboard again, its cursor and its
+selection as they were. The command palette opened over the field writes it, as a click elsewhere does, and so does a
+click that opens a dialog, as on `Settings`, since it is a click elsewhere.
 A command that refuses leaves the field open with its text, a border in `mark.invalid` and the message under it. Enter on a text unchanged writes nothing, but in a text that holds nothing yet (2.7). The field of a template shows it
 between its quotes, which the IDE writes back, a `"` typed escaped; a label is unique among the labels (R-17), and may
 bear the name of a value. While the command of a field is on its way, no other field opens.
