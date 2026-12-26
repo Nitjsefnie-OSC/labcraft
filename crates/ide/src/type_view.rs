@@ -177,8 +177,11 @@ impl TypeView {
         if self.selected.as_ref().is_some_and(|selected| !names.contains(selected)) {
             self.selected = None;
         }
-        // The name of a member that is gone, renamed by an agent for instance: its field goes with its line.
-        if self.typed.as_ref().and_then(|typed| typed.member.as_ref()).is_some_and(|member| !names.contains(member)) {
+        // The name of a member that is gone, renamed by an agent for instance: its field goes with its line. A file that does not
+        // read says nothing of its members: the field comes back with the form.
+        if matches!(self.form, Some(Ok(_)))
+            && self.typed.as_ref().and_then(|typed| typed.member.as_ref()).is_some_and(|member| !names.contains(member))
+        {
             self.typed = None;
         }
     }

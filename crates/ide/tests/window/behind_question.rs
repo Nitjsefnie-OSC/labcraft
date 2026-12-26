@@ -965,6 +965,25 @@ fn the_form_of_a_type_has_its_keys_once_the_member_typed_is_gone() {
     assert_eq!(text_of(&harness, "/p/Step.lct"), "labcraft 1\n\ntype Step = struct { floor: f64 }\n");
 }
 
+/// A type file that does not read for a moment, saved half changed by another editor, takes no name typed away: the text is there
+/// again with the form.
+#[test]
+fn the_name_of_a_member_comes_back_with_a_form_that_reads_again() {
+    let mut harness = name_of_a_member();
+    typed(&mut harness, "least");
+    let saved = |harness: &mut Harness<'static, State>, text: &str| {
+        harness.state().host.memory.put("/p/Step.lct", text);
+        harness.state().host.session.borrow_mut().files_changed();
+        steps(harness, 8);
+    };
+    saved(&mut harness, "labcraft 1\n\ntype Step = struct { low: f64\n");
+    assert!(says(&harness, "This file does not read") && !holds(&harness, "least"), "CONTROL: the form is not shown");
+    saved(&mut harness, STEP);
+    assert!(says(&harness, "Name of high"), "CONTROL: the form is shown again");
+    assert!(holds(&harness, "least"), "the text typed is lost");
+    assert_eq!(sent(&harness, "type.rename_member"), 0);
+}
+
 /// The question goes away while another window has the focus, as when the user answers its agent in a terminal: the field waits for
 /// the focus of the window with its text and its selection, and nothing is written meanwhile.
 #[test]
