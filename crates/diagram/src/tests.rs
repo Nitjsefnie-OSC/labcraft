@@ -11,6 +11,7 @@ mod open;
 mod panel;
 mod preview;
 mod reframing;
+mod routes;
 mod surrounding;
 
 use std::borrow::Cow;
