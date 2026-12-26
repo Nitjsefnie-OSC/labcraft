@@ -383,6 +383,11 @@ pub(crate) fn add_value(edit: &mut Edit, judge: &dyn Judge, to: &str, count: usi
         Part::Name(param) => {
             // Where `wire.connect` adds a value, found once: each hole goes after the last.
             let function = edit.body_function()?.clone();
+            // What a clause of a loop walks or starts from is one value.
+            let clause = resolve_end(edit, judge, &function, &InputName::Node(node.clone(), Part::Name(param.clone())), None, None);
+            if matches!(clause, Ok(End::Slot(_, Slot::Source(_) | Slot::Init(_)))) {
+                return Err(not_variadic());
+            }
             let first = InputName::Node(node, Part::Variadic(param.clone(), 0));
             let loc = match resolve_end(edit, judge, &function, &first, None, None)? {
                 End::Slot(loc, Slot::Arg(_)) | End::NewArg { loc, .. } => loc,

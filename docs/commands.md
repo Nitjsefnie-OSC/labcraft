@@ -927,9 +927,9 @@ file and calls a command uses one vocabulary.
   - a value of a variadic parameter, by its position in it, from 0 (`msg.parts.2`, its third value); the position
     just after the last one adds a value;
   - a bound of a range, by its position in it, from 0: for `y = for i in a..b`, `y.i.0` is the start, which `y.i` names
-    too, and `y.i.1` the end. A wire or a constant that goes there leaves the other bound as it is written. The wire of
-    each bound is still named `b -> y.i`, by a command as in `layout` (spec 11): `b -> y.i.1` names no wire
-    (`edit.unknown`);
+    too, and `y.i.1` the end. A wire or a constant that goes there leaves the other bound as it is written. The wire of a
+    bound is named by the range, `b -> y.i`, by a command as in `layout` (spec 11), which is `edit.ambiguous` when one value
+    gives both bounds; `b -> y.i.1` names no wire (`edit.unknown`);
   - a `yield`, a `collect` or a `last`, by the output of the structure that it gives: `verdict`, for `verdict = match …`.
     For a `yield`, the command also takes `arm`, the patterns of its arm as the text writes them; where a command takes a
     list of wires (`view.select`, `layout.arrange`), an item is the name, or `{ "wire": "got -> kept", "arm": "voltage(v)" }`

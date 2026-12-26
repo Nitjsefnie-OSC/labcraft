@@ -1010,6 +1010,12 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
             found.push((Reader::After(loc.clone()), "after".to_owned()));
         }
     }
+    // A place names a bound of a range only where a wire or a constant goes in. The wire of a bound is named by the range, as its entry of
+    // `layout`, when the value gives that bound alone.
+    let of_a_bound = match &part {
+        Part::Variadic(param, _) => is_range(edit, &statement, param) && found.iter().filter(|(_, named)| named == param).count() == 1,
+        _ => false,
+    };
     let is_selector = |reader: &Reader| matches!(reader, Reader::Slot(_, Slot::Selector));
     let chosen: Vec<(Reader, String)> = match &part {
         // A `yield` whose name is the selector's too is named with its arm (9.2): the name alone is the selector.
@@ -1043,10 +1049,9 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
         }
     };
     match chosen.as_slice() {
-        // A place names a bound of a range only where a wire or a constant goes in: the wire of each bound is named as its entry of `layout`.
-        [] if matches!(&part, Part::Variadic(param, _) if is_range(edit, &statement, param)) => {
-            let named = to.rsplit_once('.').map_or(to.as_str(), |(bound, _)| bound);
-            let why = format!("no wire is named `{wire}`: the wire of each bound of a range is named by the range, `{from} -> {named}`");
+        [] if of_a_bound => {
+            let named = to.rsplit_once('.').map_or(to.as_str(), |(range, _)| range);
+            let why = format!("no wire is named `{wire}`: the wire of a bound of a range is named by the range, `{from} -> {named}`");
             Err(EditError::new("edit.unknown", why).of("wire"))
         }
         [] => Err(no_wire()),
