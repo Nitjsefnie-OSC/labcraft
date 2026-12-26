@@ -1974,7 +1974,7 @@ fn wire_groups(
     for routed in routes {
         for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
             let Some((row, &end)) = branch.last().and_then(|end| Some((rows.get(end)?, end))) else { continue };
-            if row.len() == 1 && row.contains_key(&wire) {
+            if row.len() == 1 {
                 continue;
             }
             let Some((_, &outermost)) = row.last_key_value() else { continue };
