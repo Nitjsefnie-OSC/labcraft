@@ -37,8 +37,15 @@ pub struct Dispatcher {
 }
 
 impl Dispatcher {
-    /// The commands this frame's key presses run with `active` focus, in press order.
-    pub fn dispatch(&mut self, input: &mut InputState, keymap: &Keymap, active: &craft_keymap::Active) -> Vec<Hit> {
+    /// The commands this frame's key presses run with `active` focus, in press order, among those that `accept` takes: a
+    /// press of another command stays in the events.
+    pub fn dispatch(
+        &mut self,
+        input: &mut InputState,
+        keymap: &Keymap,
+        active: &craft_keymap::Active,
+        accept: &dyn Fn(&CommandRef) -> bool,
+    ) -> Vec<Hit> {
         if let Some(latin) = input.keyboard_layout_is_latin() {
             self.layout.set_latin(Some(latin));
         }
@@ -84,7 +91,7 @@ impl Dispatcher {
                             continue;
                         }
                         let hit = self
-                            .press(&key, now, keymap, active)
+                            .press(&key, now, keymap, active, accept)
                             .map(|command| Hit { command, pasted: caused.as_ref().and_then(|(_, text)| text.clone()) });
                         if let Some((j, _)) = caused {
                             mark(&mut caused_taken, j, hit.is_some());
@@ -112,7 +119,7 @@ impl Dispatcher {
                         let (key, held) = clipboard_chord(&event, frame_mods);
                         // A focused text field copies and pastes on the plain chords itself.
                         let look = !is_plain_clipboard(key, held) || !active.typing;
-                        let hit = if look { self.press(&KeyInput::new(held).with_typed(key), now, keymap, active) } else { None };
+                        let hit = if look { self.press(&KeyInput::new(held).with_typed(key), now, keymap, active, accept) } else { None };
                         if let Some(command) = hit {
                             let pasted = if let Event::Paste(text) = &event { Some(text.clone()) } else { None };
                             hits.push(Hit { command, pasted });
@@ -149,9 +156,16 @@ impl Dispatcher {
         held
     }
 
-    fn press(&mut self, input: &KeyInput, now: f64, keymap: &Keymap, active: &craft_keymap::Active) -> Option<CommandRef> {
+    fn press(
+        &mut self,
+        input: &KeyInput,
+        now: f64,
+        keymap: &Keymap,
+        active: &craft_keymap::Active,
+        accept: &dyn Fn(&CommandRef) -> bool,
+    ) -> Option<CommandRef> {
         let press = Press { input, repeat: false, now, active, outer: &[] };
-        self.matcher.press(&self.layout, keymap, &press).map(|hit| hit.command)
+        self.matcher.press_where(&self.layout, keymap, &press, accept).map(|hit| hit.command)
     }
 }
 
