@@ -3720,6 +3720,431 @@ fn a_stacked_match_taller_has_its_last_arm_taller() {
     assert_eq!(arm_height(&sized, placed, 0), arm_height(&automatic, auto, 0));
 }
 
+// A free node beside the nodes that the file places (notation 2.1, "A partial `layout` section"): right of what it reads,
+// by a channel, over nothing. A place expected is the one of the entry, then the reaches and the channel of notation 2.2,
+// on the grid of 8 of the frame: a D of one value is 16 across and 16 high, its terminals 3 out of it.
+
+/// `y` reads the output of a loop.
+const AFTER_A_LOOP: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (y: f64) {
+    total = loop carry acc = x {
+        more = core.add(acc, 1.0)
+        done = core.gt(more, 5.0)
+        next acc = more
+        until done
+    }
+    y = core.neg(total)
+}
+";
+
+/// In the body of a loop, `z` reads a loop; `enough`, which reads `z`, has a constant left of its block.
+const IN_A_LOOP: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (y: f64) {
+    y = loop carry v = x {
+        total = loop carry acc = v {
+            more = core.add(acc, 1.0)
+            done = core.gt(more, 5.0)
+            next acc = more
+            until done
+        }
+        z = core.neg(total)
+        enough = core.gt(z, 9.0)
+        next v = z
+        until enough
+    }
+}
+";
+
+/// In an arm, `z` reads a loop.
+const IN_AN_ARM: &str = "labcraft 1
+
+use core
+
+fn main(x: f64, n: i64) -> (y: f64) {
+    y = match n {
+        0 => {
+            total = loop carry acc = x {
+                more = core.add(acc, 1.0)
+                done = core.gt(more, 5.0)
+                next acc = more
+                until done
+            }
+            z = core.neg(total)
+            yield z
+        }
+        _ => yield x
+    }
+}
+";
+
+/// Three nodes, each reading the one before it.
+const IN_A_ROW: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (y: f64) {
+    a = core.neg(x)
+    b = core.neg(a)
+    y = core.neg(b)
+}
+";
+
+/// `p` reads `a`; `q` reads `c`, in the column of `p`, and `r` reads `q`.
+const TWO_ROWS: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (p: f64, r: f64) {
+    a = core.neg(x)
+    c = core.neg(x)
+    p = core.neg(a)
+    q = core.neg(c)
+    r = core.neg(q)
+}
+";
+
+/// `p` and `q` read `a`; `s` reads nothing of them.
+const ONE_SOURCE: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (p: f64, q: f64, s: f64) {
+    a = core.neg(x)
+    p = core.neg(a)
+    q = core.neg(a)
+    s = core.neg(x)
+}
+";
+
+/// `t` reads `s`; `c` and `d`, in the column after that of `t`, read `b`.
+const A_LONGER_ROW: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (t: f64, c: f64, d: f64) {
+    a = core.neg(x)
+    b = core.neg(a)
+    c = core.neg(b)
+    d = core.neg(b)
+    s = core.neg(x)
+    t = core.neg(s)
+}
+";
+
+/// `y` reads two nodes, and runs after a third.
+const THREE_SOURCES: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (y: f64) {
+    a = core.neg(x)
+    b = core.neg(x)
+    c = core.neg(x)
+    y = core.add(a, b, after: c)
+}
+";
+
+/// `p` and `q` each read `a` and `b`, in the other order.
+const CROSSED: &str = "labcraft 1
+
+use core
+
+fn main(x: f64) -> (q: f64, p: f64) {
+    a = core.neg(x)
+    b = core.neg(x)
+    p = core.add(a, b)
+    q = core.sub(b, a)
+}
+";
+
+/// Four waits on the error chain, and `out` off it.
+const WAITS: &str = "labcraft 1
+
+use core
+use time
+
+fn main(a: f64, err: error = none) -> (out: f64, err: error) {
+    e1 = time.wait(1 ms, err: err)
+    e2 = time.wait(2 ms, err: e1)
+    e3 = time.wait(3 ms, err: e2)
+    e4 = time.wait(4 ms, err: e3)
+    out = core.neg(a)
+    err = e4
+}
+";
+
+/// A node of the error chain that reads one off it.
+const A_LATE_PAUSE: &str = "labcraft 1
+
+use core
+use time
+
+fn main(t: duration, err: error = none) -> (err: error) {
+    e1 = time.wait(1 ms, err: err)
+    pause = core.select(true, t, t)
+    e2 = time.wait(pause, err: e1)
+    e3 = time.wait(3 ms, err: e2)
+    err = e3
+}
+";
+
+/// A row of nodes longer than the error chain below it: `d`, a D of two values, 32 high, reaches down to 40 above the axis.
+const OVER_THE_CHAIN: &str = "labcraft 1
+
+use core
+use time
+
+fn main(x: f64, err: error = none) -> (d: f64, err: error) {
+    a = core.neg(x)
+    b = core.neg(a)
+    c = core.neg(b)
+    d = core.add(c, x)
+    e1 = time.wait(1 ms, err: err)
+    e2 = time.wait(2 ms, err: e1)
+    err = e2
+}
+";
+
+/// The programs above, each with nodes placed away from where the automatic placement puts them.
+const BESIDE_PLACED: [(&str, &str); 16] = [
+    (AFTER_A_LOOP, "node total at (400, 40)"),
+    (IN_A_LOOP, "node total at (400, 40)"),
+    (IN_AN_ARM, "node total at (400, 40)"),
+    (IN_A_ROW, "node a at (400, 40)"),
+    (IN_A_ROW, "node b at (97, 45)"),
+    (TWO_ROWS, "node a at (640, 40)\n    node c at (400, 40)"),
+    (TWO_ROWS, "node a at (88, 40)\n    node q at (300, 60)"),
+    (ONE_SOURCE, "node a at (400, 40)\n    node s at (440, 48)"),
+    // `c` and `d`, then `t`, go right to two places less than a block apart, `t` at the height of the upper of the two.
+    (A_LONGER_ROW, "node b at (400, 40)\n    node s at (416, 80)"),
+    (THREE_SOURCES, "node a at (300, 40)\n    node b at (200, 40)"),
+    (THREE_SOURCES, "node c at (400, 40)"),
+    (CROSSED, "node a at (400, 40)"),
+    (WAITS, "node e1 at (600, 90)"),
+    (WAITS, "node e2 at (600, 90)\n    node out at (700, 90)"),
+    (OVER_THE_CHAIN, "node e1 at (200, 120)"),
+    (A_LATE_PAUSE, "node pause at (600, 40)"),
+];
+
+/// Where the node `name` stands in its frame, as an entry of `layout` gives it, in hundredths.
+fn stands(drawing: &crate::Drawing, name: &str) -> (i64, i64) {
+    drawing.in_frame(drawing.placed.iter().position(|placed| placed.name == name).unwrap()).unwrap()
+}
+
+/// The first whole number of 8 from `x`, in hundredths.
+fn on_the_grid(x: i64) -> i64 {
+    (x + 799).div_euclid(800) * 800
+}
+
+/// The wires between two nodes of one body, as the source and the reader, whose reader is free and starts nearer to its
+/// source than the narrowest channel, or left of it, what each reaches across included.
+fn too_near(drawing: &crate::Drawing) -> Vec<(String, String)> {
+    let key = |node: &crate::routing::Standing| drawing.placed[node.placed.unwrap()].key.clone();
+    let mut found = Vec::new();
+    for routing in &drawing.routing {
+        for &(from, _, to, _) in routing.ends.iter().flatten() {
+            let (crate::routing::Anchor::Node(from), crate::routing::Anchor::Node(to)) = (from, to) else { continue };
+            let (from, to) = (&routing.nodes[from], &routing.nodes[to]);
+            if !to.fixed && to.x - to.left < from.x + from.width + from.right + 1600 {
+                found.push((key(from), key(to)));
+            }
+        }
+    }
+    found
+}
+
+/// The issue: a node that reads a loop placed by the file, and that has no entry, as Arrange on it alone leaves it.
+#[test]
+fn a_free_node_stands_right_of_the_loop_that_it_reads() {
+    let drawing = drawing_with_layout(AFTER_A_LOOP, "node total at (400, 40)");
+    let (total, y) = (placed_named(&drawing, "total"), placed_named(&drawing, "y"));
+    assert_eq!(stands(&drawing, "total"), (40_000, 4000));
+    assert!(y.x >= total.x + total.width + 1600, "`y` at {}, the loop ends at {}", y.x, total.x + total.width);
+}
+
+/// The rule over every program above: each free node a channel at least right of each node that feeds it, on the grid of
+/// its frame, and over no other node.
+#[test]
+fn a_free_node_stands_right_of_all_that_it_reads_and_covers_nothing() {
+    let mut wrong = Vec::new();
+    for (text, layout) in BESIDE_PLACED {
+        let drawing = drawing_with_layout(text, layout);
+        wrong.extend(too_near(&drawing).into_iter().map(|pair| (layout, "too near", pair)));
+        wrong.extend(covered(&drawing).into_iter().map(|pair| (layout, "one over the other", pair)));
+        for placed in drawing.placed.iter().filter(|placed| placed.at.is_none()) {
+            let (x, _) = stands(&drawing, &placed.name);
+            if x % 800 != 0 {
+                wrong.push((layout, "off the grid", (placed.key.clone(), x.to_string())));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// `b` after `a`, placed at 400: its block ends at 416, its terminal at 419, then the narrowest channel, 16, and the
+/// terminal of `b`, 3: 438, so 440 on the grid. `y`, after `b`, free too: 440 + 38, so 480.
+#[test]
+fn a_free_node_after_one_that_moved_moves_too() {
+    let drawing = drawing_with_layout(IN_A_ROW, "node a at (400, 40)");
+    assert_eq!((stands(&drawing, "b").0, stands(&drawing, "y").0), (44_000, 48_000));
+}
+
+/// The channel is the one of the automatic placement, wider than the narrowest here. Heights from the bottom of `a`, up
+/// negative: `a` gives its value at -8, and `b`, 24 above `a`, at -48. `p` stands lower, its first input level with `a`: it
+/// reads `a` at -8 and `b` at 8. `q`, 24 above `p`, reads `b` at -64 and `a` at -48. So the wire of `a` has a vertical
+/// segment from -8 to -48, and the wire of `b` one from -64 to 8: they overlap, so they stand 8 apart, with 8 on each side,
+/// a channel of 24 (notation 2.2, "Narrow channels"). `a` placed at 400 reaches 416 + 3; then 24, and the terminals of `p`
+/// and `q`, 3: 446, so 448 on the grid. The narrowest channel, 16, would give 438, so 440.
+#[test]
+fn a_free_node_keeps_the_channel_of_the_automatic_placement() {
+    let drawing = drawing_with_layout(CROSSED, "node a at (400, 40)");
+    assert_eq!((stands(&drawing, "p").0, stands(&drawing, "q").0), (44_800, 44_800));
+}
+
+/// `p` goes right of `a`; the others, which read nothing placed further right, keep their places: `q`, of the column of
+/// `p`, and `r`, of the column after it.
+#[test]
+fn a_free_node_that_reads_nothing_further_right_keeps_its_place() {
+    let automatic = drawing_with_layout(TWO_ROWS, "");
+    let drawing = drawing_with_layout(TWO_ROWS, "node a at (400, 40)");
+    assert_eq!(stands(&drawing, "p"), (44_000, stands(&automatic, "p").1));
+    for name in ["c", "q", "r"] {
+        assert_eq!(stands(&drawing, name), stands(&automatic, name), "{name}");
+    }
+}
+
+/// `p` and `q`, one over the other in their column, both go to 440, at the heights they had. When the file places `s` on
+/// the lower of the two, the lower node goes up, 24 above `s`, and the upper node goes up too, 24 above the lower node.
+#[test]
+fn nodes_that_moved_right_go_up_out_of_the_way_of_a_placed_one() {
+    let automatic = drawing_with_layout(ONE_SOURCE, "");
+    let alone = drawing_with_layout(ONE_SOURCE, "node a at (400, 40)");
+    for name in ["p", "q"] {
+        assert_eq!(stands(&alone, name), (44_000, stands(&automatic, name).1), "{name}");
+    }
+    let low = stands(&automatic, "p").1.max(stands(&automatic, "q").1);
+    let drawing = drawing_with_layout(ONE_SOURCE, &format!("node a at (400, 40)\n    node s at (440, {})", low / 100));
+    let (p, q) = (stands(&drawing, "p"), stands(&drawing, "q"));
+    assert_eq!((p.0, q.0), (44_000, 44_000));
+    assert_eq!((p.1.max(q.1), p.1.min(q.1)), (low - 4000, low - 8000));
+    assert_eq!(covered(&drawing), []);
+}
+
+/// `t` goes one column right, to the place of the upper of `c` and `d`, which the file does not place either: that one
+/// stays, and `t` goes 24 above it.
+#[test]
+fn a_node_that_moved_right_gives_way_to_a_free_one_that_did_not() {
+    let automatic = drawing_with_layout(A_LONGER_ROW, "");
+    let (c, d, t) = (stands(&automatic, "c"), stands(&automatic, "d"), stands(&automatic, "t"));
+    assert_eq!(t.1, c.1.min(d.1), "`t` at the height of the upper one");
+    // 38 from the block of `s` to that of its reader, on the grid.
+    let s = c.0 - 4000;
+    let drawing = drawing_with_layout(A_LONGER_ROW, &format!("node s at ({}, {})", s / 100, stands(&automatic, "s").1 / 100));
+    assert_eq!((stands(&drawing, "c"), stands(&drawing, "d")), (c, d));
+    assert_eq!(stands(&drawing, "t"), (c.0, t.1 - 4000));
+}
+
+/// How far the block of a wait of [`WAITS`] stands from the left of the one that feeds it, `width` across: its terminal,
+/// 3, the narrowest channel, 16, and what the box of its duration reaches left of it, 45.08 (worked out in
+/// `a_node_of_the_chain_under_a_placed_node_slides_right`).
+fn after_a_wait(width: i64) -> i64 {
+    width + 300 + 1600 + 4508
+}
+
+/// A node of the chain after one placed further right goes right of it, and those after it, along the axis; past a node off
+/// the chain that the file places there.
+#[test]
+fn a_node_of_the_chain_goes_right_of_the_placed_one_that_feeds_it() {
+    let automatic = drawing_with_layout(WAITS, "");
+    let (top, width) = (stands(&automatic, "e1").1, placed_named(&automatic, "e1").width);
+    let e2 = format!("node e2 at (600, {})", top / 100);
+    let drawing = drawing_with_layout(WAITS, &e2);
+    let third = on_the_grid(60_000 + after_a_wait(width));
+    assert_eq!(stands(&drawing, "e1"), stands(&automatic, "e1"));
+    assert_eq!(stands(&drawing, "e3"), (third, top));
+    assert_eq!(stands(&drawing, "e4"), (on_the_grid(third + after_a_wait(width)), top));
+    // `out`, a D of 16 whose terminal reaches 3, 8 into the block of `e3` across and down: `e3` clears it by the narrowest
+    // channel, its box included: 8 + 16 + 3 + 16 + 45.08 = 88.08, so 96 on the grid.
+    let drawing = drawing_with_layout(WAITS, &format!("{e2}\n    node out at ({}, {})", third / 100 + 8, top / 100 + 8));
+    assert_eq!(stands(&drawing, "e3"), (third + 9600, top));
+    assert_eq!(covered(&drawing), []);
+    assert!(drawing.warnings.is_empty(), "{:?}", drawing.warnings);
+}
+
+/// Two waits on the error chain, then a loop, which reaches higher than they do; and `out` off the chain.
+const UP_TO_A_LOOP: &str = "labcraft 1
+
+use core
+use time
+
+fn main(a: f64, err: error = none) -> (out: f64, err: error) {
+    e1 = time.wait(1 ms, err: err)
+    e2 = time.wait(2 ms, err: e1)
+    e3 = loop carry e = e2 {
+        next e = time.wait(3 ms, err: e)
+        until true
+    }
+    out = core.neg(a)
+    err = e3
+}
+";
+
+/// A placed node over the place of a node of the chain, above what that node reaches, sends it no further. `out`, 16 high,
+/// ends 8 above the block of `e2`. The loop, after them, reaches higher than `out` does: under its header, 24, and its
+/// margin, 16, it holds a wait as high as `e2`, on the same axis, so its top is 40 at least above that of `e2`.
+#[test]
+fn a_node_of_the_chain_stays_under_a_placed_node_that_does_not_cover_it() {
+    let automatic = drawing_with_layout(UP_TO_A_LOOP, "");
+    let (top, width) = (stands(&automatic, "e1").1, placed_named(&automatic, "e1").width);
+    assert!(stands(&automatic, "e3").1 <= top - 4000);
+    let second = on_the_grid(60_000 + after_a_wait(width));
+    let layout = format!("node e1 at (600, {})\n    node out at ({}, {})", top / 100, second / 100 + 8, top / 100 - 24);
+    let drawing = drawing_with_layout(UP_TO_A_LOOP, &layout);
+    assert_eq!(stands(&drawing, "e2"), (second, top));
+    assert_eq!(covered(&drawing), []);
+}
+
+/// The next node of the chain that the file places is a wall, for one free node before it and for two: when it stands 8
+/// nearer than what the last of them needs, each stops 8 before the place that the one before it asks for, and the narrowest
+/// channel is left before the wall. A wall that leaves no room moves nothing.
+#[test]
+fn a_node_of_the_chain_that_goes_right_stops_before_the_next_placed_one() {
+    let automatic = drawing_with_layout(WAITS, "");
+    let (top, width) = (stands(&automatic, "e1").1, placed_named(&automatic, "e1").width);
+    let second = on_the_grid(60_000 + after_a_wait(width));
+    let third = on_the_grid(second + after_a_wait(width));
+    let with_wall = |name: &str, x: i64| drawing_with_layout(WAITS, &format!("node e1 at (600, {0})\n    node {name} at ({x}, {0})", top / 100));
+    // To the unit above, as an entry is written.
+    let wall_after = |last: i64| (last - 800 + after_a_wait(width) + 99) / 100;
+    let one = with_wall("e3", wall_after(second));
+    assert_eq!(stands(&one, "e2"), (second - 800, top));
+    let two = with_wall("e4", wall_after(third));
+    assert_eq!((stands(&two, "e2").0, stands(&two, "e3").0), (second - 800, third - 800));
+    let none = with_wall("e3", 0);
+    assert_eq!(stands(&none, "e2").0, stands(&automatic, "e2").0);
+}
+
+/// A node of the chain that goes right under a free node off the chain sends it up. `a`, 24 above the block of `e1`, has its
+/// output 64 above the axis, and the row is straight up to `d`, whose first input is 8 below its top: `d`, 32 high, stands
+/// 40 above the axis. The block of `e2` reaches 32 above it: `d` goes 24 above that block, 16 up.
+#[test]
+fn a_free_node_goes_up_out_of_the_way_of_a_node_of_the_chain_that_went_right() {
+    let automatic = drawing_with_layout(OVER_THE_CHAIN, "");
+    let (e1, d) = (stands(&automatic, "e1"), stands(&automatic, "d"));
+    // `e1` as far left of `d` as puts `e2` in the column of `d`, to the unit below.
+    let at = (d.0 - after_a_wait(placed_named(&automatic, "e1").width)) / 100;
+    let drawing = drawing_with_layout(OVER_THE_CHAIN, &format!("node e1 at ({at}, {})", e1.1 / 100));
+    assert_eq!(stands(&drawing, "e2"), (d.0, e1.1));
+    assert_eq!(stands(&drawing, "d"), (d.0, d.1 - 1600));
+    assert_eq!(covered(&drawing), []);
+}
+
 // The height of a terminal of the frame (`input x at y`, `output x at y`, spec 11): a terminal that its entry places is at
 // that height, the others keep their order and stay a place (24) apart, and the frame holds them all. Expected heights are
 // those of the entries, and the rule of spec 11 for the others.
