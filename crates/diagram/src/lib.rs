@@ -1740,7 +1740,7 @@ fn conversions_into<'g>(graph: &'g Graph<'_>, body: usize) -> HashMap<graph::End
     for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
         if let Some(conversion) = graph.pills.get(&(body, index)).and_then(|pill| pill.conversion.as_deref()) {
             let into = found.entry(wire.to).or_default();
-            if !into.contains(&conversion) {
+            if into.is_empty() {
                 into.push(conversion);
             }
         }
