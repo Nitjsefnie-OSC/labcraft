@@ -1289,7 +1289,7 @@ impl Sizer {
             for (outside, &start) in outsides.iter().zip(&starts) {
                 let (width, half) = outside.size();
                 let end = start + width;
-                left = left.max(-start);
+                left = left.max(-starts.first().copied().unwrap_or(start));
                 shapes.extend(outside.shapes(family, start, y));
                 let Some(input) = input else {
                     // No terminal: its line goes to the edge.
