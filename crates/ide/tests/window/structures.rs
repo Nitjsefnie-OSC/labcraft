@@ -756,3 +756,42 @@ fn the_terminal_of_a_carry_changes_its_type() {
         assert_eq!(text_of(&harness, "/p/main.lcf"), before, "one step");
     }
 }
+
+/// A `match` held as the tool of the canvas when the question of an agent comes: Enter behind the question places no structure,
+/// and the file keeps its text. Without a question, the same keys write the `match`, an empty one (commands.md 9.6).
+#[test]
+fn enter_behind_a_question_places_no_structure_held_as_the_tool() {
+    use labcraft_ide::agents::{Asks, Question};
+    for asked in [false, true] {
+        let mut harness = on_h();
+        let at = unit(&harness, EMPTY);
+        click_at(&mut harness, at, Modifiers::NONE);
+        key(&mut harness, Key::Space);
+        // The first structure of the list.
+        key(&mut harness, Key::Enter);
+        if asked {
+            let question = Question {
+                id: 1,
+                client: "Claude Code".to_owned(),
+                signed: "Claude Code".to_owned(),
+                project: "/p".to_owned(),
+                asks: Asks::Connect,
+                seconds_left: 58,
+            };
+            harness.state_mut().ide.set_agent_questions(vec![question]);
+        }
+        steps(&mut harness, 4);
+        assert_eq!(says(&harness, "Claude Code wants to connect"), asked, "CONTROL: the question is open");
+        assert!(says(&harness, "match: click the first corner"), "CONTROL, a question in front: {asked}: the tool is held");
+        assert_eq!(text_of(&harness, path()), format!("{H}{LAYOUT}"), "CONTROL, a question in front: {asked}: nothing is written before Enter");
+        // At the pointer, at its default size: one Enter places the structure.
+        key(&mut harness, Key::Enter);
+        steps(&mut harness, 3);
+        if asked {
+            assert_eq!(text_of(&harness, path()), format!("{H}{LAYOUT}"), "Enter behind the question changed the file");
+        } else {
+            let line = "    #match_node: _ = match ? {\n        _ => {\n        }\n    }\n";
+            assert_eq!(without(&harness, line), H, "CONTROL: with no question, Enter writes the structure");
+        }
+    }
+}
