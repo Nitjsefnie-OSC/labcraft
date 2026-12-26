@@ -132,7 +132,8 @@ enum NodeInput {
 }
 
 impl NodeInput {
-    /// The input as an entry that numbers no place counts it: the elements of an array are one (spec 11).
+    /// The input as an entry that numbers no place counts it: the elements of an array are one (spec 11). An argument keeps its index, which
+    /// does not tell the arguments that fill one variadic parameter.
     fn unplaced(self) -> NodeInput {
         match self {
             NodeInput::Slot(Slot::Element(_)) => NodeInput::Slot(Slot::Element(0)),
@@ -517,8 +518,9 @@ impl<'e> OutputWires<'e> {
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):
     /// the node reads the value by that name, no entry with a terminal takes that wire to a node of the name, and the value reaches one
     /// input of the node in all, or exactly one without a name. Beside such an entry with a terminal, two entries could name one wire
-    /// (`LC5007`). With more inputs, the label could name several wires (`LC5006`). The elements of an array count as one input, as for
-    /// `check`. Each value of a variant or of a variadic parameter counts as its own, since the arguments of a call are not told apart here.
+    /// (`LC5007`). With more inputs, the label could name several wires (`LC5006`). The elements of an array count as one input. `check` also
+    /// counts one value given several times to a variant or to a variadic parameter as one wire. Which parameter an argument fills is not
+    /// asked here, so each argument counts, and such an entry stays at the output.
     fn ends_at(&self, found: &Found, value: Name, output: Name, node: &Loc) -> bool {
         let Some(wires) = found.named.get(&value) else { return false };
         let with_terminal = self.wires_with_terminal(found).get(&output);
