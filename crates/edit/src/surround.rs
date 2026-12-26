@@ -231,8 +231,9 @@ struct Before<'a> {
     in_selection: &'a dyn Fn(&Loc) -> bool,
     /// The names that the values of the nodes take inside, for those that become outputs.
     inner_names: HashMap<Name, Name>,
-    /// The error that enters a loop, and the carry that its readers read instead ([`read_carry`]).
-    carry: Option<(Name, Name)>,
+    /// The error that enters a loop, by its index among the values of `bindings`, and the carry that its readers read instead
+    /// ([`read_carry`]).
+    carry: Option<(usize, Name)>,
 }
 
 pub(crate) fn surround(
@@ -324,6 +325,8 @@ pub(crate) fn surround(
     let values = &bindings.values;
     let wires = if routed { bindings.wires(&function) } else { HashMap::new() };
     let mut read_inside: HashSet<Name> = HashSet::new();
+    // By their indices in `values`: a value bound inside the nodes can hide one from outside (R-3).
+    let mut values_read_inside: HashSet<usize> = HashSet::new();
     let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
     let mut held_values: HashSet<Name> = HashSet::new();
     let mut ends_inside = EndsInside::new();
@@ -390,6 +393,7 @@ pub(crate) fn surround(
                 let inner = if is_structure { start_inside(loc.index)..start_inside(loc.index + 1) } else { 0..0 };
                 wire_reads.nodes.insert(statement.id, (place, inner));
             }
+            values_read_inside.extend(reads.iter().filter_map(|(name, seen_in)| bindings.read(*name, seen_in)));
             read_inside.extend(reads.into_iter().map(|(name, _)| name));
             held_values.extend(scope::targets(statement));
             held_values.extend(statement.label.map(|label| label.name));
@@ -500,17 +504,17 @@ pub(crate) fn surround(
         })
         .map(|(index, _)| index)
         .collect();
-    let mut entering: Vec<Value> = Vec::new();
-    for value in values {
-        if !read_inside.contains(&value.name) || entering.iter().any(|known| known.name == value.name) {
+    let mut entering: Vec<(usize, Name)> = Vec::new();
+    for (id, value) in values.iter().enumerate() {
+        if !values_read_inside.contains(&id) {
             continue;
         }
         let made_inside = match &value.bound {
             Bound::Line(loc, _) | Bound::Head(loc, _) => in_selection(loc),
             Bound::Input => false,
         };
-        if !made_inside && scope::sees(&function, value, &frame) && type_of(value).kind == TypeKind::Error {
-            entering.push(value.clone());
+        if !made_inside && type_of(value).kind == TypeKind::Error {
+            entering.push((id, value.name));
         }
     }
     let chain_in = match (entering.as_slice(), leaving.as_slice()) {
@@ -518,7 +522,7 @@ pub(crate) fn surround(
             if let Some(output) = outputs.get_mut(*out) {
                 output.chain = true;
             }
-            Some(one.name)
+            Some(*one)
         }
         _ => None,
     };
@@ -580,7 +584,7 @@ pub(crate) fn surround(
         }
     }
     let carry_name = chain_in.map(|_| fresh("err", &chosen));
-    fill(edit, &mut structure, arm, statements, &outputs, chain_in, carry_name.as_deref())?;
+    fill(edit, &mut structure, arm, statements, &outputs, chain_in.map(|(_, name)| name), carry_name.as_deref())?;
     let body = scope::body_mut(edit.body_function_mut()?, &frame).ok_or_else(|| EditError::internal("a frame that went"))?;
     let at = at.min(body.statements.len());
     body.statements.insert(at, structure);
@@ -604,7 +608,7 @@ pub(crate) fn surround(
         .zip(carry_name.as_deref())
         .filter(|_| matches!(given.kind, StructureKind::For | StructureKind::Loop))
         .map(|(error, carry)| (error, edit.intern(carry)));
-    if let Some((error, carry)) = carry {
+    if let Some(((_, error), carry)) = carry {
         read_carry(edit, judge, &inner_body, error, carry)?;
     }
     // A structure that reads what its own nodes make would close a cycle (spec 5.2).
@@ -648,7 +652,7 @@ pub(crate) fn surround(
         frame: &frame,
         in_selection: &in_selection,
         inner_names,
-        carry,
+        carry: carry.map(|((error, _), carry)| (error, carry)),
     };
     // The entries counted in the new frame: they move together when the structure does and its nodes must not.
     let mut held = rewrite_layout(edit, judge, &before, &entries, corner)?;
@@ -1235,8 +1239,9 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                             continue;
                         }
                         let by_after = waits && input.is_some_and(|input| edit.text(input) == "after");
-                        // What reads the error reads the carry now, by a second name too; what waits for it does not.
-                        let carry = before.carry.filter(|(error, _)| *error == start).map(|(_, carry)| carry);
+                        // What reads the error reads the carry now, by a second name too; what waits for it does not. A value that hides
+                        // the error under the same name (R-3) keeps its entries.
+                        let carry = before.carry.filter(|(error, _)| value == Some(*error)).map(|(_, carry)| carry);
                         if carry.is_some() && !reads && has(None, false) && !by_after && crossing != Some(start) {
                             continue;
                         }
@@ -1283,17 +1288,20 @@ fn enters_by_its_name(function: &labcraft_graph::Function, loc: &Loc, name: Name
     })
 }
 
-/// In the body `inner` of a loop, the nodes that read the error that came in read the carry.
+/// In the body `inner` of a loop, the nodes that read the error that came in read the carry. A value bound in `inner` or deeper, by a line
+/// or at a head, can hide that error under the same name: the nodes that read the value keep it (R-3).
 fn read_carry(edit: &mut Edit, judge: &dyn Judge, inner: &[scope::Step], error: Name, carry: Name) -> Result<(), EditError> {
-    let places: Vec<(Loc, Slot)> = value_places(edit, judge, edit.body_function()?, |name, _| name == error)
-        .into_iter()
-        .filter(|(loc, _)| loc.body.starts_with(inner))
-        .flat_map(|(loc, read)| read.into_iter().map(move |(slot, _)| (loc.clone(), slot)))
-        .collect();
+    let bindings = Bindings::of(scope::values(edit.body_function()?));
+    let came_in = |id: usize| bindings.values.get(id).is_some_and(|value| value.seen_in.len() < inner.len());
+    let places = value_places(edit, judge, edit.body_function()?, |name, seen_in| {
+        name == error && seen_in.starts_with(inner) && bindings.read(name, seen_in).is_some_and(came_in)
+    });
     let function = edit.body_function_mut()?;
-    for (loc, slot) in places {
-        if let Some(operand) = scope::statement_mut(function, &loc).and_then(|statement| operand_mut(statement, slot)) {
-            rename_read(operand, error, carry);
+    for (loc, read) in places {
+        for (slot, _) in read {
+            if let Some(operand) = scope::statement_mut(function, &loc).and_then(|statement| operand_mut(statement, slot)) {
+                rename_read(operand, error, carry);
+            }
         }
     }
     Ok(())

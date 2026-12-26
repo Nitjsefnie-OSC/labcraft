@@ -352,6 +352,58 @@ fn a_node_surrounded_in_an_arm_reads_the_line_that_hides_an_input() {
     );
 }
 
+/// Commands.md 9.6, "The error chain": the nodes that read the error that enters read the carry. The `e1` that an arm, a pattern, a carry or
+/// an `in` clause binds is another value, which hides that error (R-3): the nodes that read this `e1` do not read the carry. A clause reads outside its body.
+#[test]
+fn a_value_that_hides_the_error_that_enters_a_loop_is_not_the_carry() {
+    let judge = typed(&["e1", "e2", "e3"].map(|name| (name, TypeKind::Error)));
+    let program = |lines: &str| {
+        format!("use visa\n\nfn f(r: string, es: [error], ok: bool) -> (err: error) {{\n    s, e1 = visa.open(r)\n{lines}    err = e2\n}}\n")
+    };
+    for node in [
+        "e2 = match ok {\n    true => {\n        t, e1 = visa.open(r)\n        e3 = visa.close(t, err: e1)\n        yield e3\n    }\n    false => yield ENTERS\n}\n",
+        "e2 = handle ENTERS {\n    ok => yield none\n    _(e1) => {\n        e3 = visa.close(s, err: e1)\n        yield e3\n    }\n}\n",
+        "e2 = loop carry e1 = ENTERS {\n    e3 = visa.close(s, err: e1)\n    next e1 = e3\n    until true\n}\n",
+        "e2 = for e1 in es, carry e = ENTERS {\n    e3 = g(e1, e)\n    next e = e3\n}\n",
+    ] {
+        let indented = |by: &str| node.lines().map(|line| format!("{by}{line}\n")).collect::<String>();
+        let before = program(&indented("    ").replace("ENTERS", "e1"));
+        let inside = indented("        ").replacen("e2 =", "e2_2 =", 1).replace("ENTERS", "err2");
+        for (op, head, until) in loops(&["e2"], "carry err2 = e1") {
+            gives_with(&judge, &before, op, &program(&format!("    e2 = {head} {{\n{inside}        next err2 = e2_2\n{until}    }}\n")));
+        }
+    }
+}
+
+/// Commands.md 9.6, "The error chain": no error enters when the nodes read only an `e1` of their own, which hides the one outside (R-3). A
+/// loop then gives a `collect`, and the other arm of a `match` a hole. The line of `e2` waits for no line, so it comes before that of `s`, by
+/// name (spec 5.2).
+#[test]
+fn an_error_that_a_value_inside_hides_does_not_enter() {
+    let kinds = ["e1", "e2", "e3"].map(|name| (name, TypeKind::Error));
+    let program =
+        |lines: &str| format!("use visa\n\nfn f(r: string, ok: bool) -> (err: error) {{\n{lines}    s, e1 = visa.open(r)\n    err = e2\n}}\n");
+    let node = |by: &str, name: &str| {
+        format!(
+            "{by}{name} = match ok {{\n{by}    true => {{\n{by}        t, e1 = visa.open(r)\n{by}        e3 = visa.close(t, err: e1)\n{by}        yield e3\n{by}    }}\n{by}    false => yield none\n{by}}}\n"
+        )
+    };
+    let before = program(&node("    ", "e2"));
+    for (op, head, until) in loops(&["e2"], "") {
+        let inside = node("        ", "e2_2");
+        gives_with(&typed(&kinds), &before, op, &program(&format!("    e2 = {head} {{\n{inside}        collect e2_2\n{until}    }}\n")));
+    }
+    let inside = node("            ", "e2_2");
+    gives_with(
+        &typed(&[&kinds[..], &[("ok", TypeKind::Bool)]].concat()),
+        &before,
+        with_selector(surround(StructureKind::Match, &["e2"]), "ok"),
+        &program(&format!(
+            "    e2 = match ok {{\n        true => {{\n{inside}            yield e2_2\n        }}\n        false => yield ?\n    }}\n"
+        )),
+    );
+}
+
 /// [`Typed`], which knows no type of a value that a line makes while the line is 0: the check gives lines only to a file
 /// whose lines are in canonical order (`Edit::lines` is empty otherwise).
 struct Unlined(Typed);
@@ -998,6 +1050,31 @@ fn a_route_from_an_input_that_has_the_name_of_an_output_keeps_the_name() {
         "use visa\n\nfn f(r: string, ok: bool, err: error) -> (err: error) {\n    err = match ok {\n        true => {\n            _, e = visa.open(r, err: err)\n            yield e\n        }\n        false => yield err\n    }\n}\n\nlayout {\n    wire err -> e via (24, 40)\n}\n",
         surround(StructureKind::Loop, &["err"]),
         "use visa\n\nfn f(r: string, ok: bool, err: error) -> (err: error) {\n    err = loop carry err2 = err {\n        value = match ok {\n            true => {\n                _, e = visa.open(r, err: err2)\n                yield e\n            }\n            false => yield err2\n        }\n        next err2 = value\n        until ?\n    }\n}\n\nlayout {\n    wire err2 -> e via (24, 40)\n}\n",
+    );
+}
+
+/// Spec R-3 and 11: the `e1` of the first arm hides the error that enters, so `e1 -> e3`, into the node that reads it, stays, and so does
+/// `e1 -> h.e1`, into the structure that reads it. `e1 -> e2`, to the `yield` of the other arm, starts at the error that enters: it names
+/// the carry.
+#[test]
+fn a_route_from_a_value_that_hides_the_error_that_enters_keeps_its_name() {
+    let judge = typed(&["e1", "e2", "e3"].map(|name| (name, TypeKind::Error)));
+    let program = |lines: &str, entries: &str| {
+        format!(
+            "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {{\n    s, e1 = visa.open(r)\n{lines}    err = e2\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    gives_with(
+        &judge,
+        &program(
+            "    e2 = match ok {\n        true => {\n            t, e1 = visa.open(r)\n            e3 = visa.close(t, err: e1)\n            h = match ok {\n                true => yield e1\n                false => yield e3\n            }\n            yield h\n        }\n        false => yield e1\n    }\n",
+            "    wire e1 -> e2 via (100, 150)\n    wire e1 -> e3 via (24, 40)\n    wire e1 -> h.e1 via (24, 72)\n",
+        ),
+        surround(StructureKind::Loop, &["e2"]),
+        &program(
+            "    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                t, e1 = visa.open(r)\n                e3 = visa.close(t, err: e1)\n                h = match ok {\n                    true => yield e1\n                    false => yield e3\n                }\n                yield h\n            }\n            false => yield err2\n        }\n        next err2 = e2_2\n        until ?\n    }\n",
+            "    wire e1 -> e3 via (24, 40)\n    wire e1 -> h.e1 via (24, 72)\n    wire err2 -> e2_2 via (100, 150)\n",
+        ),
     );
 }
 
