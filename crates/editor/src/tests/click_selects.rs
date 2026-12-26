@@ -266,6 +266,57 @@ fn a_notch_is_selected_alone() {
     assert!(held.canvas.notch_focus.is_none(), "a new drawing");
 }
 
+/// The notch of a loop, selected by a click, holds nothing that Delete removes: the wires of its value outside the loop stay, whatever
+/// name their readers use. The second click starts a wire from the notch, and Delete gives up that wire alone.
+#[test]
+fn a_notch_of_a_loop_holds_nothing_that_delete_removes() {
+    // The structure and the value whose notch is clicked, in a program where a node outside that structure reads the value too.
+    let rows = [
+        (
+            "a `for`",
+            ("y", "x"),
+            "(x: f64, xs: [f64]) -> (y: [f64], z: f64)",
+            "    y = for i in xs {\n        t = core.add(i, x)\n        collect t\n    }\n    z = core.abs(x)\n",
+        ),
+        (
+            "a `loop`",
+            ("y", "x"),
+            "(x: f64) -> (y: f64, z: f64)",
+            "    y = loop carry c = 0.0 {\n        s = core.add(c, x)\n        done = core.ge(s, 10.0)\n        next c = s\n        until done\n    }\n    z = core.abs(x)\n",
+        ),
+        (
+            "a `for` in a `for`, a value of the outer one",
+            ("b", "i"),
+            "(xs: [f64]) -> (y: [f64], z: [f64])",
+            "    y, z = for i in xs {\n        a = core.abs(i)\n        b = for j in xs {\n            t = core.add(i, j)\n            last t\n        }\n        collect a\n        collect b\n    }\n",
+        ),
+        (
+            "a value read outside by a second name",
+            ("y", "x"),
+            "(x: f64, xs: [f64]) -> (y: [f64], z: f64)",
+            "    m = x\n    y = for i in xs {\n        t = core.add(i, x)\n        collect t\n    }\n    z = core.abs(m)\n",
+        ),
+    ];
+    let mut removed = Vec::new();
+    for (what, (structure, value), signature, body) in rows {
+        let drawn = drawn_with_limits(signature, body);
+        let placed = drawn.placed.iter().position(|placed| placed.name == structure);
+        let notch = drawn.ports.iter().position(|port| port.notch && port.name == value && port.placed == placed);
+        let at = notch.map(|notch| wiring::centre(&drawn.ports[notch])).unwrap_or_else(|| panic!("{what}: no notch of `{value}`"));
+        let mut held = Held::new(&drawn, ClickTerminal::SelectThenWire);
+        held.tap(at, 1.0);
+        assert!(held.canvas.port_focus == notch && held.one_selected(), "{what}: {:?}, {:?}", held.canvas.port_focus, held.shown.selection);
+        removed.push((what, "selected", held.canvas.wires_of_terminal(None)));
+        held.tap(at, 2.0);
+        assert_eq!(held.canvas.wiring.as_ref().map(|wiring| wiring.from), notch, "{what}: the second click starts a wire");
+        if held.canvas.give_up_wire() {
+            removed.push((what, "its wire given up", held.canvas.wires_of_terminal(None)));
+        }
+    }
+    removed.retain(|(_, _, wires)| !wires.is_empty());
+    assert!(removed.is_empty(), "{removed:#?}");
+}
+
 /// A new drawing lets a terminal clicked go, whatever stands at its place in it: no other terminal takes its ring, which
 /// Delete would empty.
 #[test]

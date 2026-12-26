@@ -147,20 +147,31 @@ fn a_click_on_a_terminal_then_on_another_wires_only_on_wire() {
     assert_eq!(text_of(&harness, "/p/main.lcf"), MAIN.replace("y = core.add(a, 1.0)", "y = core.add(?, 1.0)"));
 }
 
-/// A first click on the notch of a value selects it alone: Delete removes neither the structure nor the wire under it.
+/// A first click on the notch of a value selects it alone: Delete removes neither the structure nor the wire under it, nor the wire of
+/// `x` to `z`, outside the `for`. A second click starts a wire, which Delete gives up, and the text stays too.
 #[test]
 fn delete_on_a_notch_selected_writes_nothing() {
-    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    y = match on {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield 0.0\n    }\n}\n";
-    let mut harness = harness(fake_with(&[("/p/main.lcf", text)]));
-    steps(&mut harness, 4);
-    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
-    let to_screen = screen_of(&harness, "a", "a, core.abs");
-    let notch = drawing.ports.iter().find(|port| port.input && !port.frame && port.name.is_empty() && port.caption == "x").unwrap();
-    click_at(&mut harness, to_screen(egui::pos2(notch.x as f32, notch.y as f32) / 100.0), egui::Modifiers::NONE);
-    shot(&mut harness, "notch-selected");
-    let selected = selection(&harness);
-    assert!(selected.nodes.is_empty() && selected.wires.is_empty(), "{selected:?}");
-    harness.key_press(egui::Key::Delete);
-    steps(&mut harness, 4);
-    assert_eq!(text_of(&harness, "/p/main.lcf"), text);
+    let of_a_match = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64) {\n    y = match on {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield 0.0\n    }\n}\n";
+    let of_a_for = "labcraft 1\n\nuse core\n\nfn main(x: f64, xs: [f64]) -> (y: [f64], z: f64) {\n    y = for i in xs {\n        t = core.add(i, x)\n        collect t\n    }\n    z = core.abs(x)\n}\n";
+    // The notch of a loop takes the focus of a terminal, that of a `match` does not.
+    for (text, node, label, focus) in [(of_a_match, "a", "a, core.abs", None), (of_a_for, "z", "z, core.abs", Some(("x".to_owned(), false)))] {
+        for clicks in [1, 2] {
+            let mut harness = harness(fake_with(&[("/p/main.lcf", text)]));
+            steps(&mut harness, 4);
+            let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+            let to_screen = screen_of(&harness, node, label);
+            let notch = drawing.ports.iter().find(|port| port.input && !port.frame && port.name.is_empty() && port.caption == "x").unwrap();
+            for _ in 0..clicks {
+                click_at(&mut harness, to_screen(egui::pos2(notch.x as f32, notch.y as f32) / 100.0), egui::Modifiers::NONE);
+            }
+            shot(&mut harness, &format!("notch-of-{node}-clicked-{clicks}"));
+            let selected = selection(&harness);
+            assert!(selected.nodes.is_empty() && selected.wires.is_empty() && selected.terminals.is_empty(), "{selected:?}");
+            let (canvas, _) = harness.state_mut().ide.shown_canvas("main").unwrap();
+            assert_eq!((canvas.port_focus(), canvas.wiring_by_clicks()), (focus.clone(), clicks == 2), "{label}, {clicks} clicks");
+            harness.key_press(egui::Key::Delete);
+            steps(&mut harness, 4);
+            assert_eq!(text_of(&harness, "/p/main.lcf"), text, "{label}, {clicks} clicks");
+        }
+    }
 }
