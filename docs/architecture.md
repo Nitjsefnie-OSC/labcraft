@@ -2256,19 +2256,19 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   one without a name fills. When an entry can mean several nodes of one name, `Namesakes` (`bindings.rs`) finds the one
   where it ends, for a label, for `structure.surround` and for `function.extract`. It counts the wires of all these nodes,
   as `wire_entry` of `check` does (`declare/body/sections.rs`), and the two change together. Outside the cases above, an
-  entry ends at the only one of these nodes that reads its value, or else at the node of the one wire that it matches, and
-  at none when it matches several. Nodes can hold one another, and one wire can have many names, so each reading of the
-  entries (one `OutputWires`) has one budget for `Namesakes`, by the size of the file. Past it, no further entry is given
-  a node: a label moves none of those left, and `structure.surround` and `function.extract` take them for entries that end
-  elsewhere. So a copy, a paste and a label stay near linear in the size of the file. What a node reads, and the value
-  that a `wire` entry carries, are asked of the values (`Bindings::read`, R-3). A name decides only where the reader sees
-  no value of it, or where a line `v = w` that goes gave a wire that name; in a copy, it also picks the entries that the
-  text written is asked about. One list of what the nodes read from outside gives the holes of a copy and the inputs of
-  `function.extract`, which shares `clip` with the copy. The text written is asked whether a wire is left for an entry
-  (`Namesakes::designated`): by a copy and a paste, for an entry whose value is not one that they bind where its reader
-  sees the name, and by `function.extract` for each `wire` entry, since the new function has other outputs, and errors
-  with other names. The reads of a wire are paid from the budget for each of its names, before they are walked, and past
-  the budget the entry stays.
+  entry ends at the only one of these nodes that reads its value, or else at the node of the one wire that it matches,
+  and at none when it matches several. Nodes can hold one another, many bodies can bind one name, and one wire can have
+  many names, so each reading of the entries (one `OutputWires`) has one budget for `Namesakes`, by the size of the
+  file. Past it, no further entry is given a node: a label moves none of those left, and `structure.surround` and
+  `function.extract` take them for entries that end elsewhere. So a copy, a paste and a label stay near linear in the
+  size of the file. What a node reads, and the value that a `wire` entry carries, are asked of the values
+  (`Bindings::read`, R-3). A name decides only where the reader sees no value of it, or where a line `v = w` that goes
+  gave a wire that name; in a copy, it also picks the entries that the text written is asked about. One list of what the
+  nodes read from outside gives the holes of a copy and the inputs of `function.extract`, which shares `clip` with the
+  copy. The text written is asked whether a wire is left for an entry (`Namesakes::designated`): by a copy and a paste,
+  for an entry whose value is not one that they bind where its reader sees the name, and by `function.extract` for each
+  `wire` entry, since the new function has other outputs, and errors with other names. The reads of a wire are paid from
+  the budget for each of its names, before they are walked, and past the budget the entry stays.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it
