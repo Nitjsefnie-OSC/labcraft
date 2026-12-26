@@ -1,0 +1,84 @@
+# OSC: the time and the peak memory of a drawing with many `wire` entries whose readers share a name, by the code of `main` and by a branch,
+# on one runner. No leg asserts a time: read the TIME lines of the log.
+name: OSC time of 961
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build both
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/after"
+        git fetch -q https://github.com/corail-labs/labcraft '${{ inputs.base_ref }}'
+        git checkout -q '${{ inputs.base_ref }}'
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/before"
+    - name: Time
+      shell: bash
+      run: |
+        set -uo pipefail
+        cat > "$RUNNER_TEMP/make.py" <<'PY'
+        import os, sys
+        root = sys.argv[1]
+        def program(name, params, arms, entries):
+            os.makedirs(f"{root}/{name}")
+            body = "".join(f"        {label} => {{\n" + "".join(f"            {line}\n" for line in lines) + "        }\n" for label, lines in arms)
+            layout = "".join(f"    wire {entry} via (16, 8)\n" for entry in entries)
+            text = f"labcraft 1\n\nuse core\n\nfn main({params}) -> (y: f64) {{\n    y = match n {{\n{body}    }}\n}}\n\nlayout {{\n{layout}}}\n"
+            open(f"{root}/{name}/main.lcf", "w").write(text)
+        n = 2000
+        label = lambda k: str(k) if k < n - 1 else "_"
+        # One entry for the node `t` of each arm, each of a value of its own: every entry names one wire.
+        own = [(label(k), [f"w{k:05} = core.abs(x)", f"t = core.add(w{k:05}, 1)", "yield t"]) for k in range(n)]
+        program("each", "x: f64, n: i64", own, [f"w{k:05} -> t.a" for k in range(n)])
+        # The same nodes with no entry: the time of the rest of the drawing.
+        program("none", "x: f64, n: i64", own, [])
+        # `x` goes to the `t` of each arm, and 20,000 entries name it: as many wires as arms for each entry.
+        same = [(label(k), ["t = core.add(x, 1)", "yield t"]) for k in range(n)]
+        program("ambiguous", "x: f64, n: i64", same, ["x -> t.a"] * 20000)
+        program("no-input", "x: f64, n: i64", same, [f"x -> t.q{k:05}" for k in range(20000)])
+        PY
+        python3 "$RUNNER_TEMP/make.py" "$RUNNER_TEMP/p"
+        for name in none each ambiguous no-input; do
+          for side in before after; do
+            timeout 300 "$RUNNER_TEMP/$side" check "$RUNNER_TEMP/p/$name" > "$RUNNER_TEMP/log" 2>&1
+            printf 'CHECK %s %s: exit %s, %s\n' "$name" "$side" "$?" "$(tail -c 200 "$RUNNER_TEMP/log" | tr '\n' ' ')"
+          done
+          for turn in 1 2 3; do
+            for side in before after; do
+              /usr/bin/time -f '%e s, %M KiB' -o "$RUNNER_TEMP/used" timeout 300 "$RUNNER_TEMP/$side" diagram --svg --out "$RUNNER_TEMP/out/$side/$name" "$RUNNER_TEMP/p/$name" > "$RUNNER_TEMP/log" 2>&1
+              code=$?
+              printf 'TIME %s %s turn %s: %s, exit %s, %s\n' "$name" "$side" "$turn" "$(tail -n 1 "$RUNNER_TEMP/used")" "$code" "$(head -c 160 "$RUNNER_TEMP/log" | tr '\n' ' ')"
+            done
+          done
+          cmp -s "$RUNNER_TEMP/out/before/$name/main.svg" "$RUNNER_TEMP/out/after/$name/main.svg" && echo "SAME $name" || echo "DIFFERS $name"
+        done
