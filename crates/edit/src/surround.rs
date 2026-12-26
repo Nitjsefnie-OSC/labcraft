@@ -19,7 +19,7 @@ use crate::fragment;
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Labelled, Look, designate, designate_new, designation, pick_place, point_of, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename, taken_for_a_value};
+use crate::names::{fresh, rename_reads, taken_for_a_value};
 use crate::places::{Slot, operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
@@ -92,7 +92,9 @@ struct Output {
     rank: usize,
     target: usize,
     /// The name that it takes inside.
-    inner: String,
+    inner: Name,
+    /// Whether it is the output of an input of its name (R-2), so that the nodes that read that name read the input.
+    named_as_an_input: bool,
     /// It carries the error chain out (9.6).
     chain: bool,
 }
@@ -462,8 +464,9 @@ pub(crate) fn surround(
             }
             // The value inside: a suffix, or the name of its node when it was bound to an output (notation 2.4).
             let inner = if bound_to_output { node_name_of(edit, judge, &function, &value, &chosen) } else { fresh(edit.text(*name), &chosen) };
-            chosen.insert(inner.clone());
-            outputs.push(Output { name: *name, rank, target, inner, chain: false });
+            let named_as_an_input = scope::binds_the_output_of_an_input(&function, &value);
+            outputs.push(Output { name: *name, rank, target, inner: edit.intern(&inner), named_as_an_input, chain: false });
+            chosen.insert(inner);
         }
     }
     // The type of a value for the error chain. A file not in canonical order has no lines (`Edit::lines`): the judge is then
@@ -584,16 +587,18 @@ pub(crate) fn surround(
     let structure_loc = Loc { body: frame.clone(), index: at };
     let inner_body = structure_loc.sub(arm);
 
-    // Inside, the values take their names, and in a loop the error that came in is the carry.
+    // Inside, the nodes read the values by the names that the values took, and in a loop the error that came in as the carry.
     for output in &outputs {
-        let value = Value {
-            name: output.name,
-            bound: Bound::Line(Loc { body: inner_body.clone(), index: output.rank }, output.target),
-            seen_in: inner_body.clone(),
-        };
-        let inner = edit.intern(&output.inner);
-        rename(edit, judge, &value, inner)?;
-        edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(output.name).to_owned(), to: output.inner.clone() });
+        if !output.named_as_an_input {
+            let value = Value {
+                name: output.name,
+                bound: Bound::Line(Loc { body: inner_body.clone(), index: output.rank }, output.target),
+                seen_in: inner_body.clone(),
+            };
+            rename_reads(edit, judge, &value, output.inner)?;
+        }
+        let (from, to) = (edit.text(output.name).to_owned(), edit.text(output.inner).to_owned());
+        edited.renamed.push(Renamed { file: edit.path.clone(), from, to });
     }
     let carry = chain_in
         .zip(carry_name.as_deref())
@@ -630,7 +635,7 @@ pub(crate) fn surround(
 
     // The layout: the nodes counted in the new frame, their sizes and the routes between them kept, with the names that the
     // values took inside, the routes that cross the edge gone. No entry changed since the nodes left their frame.
-    let inner_names: HashMap<Name, Name> = outputs.iter().filter_map(|output| Some((output.name, edit.names.find(&output.inner)?))).collect();
+    let inner_names: HashMap<Name, Name> = outputs.iter().map(|output| (output.name, output.inner)).collect();
     let before = Before {
         function: &function,
         bindings: &bindings,
@@ -1056,17 +1061,25 @@ fn arm_of(edit: &Edit, structure: &Statement, given: &Given) -> Result<usize, Ed
 }
 
 /// Puts the nodes in the arm `arm` (or the body of a loop), and makes the outputs: its targets, and for each the `yield`
-/// of each arm, or the `collect` of a loop; the error chain through the other arms, or through a carry.
+/// of each arm, or the `collect` of a loop; the error chain through the other arms, or through a carry. The value that gives an
+/// output takes its name inside in its own line and in that `yield`, `collect` or `next`, not yet where the nodes read it.
 fn fill(
     edit: &mut Edit,
     structure: &mut Statement,
     arm: usize,
-    statements: Vec<Statement>,
+    mut statements: Vec<Statement>,
     outputs: &[Output],
     chain_in: Option<Name>,
     carry: Option<&str>,
 ) -> Result<(), EditError> {
     let path = |edit: &mut Edit, name: Name| Operand::Path(Path { id: edit.id(), first: name, rest: Box::new([]) });
+    for output in outputs {
+        if let Some(StatementKind::Binding { targets, .. }) = statements.get_mut(output.rank).map(|statement| &mut statement.kind)
+            && let Some(Target::Name(_, name)) = targets.get_mut(output.target)
+        {
+            *name = output.inner;
+        }
+    }
     let mut targets: Vec<Target> = Vec::new();
     match &mut structure.kind {
         StatementKind::Binding { value: armed @ (Rhs::Match(_) | Rhs::Handle(_) | Rhs::Events(_)), .. } => {
@@ -1077,7 +1090,7 @@ fn fill(
                 let mut values = Vec::with_capacity(outputs.len());
                 for output in outputs {
                     let value = if rank == arm {
-                        path(edit, output.name)
+                        path(edit, output.inner)
                     } else if let (true, Some(error)) = (output.chain, chain_in) {
                         path(edit, error)
                     } else {
@@ -1104,7 +1117,7 @@ fn fill(
                         comments: Attached::default(),
                         kind: ClauseKind::Carry(Carry { id: edit.id(), name: carry, ty: None, value }),
                     });
-                    let next = path(edit, output.name);
+                    let next = path(edit, output.inner);
                     lines.push(Statement {
                         id: edit.id(),
                         comments: Attached::default(),
@@ -1113,7 +1126,7 @@ fn fill(
                     });
                 } else {
                     targets.push(Target::Name(edit.id(), output.name));
-                    let value = path(edit, output.name);
+                    let value = path(edit, output.inner);
                     lines.push(Statement {
                         id: edit.id(),
                         comments: Attached::default(),
@@ -1279,13 +1292,6 @@ fn read_carry(edit: &mut Edit, judge: &dyn Judge, inner: &[scope::Step], error: 
         .collect();
     let function = edit.body_function_mut()?;
     for (loc, slot) in places {
-        // The `next` of the carry gives the error that leaves: it is not read from the carry.
-        let is_next = scope::statement(function, &loc).is_some_and(|statement| {
-            matches!(&statement.kind, StatementKind::Binding { targets, .. } if targets.iter().any(|target| matches!(target, Target::Next(_, name) if *name == carry)))
-        });
-        if is_next {
-            continue;
-        }
         if let Some(operand) = scope::statement_mut(function, &loc).and_then(|statement| operand_mut(statement, slot)) {
             rename_read(operand, error, carry);
         }

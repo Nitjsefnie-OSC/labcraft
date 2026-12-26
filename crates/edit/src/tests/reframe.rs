@@ -777,6 +777,48 @@ panel {
     }
 }
 
+/// Spec R-2: the `events` in the other arm waits on the input `quit`, not on the notifier moved, which gives the output of that name, so the
+/// `match` does not read what it gives. The output leaves the arm by the `match`, the other arm yielding a hole. Inside, the notifier is
+/// named `value`, since the judge of these tests does not know the outputs of `notifier.new`.
+#[test]
+fn a_notifier_moved_beside_an_events_that_waits_on_the_input_of_its_name_is_no_cycle() {
+    gives(
+        "use notifier
+
+fn f(quit: notifier<bool>, ok: bool) -> (quit: notifier<bool>, y: bool) {
+    quit = notifier.new(initial: false)
+    y = match ok {
+        true => yield true
+        false => {
+            h = events {
+                quit(q) => yield q
+            }
+            yield h
+        }
+    }
+}
+",
+        reframe(&["quit"], Some("y"), Some("true")),
+        "use notifier
+
+fn f(quit: notifier<bool>, ok: bool) -> (quit: notifier<bool>, y: bool) {
+    y, quit = match ok {
+        true => {
+            value = notifier.new(initial: false)
+            yield (true, value)
+        }
+        false => {
+            h = events {
+                quit(q) => yield q
+            }
+            yield (h, ?)
+        }
+    }
+}
+",
+    );
+}
+
 /// The notifier moved into the loop whose `events` waits on it: inside, it takes a name of its own (N-14), which the source
 /// of the arm takes too, since the frame of the `events` sees it (spec 6.5); outside, the loop gives it by its `last`.
 #[test]
