@@ -864,6 +864,16 @@ pub trait Judge {
     /// What `call` names, seen from `file`: `visa.open`, `settle` (a function of the same library), `Point`, `Reading.Value`.
     fn callable(&self, file: &str, call: &str) -> Lookup;
 
+    /// What `call` names as the check resolves it in `file` as it is; none when the check resolves nothing. Unlike the answer of
+    /// [`Judge::callable`], this one looks for no library that `file` does not use, and for no nearest names, so that a command can ask
+    /// about each call of a function.
+    fn resolved(&self, file: &str, call: &str) -> Option<Callable> {
+        match self.callable(file, call) {
+            Lookup::Found(callable) => Some(callable),
+            Lookup::Unknown(_) => None,
+        }
+    }
+
     /// The errors of `file` when its text is `text`, the rest of the project as it is: what a wire changes in them tells
     /// a wire of the wrong type.
     fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic>;
