@@ -519,7 +519,7 @@ impl Carried<'_, '_, '_> {
         let sure = one.is_some() && made && (from.node.is_label || start.is_some());
         let kept = || Kept {
             item: item.clone(),
-            // A copy also counts so the wire that ends at a structure selected from inside, that of the label of a `next` too.
+            // A copy also counts so the wire that ends at a structure selected from inside, that of the label of a `next` too (#996).
             in_frame: if moves { !in_a_structure } else { end.body.len() == frame },
             node: line.map(|line| line.id),
             start,

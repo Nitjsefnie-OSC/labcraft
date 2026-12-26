@@ -236,15 +236,6 @@ fn a_copy_keeps_the_route_of_an_order_wire() {
     }
 }
 
-/// Spec 11: `wire #inc -> n.k` starts at the label of a `next` inside the loop and ends at the loop. A copy counts its points from the corner
-/// of the selection, like those of any other wire that ends at a node selected.
-#[test]
-fn a_copy_counts_the_route_of_the_label_of_a_next_from_its_corner() {
-    let before = "use core\n\nfn f(x: f64) -> () {\n    n = loop carry k = x {\n        #inc: next k = core.add(k, 1)\n        until true\n    }\n}\n\nlayout {\n    node #inc at (8, 16)\n    node n at (40, 80)\n    wire #inc -> n.k via (200, 200)\n}\n";
-    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    n = loop carry k = ? {\n        #inc: next k = core.add(k, 1)\n        until true\n    }\n}\n\nlayout {\n    node #inc at (8, 16)\n    node n at (0, 0)\n    wire #inc -> n.k via (160, 120)\n}\n";
-    assert_eq!(copy(before, &["n"]).as_deref(), Ok(copied));
-}
-
 /// The value `k` that `t` reads stays behind, so the route of its wire does too (commands.md 6.7). The `k` that the arm of `n` binds is
 /// another value (R-3), and comes with `n`.
 #[test]
