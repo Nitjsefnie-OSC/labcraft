@@ -6,13 +6,13 @@ use egui_kittest::kittest::NodeT as _;
 use super::*;
 
 /// A notifier, an element parameter, a panel with two numbers and a button, and an `events` that hears one number.
-const BENCH: &str = "labcraft 1\n\nuse core\nuse notifier\n\nfn bench(level: element f64) -> (seen: f64) {\n    quit = notifier.new<bool>(false)\n    seen = events {\n        voltage(v) => {\n            twice = core.mul(v, 2.0)\n            yield twice\n        }\n    }\n}\n\npanel {\n    control gain: numeric(default: 0.0)\n    control stop: button\n    control voltage: numeric(default: 0.0)\n}\n";
+pub(super) const BENCH: &str = "labcraft 1\n\nuse core\nuse notifier\n\nfn bench(level: element f64) -> (seen: f64) {\n    quit = notifier.new<bool>(false)\n    seen = events {\n        voltage(v) => {\n            twice = core.mul(v, 2.0)\n            yield twice\n        }\n    }\n}\n\npanel {\n    control gain: numeric(default: 0.0)\n    control stop: button\n    control voltage: numeric(default: 0.0)\n}\n";
 
-fn path() -> &'static str {
+pub(super) fn path() -> &'static str {
     "/p/bench.lcf"
 }
 
-fn on(text: &str, prefs: Prefs) -> Harness<'static, State> {
+pub(super) fn on(text: &str, prefs: Prefs) -> Harness<'static, State> {
     let mut harness = harness_with(fake_with(&[(path(), text)]), prefs);
     harness.state().host.send("view.show_function", json!({ "function": "bench" })).take().unwrap().unwrap();
     steps(&mut harness, 6);
@@ -20,7 +20,7 @@ fn on(text: &str, prefs: Prefs) -> Harness<'static, State> {
 }
 
 /// [`BENCH`] with `arm` after the first one.
-fn with_arm(arm: &str) -> String {
+pub(super) fn with_arm(arm: &str) -> String {
     BENCH.replace("            yield twice\n        }\n", &format!("            yield twice\n        }}\n        {arm}\n"))
 }
 
@@ -30,7 +30,7 @@ fn body(harness: &Harness<'_, State>) -> String {
 
 /// The last tab of the `events`, and the `+` after it (notation 2.6), on the screen: from the centres of `quit` and of the
 /// structure, which the canvas names.
-fn tabs(harness: &Harness<'_, State>) -> (egui::Pos2, egui::Pos2) {
+pub(super) fn tabs(harness: &Harness<'_, State>) -> (egui::Pos2, egui::Pos2) {
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     let placed = |name: &str| drawing.placed.iter().position(|placed| placed.name == name).unwrap();
     let centre = |at: usize| {
@@ -53,7 +53,7 @@ fn tabs(harness: &Harness<'_, State>) -> (egui::Pos2, egui::Pos2) {
     (on_a + (tab - a) * zoom, on_a + (plus - a) * zoom)
 }
 
-fn click_plus(harness: &mut Harness<'_, State>) {
+pub(super) fn click_plus(harness: &mut Harness<'_, State>) {
     let (_, plus) = tabs(harness);
     click_at(harness, plus, Modifiers::NONE);
     steps(harness, 2);

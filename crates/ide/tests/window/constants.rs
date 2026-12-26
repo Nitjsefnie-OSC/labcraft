@@ -46,7 +46,7 @@ fn area(harness: &Harness<'_, State>, of: impl Fn(&labcraft_diagram::Drawing) ->
     on_screen(harness, egui::pos2((x + width / 2) as f32, (y + height / 2) as f32) / 100.0)
 }
 
-fn double_click(harness: &mut Harness<'_, State>, at: egui::Pos2) {
+pub(super) fn double_click(harness: &mut Harness<'_, State>, at: egui::Pos2) {
     let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
     harness.input_mut().events.extend([egui::Event::PointerMoved(at), button(true), button(false), button(true), button(false)]);
     steps(harness, 4);
@@ -271,17 +271,27 @@ fn an_element_of_an_enlarged_array_is_edited_and_added() {
     assert_eq!(text_of(&harness, path()), ARRAY.replace("[1.0, 2.0, 3.0]", "[1.0, 9.5, 3.0, 4.5]"));
 }
 
-/// Notation 2.7, "Size": the `+` of an enlarged array of booleans opens the list of `false` and `true`, never a field to
-/// type in; `true` clicked adds it, one step.
-#[test]
-fn the_plus_of_an_array_of_booleans_picks_in_a_list() {
-    let flags = ARRAY.replace("z: [f64]", "z: [bool]").replace("[1.0, 2.0, 3.0]", "[true, false]");
-    let mut harness = on(&flags);
+/// [`ARRAY`] with two booleans.
+pub(super) fn flags() -> String {
+    ARRAY.replace("z: [f64]", "z: [bool]").replace("[1.0, 2.0, 3.0]", "[true, false]")
+}
+
+/// A window on [`flags`], the list that the `+` of its array opens.
+pub(super) fn plus_of_flags() -> Harness<'static, State> {
+    let mut harness = on(&flags());
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     let (x, y, _, height) = drawing.placed.iter().find(|node| node.name == "k").and_then(|node| node.constant).unwrap();
     let plus = on_screen(&harness, egui::pos2(x as f32 / 100.0 + 5.0, (y + height) as f32 / 100.0 + 7.0));
     click_at(&mut harness, plus, Modifiers::NONE);
     steps(&mut harness, 4);
+    harness
+}
+
+/// Notation 2.7, "Size": the `+` of an enlarged array of booleans opens the list of `false` and `true`, never a field to
+/// type in; `true` clicked adds it, one step.
+#[test]
+fn the_plus_of_an_array_of_booleans_picks_in_a_list() {
+    let mut harness = plus_of_flags();
     shot(&mut harness, "constants-array-bool-list");
     let row = harness
         .query_all_by(|node| node.role() == egui::accesskit::Role::Button && node.label().is_some_and(|label| label == "true"))
@@ -290,7 +300,7 @@ fn the_plus_of_an_array_of_booleans_picks_in_a_list() {
         .expect("the row `true` in the list of `bool`");
     click_at(&mut harness, row, Modifiers::NONE);
     steps(&mut harness, 4);
-    assert_eq!(text_of(&harness, path()), flags.replace("[true, false]", "[true, false, true]"));
+    assert_eq!(text_of(&harness, path()), flags().replace("[true, false]", "[true, false, true]"));
 }
 
 /// [`ARRAY`] with forty elements, `0.5` to `39.5`, in a box of 80, which holds 5 lines: 35 do not hold.
