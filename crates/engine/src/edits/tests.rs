@@ -1542,6 +1542,7 @@ fn a_node_that_changes_its_frame_leaves_each_node_the_value_that_it_reads() {
     let made = "    #q: quit = notifier.new(initial: false)\n";
     let function = |signature: &str, lines: &str| format!("use notifier\n\nfn h{signature} {{\n{lines}}}\n");
     let notify = function("() -> ()", &format!("{made}{on_quit}"));
+    let unlabelled = notify.replace("#q: ", "").replace("#wait: ", "");
     let both = function("() -> ()", &format!("{made}    e = notifier.send(quit, true)\n{on_quit}"));
     let hidden = function("() -> ()", &format!("{made}{on_its_own}"));
     let ordered = function("(d: duration, x: bool, y: bool, other: notifier<bool>) -> ()", &format!("{made}{on_two}"));
@@ -1557,6 +1558,7 @@ fn a_node_that_changes_its_frame_leaves_each_node_the_value_that_it_reads() {
         ("selector", selector, "structure.surround", around("match", "ok"), "    ok = match ok {\n", &["LC2101"]),
         ("handled", handled, "structure.surround", around("handle", "err"), "    err = handle err {\n", &[]),
         ("notify", notify.as_str(), "function.extract", as_made(&["#q"]), "    quit = made()\n", &[]),
+        ("unlabelled", unlabelled.as_str(), "function.extract", as_made(&["quit"]), "    quit = made()\n", &[]),
         ("both", both.as_str(), "function.extract", as_made(&["#q"]), "    quit = made()\n", &[]),
         ("hidden outside", hidden.as_str(), "function.extract", as_made(&["#q"]), "    #made: made()\n", &[]),
         ("waits", notify.as_str(), "function.extract", as_made(&["#wait"]), "    #made: made(quit)\n", &[]),
