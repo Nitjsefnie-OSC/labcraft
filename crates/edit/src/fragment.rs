@@ -430,14 +430,15 @@ fn ends_inside(function: &Function, bindings: &Bindings, inside: &[bool]) -> Has
 }
 
 /// The value that each output of the function takes from the line of its name, which a reader of the name does not see when an input has it
-/// too (R-2).
+/// too (R-2). Of two lines that give one output, in a file under repair, the first counts, as in [`OutputWires`].
 fn given_to_outputs(function: &Function, bindings: &Bindings) -> HashMap<Name, usize> {
     let outputs: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
     let is_given = |value: &Value| outputs.contains(&value.name) && matches!(&value.bound, Bound::Line(loc, _) if loc.body.is_empty());
-    bindings.values.iter().enumerate().filter(|(_, value)| is_given(value)).map(|(id, value)| (value.name, id)).collect()
+    bindings.values.iter().enumerate().rev().filter(|(_, value)| is_given(value)).map(|(id, value)| (value.name, id)).collect()
 }
 
 /// The names that the lines at `outer` give a wire a second time (`x = y`, spec 11): a call in their place gives a value of its own under each.
+/// They decide when the name is that of an input too: a reader of the name then sees the input, not the line (R-2).
 fn second_names(function: &Function, outer: &[Loc]) -> HashSet<Name> {
     let lines = outer.iter().filter_map(|loc| scope::statement(function, loc));
     let only_name = lines.filter(|line| matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(Operand::Path(_)), .. }));
@@ -452,8 +453,11 @@ struct Carried<'a, 'o, 'e> {
     moves: bool,
     bindings: &'a Bindings,
     inside: &'a [bool],
-    /// The names of the values that the nodes bind, those of the others, and those that the nodes bind in their frame.
-    bound: (&'a HashSet<Name>, &'a HashSet<Name>),
+    /// The names of the values that the nodes, or what they hold, bind.
+    bound_inside: &'a HashSet<Name>,
+    /// The names of the other values.
+    bound_outside: &'a HashSet<Name>,
+    /// The names that the nodes themselves bind, in their frame.
     top: &'a HashSet<Name>,
     nodes_of: &'a Index,
     entries_of: &'a Index,
@@ -495,13 +499,12 @@ impl Carried<'_, '_, '_> {
         };
         let start = given.or_else(to_its_output).or_else(|| self.bindings.read(name, &node?.body)).filter(|_| !from.node.is_label);
         let label = named_by(self.nodes_of, &from.node).filter(|_| from.node.is_label).filter(is_held);
-        let (bound_inside, bound_outside) = self.bound;
-        let by_name = bound_inside.contains(&name);
+        let by_name = self.bound_inside.contains(&name);
         let made = match start {
             _ if from.node.is_label => label.is_some(),
             Some(id) => self.inside.get(id).is_some_and(|inside| *inside),
             // An output that a node gives, or a second name of the wire, given in a body that its end does not see.
-            None => by_name && (self.top.contains(&name) || !bound_outside.contains(&name)),
+            None => by_name && (self.top.contains(&name) || !self.bound_outside.contains(&name)),
         };
         let leaves = made || end.is_some() || (self.second_names.contains(&name) && !from.node.is_label);
         let Some(end) = end else { return (leaves, None) };
@@ -516,7 +519,7 @@ impl Carried<'_, '_, '_> {
         let sure = one.is_some() && made && (from.node.is_label || start.is_some());
         let kept = || Kept {
             item: item.clone(),
-            // A copy also counts so the wire that ends at a structure selected from inside, and a paste moves it back.
+            // A copy also counts so the wire that ends at a structure selected from inside, that of the label of a `next` too.
             in_frame: if moves { !in_a_structure } else { end.body.len() == frame },
             node: line.map(|line| line.id),
             start,
@@ -603,7 +606,8 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         moves,
         bindings: &bindings,
         inside: &inside,
-        bound: (&bound_inside, &bound_outside),
+        bound_inside: &bound_inside,
+        bound_outside: &bound_outside,
         top: &top,
         nodes_of: &nodes_of,
         entries_of: &entries_of,
@@ -810,10 +814,12 @@ pub(crate) fn settle_routes(clip: &Edit, judge: &dyn Judge, items: &mut Vec<Kept
             let Some(found) = left.designated(from, to, loc) else { continue };
             let is_its_own = || !kept.renamed || outputs.wire_read(from.node.name, &loc.body) == Some(found.wire);
             let fits = if outputs.takes(from, to, Some(loc)) {
-                // The wire to the output that the line gives, which is an input without a name: beside another one, no entry tells them apart.
+                // The terminal of the output has no name, like the end of a `yield`: when the wire reaches such an end of the node too, the
+                // entry could mean either.
                 loc.body.is_empty() && found.unnamed == 0
             } else {
-                // A line `err = e2` gives the wire of `e2` the name of the input `err` too, which can be the one wire that matches.
+                // A line `err = err2` gives the wire of `err2` the name of the input `err` too: the one wire that matches can be that one, and
+                // the route would go to it.
                 let is_one = !unsure || (found.count == 1 && is_its_own());
                 is_one && found.reaches && named.insert((*id, found.wire, found.input))
             };
