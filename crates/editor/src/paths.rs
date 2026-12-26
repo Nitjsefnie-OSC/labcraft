@@ -49,7 +49,7 @@ pub(crate) fn of_pill(drawing: &Drawing, at: (usize, usize)) -> Result<Intent, S
     }
     let input = drawing.ports.get(at.0).filter(|input| !input.name.is_empty()).ok_or_else(unknown)?;
     let pill = input.pills.get(at.1).ok_or_else(unknown)?;
-    let to = if pill.of == PillOf::End { format!("{}.1", input.name) } else { input.name.clone() };
+    let to = if pill.of == PillOf::End { format!("{}.0", input.name) } else { input.name.clone() };
     // The input as the wire of this pill alone reads it.
     let input = &Port { value: pill.value.clone(), group: pill.group, ..input.clone() };
     let (source, from) = start_of(drawing, input).ok_or_else(unknown)?;
