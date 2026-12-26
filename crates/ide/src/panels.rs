@@ -191,7 +191,8 @@ impl NewFunction {
             })
             .inner;
         let response = &output.response.response;
-        if !self.focused {
+        // Opened under the command palette, which ended the name, it leaves its search the keyboard.
+        if !self.focused && in_front(ui.ctx(), ui.layer_id()) {
             response.request_focus();
             self.focused = true;
         }
