@@ -2213,17 +2213,18 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   label, where the label then names one wire that no other entry names, as `check` counts them: no entry with a terminal
   carries that wire to a node of the name, and the value reaches one input of the node, or one input without a name. Any other
   entry of a value that goes to the output stays there, and so does one beside a node that is an array: canonical form keeps no entry
-  that ends at its label there. A copy and a paste walk only the nodes that they ask about, once each. Where several nodes have one
-  name, a label and `structure.surround` need the node at which each entry ends (`Namesakes`, `bindings.rs`): an entry designates one
-  wire among those of all these nodes, so all of them are walked. It ends at the only node that reads its value, or, when several do,
-  at that of the one wire that it matches, and at none when it matches several. `Namesakes` reads an entry as `wire_entry` of `check`
-  does (`declare/body/sections.rs`), and the two change together. There an array of an arm is a node as any other, and an entry of a
-  value that does not go to the output goes with its label. The judge is asked once for each callee, and only of a call that reads the
-  value: whether an argument is a unit, a category or an element, and which input one without a name fills. What is found for a pair of
-  names, or for a name and a node, is kept. Nodes can hold one another, and one wire can have many names, so `Namesakes` has one budget
-  for a command, by the size of the file: a list is paid for before it is read, and the nodes of a name are all read or none is. Past
-  the budget no more entry is given a node: a label moves none of those left, and `structure.surround` takes them for entries that end
-  elsewhere. So each command stays near linear in the size of the file.
+  that ends at its label there. `OutputWires` asks the judge once for each callee, and only of a call that reads the value: whether an
+  argument is a unit, a category or an element, and which input one without a name fills. It keeps what it finds for a pair of names,
+  or for a name and a node. When an entry can mean several nodes of one name, `Namesakes` (`bindings.rs`) finds the one where it ends,
+  for a label, and for `structure.surround` when only some of these nodes are surrounded. It counts the wires of all these nodes, as
+  `wire_entry` of `check` does (`declare/body/sections.rs`), and the two change together. An entry that does not stay at the output
+  ends at the only node that reads its value, or else at the node of the one wire that it matches; when it matches several, it ends at
+  none, but beside the output a node counts as one with the nodes inside it. `Namesakes` counts an array in an arm as a node: an entry
+  of a value that does not go to the output takes its label, and canonical form then drops it if the array has the name of an output.
+  Nodes can hold one another, and one wire can have many names, so each reading of the entries (one `OutputWires`) has one budget for
+  `Namesakes`, by the size of the file. `Namesakes` pays for a list before it reads it, and reads all the nodes of a name or none. Past
+  the budget, it gives no further entry a node: a label moves none of those left, and `structure.surround` takes them for entries that
+  end elsewhere. So a copy, a paste and a label stay near linear in the size of the file.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it

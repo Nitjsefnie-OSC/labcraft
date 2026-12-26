@@ -21,8 +21,8 @@ use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::wire::{edit_node_text, input_at, input_name, names_in};
 use crate::{Input, Judge, Kind};
 
-/// The work allowed to [`Namesakes`] for one command, by place of the file and at least `MIN_WORK`: nodes inside one another, or many names of
-/// one wire, would ask for the square of a file built for it. Two walks of nodes that are not nested take at most half.
+/// The work allowed to [`Namesakes`] for one reading of the entries, by place of the file and at least `MIN_WORK`: nodes inside one another, or
+/// many names of one wire, would ask for the square of a file built for it. Two walks of nodes that are not nested take at most half.
 const WORK_PER_PLACE: usize = 4;
 const MIN_WORK: usize = 1 << 18;
 
@@ -178,7 +178,7 @@ fn names_read(edit: &Edit, statement: &Statement, loc: &Loc) -> Vec<Read> {
 }
 
 /// How many places of the file [`names_read`] and [`labels_read`] pass in a statement: its targets, the values that it reads, the elements of
-/// an array each, and what its `after:` names.
+/// an array each, and what its `after:` names. The source of an arm is left to [`OutputWires::pays_for`], which counts each body.
 fn places_in(statement: &Statement) -> usize {
     fn values_in(operand: &Operand) -> usize {
         match operand {
@@ -241,7 +241,7 @@ pub(crate) struct OutputWires<'e> {
     callees: RefCell<HashMap<String, Option<Rc<Callee>>>>,
     /// The arguments of each call, by the id of its statement.
     arguments: RefCell<HashMap<Id, Rc<[Argument]>>>,
-    /// What is left of the work of [`Namesakes`], one budget for all the names of a command. At 0, no more entry is given a node.
+    /// What is left of the work of [`Namesakes`], one budget for all the names of nodes. At 0, no further entry is given a node.
     work: Cell<usize>,
 }
 
@@ -609,8 +609,8 @@ impl Matches {
 
 impl<'n> Namesakes<'_, '_, 'n> {
     /// The node where the entry `from -> to` ends. None when it designates no wire to these nodes, or several, or the wire to the output of
-    /// their name ([`OutputWires::takes`]), and past the budget of the command. An entry whose value only one node reads ends there, whatever
-    /// input it names.
+    /// their name ([`OutputWires::takes`]), and past the budget. An entry whose value only one node reads ends there, whatever input
+    /// it names.
     pub fn end(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<&'n Loc> {
         if from.terminal.is_some() || self.outputs.work.get() == 0 {
             return None;
@@ -813,7 +813,8 @@ impl Found {
                 let path = loc.sub(sub);
                 pending.extend(body.statements.iter().enumerate().map(|(index, inner)| (Loc { body: path.clone(), index }, inner)));
             }
-            // By the last step of its body alone: a copy of the whole path for each name read would cost the depth of the body.
+            // By the last step of its body alone: `names_read` copies the path for each name, which would cost the depth of the body. A longer
+            // `seen_in` is the body of an arm, for a name of its `yield`: the whole path is made for those names alone.
             let near = Loc { body: loc.body.last().copied().into_iter().collect(), index: loc.index };
             for read in names_read(edit, statement, &near) {
                 let arm = read.seen_in.get(near.body.len()).map(|step| loc.sub(step.sub));
