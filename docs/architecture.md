@@ -2209,9 +2209,10 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   `node.delete`. The catalog is read again after each check (`Callables::catalog`); the recent insertions, at most 32,
   and the settings "autopatch from the keyboard" and "inserting into a wire" (both on) are preferences of the user.
 - **The fields in place.** They are the canvas's own (`fields.rs`): a double-click, `ide.rename` (F2,
-  scope `Diagram`, menu `Edit`) or "Label…" of the context menu of a node opens one, and Enter or the loss of the focus
-  gives `Intent::Field`, which the window sends as one command (`value.rename`, `node.set_label`, `input.set_constant`
-  with `replace`, `input.clear_constant` for an empty field on a constant, `node.set_template`) and follows apart
+  scope `Diagram`, menu `Edit`) or "Label…" of the context menu of a node opens one, and Enter, or the loss of the focus
+  to anything but a dialog (ide.md 2), gives `Intent::Field`, which the window sends as one command (`value.rename`,
+  `node.set_label`, `input.set_constant` with `replace`, `input.clear_constant` for an empty field on a constant,
+  `node.set_template`) and follows apart
   (`Ide::field_edits`): done, the field closes; refused, it stays open with the message. A `string.format` that quick
   insertion adds opens its template field once the drawing holds it. Delete on a terminal in focus clears its constant
   too. `edit` reads a template through `Judge::template`, which the session gives from `check` (`template_read`), so
@@ -2664,7 +2665,7 @@ The contract is in
 
 - **The tool of two points** is `Canvas::draw_structure` (`editor/src/framing.rs`): it takes a `NewStructure`, the head of
   the structure for its preview and what it reads in place of its hole, and keeps the pointer, Enter and Escape until its
-  second corner, or Escape, or until another field takes the keyboard. Nothing else of the canvas reads them meanwhile. `labcraft_diagram::surrounding` gives the nodes,
+  second corner, or Escape, or until another field takes the keyboard; behind a dialog it hears neither key (ide.md 2). Nothing else of the canvas reads them meanwhile. `labcraft_diagram::surrounding` gives the nodes,
   the place and the size, worked out again only when a corner changes place on the grid; `previewed` gives the band and
   the tabs. `Intent::Structure` is `structure.surround`. From its first corner, it is a gesture for the lock of 12.5. A
   structure dragged from `Palette` is the same preview, at the default size, its payload the `StructureKind`: the canvas

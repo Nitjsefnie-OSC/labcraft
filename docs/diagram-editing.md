@@ -431,7 +431,12 @@ Ctrl+1 for the first tab, Ctrl+S to save the page, Alt and a letter) belong to t
 palette (*(planned)*, the field of the top bar), the arrows of the top bar for Back and Forward (planned, [ide.md](ide.md) 3), the menu of the zoom for 100 %, `Download` for a copy of the
 project.
 
-**A field in place** writes on Enter, and on a click elsewhere: what was typed is never lost; Escape writes nothing. A command that refuses leaves the field open with its text, a border in `mark.invalid` and the message under it. Enter on a text unchanged writes nothing, but in a text that holds nothing yet (2.7). The field of a template shows it
+**A field in place** writes on Enter, and on a click elsewhere: what was typed is never lost; Escape writes nothing.
+A dialog that comes up over the field, as the question of an agent does by itself, does not write it: behind the
+dialog, the field keeps its text, and once the dialog is closed, the field has the keyboard again, its cursor and its
+selection as they were. A click that opens a dialog, as on `Settings`, is a click elsewhere, and writes the field
+first. The command palette opened over the field writes it too.
+A command that refuses leaves the field open with its text, a border in `mark.invalid` and the message under it. Enter on a text unchanged writes nothing, but in a text that holds nothing yet (2.7). The field of a template shows it
 between its quotes, which the IDE writes back, a `"` typed escaped; a label is unique among the labels (R-17), and may
 bear the name of a value. While the command of a field is on its way, no other field opens.
 

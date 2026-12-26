@@ -166,8 +166,12 @@ floating one included; one that was hidden stands behind the others, and an area
   open the command palette over the dialog, and Shift+F5 (`Abort`), which ends the run: the question of an agent comes up
   by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. A list open over
   the window (quick insertion, the types and the units, the arms, the fields, the values, the sources, the elements) takes
-  no key while a dialog or the palette is in front of the list. A field of a dialog has the keys of a text field, Ctrl+Z
-  included. A detached window of the system (section 9) keeps its keys.
+  no key while a dialog or the palette is in front of the list. A dialog that comes up over a field in place of the
+  canvas or over a structure held as the tool ([diagram-editing.md](diagram-editing.md) 2.6, 2.7) writes nothing. The
+  field keeps its text; `Save`, with the palette in front, still enters it. The tool stays held, but Tab to a button of
+  the dialog gives it up. Once the dialog is closed, Enter (Ctrl+Enter in a text of several lines) writes the field, or
+  places the structure still held. A field of a dialog has the keys of a text field, Ctrl+Z included. A detached window
+  of the system (section 9) keeps its keys.
   *(planned)* The content of a dialog scrolls, and its buttons stay at the bottom, always in view (the piece is in
   `kit-shell`).
 

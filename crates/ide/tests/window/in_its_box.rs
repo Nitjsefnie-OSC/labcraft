@@ -6,19 +6,19 @@
 
 use super::*;
 
-const SPLIT: &str = "labcraft 1\n\nuse core\nuse string\n\nfn main(x: string, v: f64) -> (p: [string], y: f64) {\n    \
+pub(super) const SPLIT: &str = "labcraft 1\n\nuse core\nuse string\n\nfn main(x: string, v: f64) -> (p: [string], y: f64) {\n    \
                      p = string.split(x, \",\")\n    y = core.mul(v, 2.0)\n}\n";
 
-fn path() -> &'static str {
+pub(super) fn path() -> &'static str {
     "/p/main.lcf"
 }
 
 /// [`SPLIT`] shown in `theme`, at the zoom `percent`, chosen in the menu of the zoom of the status bar.
-fn on(theme: &str, percent: &str) -> Harness<'static, State> {
+pub(super) fn on(theme: &str, percent: &str) -> Harness<'static, State> {
     shown(SPLIT, theme, percent)
 }
 
-fn shown(text: &str, theme: &str, percent: &str) -> Harness<'static, State> {
+pub(super) fn shown(text: &str, theme: &str, percent: &str) -> Harness<'static, State> {
     let mut harness = harness_with(fake_with(&[(path(), text)]), prefs_with("appearance.theme", json!(theme)));
     harness.state().host.send("view.show_function", json!({ "function": "main" })).take().unwrap().unwrap();
     steps(&mut harness, 6);
@@ -31,15 +31,15 @@ fn shown(text: &str, theme: &str, percent: &str) -> Harness<'static, State> {
 }
 
 /// A `string.format` whose template is `{v} in volts` (#793).
-const FORMAT: &str = "labcraft 1\n\nuse string\n\nfn main(x: f64) -> (t: string) {\n    t = string.format(\"{v} in volts\", v: x)\n}\n";
+pub(super) const FORMAT: &str = "labcraft 1\n\nuse string\n\nfn main(x: f64) -> (t: string) {\n    t = string.format(\"{v} in volts\", v: x)\n}\n";
 
 /// The box of the constant of the input `name` of [`SPLIT`] on the screen.
-fn box_of(harness: &Harness<'_, State>, name: &str) -> egui::Rect {
+pub(super) fn box_of(harness: &Harness<'_, State>, name: &str) -> egui::Rect {
     box_in(harness, "p", "p, string.split", name)
 }
 
 /// The box of the constant of the input `name` on the screen, its node `node` labelled `label`.
-fn box_in(harness: &Harness<'_, State>, node: &str, label: &str, name: &str) -> egui::Rect {
+pub(super) fn box_in(harness: &Harness<'_, State>, node: &str, label: &str, name: &str) -> egui::Rect {
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     let to_screen = screen_of(harness, node, label);
     let (x, y, width, height) = drawing.ports.iter().find(|port| port.name == name && port.input).and_then(|port| port.constant).unwrap();
@@ -308,7 +308,7 @@ fn a_template_refused_stays_in_its_box_and_a_hole_takes_the_empty_text() {
 
 /// An enlarged text of twelve lines, its longest the second, in a box as high as they are and wide enough that none goes
 /// on under itself.
-const LINES: &str = "labcraft 1\n\nuse string\n\nfn main() -> (p: [string]) {\n    \
+pub(super) const LINES: &str = "labcraft 1\n\nuse string\n\nfn main() -> (p: [string]) {\n    \
                      greeting = \"ab\\nthe longest line\\ncd\\nd\\ne\\nf\\ng\\nh\\ni\\nj\\nk\\nl\"\n    \
                      p = string.split(greeting, \",\")\n}\n\nlayout {\n    node greeting at (40, 40) size (240, 192)\n}\n";
 

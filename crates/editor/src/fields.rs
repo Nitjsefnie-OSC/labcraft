@@ -1,7 +1,8 @@
 //! The fields in place of the canvas (visual notation 2.6): a double-click on the name of a node, on a pill of a
 //! constant, on a dot of a default or on a hole, F2, "Label…" of the context menu, and the template of a `string.format`
 //! inserted. Enter, or a click elsewhere, writes what was typed (decision of the owner, 2026-11-17); Escape writes
-//! nothing. A command that refuses leaves the field open, its text kept, a red border and the message under it.
+//! nothing. A command that refuses leaves the field open, its text kept, a red border and the message under it. Behind a
+//! dialog, the field keeps its text, which only `Save` writes (ide.md 2, "Dialogs").
 //!
 //! A text, a number, a duration and the template of a `string.format` are edited in their box itself (notation 2.7,
 //! "Editing in its box"; #778, #793): in its font, at the zoom of the canvas, a text without its quotes; the box grows to
@@ -78,6 +79,12 @@ pub(crate) struct Field {
     pub(crate) offers: Option<Offers>,
     /// A row of that list wrote its name: the field takes the keyboard back, its cursor after the text.
     refocus: bool,
+    /// A dialog came in front of the field, and no widget in front had the keyboard then: only `Save` writes the field until
+    /// it is in front again, when it takes the keyboard back, with its `range`.
+    shut_out: bool,
+    /// The cursor and the selection of the field when it last had the keyboard: egui drops the selection of a text edit that
+    /// has no keyboard.
+    range: Option<egui::text::CCursorRange>,
     /// A text shown without its quotes, which the field writes back (#778).
     pub(crate) quotes: bool,
     /// The box of the constant that the field edits in place, when it has one (#778).
@@ -98,6 +105,8 @@ impl Field {
             focused: false,
             offers: None,
             refocus: false,
+            shut_out: false,
+            range: None,
             quotes: false,
             boxed: None,
         }
@@ -936,11 +945,6 @@ impl Canvas {
         {
             field.refocus = true;
         }
-        // Ctrl+Enter writes a field of several lines, before its text edit takes it for a line.
-        let ctrl_enter = field.lines()
-            && field.focused
-            && !field.pending
-            && frame.ctx.input_mut(|keys| keys.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
         let screen = |unit: Pos2| frame.rect.min + (unit.to_vec2() + offset - origin) * zoom;
         let in_box = field.boxed.filter(|_| zoom * style::medium() as f32 / 100.0 >= LEAST_POINTS);
         let (did, area) = match in_box {
@@ -954,7 +958,7 @@ impl Canvas {
                 return;
             }
             Did::Wrote { text, enter } => (Some(text), enter),
-            Did::Nothing => (ctrl_enter.then(|| field.text.clone()), ctrl_enter),
+            Did::Nothing => (None, false),
         };
         // A press on the list takes the focus from the text: it writes nothing, and the field takes it back. A pointer that
         // only rests there is no press: Enter still writes.
@@ -1022,7 +1026,7 @@ pub(crate) const LEAST_POINTS: f32 = 10.0;
 /// What a text edit did on a frame.
 enum Did {
     Nothing,
-    /// It lost the keyboard: its text, to write, and whether Enter or `Save` took it, not a click elsewhere or Tab.
+    /// The edit ended: its text, to write, and whether Enter, Ctrl+Enter or `Save` ended it, not a click elsewhere or Tab.
     Wrote {
         text: String,
         enter: bool,
@@ -1033,13 +1037,22 @@ enum Did {
 
 /// The text edit of `field`, of one line or several, `styled`, and what it did: the text written when it lost the
 /// keyboard, or Escape. The first time, it takes the keyboard, all of its text selected (decision of the owner,
-/// 2026-11-17); after a source chosen, the cursor at its end, for `(x)`.
+/// 2026-11-17); after a source chosen, the cursor at its end, for `(x)`. It takes no keyboard from a dialog, and the
+/// keyboard lost to a dialog ends no edit: once the dialog is closed, the cursor and the selection are as they were. The
+/// command palette, whose search takes the keyboard, ends the edit.
 fn text_edit(
     ui: &mut egui::Ui,
     field: &mut Field,
     layouter: Option<&mut Layouter<'_>>,
     styled: impl for<'t> FnOnce(egui::TextEdit<'t>) -> egui::TextEdit<'t>,
 ) -> Did {
+    let front = sources::in_front(ui.ctx(), ui.layer_id());
+    // Ctrl+Enter writes a field of several lines, before its text edit takes it for a line.
+    let ctrl_enter = front
+        && field.lines()
+        && field.focused
+        && !field.pending
+        && ui.input_mut(|keys| keys.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter));
     let edit = if field.lines() { egui::TextEdit::multiline(&mut field.text).desired_rows(1) } else { egui::TextEdit::singleline(&mut field.text) };
     let edit = match layouter {
         Some(layouter) => edit.layouter(layouter),
@@ -1047,29 +1060,45 @@ fn text_edit(
     };
     let output = styled(edit.interactive(!field.pending)).show(ui);
     let response = output.response;
-    if !field.focused || field.refocus {
+    // Not the range of `output.state`, which has lost the selection in a frame without the keyboard; `cursor_range` is `None` there.
+    field.range = output.cursor_range.or(field.range);
+    if front && (!field.focused || field.refocus || field.shut_out) {
         // With its filter at once: the arrows that choose a row, pressed on the next frame, must not move the focus onto
         // the rows, which the text edit locks only from the frame after.
         ui.memory_mut(|memory| memory.request_focus_with_filter(response.id, sources::ARROWS));
-        let mut state = output.state;
         let end = egui::text::CCursor::new(field.text.chars().count());
-        let range = if field.refocus { egui::text::CCursorRange::one(end) } else { egui::text::CCursorRange::two(egui::text::CCursor::new(0), end) };
-        state.cursor.set_char_range(Some(range));
+        if field.refocus {
+            field.range = Some(egui::text::CCursorRange::one(end));
+        } else if !field.focused {
+            field.range = Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end));
+        }
+        let mut state = output.state;
+        state.cursor.set_char_range(field.range);
         state.store(ui.ctx(), response.id);
         field.focused = true;
         field.refocus = false;
+        field.shut_out = false;
+    } else if !front {
+        // Tab in the frame after a dialog comes gives the keyboard to a widget behind the dialog, which loses it at once: that
+        // widget took nothing from the field.
+        let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
+        let taken = taker.is_some_and(|taker| sources::in_front(ui.ctx(), taker.layer_id));
+        field.shut_out |= !taken;
     }
     let entered = std::mem::take(&mut field.entered);
     if entered {
         response.surrender_focus();
+        // `Save` writes a source chosen in the list too, whose field still waits behind a dialog for the keyboard.
+        field.refocus = false;
     }
-    if (entered || response.lost_focus()) && !field.pending {
+    let ended = entered || ctrl_enter;
+    if (ended || (response.lost_focus() && !field.shut_out)) && !field.pending {
         if ui.input(|keys| keys.key_pressed(egui::Key::Escape)) {
             return Did::Cancelled;
         }
         // Not the repeat of the Enter that opened the field, held down.
         let enter = |event: &egui::Event| matches!(event, egui::Event::Key { key: egui::Key::Enter, pressed: true, repeat: false, .. });
-        return Did::Wrote { text: field.text.clone(), enter: entered || ui.input(|keys| keys.events.iter().any(enter)) };
+        return Did::Wrote { text: field.text.clone(), enter: ended || ui.input(|keys| keys.events.iter().any(enter)) };
     }
     Did::Nothing
 }

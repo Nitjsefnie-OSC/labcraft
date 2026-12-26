@@ -7,11 +7,11 @@ use egui_kittest::kittest::NodeT as _;
 use super::*;
 
 /// The program of scenario 3, with a boolean, an enumeration, an error, an array and a notifier to wire.
-const H: &str = "labcraft 1\n\nuse core\n\nfn h(\n    raw: f64,\n    offset: f64,\n    on: bool,\n    mode: Mode,\n    fault: error,\n    all: [f64],\n    level: notifier<f64>,\n) -> (high: bool) {\n    gained = core.mul(raw, 2.0)\n    value = core.add(gained, offset)\n    high = core.gt(value, 5.0)\n}\n";
-const LAYOUT: &str = "\nlayout {\n    node gained at (160, 160)\n    node high at (520, 160)\n    node value at (320, 168)\n}\n";
+pub(super) const H: &str = "labcraft 1\n\nuse core\n\nfn h(\n    raw: f64,\n    offset: f64,\n    on: bool,\n    mode: Mode,\n    fault: error,\n    all: [f64],\n    level: notifier<f64>,\n) -> (high: bool) {\n    gained = core.mul(raw, 2.0)\n    value = core.add(gained, offset)\n    high = core.gt(value, 5.0)\n}\n";
+pub(super) const LAYOUT: &str = "\nlayout {\n    node gained at (160, 160)\n    node high at (520, 160)\n    node value at (320, 168)\n}\n";
 const MODE: &str = "labcraft 1\n\ntype Mode = enum {\n    Fast,\n    Slow,\n}\n";
 
-fn path() -> &'static str {
+pub(super) fn path() -> &'static str {
     "/p/h.lcf"
 }
 
@@ -23,12 +23,12 @@ fn on(text: &str, prefs: Prefs) -> Harness<'static, State> {
     harness
 }
 
-fn on_h() -> Harness<'static, State> {
+pub(super) fn on_h() -> Harness<'static, State> {
     on(&format!("{H}{LAYOUT}"), Prefs::default())
 }
 
 /// A point of the frame of the function, in units, on the screen: from the centres of two nodes on one line.
-fn unit(harness: &Harness<'_, State>, (x, y): (f32, f32)) -> egui::Pos2 {
+pub(super) fn unit(harness: &Harness<'_, State>, (x, y): (f32, f32)) -> egui::Pos2 {
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     let origin = drawing.bodies[0].origin;
     let centre = |name: &str| {
@@ -79,7 +79,7 @@ fn body(harness: &Harness<'_, State>) -> String {
 }
 
 /// The body of the text without `line`, which it holds: its place among the others is that of spec 5.2.
-fn without(harness: &Harness<'_, State>, line: &str) -> String {
+pub(super) fn without(harness: &Harness<'_, State>, line: &str) -> String {
     let body = body(harness);
     assert!(body.contains(line), "{body}");
     body.replace(line, "")
@@ -90,7 +90,7 @@ fn says(harness: &Harness<'_, State>, text: &str) -> bool {
 }
 
 /// The empty canvas under the nodes of [`H`], in units of its frame.
-const EMPTY: (f32, f32) = (240.0, 300.0);
+pub(super) const EMPTY: (f32, f32) = (240.0, 300.0);
 
 /// Scenario 2, points 1 and 2.
 #[test]
