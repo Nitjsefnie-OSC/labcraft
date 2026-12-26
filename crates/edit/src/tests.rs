@@ -472,6 +472,39 @@ fn a_node_goes_into_a_wire_between_two_nodes() {
     );
 }
 
+/// Commands.md 6.7 and 9.2: the node goes into the wire named, so its output takes the place of the value of that wire: the end of the range, which
+/// alone reads `b` or `count`. The start stays as it is written, a value or a constant.
+#[test]
+fn a_node_goes_into_the_wire_of_the_end_of_a_range() {
+    let walked = |lines: &str, bounds: &str| {
+        format!("use core\n\nfn f(m: i32, count: i32) -> (y: [i32]) {{\n{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n}}\n")
+    };
+    let two = "    a = core.abs(m)\n    b = core.abs(count)\n";
+    let mut wrong = Vec::new();
+    for (before, wire, after) in [
+        (walked(two, "a..b"), "b -> y.i", walked(&format!("{two}    abs = core.abs(b)\n"), "a..abs")),
+        (walked("", "0..count"), "count -> y.i", walked("    abs = core.abs(count)\n", "0..abs")),
+    ] {
+        let found = run(&text(&before), into("core.abs", wire)).map(|edited| edited.texts.get(FILE).cloned().unwrap_or_default());
+        if found.as_deref().ok() != Some(text(&after).as_str()) {
+            wrong.push(format!("into `{wire}`: {found:?}\nexpected {:?}", text(&after)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 9.2: `expected` lists what an ambiguous name can mean, for a reader to choose from. One value that gives both bounds of a range is
+/// two wires, and one name listed twice settles neither.
+#[test]
+fn the_wires_of_one_value_to_both_bounds_of_a_range_are_not_listed_by_one_name() {
+    let before = "fn f(s: Ends) -> (y: [i32]) {\n    y = for i in s.n..s.k {\n        collect i\n    }\n}\n";
+    let cut = Op::WireDisconnect { file: FILE.to_owned(), wire: "s -> y.i".to_owned(), arm: None, at: None };
+    if let Err(error) = run(&text(before), cut) {
+        let names: std::collections::BTreeSet<&String> = error.expected.iter().collect();
+        assert_eq!(names.len(), error.expected.len(), "a name is listed twice: {error:?}");
+    }
+}
+
 #[test]
 fn a_node_into_the_wire_of_an_output_takes_the_name_of_the_output() {
     // Wiring another node to an output bound by name folds the new one (notation 2.4).
