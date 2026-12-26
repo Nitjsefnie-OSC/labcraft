@@ -9,7 +9,7 @@
 use egui::{Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use labcraft_types::panel::{GAP, OTHER_LEAST, OTHER_SIZE, Size};
 
-use crate::behind::{Behind, in_front};
+use crate::behind::{Behind, in_front, taken};
 use crate::{Element, Hosted, Intent, Look, Panel, Theme, display_list, element_id, paint, place_size, widgets};
 
 /// The grid of the editor (spec 11.5).
@@ -486,8 +486,10 @@ impl Panel {
         let id = element_id(ui.scope_id(), &element.name).with("name");
         let edit = egui::TextEdit::singleline(&mut naming.text).id(id).desired_width(width).font(egui::TextStyle::Body);
         let (response, left) = naming.behind.put(ui, rect, edit);
-        let front = in_front(ui);
-        // A name refused under the command palette leaves its search the keyboard.
+        // A name refused, which opens the field again with the text typed, leaves the keyboard to the search of the command palette
+        // or of a list in use.
+        let refused = !naming.focused && naming.text != naming.element;
+        let front = in_front(ui) && !(refused && taken(ui));
         if front && !naming.focused {
             response.request_focus();
             naming.behind.select_all(ui, id, &naming.text);

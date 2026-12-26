@@ -21,8 +21,8 @@ pub fn shut_out(ui: &egui::Ui, id: egui::Id) -> bool {
     !in_front(ui) && ui.memory(|memory| memory.had_focus_last_frame(id) && !memory.has_focus(id))
 }
 
-/// Whether a widget over what `ui` draws has the keyboard once a dialog is closed, as the search of a list opened in front of the
-/// dialog: the field that the dialog shut out leaves it there, and its edit ends.
+/// Whether a widget over what `ui` draws has the keyboard, as the search of a list in use: a field that a dialog shut out, or that
+/// opens again by itself, leaves it there.
 pub fn taken(ui: &egui::Ui) -> bool {
     let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
     taker.is_some_and(|taker| taker.layer_id != ui.layer_id())

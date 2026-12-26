@@ -14,9 +14,9 @@ pub(crate) fn in_front(ui: &Ui) -> bool {
     ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
 }
 
-/// Whether a widget over what `ui` draws has the keyboard once a dialog is closed, as the search of a list opened in front of the
-/// dialog: the field that the dialog shut out leaves it there, and its edit ends.
-fn taken(ui: &Ui) -> bool {
+/// Whether a widget over what `ui` draws has the keyboard, as the search of a list in use: a field that a dialog shut out, or that
+/// opens again by itself, leaves it there.
+pub(crate) fn taken(ui: &Ui) -> bool {
     let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
     taker.is_some_and(|taker| taker.layer_id != ui.layer_id())
 }

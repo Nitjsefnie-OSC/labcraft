@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use egui::RichText;
-use kit_shell::behind::Behind;
+use kit_shell::behind::{self, Behind};
 use kit_shell::icon::{self, Icon};
 use kit_shell::icon_bar::Badge;
 use kit_shell::inspector::{self, Field, Section};
@@ -194,8 +194,8 @@ impl NewFunction {
             })
             .inner;
         let response = &output.response.response;
-        // Opened under the command palette, which ended the name, it leaves its search the keyboard.
-        if !self.focused && in_front(ui.ctx(), ui.layer_id()) {
+        // Opened under the command palette, or a list in use, which ended the name, it leaves its search the keyboard.
+        if !self.focused && in_front(ui.ctx(), ui.layer_id()) && !behind::taken(ui) {
             response.request_focus();
             self.focused = true;
         }
@@ -240,8 +240,8 @@ impl NewFunction {
             let (glyph, hint) = if self.is_type { (Icon::File, "name of the type") } else { (Icon::Diagram, "name of the function") };
             let output = name_field(ui, glyph, &mut self.name, hint, !self.pending);
             let response = &output.response.response;
-            // A name refused under the command palette leaves its search the keyboard.
-            if !self.focused && in_front(ui.ctx(), ui.layer_id()) {
+            // A name refused under the command palette, or a list in use, leaves its search the keyboard.
+            if !self.focused && in_front(ui.ctx(), ui.layer_id()) && (self.error.is_none() || !behind::taken(ui)) {
                 response.request_focus();
                 // Its folder may be out of sight, when the `+` of the header or a menu of the bar opened it.
                 response.scroll_to_me(None);
@@ -342,8 +342,8 @@ impl Renaming {
         ui.horizontal(|ui| {
             let output = name_field(ui, glyph, &mut self.name, "", !self.pending);
             let response = &output.response.response;
-            // A name refused under the command palette leaves its search the keyboard.
-            if !self.focused && in_front(ui.ctx(), ui.layer_id()) {
+            // A name refused under the command palette, or a list in use, leaves its search the keyboard.
+            if !self.focused && in_front(ui.ctx(), ui.layer_id()) && (self.error.is_none() || !behind::taken(ui)) {
                 response.request_focus();
                 self.focused = true;
             }
