@@ -6737,3 +6737,28 @@ fn the_tab_of_the_arm_other_says_other_once() {
     let expected = [Some("other"), Some("other"), Some("other2"), Some("other (err)"), Some("other (other1)"), Some("other (other02)"), None, None];
     assert_eq!(tabs, expected.map(|tab| tab.map(str::to_owned)));
 }
+
+/// Notation 2.1, "A partial `layout` section": a free node of the chain that slides out from under a placed node stops before
+/// the next node of the chain that the file places, "so that the chain never runs backward". Here `out` covers the right end
+/// of `e2`; `e3`, free too, stands between `e2` and `e4`, which the file places where the automatic placement puts it.
+#[test]
+fn a_free_node_of_the_chain_that_slides_leaves_room_for_the_next_one_before_a_placed_one() {
+    let main = "labcraft 1\n\nuse core\nuse time\n\nfn main(a: f64, err: error = none) -> (out: f64, err: error) {\n    \
+                e1 = time.wait(1 ms, err: err)\n    e2 = time.wait(2 ms, err: e1)\n    e3 = time.wait(3 ms, err: e2)\n    \
+                e4 = time.wait(4 ms, err: e3)\n    out = core.neg(a)\n    err = e4\n}\n";
+    let automatic = drawing_with_layout(main, "");
+    let stands = |drawing: &crate::Drawing, name: &str| {
+        drawing.in_frame(drawing.placed.iter().position(|placed| placed.name == name).unwrap()).unwrap()
+    };
+    let (width, (second, top), fourth) = (placed_named(&automatic, "e2").width, stands(&automatic, "e2"), stands(&automatic, "e4").0);
+    let layout = format!("node e4 at ({}, {})\n    node out at ({}, {})", fourth / 100, top / 100, (second + width) / 100 - 8, top / 100 + 8);
+    let drawing = drawing_with_layout(main, &layout);
+    let (e2, e3, e4) = (stands(&drawing, "e2").0, stands(&drawing, "e3").0, stands(&drawing, "e4").0);
+    assert!(
+        e3 + width <= e4,
+        "{layout}\nwidth {width}; `e3` from {e3} to {}, `e4` from {e4}; `e2` at {e2}; without entries `e2` at {second}, `e3` at {}; {:?}",
+        e3 + width,
+        stands(&automatic, "e3").0,
+        drawing.warnings
+    );
+}
