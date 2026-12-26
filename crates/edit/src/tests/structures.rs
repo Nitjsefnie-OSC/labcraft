@@ -296,6 +296,33 @@ fn a_for_takes_the_error_chain_whatever_the_order_of_the_lines() {
     assert!(ordered.texts.get(FILE).is_some_and(|text| text.contains("carry")), "{:?}", ordered.texts.get(FILE));
 }
 
+/// Spec R-2: `ok` is an input and an output, so a `match` on `ok` looks at the input, and its frame does not read the line that gives the
+/// output, whether that line goes into the `match` or reads what the `match` gives.
+#[test]
+fn a_structure_looks_at_the_input_that_has_the_name_of_an_output() {
+    let judge = typed(&[("ok", TypeKind::Bool)]);
+    let program = |lines: &str| format!("use core\n\nfn f(ok: bool, x: f64) -> (ok: bool, y: f64) {{\n{lines}}}\n");
+    let mut wrong = Vec::new();
+    for (node, before, after) in [
+        (
+            "ok",
+            "    ok = core.lt(x, 1)\n    y = core.abs(x)\n",
+            "    ok = match ok {\n        true => {\n            lt = core.lt(x, 1)\n            yield lt\n        }\n        false => yield ?\n    }\n    y = core.abs(x)\n",
+        ),
+        (
+            "y",
+            "    y = core.abs(x)\n    ok = core.lt(y, 1)\n",
+            "    y = match ok {\n        true => {\n            abs = core.abs(x)\n            yield abs\n        }\n        false => yield ?\n    }\n    ok = core.lt(y, 1)\n",
+        ),
+    ] {
+        match run_with(&judge, &program(before), with_selector(surround(StructureKind::Match, &[node]), "ok")) {
+            Ok(edited) if edited.texts.get(FILE) == Some(&text(&program(after))) => {}
+            other => wrong.push(format!("{node}: {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A judge of a library that has a type `abs`, which counts how many times it is asked for the types.
 struct Counted(Cell<usize>);
 
