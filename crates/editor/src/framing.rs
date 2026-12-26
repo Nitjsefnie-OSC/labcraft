@@ -12,6 +12,7 @@ use labcraft_diagram::{Drawing, Head, StructureKind, Surrounding};
 use crate::frames::in_frame_of;
 use crate::paint::{Over, Painted};
 use crate::signature::names_taken;
+use crate::sources::in_front;
 use crate::{Canvas, Frame, InFrame, Input, Intent, Theme, names_of, style, wiring};
 
 /// The default size of a structure, in units (notation 2.7): it grows to what its title and its tabs need.
@@ -179,16 +180,19 @@ impl Canvas {
         }
         // Another field took the keyboard: the tool is given up, as Escape gives it up, which it would not hear there.
         let elsewhere = ctx.memory(|memory| memory.focused()).map(|focused| focused != response.id);
+        // Behind a dialog, the tool stays held, and the canvas leaves the dialog the keyboard and its keys (ide.md 2).
+        let front = in_front(ctx, response.layer_id);
         match (&mut self.framing, elsewhere) {
             (Some(framing), Some(true)) if framing.held => {
                 self.framing = None;
                 return false;
             }
             (Some(framing), Some(false)) => framing.held = true,
-            (_, None) => response.request_focus(),
+            (_, None) if front => response.request_focus(),
             _ => {}
         }
-        if response.has_focus() {
+        let hears = front && response.has_focus();
+        if hears {
             ui.memory_mut(|memory| {
                 let arrows = egui::EventFilter { tab: false, horizontal_arrows: true, vertical_arrows: true, escape: true };
                 memory.set_focus_lock_filter(response.id, arrows);
@@ -206,7 +210,7 @@ impl Canvas {
             ctx.request_repaint();
         }
         // Enter: the default size, its corner at the first one put, else at the pointer.
-        if response.has_focus() && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
+        if hears && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter)) {
             let chosen = self.framing.as_ref().map(|framing| framing.first.as_ref().map_or(framing.chosen, |first| first.unit));
             let corner = match (self.frames_from_a_corner(), over) {
                 (false, Some(at)) => Some(at),
