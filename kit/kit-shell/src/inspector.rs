@@ -264,3 +264,148 @@ const LONG_CODE: usize = 24;
 fn long(field: &Field) -> bool {
     field.code && field.value.chars().count() > LONG_CODE
 }
+
+#[cfg(test)]
+mod tests {
+    use egui::accesskit::Role;
+    use egui_kittest::Harness;
+    use egui_kittest::kittest::Queryable as _;
+
+    use super::*;
+
+    struct State {
+        field: Field,
+        /// Every answer of the inspector, in order.
+        answers: Vec<Answer>,
+        /// What [`take_typing`] said in the last frame.
+        typing: bool,
+    }
+
+    /// An inspector of `field` alone, which has the keyboard.
+    fn entered(field: Field, role: Role) -> Harness<'static, State> {
+        // egui is built without its fonts: the tests give it that of the window.
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::empty();
+        let hack = egui::FontData::from_static(include_bytes!("../../../assets/fonts/Hack-Regular.ttf"));
+        fonts.font_data.insert("Hack".to_owned(), hack.into());
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.insert(family, vec!["Hack".to_owned()]);
+        }
+        ctx.set_fonts(fonts);
+        let mut harness = Harness::builder().with_size(egui::vec2(400.0, 300.0)).with_context(ctx).build_ui_state(
+            |ui, state: &mut State| {
+                let section = Section { title: None, fields: vec![state.field.clone()], text: None };
+                state.answers.extend(show(ui, "Selection", &[section]));
+                state.typing = take_typing(ui.ctx());
+            },
+            State { field, answers: Vec::new(), typing: false },
+        );
+        harness.run_steps(3);
+        harness.get_by_role(role).focus();
+        harness.run_steps(2);
+        assert!(harness.get_by_role(role).is_focused(), "CONTROL: the field has the keyboard");
+        assert!(!harness.state().typing, "CONTROL: nothing is typed");
+        harness
+    }
+
+    /// A click on the empty room under the field, in one frame: the field loses the keyboard in it.
+    fn leave(harness: &mut Harness<'_, State>, role: Role) {
+        let pos = egui::pos2(300.0, 280.0);
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        harness.input_mut().events.extend([egui::Event::PointerMoved(pos), button(true), button(false)]);
+        harness.run_steps(1);
+        assert!(!harness.get_by_role(role).is_focused(), "CONTROL: the field has lost the keyboard");
+        harness.run_steps(3);
+    }
+
+    /// A field of each kind that one types in.
+    struct Kind {
+        role: Role,
+        /// The field that shows this value.
+        field: fn(&str) -> Field,
+        before: &'static str,
+        /// Its value once an agent changed it.
+        after: &'static str,
+        /// What is typed after `before`.
+        typed: &'static str,
+        answer: Answer,
+    }
+
+    fn kinds() -> [Kind; 3] {
+        let text = |value: &str| Answer::Text { key: "key".to_owned(), value: value.to_owned() };
+        [
+            Kind {
+                role: Role::TextInput,
+                field: |value| Field::text("Label", "key", value, ""),
+                before: "gain",
+                after: "offset",
+                typed: "s",
+                answer: text("gains"),
+            },
+            Kind {
+                role: Role::MultilineTextInput,
+                field: |value| Field::text_lines("Label", "key", value, ""),
+                before: "Doubles.",
+                after: "Halves.\nRounds.",
+                typed: " Twice.",
+                answer: text("Doubles. Twice."),
+            },
+            Kind {
+                role: Role::TextInput,
+                field: |value| Field::integer("Label", "key", value.parse().unwrap()),
+                before: "14",
+                after: "20",
+                typed: "4",
+                answer: Answer::Integer { key: "key".to_owned(), value: 144 },
+            },
+        ]
+    }
+
+    /// Entered and left with nothing typed, a field whose value changed meanwhile shows the new one, says no text typed and
+    /// answers nothing.
+    #[test]
+    fn a_field_left_untouched_follows_its_value_and_answers_nothing() {
+        for Kind { role, field, before, after, .. } in kinds() {
+            let mut harness = entered(field(before), role);
+            harness.state_mut().field = field(after);
+            harness.run_steps(2);
+            assert_eq!(harness.get_by_role(role).value().as_deref(), Some(after), "the field shows the new value");
+            assert!(harness.get_by_role(role).is_focused(), "CONTROL: the field has the keyboard still");
+            assert!(!harness.state().typing, "{before}: nothing is typed");
+            leave(&mut harness, role);
+            assert!(harness.state().answers.is_empty(), "{before}: {:?}", harness.state().answers);
+        }
+    }
+
+    /// The value changes in the very frame in which the field loses the keyboard.
+    #[test]
+    fn a_field_left_untouched_as_its_value_changes_answers_nothing() {
+        for Kind { role, field, before, after, .. } in kinds() {
+            let mut harness = entered(field(before), role);
+            harness.state_mut().field = field(after);
+            leave(&mut harness, role);
+            assert!(harness.state().answers.is_empty(), "{before}: {:?}", harness.state().answers);
+            assert_eq!(harness.get_by_role(role).value().as_deref(), Some(after), "the field shows the new value");
+        }
+    }
+
+    /// What is typed stays when the value changes, before the field is left or as it is, and is the one answer.
+    #[test]
+    fn a_text_typed_is_answered_over_a_value_that_changed() {
+        for Kind { role, field, before, after, typed, answer } in kinds() {
+            for as_it_is_left in [false, true] {
+                let mut harness = entered(field(before), role);
+                harness.get_by_role(role).type_text(typed);
+                harness.run_steps(2);
+                assert!(harness.state().typing, "CONTROL: a text is typed");
+                harness.state_mut().field = field(after);
+                if !as_it_is_left {
+                    harness.run_steps(2);
+                    assert_eq!(harness.get_by_role(role).value(), Some(format!("{before}{typed}")), "the field keeps what is typed");
+                }
+                leave(&mut harness, role);
+                assert_eq!(harness.state().answers, [answer.clone()], "{before}, changed as it is left: {as_it_is_left}");
+            }
+        }
+    }
+}
