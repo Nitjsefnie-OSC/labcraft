@@ -706,6 +706,12 @@ impl<'n> Namesakes<'_, '_, 'n> {
             return None;
         }
         let reached = self.reached(&from.node)?;
+        // [`Namesakes::end`] stops at the one node that the wires reach, without a walk of what it reads. Each walk made here is paid first.
+        let not_made = [reached.unnamed.get().is_none(), reached.all.get().is_none(), to.terminal.is_some() && reached.inputs.get().is_none()];
+        let walks = not_made.into_iter().filter(|not_made| *not_made).count();
+        if walks > 0 && !self.outputs.spend(self.reads_at(&reached.ends).saturating_mul(walks)) {
+            return None;
+        }
         let unnamed = *reached.unnamed.get_or_init(|| self.unnamed_inputs(&reached.ends));
         let all = *reached.all.get_or_init(|| self.all_inputs(&reached.ends));
         let matched = match to.terminal {
@@ -747,14 +753,18 @@ impl<'n> Namesakes<'_, '_, 'n> {
         // The judge is asked about the units only when they can matter.
         if several(&ends) {
             // For `unnamed_inputs` and `named_inputs` too, which read them once more each.
-            let reads: usize = ends.iter().map(|(wire, at)| self.reads_of(*wire, *at).len()).sum();
-            if !self.outputs.spend(reads) {
+            if !self.outputs.spend(self.reads_at(&ends)) {
                 return None;
             }
             ends.retain(|(wire, at)| self.values(*wire, *at).next().is_some());
         }
         let alone = ends.first().filter(|_| !several(&ends)).map(|(_, at)| *at);
         Some(Reached { alone, ends, unnamed: OnceCell::new(), all: OnceCell::new(), inputs: OnceCell::new() })
+    }
+
+    /// How many reads a walk of `ends` passes.
+    fn reads_at(&self, ends: &[(usize, usize)]) -> usize {
+        ends.iter().map(|(wire, at)| self.reads_of(*wire, *at).len()).sum()
     }
 
     /// How the node `at` reads `wire`.
