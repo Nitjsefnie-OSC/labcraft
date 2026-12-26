@@ -851,7 +851,7 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
             "y",
             with_two_arms(ARRAY_BESIDE.0, ARRAY_BESIDE.1, ARRAY_BESIDE.2, ARRAY_BESIDE.3),
             &["k -> y"],
-            &[(9, &["k -> y"])],
+            &[(9, &["k -> y"]), (14, &["k -> #y"])],
         ),
         (
             "a second name of the value, given in the arm",
@@ -1051,19 +1051,31 @@ const ARRAY_BESIDE: (&str, &str, &str, &str) = (
     "    y = n\n",
 );
 
-/// Canonical form leaves out an entry that names an array by its label when an output has the name of its line. The entry of the array goes
-/// with the label all the same: under the old name, it would designate the wire of the other node.
+/// The line of an array in an arm binds a value of that arm, though an output has its name (R-3), so the array is a node, and the entry of
+/// its wire names it by its label (spec 11). Under the old name, the entry would designate the wire of the other node.
 #[test]
-fn a_label_of_an_array_that_has_the_name_of_an_output_keeps_no_entry() {
+fn a_label_of_an_array_that_has_the_name_of_an_output_keeps_its_entry() {
     let program = with_two_arms(ARRAY_BESIDE.0, ARRAY_BESIDE.1, ARRAY_BESIDE.2, ARRAY_BESIDE.3);
     let mut wrong = Vec::new();
     for (id, params) in commands_that_label(14, "y") {
         let found = routes_after(&program, &["k -> y"], id, params);
-        if found != (Vec::new(), Vec::new(), Vec::new()) {
+        if found != (Vec::new(), wire_lines(&["k -> #y"]), Vec::new()) {
             wrong.push(format!("{id}: {found:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The place that `node.place` gives to an array of an arm stays in the file when an output has the name of the array. The array gets a
+/// label, since the other arm has a node of that name (commands.md 9.2), and its entry names it by that label (spec 11).
+#[test]
+fn an_array_that_has_the_name_of_an_output_keeps_its_place() {
+    let program = |array: &str| with_two_arms(ARRAY_BESIDE.0, ARRAY_BESIDE.1, &format!("k = core.neg(x); {array}; yield k"), ARRAY_BESIDE.3);
+    let (mut session, memory) = session();
+    memory.put("/p/f.lcf", program("y = [k, 1.0]"));
+    ok(&mut session, "node.place", json!({ "file": "f.lcf", "node": "@14", "at": [120, 80] }));
+    let placed = format!("{}\nlayout {{\n    node #y at (120, 80)\n}}\n", program("#y: y = [k, 1.0]"));
+    assert_eq!(text(&memory, "/p/f.lcf"), placed);
 }
 
 /// Spec 11: `wire w -> t.a` matches a wire in each arm, so the entry designates neither (`LC5006`) and follows the label of neither node.
