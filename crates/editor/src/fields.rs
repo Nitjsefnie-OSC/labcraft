@@ -2,7 +2,7 @@
 //! constant, on a dot of a default or on a hole, F2, "Label…" of the context menu, and the template of a `string.format`
 //! inserted. Enter, or a click elsewhere, writes what was typed (decision of the owner, 2026-11-17); Escape writes
 //! nothing. A command that refuses leaves the field open, its text kept, a red border and the message under it. Behind a
-//! dialog, the field keeps its text and writes nothing (ide.md 2, "Dialogs").
+//! dialog, the field keeps its text, which only `Save` writes (ide.md 2, "Dialogs").
 //!
 //! A text, a number, a duration and the template of a `string.format` are edited in their box itself (notation 2.7,
 //! "Editing in its box"; #778, #793): in its font, at the zoom of the canvas, a text without its quotes; the box grows to
