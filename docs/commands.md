@@ -1192,8 +1192,9 @@ both files.
 - **The nodes** are in one frame, as for `structure.surround` (9.6): the body of the function, of a loop, or an arm;
   a structure goes with all it holds. Nodes of several frames, or none, are `params.invalid`, and so is a `next`, a
   `collect`, a `last` or an `until`, which stays in its loop (R-6). So is a node that reads or writes a panel element
-  (`ui.get`, `ui.set`, spec 10): the elements belong to their call (spec 8.2), and in a new function the node would
-  reach other ones (Q-24).
+  (`ui.get`, `ui.set`, spec 10), or holds an `events` with an arm on one (spec 6.5, R-23): the elements belong to their
+  call (spec 8.2), and in a new function the node would reach other ones (Q-24). A notifier that an arm waits on is a
+  value, and an input as any other.
 - **The new file** is `name.lcf`, in the folder of `file`: the same library, so the call needs no `use`. It holds the
   `use` lines that its body needs, the signature, and the lines of the nodes in the order of the text, what each
   holds (constants, the nodes inside a structure) and the order wires between them; no documentation comment, and no description of an

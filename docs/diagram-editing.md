@@ -487,7 +487,7 @@ nodes were, and what reads their values outside still reads them. A field opens 
 is taken or invalid keeps the field open with its reason. What the nodes read from outside becomes the inputs of the
 function, what they give outside its outputs, named as the values; an error that enters and one that leaves become its
 `err`. The entry is greyed, its tooltip saying why, for nodes of several frames; for a value that crosses with no known
-type, or a node that reads a panel element, the field says why and writes nothing.
+type, or a node that reads a panel element or waits on one, the field says why and writes nothing.
 
 **The parts of a structure.** Each gesture is one step of undo ([commands.md](commands.md), 6.7). "Add arm…", "Add
 carry…", "Add clause…", "Continue on error" and "Parallel" are also in the menu `Edit` and the command palette, on the one

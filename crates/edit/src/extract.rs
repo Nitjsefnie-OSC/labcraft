@@ -255,10 +255,18 @@ fn refuse_taken(edit: &Edit, judge: &dyn Judge, path: &str, name: &str) -> Resul
     Ok(())
 }
 
-/// A node that reads or writes a panel element stays with its call (spec 8.2, Q-24).
+/// A node that reads or writes a panel element, or waits on one, stays with its call (spec 8.2, Q-24).
 fn refuse_panel(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, held: &HashSet<Loc>) -> Result<(), EditError> {
+    let panel = elements(edit, function);
     for loc in held {
         let Some(statement) = scope::statement(function, loc) else { continue };
+        // The source of an arm is an element before it is a value of that name (R-23).
+        if sources(statement).iter().any(|(_, source)| panel.contains(source)) {
+            return Err(EditError::invalid(
+                "nodes",
+                "an `events` that waits on a panel element stays with the function of its panel: the elements belong to their call (spec 6.5, 8.2)",
+            ));
+        }
         let call = match &statement.kind {
             StatementKind::Call(call) => call,
             StatementKind::Binding { value: Rhs::Call(call), .. } => call,
