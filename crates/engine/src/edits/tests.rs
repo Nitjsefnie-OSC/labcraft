@@ -3949,6 +3949,21 @@ fn a_function_made_of_nodes_drops_the_size_of_an_array_that_a_wire_reaches() {
     assert!(made.contains("[one, 2.0]") && made.contains("node k at (") && !made.contains("size"), "{made}");
 }
 
+/// Commands.md 6.7 and spec R-3: the line `v` moved hides the input `v` in the arm that it leaves, not in the arm of `z`, whose node `b` reads
+/// the input. Read by `a` in `y`, the value leaves `z` by an output, and takes a suffix inside, which its own readers alone follow: `b`
+/// reads the input still.
+#[test]
+fn a_value_moved_beside_a_node_that_reads_the_input_of_its_name_leaves_that_node_the_input() {
+    let (mut session, memory) = session();
+    let before = "labcraft 1\n\nuse core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {\n    y = match ok {\n        true => {\n            v = core.abs(x)\n            a = core.add(v, 1)\n            yield a\n        }\n        false => yield x\n    }\n    z = match ok {\n        true => {\n            b = core.add(v, 2)\n            yield b\n        }\n        false => yield x\n    }\n}\n";
+    memory.put("/p/h.lcf", before);
+    let report = ok(&mut session, "library.check", json!({}));
+    assert_eq!(report["summary"]["errors"], 0, "{report}");
+    ok(&mut session, "node.reframe", json!({ "file": "h.lcf", "nodes": ["v"], "inside": "z", "arm": "true" }));
+    let after = "labcraft 1\n\nuse core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {\n    z, v2_2 = match ok {\n        true => {\n            b = core.add(v, 2)\n            v2 = core.abs(x)\n            yield (b, v2)\n        }\n        false => yield (x, ?)\n    }\n    y = match ok {\n        true => {\n            a = core.add(v2_2, 1)\n            yield a\n        }\n        false => yield x\n    }\n}\n";
+    assert_eq!(text(&memory, "/p/h.lcf"), after);
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
