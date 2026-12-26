@@ -954,7 +954,7 @@ fn pills_before(graph: &Graph<'_>, node: &Node<'_>, structure: &crate::graph::St
     let (at_the_height, below) = pills.split_at(if range.is_some() { 1 } else { pills.len() });
     let mut placed = Vec::new();
     let mut starts = Vec::with_capacity(pills.len());
-    for (texts, down) in [(at_the_height, 0), (below, style::compact_pitch())] {
+    for (texts, down) in [(at_the_height, 0), (below, 2 * style::compact_pitch())] {
         let sizes = texts.iter().map(|text| size::pill_size(text));
         starts.extend(size::beside(&mut placed, down, -taken - style::grid(), sizes, BlockSide::Left));
     }
