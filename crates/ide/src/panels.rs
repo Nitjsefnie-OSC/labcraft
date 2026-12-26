@@ -1671,6 +1671,16 @@ pub fn trace_status(trace: &TracePart) -> String {
 mod tests {
     use super::*;
 
+    /// Two nodes renamed at once: the one shown keeps its number under its new name, and the other is another node still.
+    #[test]
+    fn the_node_inspected_takes_no_name_of_another_node_renamed() {
+        let mut inspected = Inspected::default();
+        let shown = inspected.number_of("a");
+        inspected.follow(&[("a".to_owned(), "volts".to_owned()), ("b".to_owned(), "gain".to_owned())]);
+        assert_eq!(inspected.number_of("volts"), shown);
+        assert_ne!(inspected.number_of("gain"), shown);
+    }
+
     /// ide.md 2: the badge of `Problems` counts both, and is in the warning colour while the project has no error.
     #[test]
     fn the_badge_of_problems_warns_when_only_labcraft_has_problems() {

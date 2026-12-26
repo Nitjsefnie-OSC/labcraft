@@ -21,8 +21,8 @@ pub fn shut_out(ui: &egui::Ui, id: egui::Id) -> bool {
     !in_front(ui) && ui.memory(|memory| memory.had_focus_last_frame(id) && !memory.has_focus(id))
 }
 
-/// Whether a widget over what `ui` draws has the keyboard, as the search of a list in use: a field that a dialog shut out, or that
-/// opens again by itself, leaves it there.
+/// Whether a widget of another layer than that of `ui` has the keyboard, as the search of a list in use: a field that a dialog
+/// shut out, or that opens again by itself, leaves it there.
 pub fn taken(ui: &egui::Ui) -> bool {
     let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
     taker.is_some_and(|taker| taker.layer_id != ui.layer_id())
@@ -57,7 +57,7 @@ impl Behind {
     }
 
     /// Follows the text edit just drawn in `ui`, `output` what it gave. Whether its edit ends: it lost the keyboard, and not
-    /// to a dialog, or a widget over it has the keyboard once the dialog is closed.
+    /// to a dialog, or a widget of another layer has the keyboard once the dialog is closed.
     pub fn follow(&mut self, ui: &egui::Ui, output: &TextEditOutput) -> bool {
         let field = &output.response.response;
         self.range = output.cursor_range.or(self.range);

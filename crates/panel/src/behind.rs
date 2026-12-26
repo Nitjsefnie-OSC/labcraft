@@ -14,8 +14,8 @@ pub(crate) fn in_front(ui: &Ui) -> bool {
     ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
 }
 
-/// Whether a widget over what `ui` draws has the keyboard, as the search of a list in use: a field that a dialog shut out, or that
-/// opens again by itself, leaves it there.
+/// Whether a widget of another layer than that of `ui` has the keyboard, as the search of a list in use: a field that a dialog
+/// shut out, or that opens again by itself, leaves it there.
 pub(crate) fn taken(ui: &Ui) -> bool {
     let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
     taker.is_some_and(|taker| taker.layer_id != ui.layer_id())
@@ -53,7 +53,7 @@ impl Behind {
     }
 
     /// Puts `edit` at `at`, as `Ui::put` does: its response, and whether its edit ends, since it lost the keyboard, and not to
-    /// a dialog, or since a widget over it has the keyboard once the dialog is closed.
+    /// a dialog, or since a widget of another layer has the keyboard once the dialog is closed.
     pub(crate) fn put(&mut self, ui: &mut Ui, at: Rect, edit: TextEdit<'_>) -> (Response, bool) {
         let keys = edit.get_event_filter();
         let place = UiBuilder::new().max_rect(at).layout(Layout::centered_and_justified(Direction::TopDown));

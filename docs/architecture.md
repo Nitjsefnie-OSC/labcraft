@@ -2510,7 +2510,7 @@ As `editor` takes the shapes of `diagram` and gives intents (12.6), `panel` take
   is likewise a text field of egui over its widget, with the id of its element, so that its caret, its selection and its
   keys are those of every text field of the window (#614); its widget draws the rest of it, and the whole of it at rest.
   When a dialog takes the focus, this field and that of a name go on without it, and get it back once the dialog is closed,
-  unless a list in front of them has it (`behind.rs`, the rule of `kit_shell::behind`, 12.7). The selection is the session's (`view.select` with `elements`). The list of a `dropdown` is drawn on a layer
+  unless a widget of another layer has it (`behind.rs`, the rule of `kit_shell::behind`, 12.7). The selection is the session's (`view.select` with `elements`). The list of a `dropdown` is drawn on a layer
   of egui above the panel, so that it shows over the elements under it and past the edge of the panel.
 - **Accessibility**: each element allocates its own response, with a stable id from its name and the role of its kind
   (D-03), as the nodes of the canvas do.
