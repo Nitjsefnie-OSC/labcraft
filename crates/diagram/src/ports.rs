@@ -702,18 +702,11 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
 fn pill_of(graph: &Graph<'_>, (node, terminal): (usize, usize), wire: &graph::Wire) -> PillOf {
     let Some(node) = graph.nodes.get(node) else { return PillOf::Input };
     let holds_a_constant = node.inputs.get(terminal).is_some_and(|input| input.constant.is_some());
-    let ends = match &node.kind {
-        Kind::Structure(found) if holds_a_constant => {
-            let inside = node.bodies.first().and_then(|&body| graph.bodies.get(body)).and_then(|body| body.left.get(terminal));
-            found.kind.loops() && inside.is_some_and(|terminal| terminal.edge == Edge::Range)
-        }
-        Kind::Structure(found) => wire.read.is_some_and(|read| found.is_range_end(terminal, read)),
-        _ => false,
-    };
-    match ends {
-        true => PillOf::End,
-        false if holds_a_constant => PillOf::Element,
-        false => PillOf::Input,
+    let is_the_end = || matches!(&node.kind, Kind::Structure(found) if wire.read.is_some_and(|read| found.is_range_end(terminal, read)));
+    match (graph.range_of(node, terminal), holds_a_constant) {
+        (Some(_), constant) if constant || is_the_end() => PillOf::End,
+        (None, true) => PillOf::Element,
+        _ => PillOf::Input,
     }
 }
 

@@ -251,6 +251,14 @@ pub struct Structure {
     pub sources: usize,
 }
 
+impl Graph<'_> {
+    /// The box inside the structure `node` of the range that its input `input` walks: the inputs of a loop follow its clauses, as the
+    /// left of its frame does. None for another input.
+    pub fn range_of(&self, node: &Node<'_>, input: usize) -> Option<&FrameTerminal> {
+        self.bodies.get(*node.bodies.first()?)?.left.get(input).filter(|terminal| terminal.edge == Edge::Range)
+    }
+}
+
 impl Terminal {
     pub fn seldom(&self) -> &Seldom {
         static NONE: Seldom = Seldom {

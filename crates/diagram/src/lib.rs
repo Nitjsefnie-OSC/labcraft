@@ -401,8 +401,7 @@ fn drawing_in_mode(graph: &Graph<'_>, names: &Interner, view: &ViewState, types:
     drawing
 }
 
-/// The size of each node in its view (notation 3), the icons it shows added to `icons_drawn`, each once; the pill of a
-/// wire widens the room left of its reader.
+/// The size of each node in its view (notation 3), the icons it shows added to `icons_drawn`, each once.
 fn sizes(
     graph: &Graph<'_>,
     names: &Interner,
@@ -416,7 +415,7 @@ fn sizes(
     let bands = bands(graph);
     // Each icon once in the drawing, however many calls show it, whole or split.
     let mut icons: HashMap<(*const labcraft_graph::Icon, Token, bool), Option<size::BlockIcon>> = HashMap::new();
-    let mut sized: Vec<size::Sized> = graph
+    let sized: Vec<size::Sized> = graph
         .nodes
         .iter()
         .enumerate()
@@ -460,19 +459,6 @@ fn sizes(
         .collect();
     // Each outline once, however many calls show it.
     *outlines_drawn = sizer.take_outlines();
-    // The pill of a wire stands left of its reader, as the pill of an inline constant does (notation 3.2), unless the
-    // block placed it already and counted it in what it reserves: left of a terminal of the left side, right of one of the
-    // right side (#680), or above or below one of the top or the bottom side (#568).
-    for (&(body, wire), pill) in &graph.pills {
-        let Some(graph::End::Node { node, terminal }) = graph.bodies.get(body).and_then(|of| of.wires.get(wire)).map(|wire| wire.to) else {
-            continue;
-        };
-        if let Some(found) = sized.get_mut(node)
-            && found.reaches.get(terminal).copied().flatten().is_none()
-        {
-            found.left = found.left.max(pill_reach(&pill.text));
-        }
-    }
     sized
 }
 
@@ -1960,12 +1946,13 @@ fn wire_groups(
     let mut rows: HashMap<(i64, i64), BTreeMap<usize, Area>> = HashMap::new();
     for routed in routes {
         for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
-            let (Some(pill), Some(&end)) = (graph.pills.get(&(body, wire)), branch.last()) else { continue };
+            let (Some(pill), Some(&(reach, down)), Some(&end)) = (graph.pills.get(&(body, wire)), places.get(&wire), branch.last()) else {
+                continue;
+            };
             let text = Text::new(&pill.text, crate::size::label_line(), crate::size::medium());
             // Left of a terminal of the left side, on the wire, or right of one of the right side, on its last horizontal
             // (#680); on a terminal of the top or the bottom side, above or below the block, about the last vertical of the
             // wire, where a constant would be (#568).
-            let (reach, down) = places.get(&wire).copied().unwrap_or_else(|| (pill_reach(&pill.text), 0));
             let (start, middle) = (end.0 - reach, end.1 + down);
             let area = (start, middle - style::pill_height() / 2, size::pill_width(&text), style::pill_height());
             obstacles.rect(area.0, area.1, area.0 + area.2, area.1 + area.3);
@@ -1982,13 +1969,16 @@ fn wire_groups(
             pills.entry(wire).or_default().extend(size::wire_pill(&text, start, middle, pill.conversion.is_some()));
         }
     }
-    // Where several pills stand before one point, the first in the text nearest it, each wire that ends there stops at the outermost pill, and
-    // the piece between two pills is that of the wire that enters the inner one: so no wire is over the pill of another.
+    // Where a wire ends at a point with the pill of another one, or with several, the first in the text nearest the point, it stops at the
+    // outermost pill, and the piece between two pills is that of the wire that enters the inner one: so no wire is over the pill of another.
     for routed in routes {
         for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
-            let Some((row, &end)) = branch.last().and_then(|end| rows.get(end).filter(|row| row.len() > 1).zip(Some(end))) else { continue };
+            let Some((row, &end)) = branch.last().and_then(|end| Some((rows.get(end)?, end))) else { continue };
+            if row.len() == 1 && row.contains_key(&wire) {
+                continue;
+            }
             let Some((_, &outermost)) = row.last_key_value() else { continue };
-            // A wire without a pill (`v` of `[v, s.low, s.high]`) goes no further, nor does that of the outermost pill.
+            // A wire without a pill (`v` of `[v, s.low]`) goes no further, nor does that of the outermost pill.
             let next = row.get(&wire).and_then(|_| row.range(wire + 1..).next()).map(|(_, &area)| from_end(area, end));
             let nearest = row.first_key_value().is_some_and(|(&first, _)| first == wire);
             let own = of.wires.get(wire).map(|wire| size::wire_style(wire.family, core));
@@ -2153,14 +2143,12 @@ fn pill_places(graph: &Graph<'_>, body: usize, sized: &[size::Sized]) -> HashMap
     let mut ranks: HashMap<(usize, usize), usize> = HashMap::new();
     for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
         let graph::End::Node { node, terminal } = wire.to else { continue };
-        let Some(found) = sized.get(node).filter(|_| graph.pills.contains_key(&(body, index))) else { continue };
-        let rank = ranks.entry((node, terminal)).or_default();
-        let kept = match found.several.get(&terminal) {
-            Some(pills) => pills.get(*rank).copied(),
-            None => found.reaches.get(terminal).copied().flatten(),
-        };
-        *rank += 1;
-        places.extend(kept.map(|kept| (index, kept)));
+        let Some(pills) = sized.get(node).and_then(|found| found.reaches.get(terminal)) else { continue };
+        if graph.pills.contains_key(&(body, index)) {
+            let rank = ranks.entry((node, terminal)).or_default();
+            places.extend(pills.get(*rank).map(|&stands| (index, stands)));
+            *rank += 1;
+        }
     }
     places
 }
@@ -2335,11 +2323,6 @@ fn overlapping(graph: &Graph<'_>, sized: &[size::Sized], placement: &place::Plac
             Some(diagnostic)
         }))
         .collect()
-}
-
-/// How far the pill of a wire, with this text, reaches left of the terminal it leads to.
-fn pill_reach(text: &str) -> i64 {
-    style::terminal() / 2 + style::grid() + size::pill_size(text).0
 }
 
 /// How far left of its terminal the pill of each wire into the right edge of the frame of `body` starts, by wire. The pills of the wires into

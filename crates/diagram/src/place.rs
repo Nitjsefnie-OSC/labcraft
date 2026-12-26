@@ -616,13 +616,8 @@ fn size_structure(
     };
     let mut block = block;
     // The pills of the wires that end on its edge, at a carry, a selector or an outer value read inside (notation 3.3, 4.2).
-    for input in 0..found.inputs.len() {
-        let reaches = pills_before(graph, found, structure, input);
-        block.left = reaches.iter().copied().fold(block.left, i64::max);
-        if reaches.len() > 1 {
-            block.several.insert(input, reaches.into_iter().map(|reach| (reach, 0)).collect());
-        }
-    }
+    block.reaches = (0..found.inputs.len()).map(|input| pills_before(graph, found, structure, input)).collect();
+    block.left = block.reaches.iter().flatten().map(|&(reach, _)| reach).fold(block.left, i64::max);
     // A label above the frame, as above a block (notation 3.1); an order wire from it starts right after it.
     if let Some(label) = &found.label {
         let over = block.over;
@@ -939,34 +934,31 @@ pub fn outside_constant(graph: &Graph<'_>, node: &Node<'_>, structure: &crate::g
     if !structure.kind.loops() {
         return header_constant(structure, index, input);
     }
-    // The inputs follow the clauses, as the left of the frame does.
-    let inside = node.bodies.first().and_then(|&body| graph.bodies.get(body)).and_then(|body| body.left.get(index));
-    if inside.is_some_and(|terminal| terminal.edge == Edge::Range) { None } else { OutsideConstant::of(input) }
+    if graph.range_of(node, index).is_some() { None } else { OutsideConstant::of(input) }
 }
 
-/// How far left of the edge of the structure `node` the pill of each wire into its input `index` starts, in the order of the text
-/// (notation 3.3). One alone starts 8 left of the terminal. Of several, the first is past what stands at the terminal, the box of
-/// a range or that of an array written there, and each other one steps outward past the one before: the elements of the array at
-/// one height, the end of the range a place below its start (5.1). The next input is further than a pill is high.
-fn pills_before(graph: &Graph<'_>, node: &Node<'_>, structure: &crate::graph::Structure, index: usize) -> Vec<i64> {
+/// Where the pill of each wire into the input `index` of the structure `node` stands ([`Sized::reaches`]), in the order of the text
+/// (notation 3.3): the first 8 left of what is at the terminal, the box of a range or that of an array written there included, each
+/// other one past the one before. The two wired bounds of a range enter at two heights, the end a place below its start (5.1). The
+/// next input is further than a pill is high.
+fn pills_before(graph: &Graph<'_>, node: &Node<'_>, structure: &crate::graph::Structure, index: usize) -> Vec<(i64, i64)> {
     let pills = node.inputs.get(index).map_or(&[][..], |input| input.seldom().pills.as_slice());
-    if pills.len() < 2 {
-        return pills.iter().map(|text| crate::pill_reach(text)).collect();
+    if pills.is_empty() {
+        return Vec::new();
     }
-    let range = structure.range_ends.binary_search_by_key(&index, |&(input, _)| input).is_ok();
-    let inside = node.bodies.first().and_then(|&body| graph.bodies.get(body)).and_then(|body| body.left.get(index));
-    let taken = match inside.filter(|_| range) {
+    let range = graph.range_of(node, index);
+    let taken = match range {
         Some(terminal) => crate::edge_reach(terminal, Some(true)),
         None => outside_constant(graph, node, structure, index).map_or(style::terminal() / 2, |constant| constant.reach()),
     };
-    let (at_the_height, below) = pills.split_at(if range { 1 } else { pills.len() });
+    let (at_the_height, below) = pills.split_at(if range.is_some() { 1 } else { pills.len() });
     let mut placed = Vec::new();
     let mut starts = Vec::with_capacity(pills.len());
     for (texts, down) in [(at_the_height, 0), (below, style::compact_pitch())] {
         let sizes = texts.iter().map(|text| size::pill_size(text));
         starts.extend(size::beside(&mut placed, down, -taken - style::grid(), sizes, BlockSide::Left));
     }
-    starts.into_iter().map(|start| -start).collect()
+    starts.into_iter().map(|start| (-start, 0)).collect()
 }
 
 /// The heights of the outputs of a `match` or `handle` frame: those of the last arm, given as its corner and its place;

@@ -831,15 +831,16 @@ colours are the developer's. The guidance, for whoever draws one:
   call. The wire of `m` starts at `step` too, and has one pill, with every field read on its way
   (`.inner.low`), before what reads `m`, or before the edge of the structure that `m` enters (section 5). A pill of a
   wire, a field or a conversion (4.2), is cut at 10 cells (`text.label_line`), and steps outward past the pill of a
-  neighbour as an inline constant does (3.2). Before a terminal on the right edge of a frame, it stands left of the name of
-  the terminal, in room that the frame keeps for it.
+  neighbour as an inline constant does (3.2). Before an input that has a box, that of a range (5.1) or that of an array
+  written there, it stands past the box, 8 from it, or 4 above or below a block. Before a terminal on the right edge of a
+  frame, it stands left of the name of the terminal, in room that the frame keeps for it.
 - **Several pills on one terminal**: those of the elements of an array written there (`same([s.low, s.high])`,
   `yield [s.low, s.high]`), and those of the two bounds of a range (`for i in s.first..s.last`), each at the height where
-  its bound enters (5.1). The first in the text stands nearest the terminal, past the box that shows the array or the range,
-  or past the name on the right edge of a frame; each other one steps outward past the one before, 8 from it, or 4 above or
-  below a block (3.2), so that each reads whole, in room that the block or the frame keeps for all of them. Between two
-  pills, the wire is the one that enters the inner pill, that of the struct before a field, which says that this pill too
-  reads a struct; past the nearest one, it is that of the value (2.7).
+  its bound enters (5.1). The first in the text stands nearest the terminal, where one alone does; each other one steps
+  outward past the one before, 8 from it, or 4 above or below a block (3.2), so that each reads whole, in room that the
+  block or the frame keeps for all of them. Between two pills, the wire is the one that enters the inner pill, that of the
+  struct before a field, which says that this pill too reads a struct; past the nearest one, it is that of the field or of
+  the converted value (2.7). A wire without a pill that ends there too stops at the outermost pill.
 - **An array of wires** (`y = [a, b]`): a block `[ ]` with one input per element, in order, one output,
   as the IR builds it; an array of constants is an inline constant.
 - **Construction** (`StepResult { name: n, … }`): block with the header `StepResult { }`, one

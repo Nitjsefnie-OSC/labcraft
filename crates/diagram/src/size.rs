@@ -3,7 +3,7 @@
 //! relative to the top-left corner of the block, which is what `node x at (40, 80)` places (spec 11).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 use labcraft_graph::{BandPlace, BlockSide, IconShape as Written, Numeral, NumeralKind};
 use labcraft_types::text::{self, ShownText};
@@ -237,14 +237,11 @@ pub struct Sized {
     pub label: Option<Area>,
     /// A `match` or a `handle` in tabs: the wires in its margins that each arm draws, from the top-left of the block.
     pub arms: Vec<Vec<Shape>>,
-    /// For each input with a pill outside (an inline constant, the pill of its wire), how far left of the terminal the
-    /// pill starts, further when it steps past the pill of a neighbour (notation 3.2), less than nothing right of a terminal
-    /// of the right side (#680), and how far below the terminal its middle is: 0 on the left and the right, above or below
-    /// the block on the top or the bottom side (#568).
-    pub reaches: Vec<Option<(i64, i64)>>,
-    /// The same for each pill of an input that several wires reach with a pill (the bounds of a range, the elements of an array
-    /// written in a call), in the order of the text, by input.
-    pub several: Several,
+    /// For each input, where the pills of its wires stand, in the order of the text: how far left of the terminal each
+    /// starts, further when it steps past the pill of a neighbour (notation 3.2), less than nothing right of a terminal of
+    /// the right side (#680), and how far below the terminal its middle is: 0 on the left and the right, above or below the
+    /// block on the top or the bottom side (#568).
+    pub reaches: Reaches,
     /// The box of the constant written on each input, by input, and that of a named constant: `(x, y, width, height)`
     /// from the top-left of the block (notation 2.7).
     pub constants: Vec<Option<Area>>,
@@ -302,7 +299,6 @@ impl Sized {
             label: None,
             arms: Vec::new(),
             reaches: Vec::new(),
-            several: Several::new(),
             constants: Vec::new(),
             value: None,
             category: None,
@@ -649,21 +645,20 @@ fn grown_to(needed: i64, least: i64) -> i64 {
     height
 }
 
-/// Where the pills of the inputs that several wires reach stand (`Sized::several`).
-pub type Several = BTreeMap<usize, Vec<(i64, i64)>>;
+/// Where the pills of the wires of each input stand (`Sized::reaches`).
+pub type Reaches = Vec<Vec<(i64, i64)>>;
 
-/// What the pills left of a block give: how far they reach left of it, for each input with one how far left of its
-/// terminal it starts (`Sized::reaches`, `Sized::several`), and the box of the category of an error.
-type PillsLeft = (i64, Vec<Option<(i64, i64)>>, Several, Option<Area>);
+/// What the pills left of a block give: how far they reach left of it, where those of the wires stand (`Sized::reaches`),
+/// and the box of the category of an error.
+type PillsLeft = (i64, Reaches, Option<Area>);
 
 /// The terminals of a block as drawn: how far its pills reach to the left, where each terminal is, and where each pill
-/// stands (`Sized::reaches`, `Sized::several`).
+/// of a wire stands (`Sized::reaches`).
 struct AtPlaces {
     left: i64,
     inputs: Vec<(i64, i64)>,
     outputs: Vec<(i64, i64)>,
-    reaches: Vec<Option<(i64, i64)>>,
-    several: Several,
+    reaches: Reaches,
     constants: Vec<Option<Area>>,
     category: Option<Area>,
 }
@@ -854,9 +849,9 @@ pub(crate) fn always_place(places: &crate::block::Places, width: i64) -> (i64, i
 /// is, from the terminal outward.
 type SidePill = (usize, i64, Family, Vec<Outside>);
 
-/// Where what is outside each input of the top or the bottom side stands, by input: how far left of its terminal each of it
-/// starts, and the height of its middle from the top of the block.
-type SideReaches = Vec<(usize, Vec<Outside>, Vec<(i64, i64)>)>;
+/// Where the pills of the wires of each input of the top or the bottom side stand, by input: how far left of its terminal
+/// each starts, and the height of its middle from the top of the block.
+type SideReaches = Vec<(usize, Vec<(i64, i64)>)>;
 
 /// The pills of the terminals of the top side (`towards` -1, `edge` 0) or of the bottom side (`towards` 1, `edge` the
 /// height), by the `x` of their terminal: each `first` from the edge (a tag 16), one that would meet a neighbour stepping
@@ -878,7 +873,7 @@ fn stack_pills(
     for (input, x, family, outsides) in pills {
         // Those of this terminal, which end at one place across and stand on one another.
         let mut own: Option<(i64, i64, i64)> = None;
-        let mut stands = Vec::with_capacity(outsides.len());
+        let mut stands = Vec::new();
         for outside in &outsides {
             let (width_of, height) = (outside.width(), outside.height());
             // The right end of the pill on its terminal, its round end around the lead (notation 3.2): a neighbour on the
@@ -900,16 +895,17 @@ fn stack_pills(
             let middle = at(near + height / 2);
             shapes.extend(outside.shapes(family, start, middle));
             shapes.extend(outside.lead(family, (x, at(near)), |short| (x, at(short))));
-            if let (Outside::Constant(_), Some(slot)) = (outside, constants.get_mut(input)) {
-                *slot = Some((start, middle - height / 2, width_of, height));
+            match (outside, constants.get_mut(input)) {
+                (Outside::Wire(_), _) => stands.push((x - start, middle)),
+                (Outside::Constant(_), Some(slot)) => *slot = Some((start, middle - height / 2, width_of, height)),
+                _ => {}
             }
             reach = reach.max(near + height);
             left = left.max(-start);
             own = Some(own.map_or((start, end, near + height), |(from, to, _)| (from.min(start), to.max(end), near + height)));
-            stands.push((x - start, middle));
         }
         placed.extend(own);
-        at_places.push((input, outsides, stands));
+        at_places.push((input, stands));
     }
     (reach, left, at_places)
 }
@@ -929,7 +925,6 @@ fn compact(width: i64, height: i64, shapes: Vec<Shape>, drawn: AtPlaces, order: 
         outputs: drawn.outputs,
         order,
         reaches: drawn.reaches,
-        several: drawn.several,
         constants: drawn.constants,
         category: drawn.category,
         ..Sized::new(width, height, shapes)
@@ -992,15 +987,6 @@ pub(crate) fn beside(placed: &mut Vec<PillBeside>, middle: i64, near: i64, sizes
     starts
 }
 
-/// Notes in `several` where the pills of the wires into `input` stand, when they are several: those among `outsides`, each at its
-/// place in `stands`.
-fn note_several(several: &mut Several, input: usize, outsides: &[Outside], stands: &[(i64, i64)]) {
-    let pills = || outsides.iter().zip(stands).filter(|(outside, _)| matches!(outside, Outside::Wire(_)));
-    if pills().nth(1).is_some() {
-        several.insert(input, pills().map(|(_, &stand)| stand).collect());
-    }
-}
-
 /// What stands outside an input, beside it.
 enum Outside {
     /// An inline constant, or a hole, which the block draws with the line to its terminal (notation 2.7).
@@ -1013,20 +999,15 @@ enum Outside {
 }
 
 impl Outside {
-    /// What stands outside an input, from its terminal outward: its inline constant, else the tag of its element, else the
-    /// pills of its wires (a field, a conversion), in the order of the text. An array written there has its box, then the
-    /// pills of the wires in it, when they are several: one alone stays under the box.
+    /// What stands outside an input, from its terminal outward: its inline constant, which is the box of an array written
+    /// there, or the tag of its element; then the pills of its wires (a field, a conversion), in the order of the text.
     fn of(terminal: &Terminal) -> Vec<Outside> {
-        let seldom = terminal.seldom();
-        let pills = seldom.pills.iter().map(|pill| Outside::Wire(Text::new(pill, label_line(), medium())));
-        match (&terminal.constant, &seldom.element) {
-            (Some(constant), _) => {
-                let boxed = Outside::Constant(ConstantBox::of(constant, terminal.family));
-                std::iter::once(boxed).chain(pills.filter(|_| seldom.pills.len() > 1)).collect()
-            }
-            (None, Some(element)) => vec![Outside::Tag(Text::new(element, label_line(), medium()))],
-            (None, None) => pills.collect(),
-        }
+        let nearest = match (&terminal.constant, &terminal.seldom().element) {
+            (Some(constant), _) => Some(Outside::Constant(ConstantBox::of(constant, terminal.family))),
+            (None, element) => element.as_ref().map(|element| Outside::Tag(Text::new(element, label_line(), medium()))),
+        };
+        let pills = terminal.seldom().pills.iter().map(|pill| Outside::Wire(Text::new(pill, label_line(), medium())));
+        nearest.into_iter().chain(pills).collect()
     }
 
     fn width(&self) -> i64 {
@@ -1270,8 +1251,8 @@ impl Sizer {
     /// The pills left of the inputs of a node, outside (notation 3.2): its inline constants, which it draws, each with a
     /// line to its terminal, and the pills of the wires that reach it, which the wires draw; and the category of an error
     /// at `category`, the height of a place that no terminal takes, its line to the edge (2.7). A pill that would overlap
-    /// a pill above it, or another one of its terminal, steps outward, past it. How far the pills reach left of the block, for
-    /// each input with a pill how far left of its terminal the pill starts, and the box of the category.
+    /// a pill above it, or another one of its terminal, steps outward, past it. How far the pills reach left of the block,
+    /// where those of the wires stand, and the box of the category.
     fn outside_pills(
         &self,
         node: &Node<'_>,
@@ -1281,8 +1262,7 @@ impl Sizer {
         constants: &mut [Option<Area>],
     ) -> PillsLeft {
         let mut left = style::terminal() / 2;
-        let mut reaches = vec![None; node.inputs.len()];
-        let mut several = Several::new();
+        let mut reaches = vec![Vec::new(); node.inputs.len()];
         let mut category_at = None;
         // Each input by its index, the category without one.
         let mut order: Vec<(Option<usize>, i64, i64)> = at.iter().map(|&(input, x, y)| (Some(input), x, y)).collect();
@@ -1318,18 +1298,14 @@ impl Sizer {
                     continue;
                 };
                 shapes.extend(outside.lead(family, (end, y), |short| (x - short, y)));
-                if let (Outside::Constant(_), Some(slot)) = (outside, constants.get_mut(input)) {
-                    *slot = Some((start, y - half, width, 2 * half));
+                match (outside, reaches.get_mut(input), constants.get_mut(input)) {
+                    (Outside::Wire(_), Some(pills), _) => pills.push((x - start, 0)),
+                    (Outside::Constant(_), _, Some(slot)) => *slot = Some((start, y - half, width, 2 * half)),
+                    _ => {}
                 }
             }
-            let Some(input) = input else { continue };
-            let stands: Vec<(i64, i64)> = starts.iter().map(|start| (x - start, 0)).collect();
-            if let Some(slot) = reaches.get_mut(input) {
-                *slot = stands.first().copied();
-            }
-            note_several(&mut several, input, &outsides, &stands);
         }
-        (left, reaches, several, category_at)
+        (left, reaches, category_at)
     }
 
     /// A compact block (notation 3.2): `node.square` wide, as tall as its places need and at least as tall as wide, the
@@ -1589,15 +1565,13 @@ impl Sizer {
         // The category of an error, on the first place of the left side that no terminal takes, which `block::places` keeps
         // for it: within the height of the block, which nothing below it reserves.
         let category = crate::block::free_on_the_left(&places).map(|place| places.at((BlockSide::Left, place)).1);
-        let (left, mut reaches, mut several, category) = self.outside_pills(node, &pills, category, &mut shapes, &mut constants);
+        let (left, mut reaches, category) = self.outside_pills(node, &pills, category, &mut shapes, &mut constants);
         // The pills of the top and the bottom side end on their terminal: they can reach past the left edge too. Where
         // each stands, for the pill of a wire, which its wire draws (#568).
         let left = left.max(left_of_tops).max(left_of_bottoms);
-        for (input, outsides, stands) in on_sides {
-            if let (Some(slot), Some(&(_, y))) = (reaches.get_mut(input), inputs.get(input)) {
-                let stands: Vec<(i64, i64)> = stands.into_iter().map(|(reach, middle)| (reach, middle - y)).collect();
-                *slot = stands.first().copied();
-                note_several(&mut several, input, &outsides, &stands);
+        for (input, stands) in on_sides {
+            if let (Some(pills), Some(&(_, y))) = (reaches.get_mut(input), inputs.get(input)) {
+                *pills = stands.into_iter().map(|(reach, middle)| (reach, middle - y)).collect();
             }
         }
         // On the right side, the mirror of the left one (notation 3.2): its constants, its tags and the pills of its wires,
@@ -1617,16 +1591,13 @@ impl Sizer {
                 // To the point of the terminal of an error on that side, not to its notch.
                 let reach = |short: i64| (x + short.max(half), y);
                 shapes.extend(outside.lead(terminal_of.family, (start, y), reach));
-                if let (Outside::Constant(_), Some(slot)) = (outside, constants.get_mut(input)) {
-                    *slot = Some((start, y - half_of, width_of, 2 * half_of));
+                match (outside, reaches.get_mut(input), constants.get_mut(input)) {
+                    // The pill of its wire, on its last horizontal, which the wire draws.
+                    (Outside::Wire(_), Some(pills), _) => pills.push((x - start, 0)),
+                    (Outside::Constant(_), _, Some(slot)) => *slot = Some((start, y - half_of, width_of, 2 * half_of)),
+                    _ => {}
                 }
             }
-            // The pills of its wires, on their last horizontal, which the wires draw.
-            let stands: Vec<(i64, i64)> = starts.iter().map(|start| (x - start, 0)).collect();
-            if let (Outside::Wire(_), Some(slot)) = (nearest, reaches.get_mut(input)) {
-                *slot = stands.first().copied();
-            }
-            note_several(&mut several, input, &outsides, &stands);
         }
         // The `after:` terminal starts where the outline crosses its place, wherever that is (11.4).
         let after = drawn.as_ref().and_then(|(drawn, _)| crossing(drawn, BlockSide::Top, style::grid()));
@@ -1659,8 +1630,8 @@ impl Sizer {
             .zip(&inputs)
             .zip(&node.inputs)
             .map(|((at, &(x, y)), terminal_of)| {
-                // A constant has no wire, but for an array that holds some.
-                let wired = terminal_of.constant.is_none() || terminal_of.seldom().pills.len() > 1;
+                // Its own pills too, those of an array written there included, whose box is a constant; another constant has none.
+                let wired = terminal_of.constant.is_none() || !terminal_of.seldom().pills.is_empty();
                 let past = (at.0 == BlockSide::Right && wired)
                     .then(|| placed.iter().filter(|&&(other, ..)| other <= y).map(|&(.., end)| end - x + style::grid()).max())
                     .flatten();
@@ -1693,7 +1664,6 @@ impl Sizer {
             outputs,
             order,
             reaches,
-            several,
             constants,
             category,
             ..Sized::new(width, height, shapes)
@@ -1729,8 +1699,8 @@ impl Sizer {
             .find(|y| pills.iter().all(|&(_, _, taken)| taken != *y))
             .filter(|&y| y <= places.height - style::grid())
             .or(Some(style::grid()));
-        let (left, reaches, several, category) = self.outside_pills(node, &pills, category, shapes, &mut constants);
-        AtPlaces { left, inputs, outputs, reaches, several, constants, category }
+        let (left, reaches, category) = self.outside_pills(node, &pills, category, shapes, &mut constants);
+        AtPlaces { left, inputs, outputs, reaches, constants, category }
     }
 
     /// What the compact view never hides (notation 3.2): `always` as `▴` at the bottom, in the ink of the body, the
@@ -1917,8 +1887,8 @@ impl Sizer {
         // The tag of an element passed to a subfunction stands outside, a little before its terminal, as in compact view
         // (notation 3.1): it is no value, which the row would show; so do the pills of the wires. A constant is in its row.
         let half = style::terminal() / 2;
-        let (mut left, mut reaches, mut several) = (half, vec![None; node.inputs.len()], Several::new());
-        for (index, (terminal_of, &(_, y))) in node.inputs.iter().zip(&inputs).enumerate() {
+        let (mut left, mut reaches) = (half, vec![Vec::new(); node.inputs.len()]);
+        for ((terminal_of, pills), &(_, y)) in node.inputs.iter().zip(&mut reaches).zip(&inputs) {
             let outsides: Vec<Outside> = Outside::of(terminal_of).into_iter().filter(|outside| !matches!(outside, Outside::Constant(_))).collect();
             let Some(nearest) = outsides.first() else { continue };
             // The rows are further apart than a pill is high: only those of one terminal meet.
@@ -1927,12 +1897,10 @@ impl Sizer {
                 shapes.extend(outside.shapes(terminal_of.family, start, y));
                 shapes.extend(outside.lead(terminal_of.family, (start + outside.width(), y), |short| (-short, y)));
                 left = left.max(-start);
+                if matches!(outside, Outside::Wire(_)) {
+                    pills.push((-start, 0));
+                }
             }
-            let stands: Vec<(i64, i64)> = starts.iter().map(|start| (-start, 0)).collect();
-            if let Some(slot) = reaches.get_mut(index) {
-                *slot = stands.first().copied();
-            }
-            note_several(&mut several, index, &outsides, &stands);
         }
         let order = node.after.then_some((0, style::standard_header() / 2));
         let latent_order = (!node.after).then_some((0, style::standard_header() / 2));
@@ -1944,7 +1912,6 @@ impl Sizer {
             order,
             latent_order,
             reaches,
-            several,
             constants,
             category: category_at,
             ..Sized::new(width, height, shapes)

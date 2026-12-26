@@ -432,9 +432,9 @@ fn neighbouring_pills_step_outward() {
     // right: 28.06. Its right end 8 left of the half terminal of 6: -11; it starts at -39.06. The second, 8 lower, under 12,
     // ends 8 left of that, -47.06, and starts at -75.12. The third is 8 below the second, whose right end is 8 left of its
     // own start: it keeps its place.
-    assert_eq!(sized.reaches, [Some((3906, 0)), Some((7512, 0)), Some((3906, 0))]);
     assert_eq!(sized.left, 7512);
-    assert_eq!(sized.constants[1], Some((-7512, 1000, 2806, 1200)));
+    let boxes = [(-3906, 200, 2806, 1200), (-7512, 1000, 2806, 1200), (-3906, 1800, 2806, 1200)];
+    assert_eq!(sized.constants, boxes.map(Some));
     let leads: Vec<&Vec<(i64, i64)>> = sized
         .shapes
         .iter()
@@ -499,7 +499,7 @@ fn a_primitive_is_a_d() {
     assert_eq!(select.inputs, [(0, 800), (0, 1600), (0, 2400)]);
     // `1.0` at 16, 3 cells at 10, 6 on its left and 4 on its right (2.7), 28.06, its right end 8 left of the half terminal:
     // from -39.06. `0.0`, 8 lower, steps past it: its right end 8 left of -39.06, from -75.12.
-    assert_eq!(select.reaches, [None, Some((3906, 0)), Some((7512, 0))]);
+    assert_eq!(select.constants, [None, Some((-3906, 1000, 2806, 1200)), Some((-7512, 1800, 2806, 1200))]);
     // 16 high, one tip at (16, 8), a corner of 90° rounded by 2: its arc 2 / sin 45° - 2 = 0.83 inside the box.
     let neg = sizer.size(node("w"), None, None);
     assert_eq!((neg.width, neg.height), (1600, 1600));
@@ -4958,7 +4958,7 @@ fn a_constant_on_the_right_side_steps_past_the_pill_of_a_wire_above() {
     let graph = graph(&checked, &names, "main.lcf");
     let call = graph.nodes.iter().find(|node| matches!(node.kind, Kind::Call { .. })).unwrap();
     let sized = Sizer::new(false).size(call, None, None);
-    assert_eq!(sized.reaches, [Some((-1100, 0)), None]);
+    assert_eq!(sized.reaches, [vec![(-1100, 0)], Vec::new()]);
     assert_eq!(sized.constants, [None, Some((9108, 1000, 2806, 1200))]);
     assert_eq!(right_leads(&sized), [&vec![(9108, 1600), (4300, 1600)]]);
     let drawing = drawing_with(&files);
