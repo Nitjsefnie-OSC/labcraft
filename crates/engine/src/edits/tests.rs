@@ -1760,6 +1760,22 @@ fn the_error_chain_becomes_err_and_a_taken_name_is_refused() {
     assert!(made.starts_with("labcraft 1\n\nuse core\n\nfn plus_one(a: f64) -> (y: f64) {\n    y = core.add(a, 1.0)\n}\n"), "{made}");
 }
 
+/// Commands.md 9.8: a node that reads a panel element is `params.invalid`, since the elements belong to their call (spec 8.2) and the node
+/// would reach others in the new function (Q-24). An arm of an `events` hears the button `stop` of this panel (spec 6.5), so the loop that
+/// holds that `events` stays, and nothing is written.
+#[test]
+fn an_events_that_hears_a_panel_element_stays_with_the_function_of_its_panel() {
+    let (mut session, memory) = session();
+    let before = "labcraft 1\n\nfn h() -> () {\n    #wait: _ = loop {\n        halt = events {\n            stop => yield true\n            timeout 1 s => yield false\n        }\n        until halt\n    }\n}\n\npanel {\n    control stop: button\n}\n";
+    memory.put("/p/h.lcf", before);
+    let report = ok(&mut session, "library.check", json!({}));
+    assert_eq!(report["summary"]["errors"], 0, "{report}");
+    let given = session.execute("function.extract", &json!({ "file": "h.lcf", "nodes": ["#wait"], "name": "made" }));
+    let made = text(&memory, "/p/made.lcf");
+    assert_eq!(given.map_err(|error| (error.code, error.parameter)), Err(("params.invalid", Some("nodes".to_owned()))), "{made}");
+    assert_eq!((text(&memory, "/p/h.lcf"), made), (before.to_owned(), String::new()));
+}
+
 /// A function of `v`, with nothing to import, from which a node is extracted.
 const ADDS: &str = "labcraft 1\n\nuse core\n\nfn v(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n}\n";
 
