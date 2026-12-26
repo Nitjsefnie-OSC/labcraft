@@ -5471,6 +5471,8 @@ mod areas;
 mod arms;
 #[path = "window/bars.rs"]
 mod bars;
+#[path = "window/behind_question.rs"]
+mod behind_question;
 #[path = "window/branches.rs"]
 mod branches;
 #[path = "window/canvas_menus.rs"]
