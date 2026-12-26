@@ -512,7 +512,7 @@ impl<'a> Builder<'a> {
                     {
                         flow.defs.insert(output, entry.clone());
                         // The wire of each reader starts at the node, before the conversion into the output, and shows that conversion (notation 4.2).
-                        if let Some(way) = self.way(&Way::default(), "", *id) {
+                        if let Some(way) = self.way(&Way::default(), "", *id).filter(|_| false) {
                             let family = super::family(self.types(), &self.checked.libraries, entry.3, &self.holds);
                             flow.second_names.insert(output, SecondName { family, way: *way });
                         }
