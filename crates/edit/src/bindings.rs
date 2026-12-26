@@ -384,14 +384,11 @@ impl<'e> OutputWires<'e> {
         let lines: Vec<Option<&'e Statement>> = nodes.iter().map(|node| scope::statement(self.function, node)).collect();
         let name = lines.first().copied().flatten().and_then(scope::line_name);
         let named_as_an_output = name.is_some_and(|name| self.outputs.contains(&name));
-        // A line of the body of the function that only holds an operand gives the output of its name, and is no node (R-4). In an arm, the
-        // same line is one, which `check` counts.
-        let reads_an_operand = |node: &Loc| !named_as_an_output || !node.body.is_empty();
         // For an output of that name, `ends_at` can walk a node once more.
         let walks = if named_as_an_output { 2 } else { 1 };
         // All the nodes or none: beside a node that is not read, an entry that designates several wires would seem to designate one.
         let read = if lines.iter().flatten().all(|line| self.pays_for(line, walks)) { nodes } else { &[] };
-        let reads: Vec<NodeReads<'e>> = read.iter().map(|node| self.node_reads(node, reads_an_operand(node))).collect();
+        let reads: Vec<NodeReads<'e>> = read.iter().map(|node| self.node_reads(node)).collect();
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
         for (at, node) in reads.iter().enumerate() {
             for wire in node.wires.keys() {
@@ -444,7 +441,7 @@ impl<'e> OutputWires<'e> {
         let mut known = self.nodes.borrow_mut();
         let mut readers: HashMap<Name, Vec<&Loc>> = HashMap::new();
         for &node in nodes {
-            let reads = known.entry(node.clone()).or_insert_with_key(|node| self.node_reads(node, false));
+            let reads = known.entry(node.clone()).or_insert_with_key(|node| self.node_reads(node));
             for name in &reads.names {
                 readers.entry(*name).or_default().push(node);
             }
@@ -456,8 +453,19 @@ impl<'e> OutputWires<'e> {
         self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs))
     }
 
-    fn node_reads(&self, node: &Loc, reads_an_operand: bool) -> NodeReads<'e> {
-        self.found().node_reads(self.edit, self.function, node, reads_an_operand)
+    /// What the line at `node` reads as a node, nothing when it is none. A line that only gives a new name or reads a field is no node in any
+    /// body (spec 5.1, 11), and a path that is a variant reads no value. Another line that only holds an operand is no node when it gives an
+    /// output (R-4), which only a line of the body of the function does (R-2): in an arm or a loop, an array of that name is a node (R-3).
+    fn node_reads(&self, node: &Loc) -> NodeReads<'e> {
+        let Some(line) = scope::statement(self.function, node) else { return NodeReads::default() };
+        let reads_nothing = match &line.kind {
+            StatementKind::Binding { value: Rhs::Operand(Operand::Path(_)), .. } => true,
+            StatementKind::Binding { value: Rhs::Operand(_), .. } => {
+                node.body.is_empty() && scope::line_name(line).is_some_and(|name| self.outputs.contains(&name))
+            }
+            _ => false,
+        };
+        if reads_nothing { NodeReads::default() } else { self.found().node_reads(self.edit, node, line) }
     }
 
     /// The arguments of the call of `statement`, none for another line. The judge is asked for its callee as the check resolves it: a
@@ -504,7 +512,7 @@ impl<'e> OutputWires<'e> {
         let Some(wires) = found.named.get(&value) else { return false };
         let with_terminal = self.wires_with_terminal(found).get(&output);
         let mut nodes = self.nodes.borrow_mut();
-        let node = nodes.entry(node.clone()).or_insert_with_key(|node| self.node_reads(node, false));
+        let node = nodes.entry(node.clone()).or_insert_with_key(|node| self.node_reads(node));
         if !node.names.contains(&value) {
             return false;
         }
@@ -800,17 +808,10 @@ impl Found {
         Found { bindings, wires, named, given, elements: elements(edit, function), labels }
     }
 
-    /// What `node` reads, in one walk of its line and of what it holds. With `reads_an_operand` false, as [`OutputWires::takes`] asks, a
-    /// line that only holds an operand reads nothing: canonical form keeps no entry that ends at the label of a line `y = [k, 1.0]` when an
-    /// output is named `y`.
-    fn node_reads<'f>(&self, edit: &Edit, function: &'f Function, node: &Loc, reads_an_operand: bool) -> NodeReads<'f> {
+    /// What `node` reads, in one walk of its line and of what it holds.
+    fn node_reads<'f>(&self, edit: &Edit, node: &Loc, line: &'f Statement) -> NodeReads<'f> {
         let mut found = NodeReads::default();
-        let line = scope::statement(function, node);
-        let mut pending: Vec<(Loc, &Statement)> = line
-            .filter(|line| reads_an_operand || !matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(_), .. }))
-            .map(|line| (node.clone(), line))
-            .into_iter()
-            .collect();
+        let mut pending: Vec<(Loc, &'f Statement)> = vec![(node.clone(), line)];
         let depth = node.body.len();
         while let Some((loc, statement)) = pending.pop() {
             for (sub, (body, _)) in scope::subs(statement).into_iter().enumerate() {
