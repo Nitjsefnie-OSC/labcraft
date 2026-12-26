@@ -977,7 +977,7 @@ pub(crate) fn beside(placed: &mut Vec<PillBeside>, middle: i64, near: i64, sizes
     let mut own: Option<(i64, i64, i64)> = None;
     let mut starts = Vec::new();
     for (width, half) in sizes {
-        let near = own.map_or(near, |(_, from, to)| if on_the_left { from - style::grid() } else { to + style::grid() });
+        let near = own.map_or(near, |(_, from, to)| if on_the_left { from.max(near) } else { to + style::grid() });
         let start = clear_of(placed, (middle, half), width, if on_the_left { near - width } else { near }, side);
         let end = start + width;
         own = Some(own.map_or((half, start, end), |(tall, from, to)| (tall.max(half), from.min(start), to.max(end))));
