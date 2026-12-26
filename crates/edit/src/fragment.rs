@@ -438,7 +438,8 @@ fn given_to_outputs(function: &Function, bindings: &Bindings) -> HashMap<Name, u
 }
 
 /// The names that the lines at `outer` give a wire a second time (`x = y`, spec 11): a call in their place gives a value of its own under each.
-/// They decide when the name is that of an input too: a reader of the name then sees the input, not the line (R-2).
+/// They decide when the name is that of an input too: a reader of the name then sees the input, not the line (R-2). They are asked by name
+/// alone, so an entry from a value of that name in another body goes as well.
 fn second_names(function: &Function, outer: &[Loc]) -> HashSet<Name> {
     let lines = outer.iter().filter_map(|loc| scope::statement(function, loc));
     let only_name = lines.filter(|line| matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(Operand::Path(_)), .. }));
