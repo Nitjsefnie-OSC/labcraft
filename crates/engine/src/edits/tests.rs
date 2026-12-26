@@ -4048,6 +4048,50 @@ fn a_node_that_waits_for_an_output_of_a_match_does_not_move_into_that_match() {
     assert_eq!(after, before);
 }
 
+/// Commands.md 6.7: a value that leaves a structure "keeps its name outside and takes a suffix inside", "its readers there following", and a
+/// name that hides an input hides it in its own body alone (spec R-3). The `events` that stays in the loop read the notifier moved, not the
+/// input `tock`, so its source follows ("the source of an arm of an `events` reading its notifier in the frame of the structure as a node
+/// there would"); the `after:` of `b` waits for the input `v`, and does not.
+#[test]
+fn a_source_follows_the_value_moved_and_an_after_keeps_the_input_of_its_name() {
+    let of_tock =
+        |lines: &str| format!("labcraft 1\n\nuse notifier\n\nfn h(tock: notifier<f64>, x: f64, ok: bool) -> (y: f64, z: f64) {{\n{lines}}}\n");
+    let of_v = |lines: &str| format!("labcraft 1\n\nuse core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {{\n{lines}}}\n");
+    let rows = [
+        (
+            "tock",
+            of_tock(
+                "    y = loop {\n        tock = notifier.new(initial: 9.5)\n        got = events {\n            tock(value) => yield value\n        }\n        last got\n        until true\n    }\n    z = match ok {\n        true => yield x\n        false => yield 1.0\n    }\n",
+            ),
+            of_tock(
+                "    z, tock2_2 = match ok {\n        true => {\n            tock2 = notifier.new(initial: 9.5)\n            yield (x, tock2)\n        }\n        false => yield (1.0, ?)\n    }\n    y = loop {\n        got = events {\n            tock2_2(value) => yield value\n        }\n        last got\n        until true\n    }\n",
+            ),
+        ),
+        (
+            "v",
+            of_v(
+                "    y = match ok {\n        true => {\n            v = core.abs(x)\n            a = core.add(v, 1)\n            yield a\n        }\n        false => yield x\n    }\n    z = match ok {\n        true => {\n            b = core.add(x, 2, after: v)\n            yield b\n        }\n        false => yield x\n    }\n",
+            ),
+            of_v(
+                "    z, v2_2 = match ok {\n        true => {\n            b = core.add(x, 2, after: v)\n            v2 = core.abs(x)\n            yield (b, v2)\n        }\n        false => yield (x, ?)\n    }\n    y = match ok {\n        true => {\n            a = core.add(v2_2, 1)\n            yield a\n        }\n        false => yield x\n    }\n",
+            ),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (node, before, expected) in rows {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", before);
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{report}");
+        let given = session.execute("node.reframe", &json!({ "file": "h.lcf", "nodes": [node], "inside": "z", "arm": "true" }));
+        let after = text(&memory, "/p/h.lcf");
+        if after != expected {
+            wrong.push(format!("{node}: {:?}\n{after}", given.err()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
