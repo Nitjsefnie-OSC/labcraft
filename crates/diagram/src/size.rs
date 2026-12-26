@@ -1007,7 +1007,7 @@ impl Outside {
             (None, element) => element.as_ref().map(|element| Outside::Tag(Text::new(element, label_line(), medium()))),
         };
         let pills = terminal.seldom().pills.iter().map(|pill| Outside::Wire(Text::new(pill, label_line(), medium())));
-        nearest.into_iter().chain(pills).collect()
+        nearest.into_iter().chain(pills.filter(|_| terminal.constant.is_none())).collect()
     }
 
     fn width(&self) -> i64 {
