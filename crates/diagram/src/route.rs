@@ -798,9 +798,9 @@ impl Far<'_> {
     }
 }
 
-/// How much shorter a track that changes its height on the way is than one that keeps it, at the least, to be laid instead,
-/// in hundredths (notation 2.2).
-const SHORTER_BY: i64 = 25_000;
+/// How much shorter another way must be to be laid instead, in hundredths (notation 2.2): a track that changes its height on
+/// the way, and the short way of a wire that goes back a little to the left. Such a wire goes back by less than this too.
+pub(crate) const SHORTER_BY: i64 = 25_000;
 
 /// What a change of height counts for beside its length.
 const STEP: i64 = 16_000;

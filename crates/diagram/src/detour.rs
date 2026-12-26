@@ -1,13 +1,15 @@
 //! The second try of a wire that crosses a node, in a body where the file places one (notation 2.2, "Where the file places
 //! a node", #795). The columns and the channels of `route.rs` leave such a wire no way; here one is searched for it alone,
-//! around the blocks of the body, once every other wire has its route. A wire that crosses no node keeps its own.
+//! around the blocks of the body, once every other wire has its route. A wire that crosses no node keeps its own, but one
+//! that goes back a little to the left: a short way is searched for it between the heights of its two ends (#880).
 //!
 //! The search runs on lines, as Wybrow, Marriott and Stuckey describe ("Orthogonal Connector Routing", Graph Drawing
 //! 2009): the heights and the places across where a wire may run, 8 from what it passes or in the middle of a gap too
 //! narrow for that, and the shortest path along them (A*). It starts from the source, or from any point of the routes that
 //! the other wires of its value keep: its trunk. It reads only a window around the two ends, widened while it holds no
 //! way, and a line reads the blocks and the wires when the search first comes to it. Once each wire has had its search, the
-//! steps left look in wider windows for the ways that one out of their window could better.
+//! steps left look in wider windows for the ways that one out of their window could better. The short ways come last, on steps
+//! of their own, so that they take none from the wires that cross a node.
 //! All that is read counts against a budget for the body ([`WORK`]), in steps and not in time, so that the same file has
 //! the same routes everywhere.
 
@@ -32,6 +34,8 @@ pub(crate) struct Scene<'a> {
     pub nodes: &'a [(Option<usize>, Option<usize>)],
     /// By wire: the source that groups it in a net, and whether it carries an error.
     pub sources: &'a [(End, bool)],
+    /// By wire: the waypoints that the file gives it.
+    pub vias: &'a [Option<Vec<(i64, i64)>>],
     /// The height of the main error chain.
     pub axis: Option<i64>,
     /// The width of the frame.
@@ -48,6 +52,16 @@ pub(crate) struct Obstacle {
     pub block: Extent,
     pub reach: Extent,
     pub label: Option<Extent>,
+}
+
+impl Scene<'_> {
+    /// Whether a wire goes back a little to the left (notation 2.2): the block that it reaches starts left of the right edge
+    /// of the one that it leaves, by less than [`route::SHORTER_BY`] and by less than half the width of that one.
+    fn goes_back_a_little(&self, wire: usize) -> bool {
+        let across = |node: Option<usize>| self.obstacles.get(node?).map(|obstacle| obstacle.block.x);
+        let ends = self.nodes.get(wire).and_then(|&(from, to)| across(from).zip(across(to)));
+        ends.is_some_and(|(from, to)| (1..route::SHORTER_BY.min(to.0 - from.0)).contains(&(from.1 - to.0)))
+    }
 }
 
 impl Obstacle {
@@ -82,7 +96,7 @@ impl Extent {
 
 /// What the second tries of one body may read, in steps: a block, a wire or a place of a line. So much, and so much more
 /// for each node and wire of the body, so that routing stays linear; past it, the first route stays, or the way found when a
-/// better one is looked for.
+/// better one is looked for. The searches for the wires that go back a little to the left have as much again.
 const WORK: (usize, usize) = (1 << 18, 1 << 9);
 
 /// The most that the first part of [`WORK`] comes to over all the bodies of a function: past 16 bodies, each has its share
@@ -103,12 +117,14 @@ const STATES: usize = 1 << 21;
 const WINDOW: i64 = 16;
 
 /// The routes of a body, `routes` those of `route::automatic`, with another for each wire that crosses a node, when there is
-/// a way round: the highest horizontal and the lowest of the ways found come with them, for the frame to hold.
+/// a way round, and for each that goes back a little to the left, when there is a short way: the highest horizontal and the
+/// lowest of the ways found come with them, for the frame to hold.
 ///
 /// `finish` is `route::finish`, which comes last: a wire with waypoints that starts on a wire of its value (notation 2.4)
 /// starts on the way found, or from its source when that way leaves its first point.
 pub(crate) fn around_nodes(scene: &Scene<'_>, mut routes: Vec<Routed>, finish: impl Fn(Vec<Routed>) -> Vec<Routed>) -> (Vec<Routed>, Option<Span>) {
-    let mut left = WORK.0.min(SHARED / scene.bodies.max(1)) + WORK.1.saturating_mul(scene.obstacles.len() + scene.ends.len());
+    let steps = WORK.0.min(SHARED / scene.bodies.max(1)) + WORK.1.saturating_mul(scene.obstacles.len() + scene.ends.len());
+    let mut left = steps;
     let index =
         Index::of(scene.obstacles.iter().enumerate().flat_map(|(node, obstacle)| obstacle.walls().map(move |wall| (wall, node))).collect(), left);
     // Each wire that crosses a node or a label, with its place in the routes, in the order of the wires of the body; and
@@ -117,6 +133,7 @@ pub(crate) fn around_nodes(scene: &Scene<'_>, mut routes: Vec<Routed>, finish: i
     let blocks = Index::new(scene.obstacles.iter().map(|obstacle| obstacle.block), left);
     let mut crossing: Vec<(usize, usize, usize)> = Vec::new();
     let mut through_blocks: BTreeSet<usize> = BTreeSet::new();
+    let mut going_back: Vec<(usize, usize, usize)> = Vec::new();
     for (net, routed) in routes.iter().enumerate() {
         for (branch, (&wire, points)) in routed.wires.iter().zip(&routed.branches).enumerate() {
             if index.crossed(points) {
@@ -124,13 +141,16 @@ pub(crate) fn around_nodes(scene: &Scene<'_>, mut routes: Vec<Routed>, finish: i
                 if blocks.crossed(points) {
                     through_blocks.insert(wire);
                 }
+            } else if scene.goes_back_a_little(wire) {
+                going_back.push((wire, net, branch));
             }
         }
     }
-    if crossing.is_empty() {
+    if crossing.is_empty() && going_back.is_empty() {
         return (finish(routes), None);
     }
     crossing.sort_unstable();
+    going_back.sort_unstable();
     // The wires that cross a node still.
     let mut pending: BTreeSet<usize> = crossing.iter().map(|&(wire, _, _)| wire).collect();
     // A block over one of the ends of a wire shuts it in: it keeps its route, which the ways of the others read.
@@ -140,7 +160,7 @@ pub(crate) fn around_nodes(scene: &Scene<'_>, mut routes: Vec<Routed>, finish: i
         ends.is_some_and(|(ends, nodes)| !shut(&ends.from, nodes.0) && !shut(&ends.to, nodes.1))
     });
     // The wires as they are drawn, those with waypoints and the ways round a block of `route::finish` included, but for
-    // those that a way is searched for.
+    // those that cross a node and have a search.
     let mut body = Body::new(scene);
     for routed in &finish(routes.clone()) {
         for (&wire, points) in routed.wires.iter().zip(&routed.branches) {
@@ -154,11 +174,13 @@ pub(crate) fn around_nodes(scene: &Scene<'_>, mut routes: Vec<Routed>, finish: i
     let mut better: Vec<((usize, usize, usize), Reach)> = Vec::new();
     let mut order = crossing.clone();
     order.sort_by_key(|&(wire, _, _)| (!through_blocks.contains(&wire), wire));
-    for &(wire, net, branch) in &order {
+    let mut waiting = order.as_slice();
+    while let Some((&(wire, net, branch), others)) = waiting.split_first() {
         // No search takes less, and the next ones take no less.
         if left < scene.obstacles.len() + body.segments.len() {
             break;
         }
+        waiting = others;
         let Some(routed) = routes.get_mut(net) else { continue };
         let found = trunk(routed, &pending, wire, &mut left).and_then(|trunk| Search::new(scene, &body, wire, &trunk)?.run(&mut left));
         if let (Some((way, wider)), Some(slot)) = (found, routed.branches.get_mut(branch)) {
@@ -184,6 +206,42 @@ pub(crate) fn around_nodes(scene: &Scene<'_>, mut routes: Vec<Routed>, finish: i
                 *slot = way;
             }
             body.draw(scene, wire, slot);
+        }
+    }
+    // The wires that found no steps left keep their first route, which the short ways keep clear of.
+    for &(wire, net, branch) in waiting {
+        if let Some(points) = routes.get(net).and_then(|routed| routed.branches.get(branch)) {
+            body.lay(scene, wire, points);
+        }
+    }
+    // Last, a short way for those that go back a little to the left, on as many steps again: the wires above have theirs.
+    let mut left = steps;
+    for (wire, net, branch) in going_back {
+        let Some(after) = left.checked_sub(2 * (scene.obstacles.len() + body.drawn.len())) else { break };
+        left = after;
+        let Some(routed) = routes.get_mut(net) else { continue };
+        body.drawn.retain(|segment| segment.wire != wire);
+        // The wires of its value with waypoints do not move it: one that starts on the short way (notation 2.4) is drawn from the
+        // source as long as that way is not laid.
+        let source = scene.sources.get(wire).map(|&(source, _)| source);
+        let has_via = |other: usize| scene.vias.get(other).is_some_and(Option::is_some);
+        let aside: Vec<Drawn> = body.drawn.extract_if(.., |segment| segment.source == source && has_via(segment.wire)).collect();
+        body.merge();
+        let found = trunk(routed, &pending, wire, &mut left)
+            .and_then(|trunk| Search::new(scene, &body, wire, &trunk)?.between_its_ends(routed.branches.get(branch)?, &mut left));
+        body.drawn.extend(aside);
+        if let Some(slot) = routed.branches.get_mut(branch) {
+            // One of them that starts on the first route alone, as a file can say, would lose its start: the wire keeps that route.
+            let loses = |way: &[(i64, i64)], at| route::prefix_to(slot.as_slice(), at).is_some() && route::prefix_to(way, at).is_none();
+            let mut starts = scene.vias.iter().zip(scene.sources).filter(|(_, other)| Some(other.0) == source);
+            if let Some(way) = found
+                && !starts.any(|(via, _)| via.as_ref().and_then(|via| via.first()).is_some_and(|&at| loses(&way, at)))
+            {
+                *slot = way;
+                // Its new route counts below with the ways found.
+                crossing.push((wire, net, branch));
+            }
+            body.lay(scene, wire, slot);
         }
     }
     let mut reached: Option<Span> = None;
@@ -234,10 +292,15 @@ impl Body {
 
     /// Adds a wire, routed by `points`, as `route::finish` draws it.
     fn draw(&mut self, scene: &Scene<'_>, wire: usize, points: &[(i64, i64)]) {
-        let Some(Some(ends)) = scene.ends.get(wire) else { return };
         let from = self.drawn.len();
-        self.drawn.extend(drawn(scene, wire, &route::round_its_block(ends, points.to_vec())));
+        self.lay(scene, wire, points);
         self.add(from);
+    }
+
+    /// Adds a wire to `drawn` alone: [`Body::merge`] makes its segments.
+    fn lay(&mut self, scene: &Scene<'_>, wire: usize, points: &[(i64, i64)]) {
+        let Some(Some(ends)) = scene.ends.get(wire) else { return };
+        self.drawn.extend(drawn(scene, wire, &route::round_its_block(ends, points.to_vec())));
     }
 
     /// Its segments, from all that it draws.
@@ -530,6 +593,24 @@ impl<'a> Search<'a> {
         reach.around < self.widest() && outside < reach.cost
     }
 
+    /// The way of least cost between the heights of the two ends, when it keeps 8 from the other wires and is shorter than
+    /// `first`, the route of the wire, by more than [`route::SHORTER_BY`]. It crosses the main chain only where the ends stand
+    /// on its two sides, so the chain bounds it no further.
+    fn between_its_ends(&self, first: &[(i64, i64)], left: &mut usize) -> Option<Vec<(i64, i64)>> {
+        let ends = self.ends();
+        let around = WINDOW * style::wire_gap();
+        let window = Extent { x: (ends.x.0 - around, ends.x.1 + around), y: ends.y };
+        let way = Search { floor: None, ..*self }.inside(&window, left, Cost(i64::MAX)).ok()??.points;
+        // The wires of other values that either may cross or run beside.
+        let gap = style::wire_gap();
+        let near = first.iter().chain(&way).map(|&(x, y)| Extent { x: (x - gap, x + gap), y: (y - gap, y + gap) }).reduce(Extent::join)?;
+        let segments = self.body.segments.iter();
+        let others: Vec<&Drawn> = segments.filter(|other| other.source != Some(self.source) && other.area().meets(&near)).collect();
+        *left = left.checked_sub(self.body.segments.len() + (first.len() + way.len()) * others.len())?;
+        let ((first, _), (length, beside)) = (held_against(first, &others), held_against(&way, &others));
+        (!beside && first - length > route::SHORTER_BY).then_some(way)
+    }
+
     fn ends(&self) -> Extent {
         Extent::of_segment((self.from.x, self.from.y), (self.to.x, self.to.approach))
     }
@@ -543,17 +624,43 @@ impl<'a> Search<'a> {
 
     /// The way of least cost in the window that reaches `around` the two ends, when there is one that costs less than `least`.
     fn within(&self, around: i64, left: &mut usize, least: Cost) -> Result<Option<Way>, Stop> {
-        let trunk: usize = self.trunk.iter().map(|points| points.len()).sum();
-        *left = left.checked_sub(self.scene.obstacles.len() + self.body.segments.len() + trunk).ok_or(Stop::OutOfSteps)?;
         let ends = self.ends();
         let window = Extent { x: (ends.x.0 - around, ends.x.1 + around), y: (ends.y.0 - around, ends.y.1 + around) };
-        Window::new(self, &window).map_or(Ok(None), |window| window.run(left, least))
+        self.inside(&window, left, least)
+    }
+
+    /// The way of least cost in `window`, when there is one that costs less than `least`.
+    fn inside(&self, window: &Extent, left: &mut usize, least: Cost) -> Result<Option<Way>, Stop> {
+        let trunk: usize = self.trunk.iter().map(|points| points.len()).sum();
+        *left = left.checked_sub(self.scene.obstacles.len() + self.body.segments.len() + trunk).ok_or(Stop::OutOfSteps)?;
+        Window::new(self, window).map_or(Ok(None), |window| window.run(left, least))
     }
 
     /// Whether no block but that of `own` meets `area`.
     fn free(&self, area: &Extent, own: Option<usize>) -> bool {
         self.scene.obstacles.iter().enumerate().all(|(node, obstacle)| Some(node) == own || !obstacle.walls().any(|wall| wall.meets(area)))
     }
+}
+
+/// The length of a route, with what a search adds to it for each of the wires `others` that it crosses; and whether it runs
+/// closer than 8 beside one of them.
+fn held_against(points: &[(i64, i64)], others: &[&Drawn]) -> (i64, bool) {
+    let gap = style::wire_gap();
+    let (mut length, mut beside) = (0, false);
+    for pair in points.windows(2) {
+        let &[a, b] = pair else { continue };
+        let area = Extent::of_segment(a, b);
+        let (horizontal, at, along) = if a.1 == b.1 { (true, a.1, area.x) } else { (false, a.0, area.y) };
+        length += along.1 - along.0;
+        for other in others {
+            if other.horizontal == horizontal {
+                beside |= (other.at - at).abs() < gap && other.along.0 < along.1 && along.0 < other.along.1;
+            } else if other.area().meets(&area) {
+                length += CROSSING * gap;
+            }
+        }
+    }
+    (length, beside)
 }
 
 /// A way found, and what it costs up to the last place before its reader.
@@ -1006,7 +1113,16 @@ mod tests {
         }
 
         fn scene(&self) -> Scene<'_> {
-            Scene { obstacles: &self.obstacles, ends: &self.ends, nodes: &self.nodes, sources: &self.sources, axis: None, width: 40_000, bodies: 1 }
+            Scene {
+                obstacles: &self.obstacles,
+                ends: &self.ends,
+                nodes: &self.nodes,
+                sources: &self.sources,
+                vias: &[],
+                axis: None,
+                width: 40_000,
+                bodies: 1,
+            }
         }
 
         /// A second wire, of another value, which goes to a terminal on the right of the frame.

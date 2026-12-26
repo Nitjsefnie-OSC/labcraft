@@ -1472,9 +1472,13 @@ pub fn svg_not_drawn(function: &FunctionRef, diagnostics: &[Diagnostic], theme: 
      on the lines 8 or 16 from what it goes round, from its source or from the routes of its value, in a window around
      its two ends that grows while it holds no way; then, with the steps left, in wider ones for each way that one out of
      its window could better. A way counts its length, 160 for each wire that it crosses, 32 times what it runs within 8
-     of another wire or below the main chain, 4 times what it runs within 8 of a node or over a name, then its bends. A wire that crosses no node keeps its route, to the unit;
-     one with waypoints that starts on a wire that has a way now (notation 2.4) starts there still, or at its source when
-     that way leaves its first point.
+     of another wire or below the main chain, 4 times what it runs within 8 of a node or over a name, then its bends. A wire
+     that crosses no node keeps its route, to the unit, but one that goes back a little to the left (notation 2.2): it has a
+     search too, once the others have had all of theirs, in a window between the heights of its two ends, and takes the way
+     found when that keeps 8 from the wires of other values and is more than 250 shorter than its route. That search does not
+     read the wires of its value with waypoints, so that a branch drawn from the short way does not move it; when one of them
+     starts on the route and not on the way found, the route stays. A wire with waypoints that starts on a wire that has a way
+     now (notation 2.4) starts there still, or at its source when that way leaves its first point.
      The names and the pills of the wires, `names.rs`, are placed where they cover nothing, tested against the
      edges of what the body draws, kept merged by line.
   5. **Shapes**, with their tokens, marks and badges.
@@ -1492,7 +1496,8 @@ pub fn svg_not_drawn(function: &FunctionRef, diagnostics: &[Diagnostic], theme: 
   which a track goes over the nodes; the search for the heights of the tracks that change theirs, as much again, past which a track
   keeps one height; the second tries of a body that the file places share 262,144 steps, or its share of
   4,194,304 in a function of more than 16 bodies, and 512 more for each of its nodes and wires, past which a wire keeps
-  its first route, or the way it has when a better one is looked for. All count steps, not time, so that a file has
+  its first route, or the way it has when a better one is looked for; the searches for its wires that go back a little, as
+  much again, past which such a wire keeps its first route. All count steps, not time, so that a file has
   the same routes on every machine. A function of
   20,000 nodes is placed and routed within 2 s and 512 MB, one of 1,000 nodes and 2,000 wires within 1 s
   (scenarios 4 and 6). Above `--max-diagram-nodes`, `LC7002` (cli.md 7.6).
@@ -1894,7 +1899,8 @@ fuzzing looks for (12.10).
   Past it the preview keeps the square route, as the drag of 100 nodes of the function of 1,000 that
   `cargo xtask frames` times does; a move by nothing routes nothing again. The second
   tries of wires that cross nodes (11.3) have a budget of their own, the same in the preview as in the drawing: on that
-  laptop, a body of 130 nodes thrown one over the other, which spends it all, takes 10 ms a frame (#795).
+  laptop, a body of 130 nodes thrown one over the other, which spends it all, takes 10 ms a frame (#795). The searches for
+  the wires that go back a little to the left have as much again, in the preview too.
   The preview routes again the body
   where a node dragged stands (#707) even when no wire reaches it, and `Preview::others` holds the other wires of the bodies
   routed again whose routes as drawn (`stubbed_net_shapes`, the stub of a field included) differ from the drawing, with

@@ -265,6 +265,7 @@ impl Routing {
                 ends: &ends,
                 nodes: &self.ends.iter().map(|ends| ends.map_or((None, None), |(from, _, to, _)| (from.node(), to.node()))).collect::<Vec<_>>(),
                 sources: &self.sources,
+                vias,
                 axis: self.axis,
                 width,
                 bodies: self.bodies,
