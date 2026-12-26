@@ -11,7 +11,7 @@ use labcraft_types::{Limits, Name};
 
 use crate::bindings::OutputWires;
 use crate::fragment::{self, Clipped};
-use crate::layout::{Look, designate_new, shown};
+use crate::layout::{Labelled, Look, designate_new, shown};
 use crate::model::Edit;
 use crate::names::fresh;
 use crate::places::{args, operand, value_slots};
@@ -203,7 +203,7 @@ pub fn extract(
         )
         .of("nodes"));
     }
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     let named = designate_new(&mut edit, &call_loc, &mut labelled)?;
     if drawn {
         push_entry(&mut edit, named, origin, Look::default())?;

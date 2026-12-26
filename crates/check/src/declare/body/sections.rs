@@ -548,7 +548,8 @@ impl<'a> Sections<'_, 'a> {
         self.resolved.refuse_wire(item.id);
     }
 
-    /// What a `wire` entry designates, and the wire that a wire at a place counts as for an entry that does not number it.
+    /// What a `wire` entry designates, and the wire that a wire at a place counts as for an entry that does not number it. `Namesakes` of
+    /// `labcraft-edit` reads an entry the same way, to find the node whose label it follows: a change here has to be made there too.
     fn wire_entry(
         &mut self,
         item: &'a LayoutItem,

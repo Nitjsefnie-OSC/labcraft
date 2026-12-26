@@ -1719,6 +1719,94 @@ fn a_wire_to_an_output_keeps_its_end_when_a_node_of_its_name_gets_a_label() {
     }
 }
 
+/// Which entries follow which label is found once for the nodes that one command labels. This test guards against a timeout: 300 nodes `t`
+/// get a label beside 20,000 other entries to that name, and finding it again for each node takes far longer. It asserts no bound on the
+/// cost. The last node `t` gets none: canonical form would leave out the other entries if no node had their name.
+#[test]
+fn a_command_that_labels_many_nodes_of_one_name_beside_many_entries_is_linear() {
+    let (many, others) = (300, 20_000);
+    let label = |at: usize| if at == 0 { "#t".to_owned() } else { format!("#t{}", at + 1) };
+    let given = |at: usize, labelled: bool| labelled && at < many;
+    let others: String = (0..others).map(|at| format!("    wire x -> t.p{at:05} via (8, 8)\n")).collect();
+    let program = |labelled: bool| {
+        let end = |at: usize| if given(at, labelled) { label(at) } else { "t".to_owned() };
+        let nodes: String = (0..=many)
+            .map(|at| {
+                let line = if given(at, labelled) { format!("{}: t", label(at)) } else { "t".to_owned() };
+                format!(
+                    "    m{at:03} = match c {{\n        true => {{\n            w{at:03} = core.abs(x)\n            {line} = core.add(w{at:03}, 1)\n            \
+                     yield t\n        }}\n        false => yield x\n    }}\n"
+                )
+            })
+            .collect();
+        let mut views: Vec<String> = (0..many).filter(|_| labelled).map(|at| format!("    node {} view compact\n", label(at))).collect();
+        views.sort();
+        let wires: String = (0..=many).map(|at| format!("    wire w{at:03} -> {}.a via (8, 8)\n", end(at))).collect();
+        format!("use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n{nodes}    y = x\n}}\n\nlayout {{\n{}{wires}{others}}}\n", views.concat())
+    };
+    // The first `match` is on line 6, and each takes eight lines, the fourth of them that of its node `t`.
+    let lines: Vec<String> = (0..many).map(|at| format!("@{}", 9 + 8 * at)).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let edited = run_with(&program(false), viewing(&lines, Some(labcraft_graph::View::Compact)), vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(edited.texts.get(FILE) == Some(&text(&program(true))), "an entry follows the label of another node, or none");
+}
+
+/// Spec 11: `wire w -> t.a` designates the wire into the first node `t` and follows its label, but not when what a command may read of the
+/// nodes of one name is spent before it (`OutputWires`). Each `vI` is a name of the wire of `x`, which every other node `t` reads, so each
+/// `wire vI -> t` designates none of them and needs a reading of them all: 450 names of 450 nodes are past what is allowed, 2 of 2 are not.
+/// An entry that is not read stays as it is.
+#[test]
+fn a_label_moves_no_entry_after_too_many_names_of_a_wire_that_many_nodes_read() {
+    let program = |many: usize, node: &str, end: &str| {
+        let names: String = (0..many).map(|at| format!("    v{at:03} = x\n")).collect();
+        let arms: String = (1..=many)
+            .map(|at| {
+                let pattern = if at == many { "_".to_owned() } else { at.to_string() };
+                format!("        {pattern} => {{\n            t = core.abs(x)\n            yield t\n        }}\n")
+            })
+            .collect();
+        let entries: String = (0..many).map(|at| format!("    wire v{at:03} -> t via (8, 8)\n")).collect();
+        format!(
+            "use core\n\nfn f(x: f64, s: i32) -> (y: f64) {{\n{names}    y = match s {{\n        0 => {{\n            w = core.abs(x)\n            \
+             {node} = core.add(w, 1)\n            yield t\n        }}\n{arms}    }}\n}}\n\nlayout {{\n{entries}    wire w -> {end}.a via (8, 8)\n}}\n"
+        )
+    };
+    for (many, end) in [(2, "#q"), (450, "t")] {
+        // The names start on line 6, and the node is on the fourth line after them.
+        let line = u32::try_from(9 + many).unwrap();
+        let op = Op::NodeSetLabel { file: FILE.to_owned(), line, label: "q".to_owned() };
+        let edited = run_with(&program(many, "t", "t"), op, vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+        assert!(edited.texts.get(FILE) == Some(&text(&program(many, "#q: t", end))), "{many} names: the text is not that of `wire w -> {end}.a`");
+    }
+}
+
+/// Spec 11: `wire k -> t.b` and `wire x -> t.a00` designate wires into the outermost node `t` alone, and follow its label, but not when the
+/// nodes of the name are more than a command may read (`OutputWires`). Each `t` holds the next one, and the innermost an array that reads
+/// `x`, so a reading of them all passes the array once for each: 15 times 20,000 elements are past what is allowed, 2 times 2 are not.
+/// When `t` is an output too, given here by the outermost node, a node can be read twice, so 15 times 10,000 are past it. No entry is judged
+/// from the nodes that could still be read: another one could take the same entry.
+#[test]
+fn a_label_moves_no_entry_to_nodes_of_one_name_nested_around_too_many_reads() {
+    let program = |output: &str, (depth, reads): (usize, usize), node: &str, end: &str| {
+        let indent = |level: usize| "    ".repeat(level + 1);
+        let heads: String = (1..depth).map(|level| format!("{}t = loop carry a{level:02} = x {{\n", indent(level))).collect();
+        let ends: String = (0..depth).rev().map(|level| format!("{}until true\n{}}}\n", indent(level + 1), indent(level))).collect();
+        let last = if output == "t" { "" } else { "    y = x\n" };
+        format!(
+            "fn f(x: f64, k: f64) -> ({output}: f64) {{\n    {node} = loop carry a00 = x, carry b = k {{\n{heads}{}r = [{}]\n{ends}{last}}}\n\n\
+             layout {{\n    wire k -> {end}.b via (8, 8)\n    wire x -> {end}.a00 via (8, 8)\n}}\n",
+            indent(depth),
+            vec!["x"; reads].join(", ")
+        )
+    };
+    for (output, size, end) in [("y", (2, 2), "#q"), ("y", (15, 20_000), "t"), ("t", (2, 2), "#q"), ("t", (15, 10_000), "t")] {
+        let op = Op::NodeSetLabel { file: FILE.to_owned(), line: 4, label: "q".to_owned() };
+        let edited = run_with(&program(output, size, "t", "t"), op, vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+        let wanted = text(&program(output, size, "#q: t", end));
+        assert!(edited.texts.get(FILE) == Some(&wanted), "output {output}, {size:?}: the text is not that of `wire x -> {end}.a00`");
+    }
+}
+
 /// The node `y` of the line `NODE = …` of `body` gets the label `#y`: the text that this gives, and the one where the entry `wire {before}`
 /// says `wire {after}`.
 #[track_caller]

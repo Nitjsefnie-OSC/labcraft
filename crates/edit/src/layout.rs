@@ -2,12 +2,14 @@
 //! node, set its view or route a wire (spec 11), and nothing else of the file, but the label that a node gets when the
 //! section cannot name it otherwise (decision of the owner, 2026-11-17).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_graph::{Attached, Function, Label, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, NumeralKind, Rhs, StatementKind, View};
 use labcraft_types::Name;
 
 use crate::add::coordinate;
+use crate::bindings::{Namesakes, OutputWires};
+use crate::fragment::{self, Index};
 use crate::model::Edit;
 use crate::names::fresh;
 use crate::refs::{self, NodeName};
@@ -20,6 +22,56 @@ use crate::{EditError, Edited, Judge, Point};
 pub(crate) struct Designation {
     pub is_label: bool,
     pub name: Name,
+}
+
+/// The nodes that a command gives a label to, and the `wire` entries that go with the labels.
+#[derive(Default)]
+pub(crate) struct Labelled {
+    /// Each node with its label, as a command names it.
+    pub given: Vec<(Loc, String)>,
+    /// Found once, on the text before the first label that needs it: an entry that designates a wire of one node then goes with no label
+    /// of another. Between two labels, a command only changes `node` and `frame … size` entries or adds some at the end.
+    routes: Option<Routes>,
+}
+
+/// The entries of the wires that end at one of several nodes that `layout` can mean by one name.
+#[derive(Default)]
+struct Routes {
+    /// What each name can mean in an entry ([`fragment::entry_index`]).
+    nodes: Index,
+    /// The entries of each node, by their places in the section.
+    ends: HashMap<Loc, Vec<usize>>,
+}
+
+impl Routes {
+    fn of(edit: &Edit, judge: &dyn Judge) -> Routes {
+        let Some(function) = edit.function() else { return Routes::default() };
+        let nodes = fragment::entry_index(function, &fragment::index(function));
+        let items = || edit.file.layout.iter().flat_map(|layout| &layout.items);
+        let outputs = OutputWires::of(edit, judge, function, items());
+        let mut namesakes: HashMap<Name, Namesakes> = HashMap::new();
+        let mut ends: HashMap<Loc, Vec<usize>> = HashMap::new();
+        for (place, item) in items().enumerate() {
+            let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
+            let Some(several @ [_, _, ..]) = nodes.get(&(false, to.node.name)).filter(|_| !to.node.is_label).map(Vec::as_slice) else { continue };
+            if let Some(node) = namesakes.entry(to.node.name).or_insert_with(|| outputs.namesakes(several)).end(from, to) {
+                ends.entry(node.clone()).or_default().push(place);
+            }
+        }
+        drop(namesakes);
+        Routes { nodes, ends }
+    }
+}
+
+impl Labelled {
+    /// The entries of the wires that end at the node at `loc`, whose line has the name `name`, by their places in the section. None when
+    /// `layout` can mean no other node by that name: every other line of it has a label or only gives a new name. Past the budget of
+    /// [`Namesakes`] the list has only what was found before, and is never none: with none, every entry to the name would go along.
+    pub fn routes_to(&mut self, edit: &Edit, judge: &dyn Judge, loc: &Loc, name: Name) -> Option<Vec<usize>> {
+        let routes = self.routes.get_or_insert_with(|| Routes::of(edit, judge));
+        let others = routes.nodes.get(&(false, name))?.iter().any(|node| node != loc);
+        others.then(|| routes.ends.remove(loc).unwrap_or_default())
+    }
 }
 
 /// The nodes that a command names, each once, in the order given.
@@ -80,27 +132,27 @@ fn label_base(edit: &Edit, function: &Function, loc: &Loc) -> String {
 
 /// The designation of the node at `loc`, after giving it a label when the section could not name it: a node with no
 /// name, or with a name of several bodies (commands.md 9.2; decision of the owner, 2026-11-17). The label is the name of
-/// its line or of what it calls, numbered when another label has it (N-14). When the other lines of that name only give a new
-/// name or have a label, the entries that named the node by its line name it by the label.
-pub(crate) fn designate(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
+/// its line or of what it calls, numbered when another label has it (N-14). The entries of the wires that end at the node name it by the
+/// label from then on, and so do its other entries when the other lines of that name only give a new name or have a label.
+pub(crate) fn designate(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, labelled: &mut Labelled) -> Result<Designation, EditError> {
     let function = edit.body_function()?;
     if let Some(found) = designation(edit, function, loc) {
         return Ok(found);
     }
-    let line_name = scope::statement(function, loc).and_then(scope::line_name).filter(|name| {
-        let parsed = NodeName { text: edit.text(*name).to_owned(), is_label: false, line: None };
-        refs::designates(edit, function, &parsed, loc)
+    let named = scope::statement(function, loc).and_then(scope::line_name).map(|name| {
+        let parsed = NodeName { text: edit.text(name).to_owned(), is_label: false, line: None };
+        (name, labelled.routes_to(edit, judge, loc, name), refs::designates(edit, function, &parsed, loc))
     });
     let found = designate_new(edit, loc, labelled)?;
-    if let Some(line_name) = line_name {
-        crate::rename::by_label(edit, judge, loc, line_name, found.name);
+    if let Some((line_name, routes, places)) = named {
+        crate::rename::by_label(edit, judge, loc, (line_name, found.name), routes, places);
     }
     Ok(found)
 }
 
 /// As [`designate`], but the entries stay as they are: for a structure or a call that takes the place of nodes. An entry of its name
 /// is that of one of those nodes, and would be a second one for the structure or the call (`LC5007`).
-pub(crate) fn designate_new(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc, String)>) -> Result<Designation, EditError> {
+pub(crate) fn designate_new(edit: &mut Edit, loc: &Loc, labelled: &mut Labelled) -> Result<Designation, EditError> {
     let function = edit.body_function()?;
     if let Some(found) = designation(edit, function, loc) {
         return Ok(found);
@@ -115,7 +167,7 @@ pub(crate) fn designate_new(edit: &mut Edit, loc: &Loc, labelled: &mut Vec<(Loc,
     let id = edit.id();
     let statement = scope::statement_mut(edit.body_function_mut()?, loc).ok_or_else(|| EditError::internal("a node named went away"))?;
     statement.label = Some(Label { id, name });
-    labelled.push((loc.clone(), format!("#{label}")));
+    labelled.given.push((loc.clone(), format!("#{label}")));
     Ok(Designation { is_label: true, name })
 }
 
@@ -327,13 +379,13 @@ pub(crate) fn move_nodes(edit: &mut Edit, judge: &dyn Judge, nodes: &[String], b
         edited.lists.insert("nodes", names);
         return Ok(());
     }
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     for (loc, at) in locs.iter().zip(from) {
         let designation = designate(edit, judge, loc, &mut labelled)?;
         let to = Point { x: at.x.saturating_add(landed.x), y: at.y.saturating_add(landed.y) };
         fix(edit, loc, designation, to, "by")?;
     }
-    let names = report(edit, &locs, &labelled, edited)?;
+    let names = report(edit, &locs, &labelled.given, edited)?;
     edited.lists.insert("nodes", names);
     Ok(())
 }
@@ -399,9 +451,9 @@ pub(crate) fn resize(edit: &mut Edit, judge: &dyn Judge, inside: Option<&str>, s
     let node = match &loc {
         None => None,
         Some(loc) => {
-            let mut labelled = Vec::new();
+            let mut labelled = Labelled::default();
             let designation = designate(edit, judge, loc, &mut labelled)?;
-            let names = report(edit, std::slice::from_ref(loc), &labelled, edited)?;
+            let names = report(edit, std::slice::from_ref(loc), &labelled.given, edited)?;
             edited.lists.insert("nodes", names);
             Some(NodeRef { id: edit.id(), is_label: designation.is_label, name: designation.name })
         }
@@ -498,10 +550,10 @@ pub(crate) fn place_node(edit: &mut Edit, judge: &dyn Judge, node: &str, at: Poi
         edited.names.insert("node", designation(edit, function, loc).map(|found| shown(edit, found)).unwrap_or_default());
         return Ok(());
     }
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     let designation = designate(edit, judge, loc, &mut labelled)?;
     fix(edit, loc, designation, at, "at")?;
-    let names = report(edit, &locs, &labelled, edited)?;
+    let names = report(edit, &locs, &labelled.given, edited)?;
     edited.names.insert("node", names.into_iter().next().unwrap_or_default());
     Ok(())
 }
@@ -513,7 +565,7 @@ pub(crate) fn set_view(edit: &mut Edit, judge: &dyn Judge, nodes: &[String], vie
         return Err(EditError::invalid("nodes", "`nodes` names at least one node"));
     }
     let locs = locs(edit, nodes, "nodes")?;
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     for loc in &locs {
         let function = edit.body_function()?;
         let index = entry_of(edit, function, loc);
@@ -546,7 +598,7 @@ pub(crate) fn set_view(edit: &mut Edit, judge: &dyn Judge, nodes: &[String], vie
         }
     }
     drop_empty(edit);
-    let names = report(edit, &locs, &labelled, edited)?;
+    let names = report(edit, &locs, &labelled.given, edited)?;
     edited.lists.insert("nodes", names);
     Ok(())
 }
@@ -567,7 +619,7 @@ pub(crate) fn resize_node(edit: &mut Edit, judge: &dyn Judge, node: &str, size: 
             format!("`{}` is no named constant that is a text or an array: only those have a size (spec 11)", crate::cut(node.trim())),
         ));
     }
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     if let Some(size) = size {
         crate::add::in_range(size, "size")?;
         if size.x < LEAST_SIZE.x || size.y < LEAST_SIZE.y {
@@ -589,7 +641,7 @@ pub(crate) fn resize_node(edit: &mut Edit, judge: &dyn Judge, node: &str, size: 
     {
         *size = wanted;
     }
-    let names = report(edit, &locs, &labelled, edited)?;
+    let names = report(edit, &locs, &labelled.given, edited)?;
     edited.names.insert("node", names.into_iter().next().unwrap_or_default());
     Ok(())
 }
@@ -776,15 +828,16 @@ pub(crate) fn arrange(
 /// one node gives how a command names it now, `@N` first; a line that names none, or several, is left to the commands.
 pub(crate) fn label_lines(edit: &mut Edit, judge: &dyn Judge, lines: &[u32]) -> Result<Vec<(String, String, bool)>, EditError> {
     let mut named = Vec::new();
+    let mut labelled = Labelled::default();
     for &line in lines {
         let function = edit.body_function()?;
         let name = NodeName { text: format!("@{line}"), is_label: false, line: Some(line) };
         let found_here = refs::find_nodes(edit, function, &name);
         let [loc] = found_here.as_slice() else { continue };
         let loc = loc.clone();
-        let mut labelled = Vec::new();
+        let before = labelled.given.len();
         let designation = designate(edit, judge, &loc, &mut labelled)?;
-        named.push((format!("@{line}"), shown(edit, designation), !labelled.is_empty()));
+        named.push((format!("@{line}"), shown(edit, designation), labelled.given.len() > before));
     }
     Ok(named)
 }

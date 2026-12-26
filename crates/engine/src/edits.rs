@@ -988,51 +988,51 @@ impl SessionJudge<'_> {
     }
 
     /// A primitive of `library`, as appendix A declares it.
-    fn primitive_lookup(&self, library_of: PrimitiveLibrary, library: &str, name: &str, call: &str) -> Lookup {
-        match primitive(library_of, name) {
-            Some(found) => {
-                let variadic_at = found.params.iter().position(|param| param.variadic);
-                Lookup::Found(Callable {
-                    kind: Kind::Function,
-                    library: Some(library.to_owned()),
-                    inputs: found
-                        .params
-                        .iter()
-                        .enumerate()
-                        .map(|(index, param)| Input {
-                            name: param.name.to_owned(),
-                            required: param.default.is_none() && !param.variadic,
-                            variadic: param.variadic,
-                            named_only: variadic_at.is_some_and(|at| index > at),
-                            element: param.kind == ParamKind::Element,
-                            literal: match param.kind {
-                                ParamKind::Unit => Some(Literal::Unit),
-                                ParamKind::Category => Some(Literal::Category),
-                                ParamKind::Value | ParamKind::Element => None,
-                            },
-                        })
-                        .collect(),
-                    outputs: found.outputs.unwrap_or(&[]).iter().map(|output| (*output).to_owned()).collect(),
-                    generics: found.variables.names.len(),
+    fn primitive_callable(library_of: PrimitiveLibrary, library: &str, name: &str) -> Option<Callable> {
+        let found = primitive(library_of, name)?;
+        let variadic_at = found.params.iter().position(|param| param.variadic);
+        Some(Callable {
+            kind: Kind::Function,
+            library: Some(library.to_owned()),
+            inputs: found
+                .params
+                .iter()
+                .enumerate()
+                .map(|(index, param)| Input {
+                    name: param.name.to_owned(),
+                    required: param.default.is_none() && !param.variadic,
+                    variadic: param.variadic,
+                    named_only: variadic_at.is_some_and(|at| index > at),
+                    element: param.kind == ParamKind::Element,
+                    literal: match param.kind {
+                        ParamKind::Unit => Some(Literal::Unit),
+                        ParamKind::Category => Some(Literal::Category),
+                        ParamKind::Value | ParamKind::Element => None,
+                    },
                 })
-            }
-            None => Lookup::Unknown(self.nearest(call)),
-        }
+                .collect(),
+            outputs: found.outputs.unwrap_or(&[]).iter().map(|output| (*output).to_owned()).collect(),
+            generics: found.variables.names.len(),
+        })
+    }
+}
+
+/// The primitive library that a call names, with its name and that of the primitive: `core` and `add` for `core.add`.
+fn primitive_of<'s>(segments: &[&'s str]) -> Option<(PrimitiveLibrary, &'s str, &'s str)> {
+    match segments {
+        [library, name] => PrimitiveLibrary::from_name(library).map(|library_of| (library_of, *library, *name)),
+        _ => None,
     }
 }
 
 impl Judge for SessionJudge<'_> {
     fn callable(&self, file: &str, call: &str) -> Lookup {
         let segments: Vec<&str> = call.split('.').collect();
-        let primitive_of = match segments.as_slice() {
-            [library, name] => PrimitiveLibrary::from_name(library).map(|library_of| (library_of, *library, *name)),
-            _ => None,
-        };
         // `bytes`, added after M0, gives way to a library of its name (docs/cli.md, section 3, rule 1).
-        if let Some((library_of, library, name)) = primitive_of
+        if let Some((library_of, library, name)) = primitive_of(&segments)
             && (!library_of.gives_way() || !self.replaced(file, library_of))
         {
-            return self.primitive_lookup(library_of, library, name, call);
+            return Self::primitive_callable(library_of, library, name).map_or_else(|| Lookup::Unknown(self.nearest(call)), Lookup::Found);
         }
         if let Some(found) = self.checked().and_then(|(checked, names)| find_in(checked, names, file, &segments)) {
             return Lookup::Found(found);
@@ -1046,6 +1046,15 @@ impl Judge for SessionJudge<'_> {
             return Lookup::Found(found);
         }
         Lookup::Unknown(self.nearest(call))
+    }
+
+    fn resolved(&self, file: &str, call: &str) -> Option<Callable> {
+        let segments: Vec<&str> = call.split('.').collect();
+        let (checked, names) = self.checked()?;
+        match primitive_of(&segments) {
+            Some((library_of, library, name)) if !checked.replaces(library_of) => Self::primitive_callable(library_of, library, name),
+            _ => find_in(checked, names, file, &segments),
+        }
     }
 
     fn function_file(&self, file: &str, call: &str) -> Option<String> {

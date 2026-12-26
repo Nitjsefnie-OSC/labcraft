@@ -5,11 +5,11 @@
 
 use std::collections::HashSet;
 
-use labcraft_graph::{Arg, LayoutKind, Operand, Rhs, StatementKind, Terminal};
+use labcraft_graph::{Arg, Call, LayoutKind, Operand, Rhs, StatementKind, Terminal};
 use labcraft_types::Code;
 
 use crate::delete::{callee, leave_out_holes};
-use crate::model::Edit;
+use crate::model::{Edit, Inputs};
 use crate::places::{Slot, args_mut, operand, operand_mut};
 use crate::refs::{InputName, Part};
 use crate::scope;
@@ -217,6 +217,11 @@ pub(crate) fn args_that_fill(
 ) -> HashSet<usize> {
     let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { return HashSet::new() };
     let Some(inputs) = edit.inputs_apart(edit_node_text(edit, call), || callee(edit, judge, statement)) else { return HashSet::new() };
+    args_among(edit, call, &inputs, wanted)
+}
+
+/// [`args_that_fill`], for a call whose callee has these `inputs`.
+pub(crate) fn args_among(edit: &Edit, call: &Call, inputs: &Inputs, wanted: impl Fn(&Input) -> bool) -> HashSet<usize> {
     // Unlike `input_name`, the values of a variadic parameter fill none here.
     let mut in_order = inputs.list.iter().take_while(|input| !input.variadic);
     let mut found = HashSet::new();

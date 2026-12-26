@@ -41,6 +41,16 @@ pub(crate) struct Inputs {
     pub places: HashMap<String, usize>,
 }
 
+impl Inputs {
+    pub fn of(list: Vec<Input>) -> Inputs {
+        let mut places = HashMap::with_capacity(list.len());
+        for (at, input) in list.iter().enumerate() {
+            places.entry(input.name.clone()).or_insert(at);
+        }
+        Inputs { list, places }
+    }
+}
+
 /// What tells a statement from another: its kind, its label, the values it binds.
 type Shape = (std::mem::Discriminant<labcraft_graph::StatementKind>, Option<Name>, Vec<Name>);
 
@@ -136,13 +146,7 @@ impl Edit {
             return known.clone();
         }
         let list = ask().map(|callable| callable.inputs).filter(|list| list.iter().any(Input::takes_no_value));
-        let found = list.map(|list| {
-            let mut places = HashMap::with_capacity(list.len());
-            for (at, input) in list.iter().enumerate() {
-                places.entry(input.name.clone()).or_insert(at);
-            }
-            Rc::new(Inputs { list, places })
-        });
+        let found = list.map(|list| Rc::new(Inputs::of(list)));
         self.apart.borrow_mut().insert(call, found.clone());
         found
     }
@@ -189,6 +193,11 @@ impl Edit {
         let id = self.next;
         self.next = id.next();
         id
+    }
+
+    /// How many places the file has, its entries included, as its ids number them, with those that the operation added.
+    pub fn size(&self) -> usize {
+        self.next.index()
     }
 
     /// The text of the model in canonical form, read again: what the operation would write.

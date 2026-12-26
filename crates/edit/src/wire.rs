@@ -13,7 +13,7 @@ use crate::names::{fresh, of_output, rename, taken, taken_for_a_value};
 use crate::places::{Slot, args, operand, operand_mut, reads, slots, slots_apart, value_slots};
 use crate::refs::{InputName, NodeName, Part, node, split_wire};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Value};
-use crate::{Callable, EditError, Edited, FieldList, FieldShape, Judge, Kind, Passage, Renamed, Through};
+use crate::{Callable, EditError, Edited, FieldList, FieldShape, Input, Judge, Kind, Passage, Renamed, Through};
 
 /// The errors of `check` that a wire of the wrong type makes, where it goes and downstream (cli.md 5).
 const TYPE_CODES: &[Code] = &[
@@ -1212,16 +1212,7 @@ pub(crate) fn input_name(edit: &Edit, judge: &dyn Judge, statement: &Statement, 
                 Arg::Value { name: None, .. } => {
                     let position = args.iter().take(index).filter(|arg| matches!(arg, Arg::Value { name: None, .. })).count();
                     let callable = callee(edit, judge, statement)?;
-                    match callable.kind {
-                        Kind::Variant | Kind::Struct => Some(position.to_string()),
-                        Kind::Function => {
-                            let variadic_at = callable.inputs.iter().position(|input| input.variadic);
-                            match variadic_at {
-                                Some(at) if position >= at => callable.inputs.get(at).map(|input| format!("{}.{}", input.name, position - at)),
-                                _ => callable.inputs.get(position).map(|input| input.name.clone()),
-                            }
-                        }
-                    }
+                    input_at(callable.kind, &callable.inputs, callable.inputs.iter().position(|input| input.variadic), position)
                 }
                 Arg::After { .. } => Some("after".to_owned()),
             }
@@ -1241,6 +1232,16 @@ pub(crate) fn input_name(edit: &Edit, judge: &dyn Judge, statement: &Statement, 
         // The duration of the `timeout` arm of an `events` `h` is `h.timeout` (commands.md 9.2).
         Slot::Duration(_) => Some("timeout".to_owned()),
         Slot::Value | Slot::Selector | Slot::Yield { .. } | Slot::Collect | Slot::Until => None,
+    }
+}
+
+/// The input that the positional argument of rank `position` fills, as [`input_name`] names it. `variadic_at` is the rank of the variadic
+/// parameter among `inputs`.
+pub(crate) fn input_at(kind: Kind, inputs: &[Input], variadic_at: Option<usize>, position: usize) -> Option<String> {
+    match (kind, variadic_at) {
+        (Kind::Variant | Kind::Struct, _) => Some(position.to_string()),
+        (Kind::Function, Some(at)) if position >= at => inputs.get(at).map(|input| format!("{}.{}", input.name, position - at)),
+        (Kind::Function, _) => inputs.get(position).map(|input| input.name.clone()),
     }
 }
 
