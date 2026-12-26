@@ -2209,7 +2209,7 @@ fn a_conversion_is_a_pill_on_its_wire() {
     let graph = graph(&checked, &names, "main.lcf");
     let pills: Vec<(&str, Option<&str>)> = graph.pills.values().map(|pill| (pill.text.as_str(), pill.conversion.as_deref())).collect();
     assert_eq!(pills, [("\u{2192}V", Some("f64[mV]\u{2192}f64[V]"))]);
-    assert_eq!(graph.nodes[0].inputs[0].seldom().pill.as_deref(), Some("\u{2192}V"));
+    assert_eq!(graph.nodes[0].inputs[0].seldom().pills, ["\u{2192}V"]);
     // `f32` into `f64`: the value is kept.
     let f1 = "labcraft 1\n\nfn f1(v: f64) -> (w: f64) {\n    w = v\n}\n";
     let main = "labcraft 1\n\nfn main(x: f32) -> (y: f64) {\n    y = f1(x)\n}\n";

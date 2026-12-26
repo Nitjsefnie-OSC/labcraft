@@ -7,7 +7,7 @@
 use crate::detour::{self, Extent, Obstacle, Scene};
 use crate::graph::End;
 use crate::route::{self, At, Channels, Ends, Here, Plan, Room, Routed};
-use crate::shape::WireStyle;
+use crate::shape::{Area, WireStyle};
 use crate::{size, style};
 
 /// An open wire (spec 11): what it starts at and where, then its waypoints and its end.
@@ -102,8 +102,8 @@ impl Anchor {
     }
 }
 
-/// How the drawing draws a wire: its style, whether it is an order, the group that draws it, and the stub of the field it
-/// reads, if any.
+/// How the drawing draws a wire: its style, whether it is an order, the group that draws it, and what cuts it before its
+/// end, if anything does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct WireDrawn {
@@ -113,22 +113,28 @@ pub(crate) struct WireDrawn {
     pub stub: Option<FieldStub>,
 }
 
-/// The pill of a field that a wire reads, where the family of the field is not that of the wire: the wire stops at the
-/// pill, and a stub in the style of the field goes on to the terminal (notation 2.7, "A field of a struct"). The pill
-/// stands where the end of the wire puts it, so a wire routed again keeps it at the same place from its end.
+/// What cuts a wire before its end: the pill of a field that it reads, where the family of the field is not that of the wire,
+/// which stops at the pill, and a stub in the style of the field goes on to the terminal (notation 2.7, "A field of a
+/// struct"); or several pills that stand there, its own or those of other wires (3.3). A pill stands where the end of the
+/// wire puts it, so a wire routed again keeps it at the same place from its end: each box is measured from there.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) struct FieldStub {
-    /// The corner of the pill from the end of the wire, and its size.
-    pub from_end: (i64, i64),
-    pub size: (i64, i64),
-    pub style: WireStyle,
+    /// The pill of the wire; the outermost one for a wire without a pill.
+    pub pill: Area,
+    /// How the wire goes on past its pill to the terminal; none when a pill nearer the terminal stands there, before which
+    /// another wire goes on.
+    pub past: Option<WireStyle>,
+    /// Of several pills, the outermost, before which the wire stops, and the next one outward from its own, from which the
+    /// wire goes on to its own; none for a wire that has nothing to draw between two pills.
+    pub row: Option<(Area, Option<Area>)>,
 }
 
 impl FieldStub {
-    /// Its pill, for a route that ends at `end`, before it goes on to a terminal of the frame, and the style of the stub.
-    pub fn at(&self, (x, y): (i64, i64)) -> ((i64, i64, i64, i64), WireStyle) {
-        ((x + self.from_end.0, y + self.from_end.1, self.size.0, self.size.1), self.style)
+    /// The same for a route that ends at `end`, before it goes on to a terminal of the frame: its boxes where they are drawn.
+    pub fn at(&self, (x, y): (i64, i64)) -> FieldStub {
+        let moved = |(left, top, width, height): Area| (left + x, top + y, width, height);
+        FieldStub { pill: moved(self.pill), past: self.past, row: self.row.map(|(outermost, next)| (moved(outermost), next.map(moved))) }
     }
 }
 

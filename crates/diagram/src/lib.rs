@@ -65,9 +65,9 @@ pub use route::{Walls, leaving, on_segment, prefix_to, simplify, simplify_keepin
 pub use routing::Routing;
 pub use shape::{
     Area, ArmOf, ArrayBox, ArrayScroll, BEAD, BodyDrawn, BranchOf, CHEVRON_STROKE, COARSE_NODE, CategoryBox, Colour, Corner, Detail, Drawing,
-    ElementBox, ElementInput, FieldOf, Ground, Group, Hint, Holds, Home, IconDrawing, IconDrawn, IconItem, IconShape, InBox, Mark, Nameable,
-    OpenPoints, Opening, Paint, Pattern, Placed, Port, Run, Shape, Tab, TabKind, Taken, TerminalsOf, Token, WireOf, WireStyle, beads, chevrons,
-    corners,
+    ElementBox, ElementInput, FieldOf, FieldPill, Ground, Group, Hint, Holds, Home, IconDrawing, IconDrawn, IconItem, IconShape, InBox, Mark,
+    Nameable, OpenPoints, Opening, Paint, Pattern, PillOf, Placed, Port, Run, Shape, Tab, TabKind, Taken, TerminalsOf, Token, WireOf, WireStyle,
+    beads, chevrons, corners,
 };
 pub use shift::shift_between;
 pub use surrounding::{FIRST_EVENT, Head, OTHER, Surrounding, other_of, other_tab, previewed, short_of, surrounding};
@@ -546,8 +546,8 @@ fn shapes(
             }
         }
     }
-    // The wires of each body, drawn over its frame and under its nodes; the pill of each field read, by its input.
-    let mut field_pills: HashMap<(usize, usize), Area> = HashMap::new();
+    // The wires of each body, drawn over its frame and under its nodes; the pill of each field that an input reads, by its wire.
+    let mut field_pills: PillsPlaced = HashMap::new();
     let mut wires: Vec<Vec<GroupOfWires>> = (0..graph.bodies.len())
         .map(|body| {
             let (mut groups, placed) = wire_groups(graph, body, (placement, &routes), &sized, &sources, &command_names, &twice);
@@ -585,14 +585,8 @@ fn shapes(
     }
     drawing.groups.extend(edges(0, None, &mut drawing.hints));
     // The conversions on the wires into nodes, by the input they reach, for its tooltip (notation 4.2): once for all.
-    let mut conversions: HashMap<(usize, usize), &str> = HashMap::new();
-    for (&(body, wire), pill) in &graph.pills {
-        if let (Some(conversion), Some(graph::End::Node { node, terminal })) =
-            (&pill.conversion, graph.bodies.get(body).and_then(|of| of.wires.get(wire)).map(|wire| wire.to))
-        {
-            conversions.insert((node, terminal), conversion);
-        }
-    }
+    let into_nodes = (0..graph.bodies.len()).flat_map(|body| conversions_into(graph, body));
+    let conversions: HashMap<graph::End, Vec<&str>> = into_nodes.filter(|(to, _)| matches!(to, graph::End::Node { .. })).collect();
     // Where the terminals of each node are, for the ports.
     let terminals: Vec<Option<ports::NodeTerminals>> = graph
         .nodes
@@ -792,9 +786,8 @@ fn shapes(
         }
         // The tooltip of an input says the whole conversion that the pill of its wire shows in part (notation 4.2).
         for terminal in 0..node.inputs.len().min(sized.inputs.len()) {
-            if let (Some(conversion), Some(hint)) = (conversions.get(&(index, terminal)), drawing.hints.get_mut(first_hint + terminal)) {
-                hint.text.push_str("\nconverted: ");
-                hint.text.push_str(conversion);
+            if let Some(hint) = drawing.hints.get_mut(first_hint + terminal) {
+                say_converted(&mut hint.text, conversions.get(&graph::End::Node { node: index, terminal }));
             }
         }
         drawing.groups.push(Group {
@@ -969,7 +962,7 @@ pub(crate) fn shift(drawing: &mut Drawing, dx: i64, dy: i64) {
     for port in &mut drawing.ports {
         (port.x, port.y) = (port.x + dx, port.y + dy);
         move_box(&mut port.constant);
-        move_box(&mut port.pill);
+        port.pills.iter_mut().for_each(|pill| move_area(&mut pill.area));
     }
     for anchor in &mut drawing.trace.anchors {
         *anchor = (anchor.0 + dx, anchor.1 + dy);
@@ -1755,6 +1748,28 @@ fn command_names(graph: &Graph<'_>) -> Vec<Option<String>> {
     graph.nodes.iter().map(name).collect()
 }
 
+/// The conversions on the wires of `body` into each terminal, each one whole and once, in the order of the text (notation 4.2).
+fn conversions_into<'g>(graph: &'g Graph<'_>, body: usize) -> HashMap<graph::End, Vec<&'g str>> {
+    let mut found: HashMap<graph::End, Vec<&str>> = HashMap::new();
+    for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
+        if let Some(conversion) = graph.pills.get(&(body, index)).and_then(|pill| pill.conversion.as_deref()) {
+            let into = found.entry(wire.to).or_default();
+            if !into.contains(&conversion) {
+                into.push(conversion);
+            }
+        }
+    }
+    found
+}
+
+/// Adds to the tooltip of a terminal the conversions of the values that reach it, a line each.
+fn say_converted(tooltip: &mut String, conversions: Option<&Vec<&str>>) {
+    for conversion in conversions.into_iter().flatten() {
+        tooltip.push_str("\nconverted: ");
+        tooltip.push_str(conversion);
+    }
+}
+
 /// The tooltips of the terminals of the frame of a body: a terminal on the right that a converted value reaches (an output, a
 /// `next`, a `yield`, a `collect`, a `last`) says the whole conversion, as an input of a node does (notation 4.2). Their area
 /// reaches inside the frame as far as the terminal does, so that the box of a range, which grows outside, never covers the body.
@@ -1762,14 +1777,7 @@ fn frame_hints(graph: &Graph<'_>, body: usize, frame: &place::FrameAt, placed: O
     let mut hints = Vec::new();
     let Some(of) = graph.bodies.get(body) else { return hints };
     let arm = is_arm(graph, of);
-    let mut converted: HashMap<usize, &str> = HashMap::new();
-    for (index, wire) in of.wires.iter().enumerate() {
-        if let (graph::End::Right(terminal), Some(conversion)) =
-            (wire.to, graph.pills.get(&(body, index)).and_then(|pill| pill.conversion.as_deref()))
-        {
-            converted.insert(terminal, conversion);
-        }
-    }
+    let converted = conversions_into(graph, body);
     for (side, terminals, heights) in [(false, &of.left, &frame.left), (true, &of.right, &frame.right)] {
         let x = if side { frame.x + frame.width } else { frame.x };
         for (index, (terminal, &height)) in terminals.iter().zip(heights).enumerate() {
@@ -1778,9 +1786,8 @@ fn frame_hints(graph: &Graph<'_>, body: usize, frame: &place::FrameAt, placed: O
                 continue;
             }
             let mut hint = hint_at(&terminal.terminal, (x, frame.y + height), edge_reach(terminal, Some(side)).max(700), placed, within);
-            if side && let Some(conversion) = converted.get(&index) {
-                hint.text.push_str("\nconverted: ");
-                hint.text.push_str(conversion);
+            if side {
+                say_converted(&mut hint.text, converted.get(&graph::End::Right(index)));
             }
             // The terminals of the function, which `view.select` names; an input and an output of one name (R-2) apart.
             hint.selects = match terminal.edge {
@@ -1884,7 +1891,7 @@ fn wire_groups(
     names: &[Option<String>],
     twice: &HashSet<String>,
 ) -> (Vec<GroupOfWires>, PillsPlaced) {
-    let (Some(of), Some(routes)) = (graph.bodies.get(body), routes.get(body)) else { return (Vec::new(), Vec::new()) };
+    let (Some(of), Some(routes)) = (graph.bodies.get(body), routes.get(body)) else { return (Vec::new(), HashMap::new()) };
     let core = frame_fill(placement.frames.get(body).map_or(0, |frame| frame.depth));
     // What a name must not cover: the nodes of the body, its wires, the pills.
     let mut obstacles = names::Obstacles::default();
@@ -1947,34 +1954,47 @@ fn wire_groups(
     // The pill of a field, and the family of the field where it is not that of its wire: past the pill, a stub of that
     // family up to the terminal (notation 2.7, "A field of a struct").
     let mut stubs: HashMap<usize, routing::FieldStub> = HashMap::new();
-    let mut placed: PillsPlaced = Vec::new();
-    let on_the_right = right_pills(graph, body);
+    let mut placed: PillsPlaced = HashMap::new();
+    let places = pill_places(graph, body, sized);
+    // The pills at each point where a wire ends, by their wire.
+    let mut rows: HashMap<(i64, i64), BTreeMap<usize, Area>> = HashMap::new();
     for routed in routes {
         for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
-            let (Some(pill), Some(&(x, y))) = (graph.pills.get(&(body, wire)), branch.last()) else { continue };
+            let (Some(pill), Some(&end)) = (graph.pills.get(&(body, wire)), branch.last()) else { continue };
             let text = Text::new(&pill.text, crate::size::label_line(), crate::size::medium());
-            let reader = match of.wires.get(wire).map(|wire| wire.to) {
-                Some(graph::End::Node { node, terminal }) => sized.get(node).map(|found| (found, terminal)),
-                _ => None,
-            };
             // Left of a terminal of the left side, on the wire, or right of one of the right side, on its last horizontal
             // (#680); on a terminal of the top or the bottom side, above or below the block, about the last vertical of the
             // wire, where a constant would be (#568).
-            let kept = reader.and_then(|(found, terminal)| found.reaches.get(terminal)).copied().flatten();
-            let kept = kept.or_else(|| on_the_right.get(&wire).map(|&reach| (reach, 0)));
-            let (reach, down) = kept.unwrap_or_else(|| (pill_reach(&pill.text), 0));
-            let (start, middle) = (x - reach, y + down);
-            obstacles.rect(start, middle - style::pill_height() / 2, start + size::pill_width(&text), middle + style::pill_height() / 2);
+            let (reach, down) = places.get(&wire).copied().unwrap_or_else(|| (pill_reach(&pill.text), 0));
+            let (start, middle) = (end.0 - reach, end.1 + down);
             let area = (start, middle - style::pill_height() / 2, size::pill_width(&text), style::pill_height());
+            obstacles.rect(area.0, area.1, area.0 + area.2, area.1 + area.3);
+            rows.entry(end).or_default().insert(wire, area);
             if let Some(field) = &pill.field {
                 if let Some(family) = field.family.filter(|&family| of.wires.get(wire).is_some_and(|wire| wire.family != family)) {
-                    let (left, top, width, height) = area;
-                    let style = size::wire_style(family, core);
-                    stubs.insert(wire, routing::FieldStub { from_end: (left - x, top - y), size: (width, height), style });
+                    let past = Some(size::wire_style(family, core));
+                    stubs.insert(wire, routing::FieldStub { pill: from_end(area, end), past, row: None });
                 }
-                placed.extend(field.reader.map(|reader| (reader, area)));
+                if field.reader.is_some() {
+                    placed.insert((body, wire), area);
+                }
             }
             pills.entry(wire).or_default().extend(size::wire_pill(&text, start, middle, pill.conversion.is_some()));
+        }
+    }
+    // Where several pills stand before one point, the first in the text nearest it, each wire that ends there stops at the outermost pill, and
+    // the piece between two pills is that of the wire that enters the inner one: so no wire is over the pill of another.
+    for routed in routes {
+        for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
+            let Some((row, &end)) = branch.last().and_then(|end| rows.get(end).filter(|row| row.len() > 1).zip(Some(end))) else { continue };
+            let Some((_, &outermost)) = row.last_key_value() else { continue };
+            // A wire without a pill (`v` of `[v, s.low, s.high]`) goes no further, nor does that of the outermost pill.
+            let next = row.get(&wire).and_then(|_| row.range(wire + 1..).next()).map(|(_, &area)| from_end(area, end));
+            let nearest = row.first_key_value().is_some_and(|(&first, _)| first == wire);
+            let own = of.wires.get(wire).map(|wire| size::wire_style(wire.family, core));
+            let past = stubs.get(&wire).map_or(own, |stub| stub.past).filter(|_| nearest);
+            let pill = row.get(&wire).copied().unwrap_or(outermost);
+            stubs.insert(wire, routing::FieldStub { pill: from_end(pill, end), past, row: Some((from_end(outermost, end), next)) });
         }
     }
     let groups = routes
@@ -2004,7 +2024,7 @@ fn wire_groups(
                 routed.wires.iter().map(|&wire| of.wires.get(wire).is_some_and(|wire| matches!(wire.to, graph::End::Right(_)))).collect();
             let branches = to_frame_terminals(frame, from_left, &to_right, &routed.branches);
             let wire_stubs: Vec<Option<routing::FieldStub>> = routed.wires.iter().map(|wire| stubs.get(wire).copied()).collect();
-            let pills_cut: Vec<Option<(Area, WireStyle)>> =
+            let pills_cut: Vec<Option<routing::FieldStub>> =
                 wire_stubs.iter().zip(&routed.branches).map(|(stub, branch)| Some(stub.as_ref()?.at(*branch.last()?))).collect();
             let mut shapes = stubbed_net_shapes(&branches, &styles, &routed.junctions, &pills_cut);
             for wire in &routed.wires {
@@ -2121,35 +2141,77 @@ fn wire_groups(
     (groups, placed)
 }
 
-/// Where the pill of each field on a wire is drawn, by the node of the graph and its input where the wire ends: a reader, or the edge of a
-/// structure ([`graph::PillField::reader`]).
-type PillsPlaced = Vec<((usize, usize), Area)>;
+/// Where the pill of each field on a wire into an input is drawn, by its body and its wire: before a reader, or before the edge of a structure
+/// ([`graph::PillField::reader`]).
+type PillsPlaced = HashMap<(usize, usize), Area>;
 
-/// The wires of a net as drawn, as [`net_shapes`] draws them, each branch with the pill of a field (`stubs`, by branch:
-/// the pill and the style of its stub, [`routing::FieldStub::at`]) cut there, then the stubs from the pill to the terminal
-/// (notation 2.7, "A field of a struct"). The drawing and the preview of a drag both draw a net so.
+/// Where the pill of each wire of `body` stands, by wire: how far left of the end of the wire it starts, and how far below that end its middle
+/// is, as the block that the wire reaches keeps it (notation 3.2), or the right edge of the frame ([`right_pills`]).
+fn pill_places(graph: &Graph<'_>, body: usize, sized: &[size::Sized]) -> HashMap<usize, (i64, i64)> {
+    let mut places: HashMap<usize, (i64, i64)> = right_pills(graph, body).into_iter().map(|(wire, reach)| (wire, (reach, 0))).collect();
+    // How many pills of each input are before this one, in the order of the text.
+    let mut ranks: HashMap<(usize, usize), usize> = HashMap::new();
+    for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
+        let graph::End::Node { node, terminal } = wire.to else { continue };
+        let Some(found) = sized.get(node).filter(|_| graph.pills.contains_key(&(body, index))) else { continue };
+        let rank = ranks.entry((node, terminal)).or_default();
+        let kept = match found.several.get(&terminal) {
+            Some(pills) => pills.get(*rank).copied(),
+            None => found.reaches.get(terminal).copied().flatten(),
+        };
+        *rank += 1;
+        places.extend(kept.map(|kept| (index, kept)));
+    }
+    places
+}
+
+/// `area`, from the end `end` of a wire.
+fn from_end((x, y, width, height): Area, end: (i64, i64)) -> Area {
+    (x - end.0, y - end.1, width, height)
+}
+
+/// The wires of a net as drawn, as [`net_shapes`] draws them, each branch cut at the pills before its end as its stub says (`stubs`, by
+/// branch, at their place: [`routing::FieldStub::at`]), then what goes on past them (notation 2.7, "A field of a struct"; 3.3). The drawing
+/// and the preview of a drag both draw a net so.
 pub(crate) fn stubbed_net_shapes(
     branches: &[Vec<(i64, i64)>],
     styles: &[WireStyle],
     junctions: &[(i64, i64)],
-    stubs: &[Option<(Area, WireStyle)>],
+    stubs: &[Option<routing::FieldStub>],
 ) -> Vec<Shape> {
     // Only a net with a stub is cut.
     if stubs.iter().all(Option::is_none) {
         return net_shapes(branches, styles, junctions);
     }
     let mut cut = branches.to_vec();
-    let mut tails = Vec::new();
-    for (branch, stub) in cut.iter_mut().zip(stubs) {
-        if let Some((area, style)) = *stub
-            && let Some(points) = cut_at(branch, area)
-        {
-            tails.push(Shape::Wire { points, style });
-        }
+    let mut past = Vec::new();
+    for ((branch, stub), &style) in cut.iter_mut().zip(stubs).zip(styles) {
+        let Some(stub) = stub else { continue };
+        let tail = match stub.row {
+            None => cut_at(branch, stub.pill),
+            // From the next pill outward to its own, then on to the terminal.
+            Some((outermost, next)) => cut_before(branch, outermost).zip(next).and_then(|(mut rest, next)| {
+                let tail = cut_at(&mut rest, stub.pill);
+                past.extend(cut_at(&mut rest, next).map(|points| Shape::Wire { points, style }));
+                tail
+            }),
+        };
+        past.extend(tail.zip(stub.past).map(|(points, style)| Shape::Wire { points, style }));
     }
     let mut shapes = net_shapes(&cut, styles, junctions);
-    shapes.extend(tails);
+    shapes.extend(past);
     shapes
+}
+
+/// As [`cut_at`], but where `branch` enters the box `area` as it comes from its start: it keeps what comes before the box, and the rest is
+/// given back, from that edge to the end.
+fn cut_before(branch: &mut Vec<(i64, i64)>, area: Area) -> Option<Vec<(i64, i64)>> {
+    branch.reverse();
+    let start = cut_at(branch, area);
+    branch.reverse();
+    let mut start = start?;
+    start.reverse();
+    Some(std::mem::replace(branch, start))
 }
 
 /// Cuts `branch` where, from its end, it first meets the box `area`: it keeps what comes before, up to that edge, and the
@@ -2277,22 +2339,25 @@ fn overlapping(graph: &Graph<'_>, sized: &[size::Sized], placement: &place::Plac
 
 /// How far the pill of a wire, with this text, reaches left of the terminal it leads to.
 fn pill_reach(text: &str) -> i64 {
-    style::terminal() / 2 + style::grid() + size::pill_width(&Text::new(text, crate::size::label_line(), crate::size::medium()))
+    style::terminal() / 2 + style::grid() + size::pill_size(text).0
 }
 
 /// How far left of its terminal the pill of each wire into the right edge of the frame of `body` starts, by wire. The pills of the wires into
-/// one terminal (`yield [s.low, s.high]`) stand in the order of the text, each stepping outward past the one before.
+/// one terminal (`yield [s.low, s.high]`) stand as those into one input do ([`size::beside`]).
 pub(crate) fn right_pills(graph: &Graph<'_>, body: usize) -> BTreeMap<usize, i64> {
-    let mut reaches = BTreeMap::new();
-    let mut outermost: HashMap<usize, i64> = HashMap::new();
+    let mut into: BTreeMap<usize, Vec<(usize, (i64, i64))>> = BTreeMap::new();
     for (index, wire) in graph.bodies.get(body).into_iter().flat_map(|of| &of.wires).enumerate() {
-        let (graph::End::Right(terminal), Some(pill)) = (wire.to, graph.pills.get(&(body, index))) else { continue };
-        let alone = pill_reach(&pill.text);
-        let reach = outermost.get(&terminal).map_or(alone, |before| before + alone - style::terminal() / 2);
-        outermost.insert(terminal, reach);
-        reaches.insert(index, reach);
+        if let (graph::End::Right(terminal), Some(pill)) = (wire.to, graph.pills.get(&(body, index))) {
+            into.entry(terminal).or_default().push((index, size::pill_size(&pill.text)));
+        }
     }
-    reaches
+    let near = -style::terminal() / 2 - style::grid();
+    into.into_values()
+        .flat_map(|pills| {
+            let starts = size::beside(&mut Vec::new(), 0, near, pills.iter().map(|&(_, size)| size), labcraft_graph::BlockSide::Left);
+            pills.into_iter().zip(starts).map(|((wire, _), start)| (wire, -start))
+        })
+        .collect()
 }
 
 /// The terminals of a frame as obstacles to the names of wires: each terminal, which reaches past the edge, and, when

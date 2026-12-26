@@ -1079,6 +1079,18 @@ fn main(x: f64) -> () {{
     #[test]
     fn a_pill_on_the_way_into_another_point_is_crossed() {
         let mut drawing = drawn_case();
+        // Each wire whole, up to `y`: the drawing stops both at the outer pill, so that neither meets that of the other.
+        for value in ["a", "b"] {
+            let group = group_of(&mut drawing, value);
+            let points = group.wire.as_ref().and_then(|wire| wire.readers.first()).map(|(_, points)| points.clone()).expect("a route");
+            let wires = |shape: &Shape| match shape {
+                Shape::Wire { style, .. } => Some(*style),
+                _ => None,
+            };
+            let style = group.shapes.iter().find_map(wires).expect("a wire");
+            group.shapes.retain(|shape| wires(shape).is_none());
+            group.shapes.insert(0, Shape::Wire { points, style });
+        }
         for shape in &mut group_of(&mut drawing, "b").shapes {
             if let Shape::Wire { points, .. } = shape
                 && let Some(last) = points.last_mut()

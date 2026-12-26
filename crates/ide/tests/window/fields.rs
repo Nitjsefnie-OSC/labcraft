@@ -50,7 +50,7 @@ fn a_struct_ended_where_fields_fit_opens_their_list_and_the_pill_opens_it_again(
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     let to_screen = screen_of(&harness, "over", "over, core.gt");
     let over = drawing.ports.iter().find(|port| port.name == "over.b" && port.input).unwrap();
-    let (x, y, width, height) = over.pill.expect("the pill of `.low`");
+    let (x, y, width, height) = over.pills.first().expect("the pill of `.low`").area;
     click_at(&mut harness, to_screen(egui::pos2((x + width / 2) as f32, (y + height / 2) as f32) / 100.0), Modifiers::NONE);
     steps(&mut harness, 2);
     assert!(shows(&harness, "• .low"), "the list is open on the field of the pill");

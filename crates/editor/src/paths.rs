@@ -5,7 +5,7 @@
 //! `wire.connect` judges a path (commands.md 9.11); the path is written by one `wire.connect`.
 
 use egui::Pos2;
-use labcraft_diagram::{Drawing, FieldFit, FieldOf, Holds, Port, fields_for};
+use labcraft_diagram::{Drawing, FieldFit, FieldOf, Holds, PillOf, Port, fields_for};
 
 use crate::Intent;
 
@@ -18,26 +18,40 @@ pub fn with_field(mut wire: Intent, path: &str) -> Intent {
     wire
 }
 
-/// The input whose pill of a field is under `at`, in units, among those shown.
-pub(crate) fn pill_under(drawing: &Drawing, at: Pos2, visible: &dyn Fn(Option<usize>) -> bool) -> Option<usize> {
-    drawing.ports.iter().position(|port| port.pill.is_some_and(|area| crate::fields::units(area).expand(1.0).contains(at)) && visible(port.within))
+/// The pill of a field under `at`, in units, among those shown: its input, by its index in [`Drawing::ports`], and its place in
+/// [`Port::pills`].
+pub(crate) fn pill_under(drawing: &Drawing, at: Pos2, visible: &dyn Fn(Option<usize>) -> bool) -> Option<(usize, usize)> {
+    drawing.ports.iter().enumerate().find_map(|(port, input)| {
+        let pill = input.pills.iter().position(|pill| crate::fields::units(pill.area).expand(1.0).contains(at))?;
+        visible(input.within).then_some((port, pill))
+    })
 }
 
-/// Whether the pill of the input `port` is before the edge of a structure, where an outer value enters: a line that gives it a second name
-/// (`m = s.low`) reads the field, and no command wires that input.
-pub(crate) fn on_an_edge(drawing: &Drawing, port: usize) -> bool {
-    drawing.ports.get(port).is_some_and(|input| input.name.is_empty() && input.holds != Holds::Wire)
-}
-
-/// A click on the pill of the field that the input `port` reads (notation 2.7): the list of the fields of the value where its wire
-/// starts, the field it reads chosen, or why it opens none. The wire chosen replaces it, its route kept when the input reads that
-/// value by its name; a line that reads the field for it (`m = s.low`) stays.
-pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> {
-    let unknown = || "Its value is of a type whose fields are not known".to_owned();
-    if on_an_edge(drawing, port) {
-        return Err("A line outside the structure reads this field: change it in the view `Text`".to_owned());
+/// Why no command changes the field of the pill `pill` of the input `port`, when none does: the pill is before the edge of a structure, where
+/// an outer value enters and a line that gives it a second name (`m = s.low`) reads the field; or it is that of an element of an array written
+/// where it is read, which has no name of its own (commands.md 9.2).
+pub(crate) fn no_list(drawing: &Drawing, (port, pill): (usize, usize)) -> Option<&'static str> {
+    let input = drawing.ports.get(port)?;
+    if input.name.is_empty() && input.holds != Holds::Wire {
+        return Some("A line outside the structure reads this field: change it in the view `Text`");
     }
-    let input = drawing.ports.get(port).filter(|input| !input.field.is_empty() && !input.name.is_empty()).ok_or_else(unknown)?;
+    let element = input.pills.get(pill).is_some_and(|pill| pill.of == PillOf::Element);
+    element.then_some("This field is in an array written in place: change it in the view `Text`")
+}
+
+/// A click on the pill of the field that an input reads, `at` as [`pill_under`] gives it (notation 2.7): the list of the fields of the value
+/// where its wire starts, the field it reads chosen, or why it opens none. The wire chosen replaces that wire alone, so the other bound of a
+/// range stays, its route kept when the input reads that value by its name; a line that reads the field for it (`m = s.low`) stays.
+pub(crate) fn of_pill(drawing: &Drawing, at: (usize, usize)) -> Result<Intent, String> {
+    let unknown = || "Its value is of a type whose fields are not known".to_owned();
+    if let Some(why) = no_list(drawing, at) {
+        return Err(why.to_owned());
+    }
+    let input = drawing.ports.get(at.0).filter(|input| !input.name.is_empty()).ok_or_else(unknown)?;
+    let pill = input.pills.get(at.1).ok_or_else(unknown)?;
+    let to = if pill.of == PillOf::End { format!("{}.1", input.name) } else { input.name.clone() };
+    // The input as the wire of this pill alone reads it.
+    let input = &Port { value: pill.value.clone(), group: pill.group, ..input.clone() };
     let (source, from) = start_of(drawing, input).ok_or_else(unknown)?;
     let value = from.split('.').next().unwrap_or_default();
     // An input that reads the value by its own name sees it; the name that a notch shows is that of a line outside.
@@ -50,7 +64,7 @@ pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> 
     }
     let wire = Intent::Wire {
         from,
-        to: input.name.clone(),
+        to,
         arm: (!input.arm.is_empty()).then(|| input.arm.clone()),
         replace: true,
         accept_mismatch: false,
@@ -59,7 +73,7 @@ pub(crate) fn of_pill(drawing: &Drawing, port: usize) -> Result<Intent, String> 
         through: Vec::new(),
         open: None,
     };
-    Ok(Intent::ListFields { offers, wire: Box::new(wire), current: input.field.clone() })
+    Ok(Intent::ListFields { offers, wire: Box::new(wire), current: pill.path.clone() })
 }
 
 /// The terminal of the value where the wire of `input` starts, and how `wire.connect` names that value: whatever name `input` reads the

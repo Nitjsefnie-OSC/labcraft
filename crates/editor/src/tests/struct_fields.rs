@@ -76,8 +76,8 @@ fn one_field_that_fits_is_wired_at_once() {
 fn a_click_on_the_pill_of_a_field_opens_the_list_again() {
     let (ctx, mut canvas, drawing) = canvas();
     let input = drawing.ports.iter().find(|port| port.input && port.name == "over.b").unwrap();
-    assert_eq!(input.field, "low");
-    let (x, y, width, height) = input.pill.unwrap();
+    assert_eq!(input.pills[0].path, "low");
+    let (x, y, width, height) = input.pills[0].area;
     let pill = Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0;
     let intents = tap(&ctx, &mut canvas, pill, 1.0);
     let offers = step_offers("`string` where `f64[V]` is expected");
@@ -130,8 +130,9 @@ fn click_on_the_pill(signature: &str, body: &str, to: &str, field: &str) -> Resu
     canvas.set_drawing(drawing.clone(), false);
     canvas.set_viewport(1.0, Vec2::ZERO);
     frame_shown(&ctx, &mut canvas, 0.0, Vec::new(), &on_wire());
-    let input = drawing.ports.iter().find(|port| port.input && port.name == to && port.field == field);
-    let Some((x, y, width, height)) = input.and_then(|port| port.pill) else { return Err(format!("no pill of `{field}` on `{to}`")) };
+    let mut pills = drawing.ports.iter().filter(|port| port.input && port.name == to).flat_map(|port| &port.pills);
+    let pill = pills.find(|pill| pill.path == field).ok_or_else(|| format!("no pill of `{field}` on `{to}`"))?;
+    let (x, y, width, height) = pill.area;
     let intents = tap(&ctx, &mut canvas, Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0, 1.0);
     match intents.as_slice() {
         [Intent::Say(said)] => Err(said.clone()),
@@ -296,7 +297,7 @@ fn a_click_on_the_pill_before_the_right_edge_selects_its_wire() {
             wrong.push(format!("{} pills\n{body}", pills.len()));
             continue;
         };
-        if drawing.ports.iter().any(|port| port.pill.is_some() || !port.field.is_empty()) {
+        if drawing.ports.iter().any(|port| !port.pills.is_empty()) {
             wrong.push(format!("an input holds the pill\n{body}"));
         }
         let (ctx, mut canvas) = canvas_of(&drawing);

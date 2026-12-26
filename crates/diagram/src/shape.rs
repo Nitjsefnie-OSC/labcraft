@@ -764,6 +764,34 @@ pub struct Hint {
     pub selects: Option<String>,
 }
 
+/// The pill of a field on a wire into an input (notation 3.3), which a click opens the list of the fields on (notation 2.7, "A field of a
+/// struct").
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct FieldPill {
+    /// The field, as a path writes it after the value where the wire starts (`high`, `source.limit`), also when a second name reads it
+    /// (`m = step.high`).
+    pub path: String,
+    /// Where it is drawn.
+    pub area: Area,
+    /// The value that its wire carries, as [`Port::value`] says it, and the group of that wire.
+    pub value: String,
+    pub group: Option<usize>,
+    pub of: PillOf,
+}
+
+/// What of an input the wire of a pill gives: what a command names to replace it (commands.md 9.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum PillOf {
+    /// All that the name of the input stands for: its value, or the start of a range.
+    Input,
+    /// The end of a range, `y.i.1` for the input `y.i`.
+    End,
+    /// An element of an array written there (`same([s.low, s.high])`), which no command names.
+    Element,
+}
+
 /// A terminal where a wire starts or ends, as the wiring of the editor needs it (notation 2.5, 2.6): the canvas judges a
 /// wire on these before `wire.connect` judges it again (architecture 12.6). Not in the SVG.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -868,15 +896,11 @@ pub struct Port {
     /// (spec 11), which the editor marks with a pin (notation 2.4). False for another terminal.
     #[cfg_attr(feature = "serde", serde(default))]
     pub fixed: bool,
-    /// For an input whose wire reads a field of the value where it starts (`step.high`, notation 3.3): that field, as a path writes it
-    /// after that value (`high`, `source.limit`), also when a second name reads it (`m = step.high`). Empty otherwise.
-    /// An input without a name, where an outer value crosses the edge of a structure, has one too.
+    /// For an input whose wires read fields of the values where they start (`step.high`, notation 3.3): the pill of each, in the order of
+    /// the text, the bounds of a range and the elements of an array written there included. An input without a name, where an outer value
+    /// crosses the edge of a structure, has one too. Empty for another terminal.
     #[cfg_attr(feature = "serde", serde(default))]
-    pub field: String,
-    /// Where the pill of that field is drawn, which a click opens the list of the fields on (notation 2.7, "A field of a
-    /// struct"). None without one.
-    #[cfg_attr(feature = "serde", serde(default))]
-    pub pill: Option<Area>,
+    pub pills: Vec<FieldPill>,
     /// For the input of a structure where a carry starts: whether the text writes the type of the carry
     /// (`carry n: f64 = 1`), which a named constant cannot keep (notation 2.6, "A carry made a notch"). False otherwise.
     #[cfg_attr(feature = "serde", serde(default))]

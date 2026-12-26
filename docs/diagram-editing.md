@@ -297,7 +297,7 @@ in progress writes nothing (2.4).
 | Drag | the end of an open wire | Moves its end, its bends kept: `wire.disconnect` of `value -> ?`, then `wire.leave`; dropped on a terminal that takes it, wires it, as the click does; outside the frame of its value, it stays where it was, and the status bar says why |
 | Click | an open wire | Selects it, its halo as a wire has it: Delete, or Delete in its context menu, removes it, `wire.disconnect` of `value -> ?` at its end. The canvas holds this selection, as a terminal in focus: `view.select` names no open wire |
 | Alt+click | a wire | Starts a branch from the nearest point of the grid on it, as Alt+drag does, then goes on as a wire by clicks (2.7) |
-| Click | the pill of a field ([3.3](visual-notation.md)) before an input of a node or of a structure | Opens the list of the fields of its value that fit its input, the field it reads chosen: the one picked replaces it, `wire.connect` with `replace`, its route kept when the input reads that value by its name, one step; where it opens none, says why (2.7, "A field of a struct") |
+| Click | the pill of a field ([3.3](visual-notation.md)) before an input of a node or of a structure | Opens the list of the fields of its value that fit its input, the field it reads chosen: the one picked replaces it, `wire.connect` with `replace`, its route kept when the input reads that value by its name, one step; on the pill of a bound of a range, that bound alone; where it opens none, says why (2.7, "A field of a struct") |
 | Click | a node, a wire, a constant | Selects it, as 2.5 draws it; a wire selects its whole value, but on a branch of its own (below). A click on the box of an inline constant selects nothing: it gives its terminal the focus, as the keys do (below), and Delete removes the constant, Enter opens its field; a double-click edits it (2.7) |
 | Click | a branch of a wire, on a segment that no other branch shares | Selects that branch alone, up to its junction; a click on it once it is selected alone selects the whole value (2.5). Delete then removes the one branch, `wire.disconnect` of its reader, or every branch, in one step |
 | Shift+click, Ctrl+click | a node, a wire | Adds it to the selection, or removes it: on a branch of its own, that branch, and on a segment that several share, the whole value |
@@ -890,8 +890,12 @@ edge in the same way, with the mark of what it would make (`[•]`, `•]`, `↻
   the field (`m = step.high`), the path takes the place of `m` where it was read, without its route, and the line stays; a
   click on the pill before the edge of a structure that `m` enters writes nothing, and says that a line outside reads the field;
   a click where the name of the value is given to another value (R-3) writes nothing either, and says why;
-- past the pill, the wire takes the family and the color of the field, for a short stub up to its terminal. An image has
-  the stub too;
+- where several wires reach one input, each has its own pill ([3.3](visual-notation.md)), with the list of the fields of its
+  own value. The field picked on the pill of a bound of a range replaces that bound, `y.i` or `y.i.1`
+  ([commands.md](commands.md) 9.2), and the other one stays as it is written. An element of an array written in a call or in
+  a clause (`same([s.low, s.high])`) has no name for a command: a click on its pill writes nothing, and says so;
+- past the pill, the wire takes the family and the color of the field, for a short stub up to its terminal; of several pills,
+  past the one nearest the terminal. An image has the stub too;
 - "Take a field ▸", in the context menu of a wire of a struct, of an output of a node that gives one and of an input of
   the function that is one, lists its fields as the list does; the field chosen starts a wire by clicks from it (above),
   judged by the type of the field, which a click on an input ends (2.6).

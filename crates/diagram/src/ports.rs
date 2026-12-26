@@ -9,7 +9,7 @@ use labcraft_types::{Fit, FitKey, Ty, TyId, TypeTable, Unit};
 
 use crate::graph::{self, Edge, Graph, Kind, StructureKind};
 use crate::place::{Placement, TerminalLabel};
-use crate::shape::{Area, Drawing, FieldOf, Holds, Port};
+use crate::shape::{Area, Drawing, FieldOf, FieldPill, Holds, PillOf, Port};
 use crate::size;
 
 /// The centres of the terminals of a node in the drawing, in hundredths: its inputs, its outputs, its `after:`.
@@ -34,7 +34,7 @@ pub(crate) struct Context<'a, 'g> {
     pub command_names: &'a [Option<String>],
     pub within: &'a dyn Fn(usize) -> Option<usize>,
     pub types: Option<&'a TypeTable>,
-    /// The pill of the field that each input reads, by node of the graph and input (notation 3.3).
+    /// Where the pill of each field that an input reads is drawn, by body and wire of the graph (notation 3.3).
     pub field_pills: &'a HashMap<(usize, usize), Area>,
     pub homes: &'a Homes,
     /// The group that draws each wire, by body and wire of the graph, for [`Port::group`].
@@ -64,18 +64,23 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
         })
         .unwrap_or_default();
     let outputs = &function_outputs;
-    // The field that each input of a node reads, from the pill of its wire (notation 3.3).
-    let field_read: HashMap<(usize, usize), &graph::PillField> =
-        graph.pills.values().filter_map(|pill| pill.field.as_ref()).filter_map(|field| Some((field.reader?, field))).collect();
+    // The pills of the fields that each input of a node reads (notation 3.3), in the order of its wires, which is that of the text.
+    let mut pills: HashMap<(usize, usize), Vec<FieldPill>> = HashMap::new();
     // The group of the wires at each terminal, by their body and their end there, whatever name reads them: those that start there, and
     // those that end there.
     let mut leaving: HashMap<(usize, graph::End), usize> = HashMap::new();
     let mut entering: HashMap<(usize, graph::End), usize> = HashMap::new();
     for (body, of) in graph.bodies.iter().enumerate() {
         for (index, wire) in of.wires.iter().enumerate() {
-            if let Some(&group) = context.group_of.get(&(body, index)) {
+            let group = context.group_of.get(&(body, index)).copied();
+            if let Some(group) = group {
                 leaving.entry((body, wire.from)).or_insert(group);
                 entering.entry((body, wire.to)).or_insert(group);
+            }
+            let field = graph.pills.get(&(body, index)).and_then(|pill| pill.field.as_ref());
+            if let (Some(&area), Some(field), graph::End::Node { node, terminal }) = (context.field_pills.get(&(body, index)), field, wire.to) {
+                let (path, value, of) = (field.path.clone(), value_of(&wire.name).to_owned(), pill_of(graph, (node, terminal), wire));
+                pills.entry((node, terminal)).or_default().push(FieldPill { path, area, value, group, of });
             }
         }
     }
@@ -193,8 +198,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 read: false,
                 fixed: false,
                 latent: false,
-                field: field_read.get(&(index, input)).map(|field| field.path.clone()).unwrap_or_default(),
-                pill: context.field_pills.get(&(index, input)).copied(),
+                pills: pills.remove(&(index, input)).unwrap_or_default(),
                 typed: terminal.seldom().typed,
                 untyped_start: terminal.seldom().untyped_start,
                 literal_type: terminal.seldom().literal_type.clone(),
@@ -255,8 +259,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 read: false,
                 fixed: false,
                 latent: false,
-                field: String::new(),
-                pill: None,
+                pills: Vec::new(),
                 typed: false,
                 untyped_start: false,
                 literal_type: None,
@@ -307,8 +310,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 read: false,
                 fixed: false,
                 latent: is_latent,
-                field: String::new(),
-                pill: None,
+                pills: Vec::new(),
                 typed: false,
                 untyped_start: false,
                 literal_type: None,
@@ -471,8 +473,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     fixed: body == 0
                         && if right { graph.terminals_at.right.contains_key(&index) } else { graph.terminals_at.left.contains_key(&index) },
                     latent: false,
-                    field: String::new(),
-                    pill: None,
+                    pills: Vec::new(),
                     typed: false,
                     untyped_start: false,
                     literal_type: None,
@@ -694,6 +695,26 @@ fn home(reader: &Port, (width, height): (i64, i64)) -> Option<crate::shape::Home
     }
     let end = reader.x - crate::style::terminal() / 2 - crate::style::grid();
     Some(crate::shape::Home { to: reader.name.clone(), area: (end - width, reader.y - height / 2, width, height), within: reader.within })
+}
+
+/// What of the input `terminal` of the node `node` the wire `wire` gives, for the pill before it. An input holds a constant and a wire when it
+/// is a range from a constant to that wire, or an array written there that reads it.
+fn pill_of(graph: &Graph<'_>, (node, terminal): (usize, usize), wire: &graph::Wire) -> PillOf {
+    let Some(node) = graph.nodes.get(node) else { return PillOf::Input };
+    let holds_a_constant = node.inputs.get(terminal).is_some_and(|input| input.constant.is_some());
+    let ends = match &node.kind {
+        Kind::Structure(found) if holds_a_constant => {
+            let inside = node.bodies.first().and_then(|&body| graph.bodies.get(body)).and_then(|body| body.left.get(terminal));
+            found.kind.loops() && inside.is_some_and(|terminal| terminal.edge == Edge::Range)
+        }
+        Kind::Structure(found) => wire.read.is_some_and(|read| found.is_range_end(terminal, read)),
+        _ => false,
+    };
+    match ends {
+        true => PillOf::End,
+        false if holds_a_constant => PillOf::Element,
+        false => PillOf::Input,
+    }
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.

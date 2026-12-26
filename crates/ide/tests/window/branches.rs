@@ -163,7 +163,7 @@ fn the_stub_of_a_field_is_its_branch() {
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     let to_screen = screen_of(&harness, "over", "over, core.gt");
     let over = drawing.ports.iter().find(|port| port.name == "over.b" && port.input).unwrap();
-    let (x, y, width, height) = over.pill.expect("the pill of `.low`");
+    let (x, y, width, height) = over.pills.first().expect("the pill of `.low`").area;
     // Past the pill, a quarter of the way to the terminal, at the height of the wire: nearer, the terminal has the menu.
     let stub = egui::pos2((3 * (x + width) + over.x) as f32 / 400.0, (y + height / 2) as f32 / 100.0);
     right_click(&mut harness, to_screen(stub));

@@ -40,8 +40,9 @@ fn the_fields_that_fit_an_input_are_the_fields_of_its_type() {
     assert_eq!(offered[0].ty, "string");
     assert_eq!(offered[2].ty, "f64[V]");
     // The input knows the field it reads, and where its pill is, which a click opens the list on.
-    assert_eq!(input.field, "high");
-    assert!(input.pill.is_some_and(|(x, _, width, _)| x + width < input.x), "{:?} at {}", input.pill, input.x);
+    let [crate::FieldPill { path, area: (x, _, width, _), .. }] = &input.pills[..] else { panic!("{:?}", input.pills) };
+    assert_eq!(path, "high");
+    assert!(x + width < input.x, "{:?} at {}", input.pills, input.x);
     // A wire of the value itself, by a drag, is refused there: the drop offers the fields instead.
     let verdicts = crate::wiring(&drawing, drawing.ports.iter().position(|port| std::ptr::eq(port, source)).unwrap());
     let at = drawing.ports.iter().position(|port| std::ptr::eq(port, input)).unwrap();
@@ -73,7 +74,7 @@ fn past_the_pill_the_wire_has_the_family_and_the_colour_of_the_field() {
     for by_type in [false, true] {
         let drawing = drawn(by_type);
         let (input, _) = ends(&drawing);
-        let (x, y, width, _) = input.pill.unwrap();
+        let (x, y, width, _) = input.pills[0].area;
         let group = super::wire_of(&drawing, "step");
         let wires: Vec<(&Vec<(i64, i64)>, crate::WireStyle)> = group
             .shapes
@@ -180,8 +181,8 @@ fn a_field_read_by_a_second_name_is_drawn_as_its_path_is() {
             let shapes = drawing.groups.iter().flat_map(|group| &group.shapes);
             let wires: Vec<Shape> = shapes.filter(|shape| matches!(shape, Shape::Wire { .. })).cloned().collect();
             let hints: Vec<String> = drawing.hints.iter().map(|hint| hint.text.clone()).collect();
-            let read: Vec<_> =
-                drawing.ports.iter().filter(|port| port.input).map(|port| (port.name.clone(), port.field.clone(), port.pill)).collect();
+            let read = drawing.ports.iter().filter(|port| port.input);
+            let read: Vec<_> = read.flat_map(|port| port.pills.iter().map(|pill| (port.name.clone(), pill.path.clone(), pill.area))).collect();
             (wires, hints, read)
         });
         assert_eq!(named, written, "{by_name}");
@@ -265,8 +266,8 @@ fn the_wire_of_a_second_name_is_that_of_the_struct_up_to_the_pill_before_the_edg
     let files = files_of("(s: Limits) -> (y: f64)", body);
     let drawing = drawing_with(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
     let edge = drawing.ports.iter().find(|port| port.input && port.name.is_empty() && port.caption == "s.inner.low").unwrap();
-    assert_eq!(edge.field, "inner.low");
-    let (left, _, width, _) = edge.pill.unwrap();
+    assert_eq!(edge.pills[0].path, "inner.low");
+    let (left, _, width, _) = edge.pills[0].area;
     let before = drawing.placed.iter().find(|placed| placed.name == "a").unwrap();
     assert!(before.x + before.width < left && left + width < edge.x, "{left}, {width} between {} and {}", before.x + before.width, edge.x);
     let wire = super::wire_into(&drawing, "y.s.inner.low").unwrap();
@@ -734,6 +735,38 @@ fn the_wire_between_two_pills_is_the_one_that_enters_the_inner_pill() {
         }
     }
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Notation 2.7 and commands.md 9.2: an input keeps the pill of the field of each of its wires, in the order of the text, each with its own
+/// place, its own value and wire, and what it gives: a bound of a range, an element of an array written there, or all that the input holds.
+#[test]
+fn an_input_keeps_the_pill_of_each_of_its_wires() {
+    use crate::PillOf::{Element, End, Input};
+    let walked = |bounds: &str| format!("    a = s.n\n    b = t.last_index\n    y = for i in {bounds} {{\n        collect i\n    }}\n");
+    let call = |array: &str| format!("    a = s.n\n    b = t.last_index\n    y = same({array})\n");
+    for (body, to, expected) in [
+        (walked("a..b"), "y.i", vec![("n", "a", Input), ("last_index", "b", End)]),
+        (walked("t.n..a"), "y.i", vec![("n", "t", Input), ("n", "a", End)]),
+        (walked("0..b"), "y.i", vec![("last_index", "b", End)]),
+        (walked("j..b"), "y.i", vec![("last_index", "b", End)]),
+        (walked("b..9"), "y.i", vec![("last_index", "b", Input)]),
+        (call("[b, a, t.n]"), "y.v", vec![("last_index", "b", Element), ("n", "a", Element), ("n", "t", Element)]),
+        (call("[b]"), "y.v", vec![("last_index", "b", Element)]),
+        ("    b = t.last_index\n    y = [s.n, b]\n".to_owned(), "y.1", vec![("last_index", "b", Input)]),
+    ] {
+        for _ in 0..8 {
+            let drawing = drawn_on("left", INTS, &body);
+            let input = drawing.ports.iter().find(|port| port.input && port.name == to).unwrap();
+            let kept: Vec<_> = input.pills.iter().map(|pill| (pill.path.as_str(), pill.value.as_str(), pill.of)).collect();
+            assert_eq!(kept, expected, "{body}");
+            let drawn = pills_drawn(&drawing);
+            for pill in &input.pills {
+                let found = drawn.iter().find(|drawn| drawn.area == pill.area && Some(drawn.at.0) == pill.group);
+                let start = pill.path.chars().next().unwrap();
+                assert!(found.is_some_and(|found| found.text.starts_with(&format!(".{start}"))), "{pill:?}\n{body}");
+            }
+        }
+    }
 }
 
 /// The wires that pass at `point`, by their group and their style, in the order of the shapes.

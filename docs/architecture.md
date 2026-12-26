@@ -2721,9 +2721,16 @@ The contract is in
   judges a value (`refusal_of`); `field_wiring` judges a wire from a field. The editor asks them (`editor/src/paths.rs`),
   once when a wire starts (`Wiring::field_fits`), and computes neither.
 - **The stub** is drawn by `wire_groups` of `diagram`, from the field that `graph` puts on the pill (`PillField`): the wire
-  stops at the pill of a field of another family, and a wire of that family goes on to the terminal. A pill before an input
-  is kept on it (`Port::pill`), which a click opens the list on; one before the right edge of a frame has no input
-  (`PillField::reader`). What a pill shows is `Wire::way`, all that the reader, the lines that give a second name and the
-  node that gives an output of the function converted put between the value where the wire starts and its end.
+  stops at the pill of a field of another family, and a wire of that family goes on to the terminal. `FieldStub` says where a
+  wire is cut, for the drawing and for the preview of a drag, among several pills too. Pills before an input are kept on it
+  (`Port::pills`), each with its field, its value, its wire and what it gives of the input (`PillOf`): a click on one opens the
+  list, and the wire picked ends at `y.i.1` for the end of a range, though the input and its wires are named `y.i`, from which
+  the entries of `layout` are made. A pill before the right edge of a frame has no input (`PillField::reader`). What a pill
+  shows is `Wire::way`, all that the reader, the lines that give a second name and the node that gives an output of the
+  function converted put between the value where the wire starts and its end.
+- **The place of the pills of one terminal** is worked out once for the room that they take and for where they are drawn:
+  `beside` of `diagram/src/size.rs`, on the left and the right of a block, before the edge of a structure (`pills_before`) and
+  before the right edge of a frame (`right_pills`), and `stack_pills` above and below a block. Each goes through the pills of a
+  terminal once, however many wires reach it.
 - **The list** is opened by `Intent::ListFields` and drawn by `ide/src/field_list.rs`, on the frame of `ide/src/list.rs`; the
   field chosen is the `Intent::Wire` it holds, from the path.

@@ -3581,7 +3581,7 @@ impl Canvas {
             && !held.command
             && let Some(port) = paths::pill_under(drawing, at, &visible)
         {
-            return (!paths::on_an_edge(drawing, port)).then(|| hints::Over::of(hints::Target::FieldPill));
+            return paths::no_list(drawing, port).is_none().then(|| hints::Over::of(hints::Target::FieldPill));
         }
         // An open wire, by its end or its line, as the press takes it (notation 2.7).
         if port.is_none()
