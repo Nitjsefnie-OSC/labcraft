@@ -1246,7 +1246,7 @@ pub(crate) enum Filled<P> {
 }
 
 impl<P> Filled<P> {
-    /// What the argument fills, with the parameter that `of` gives in place of this one; none when `of` gives none.
+    /// What the argument fills, its parameter `P` replaced by the `Q` that `of` gives for that parameter; none when `of` gives none.
     pub fn with<Q>(self, of: impl FnOnce(P) -> Option<Q>) -> Option<Filled<Q>> {
         match self {
             Filled::Place(place) => Some(Filled::Place(place)),

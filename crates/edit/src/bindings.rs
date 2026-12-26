@@ -317,7 +317,7 @@ enum Parameter {
 struct Argument {
     /// Whether it reads no value, whatever value has its name (R-1, R-5).
     no_value: bool,
-    /// The input that it fills. None for an `after:`, and when only an unknown callee tells.
+    /// The input that it fills. None for an `after:`, for an argument past the last parameter, and for one by position to an unknown callee.
     input: Option<Filled<Parameter>>,
 }
 
@@ -890,7 +890,8 @@ impl<'n> Namesakes<'_, '_, 'n> {
         found
     }
 
-    /// What the input `input` of the node `at` is among those of its callee; none when `input` is not that of an argument.
+    /// What the input `input` of the node `at` is among those of its callee. None for an input that is no argument, for an `after:`, for an
+    /// argument past the last parameter, and for one by position to an unknown callee.
     fn filled(&self, at: usize, input: NodeInput) -> Option<Filled<Parameter>> {
         let line = self.lines.get(at).copied().flatten()?;
         match input {
