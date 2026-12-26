@@ -219,6 +219,15 @@ fn a_copy_keeps_the_route_of_an_order_wire() {
     }
 }
 
+/// The value `k` that `t` reads stays behind, so the route of its wire does too (commands.md 6.7). The `k` that the arm of `n` binds is
+/// another value (R-3), and comes with `n`.
+#[test]
+fn a_copy_leaves_the_route_of_a_value_that_stays_behind() {
+    let before = "use core\n\nfn f(x: f64, c: bool) -> () {\n    k = core.abs(x)\n    n = match c {\n        true => {\n            k = core.abs(x)\n            yield k\n        }\n        false => yield 1.0\n    }\n    t = core.add(n, k)\n}\n\nlayout {\n    node n at (40, 80)\n    node t at (240, 120)\n    wire k -> t.b via (120, 40)\n    wire n -> t.a via (200, 80)\n}\n";
+    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    n = match ? {\n        true => {\n            k = core.abs()\n            yield k\n        }\n        false => yield 1.0\n    }\n    t = core.add(n)\n}\n\nlayout {\n    node n at (0, 0)\n    node t at (200, 40)\n    wire n -> t.a via (160, 0)\n}\n";
+    assert_eq!(copy(before, &["n", "t"]).as_deref(), Ok(copied));
+}
+
 /// Spec 11: `d = x` and `ys = v` only give a wire a second name, so the entries of `d` and `ys` are those of the nodes copied: the
 /// view, the size of the frame, and the wire between the two nodes, counted from their corner.
 #[test]
