@@ -1794,6 +1794,56 @@ fn a_value_that_an_arm_hides_is_no_input_of_a_function_made_of_the_match() {
     assert_eq!((without_layout("/p/h.lcf"), without_layout("/p/made.lcf")), after);
 }
 
+/// Commands.md 9.8, "The error chain", when the error that leaves has the name `err`, or that of the error that enters. A carry is
+/// "another value of the new function" that bears `err`: the errors keep their names. An error that leaves and "the nodes also read" is
+/// "given by a line `err = e2`, since a reader of `err` reads the input (R-2)": it takes a name of its own. An input and an output
+/// that share a name (R-2) become `err` on each side.
+#[test]
+fn the_reads_of_err_in_a_function_made_of_nodes_keep_their_value() {
+    let program = |uses: &str, head: &str, lines: &str| format!("labcraft 1\n\nuse {uses}\n\nfn {head} {{\n{lines}}}\n");
+    let of_carry = "    err = loop carry err = e {\n        next err = time.wait(1 ms, err: e)\n        until true\n    }\n";
+    let of_yield =
+        "    x, err = array.get([5.5, 0.25], 4, err: e)\n    seen = match ok {\n        true => yield err\n        false => yield none\n    }\n";
+    let own_name = "    x, err2 = array.get([5.5, 0.25], 4, err: err)\n    seen = match ok {\n        true => yield err2\n        false => yield none\n    }\n    err = err2\n";
+    // The library, the function with its nodes, those extracted, the call in their place, and the new function.
+    let rows = [
+        ("time", "h(e: error) -> (err: error)", of_carry, json!(["err"]), "    err = made(e)\n", "made(e: error) -> (err: error)", of_carry),
+        (
+            "array",
+            "h(e: error, ok: bool) -> (x: f64, err: error)",
+            of_yield,
+            json!(["x", "seen"]),
+            "    x, err = made(ok, err: e)\n",
+            "made(ok: bool, err: error = none) -> (x: f64, err: error)",
+            own_name,
+        ),
+        (
+            "time",
+            "h(e: error) -> (e: error)",
+            "    e = time.wait(1 ms, err: e)\n",
+            json!(["e"]),
+            "    e = made(err: e)\n",
+            "made(err: error = none) -> (err: error)",
+            "    err = time.wait(1 ms, err: err)\n",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (uses, head, lines, nodes, call, made_head, made_lines) in rows {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", program(uses, head, lines));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{report}");
+        let given = session.execute("function.extract", &json!({ "file": "h.lcf", "nodes": nodes, "name": "made" }));
+        // The places in `layout` come from the drawing, and say nothing of the names.
+        let without_layout = |path: &str| text(&memory, path).split("\nlayout {").next().unwrap_or_default().to_owned();
+        let (caller, made) = (without_layout("/p/h.lcf"), without_layout("/p/made.lcf"));
+        if (&caller, &made) != (&program(uses, head, call), &program(uses, made_head, made_lines)) {
+            wrong.push(format!("{nodes} of {head}: {:?}\n{caller}\n{made}", given.err()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A function of `v`, with nothing to import, from which a node is extracted.
 const ADDS: &str = "labcraft 1\n\nuse core\n\nfn v(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n}\n";
 
