@@ -421,13 +421,17 @@ fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Sizing), shown: u32
             Behind::default().select_all(ui, id, &shown.to_string());
         }
         let field = egui::DragValue::new(&mut value).range(least..=MAX_PLACES).suffix(" places");
+        let mut let_go = false;
         if editing.shut_out {
             // Drawn without the keyboard, the field would drop its text and its selection: another one shows its number
             // meanwhile.
             ui.push_id("behind a dialog", |ui| ui.add(field));
             if in_front(ui.ctx(), ui.layer_id()) {
                 editing.shut_out = false;
-                lines::focus(ui, id);
+                let_go = behind::taken(ui);
+                if !let_go {
+                    lines::focus(ui, id);
+                }
             }
         } else {
             let response = ui.add(field);
@@ -435,13 +439,11 @@ fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Sizing), shown: u32
                 editing.value = Some(value);
             }
             editing.shut_out = behind::shut_out(ui, response.id);
-            let let_go = response.drag_stopped() || response.lost_focus() || (response.changed() && !response.dragged() && !response.has_focus());
-            if let_go
-                && !editing.shut_out
-                && let Some(value) = editing.value.take().filter(|value| *value != shown || written.is_none())
-            {
-                sent = Some(Some(value));
-            }
+            let ended = response.drag_stopped() || response.lost_focus() || (response.changed() && !response.dragged() && !response.has_focus());
+            let_go = ended && !editing.shut_out;
+        }
+        if let_go && let Some(value) = editing.value.take().filter(|value| *value != shown || written.is_none()) {
+            sent = Some(Some(value));
         }
         match written {
             Some(_) => {

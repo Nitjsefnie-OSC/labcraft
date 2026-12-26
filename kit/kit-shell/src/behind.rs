@@ -21,6 +21,13 @@ pub fn shut_out(ui: &egui::Ui, id: egui::Id) -> bool {
     !in_front(ui) && ui.memory(|memory| memory.had_focus_last_frame(id) && !memory.has_focus(id))
 }
 
+/// Whether a widget over what `ui` draws has the keyboard once a dialog is closed, as the search of a list opened in front of the
+/// dialog: the field that the dialog shut out leaves it there, and its edit ends.
+pub fn taken(ui: &egui::Ui) -> bool {
+    let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
+    taker.is_some_and(|taker| taker.layer_id != ui.layer_id())
+}
+
 /// What a text edit keeps while a dialog is in front of it, and the value that its text started from.
 #[derive(Clone, Debug, Default)]
 pub struct Behind {
@@ -50,7 +57,7 @@ impl Behind {
     }
 
     /// Follows the text edit just drawn in `ui`, `output` what it gave. Whether its edit ends: it lost the keyboard, and not
-    /// to a dialog.
+    /// to a dialog, or a widget over it has the keyboard once the dialog is closed.
     pub fn follow(&mut self, ui: &egui::Ui, output: &TextEditOutput) -> bool {
         let field = &output.response.response;
         self.range = output.cursor_range.or(self.range);
@@ -58,6 +65,9 @@ impl Behind {
         // Not while another window has the focus: `Response::has_focus` is false there, and a field that goes by it would end.
         if self.shut_out && in_front(ui) && ui.input(|input| input.focused) {
             self.shut_out = false;
+            if taken(ui) {
+                return true;
+            }
             if let Some(range) = self.range {
                 self.select(ui, field.id, range);
             }

@@ -13,6 +13,13 @@ pub(crate) fn in_front(ui: &Ui) -> bool {
     ui.memory(|memory| memory.allows_interaction(ui.layer_id()))
 }
 
+/// Whether a widget over what `ui` draws has the keyboard once a dialog is closed, as the search of a list opened in front of the
+/// dialog: the field that the dialog shut out leaves it there, and its edit ends.
+fn taken(ui: &Ui) -> bool {
+    let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
+    taker.is_some_and(|taker| taker.layer_id != ui.layer_id())
+}
+
 /// What a text edit keeps while a dialog is in front of it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Behind {
@@ -45,7 +52,7 @@ impl Behind {
     }
 
     /// Puts `edit` at `at`, as `Ui::put` does: its response, and whether its edit ends, since it lost the keyboard, and not to
-    /// a dialog.
+    /// a dialog, or since a widget over it has the keyboard once the dialog is closed.
     pub(crate) fn put(&mut self, ui: &mut Ui, at: Rect, edit: TextEdit<'_>) -> (Response, bool) {
         let keys = edit.get_event_filter();
         let place = UiBuilder::new().max_rect(at).layout(Layout::centered_and_justified(Direction::TopDown));
@@ -54,6 +61,9 @@ impl Behind {
         self.range = output.cursor_range.or(self.range);
         if self.shut_out(ui, field.id) && in_front(ui) {
             self.shut_out = false;
+            if taken(ui) {
+                return (field, true);
+            }
             if let Some(range) = self.range {
                 self.select(ui, field.id, range);
             }
