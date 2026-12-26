@@ -149,7 +149,9 @@ pub fn inspector(ui: &mut egui::Ui, (element, input_default): (&Element, Option<
         Section { title: Some("Arguments".to_owned()), fields: arguments, text: None },
         Section { title: Some("Place".to_owned()), fields: layout, text: None },
     ];
-    let answer = inspector::show(ui, &format!("Element {}", element.name), &sections)?;
+    // The fields of each element keep their own typed text, as those of a node.
+    let title = format!("Element {}", element.name);
+    let answer = ui.push_id(("element", &element.name), |ui| inspector::show(ui, &title, &sections)).inner?;
     asked_of(answer, (element, elements), file, &names, &directions)
 }
 

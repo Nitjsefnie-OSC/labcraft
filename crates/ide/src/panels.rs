@@ -7,12 +7,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 
 use egui::RichText;
+use kit_shell::behind::Behind;
 use kit_shell::icon::{self, Icon};
 use kit_shell::icon_bar::Badge;
 use kit_shell::inspector::{self, Field, Section};
 use labcraft_diagram::{CallBlock, Drawing, Overlay, StructureKind};
 use labcraft_editor::Dragged;
 use labcraft_editor::insertion::{self, Catalog, EntryKind};
+use labcraft_editor::sources::in_front;
 use labcraft_engine::drawings::TracePart;
 use labcraft_engine::settings::Stores;
 use labcraft_engine::view::{Listed, Opened, Published, Shown};
@@ -78,13 +80,17 @@ impl Asked {
     }
 }
 
-/// The field of a name among the lines of `Project`: as high and as wide as a line, its icon and its text where theirs are.
-fn name_field(ui: &mut egui::Ui, glyph: Icon, name: &mut String, hint: &str, enabled: bool) -> egui::Response {
+/// The field of a name among the lines of `Project`, the last thing drawn in `ui`: as high and as wide as a line, its icon and
+/// its text where theirs are.
+fn name_field(ui: &mut egui::Ui, glyph: Icon, name: &mut String, hint: &str, enabled: bool) -> egui::text_edit::TextEditOutput {
     ui.spacing_mut().item_spacing.x = 0.0;
     icon::leading(ui, glyph, ui.visuals().text_color());
     corners_of_a_line(ui);
     let field = egui::TextEdit::singleline(name).hint_text(hint).margin(egui::Margin::symmetric(4, 2));
-    ui.add_enabled(enabled, field.align(egui::Align2::LEFT_CENTER).desired_width(f32::INFINITY))
+    if !enabled {
+        ui.disable();
+    }
+    field.align(egui::Align2::LEFT_CENTER).desired_width(f32::INFINITY).show(ui)
 }
 
 /// The fields drawn next in `ui` have the corners of the lines around them.
@@ -111,6 +117,7 @@ pub struct NewFunction {
     /// `Save` enters it at the next frame that shows it.
     entered: bool,
     focused: bool,
+    behind: Behind,
 }
 
 impl NewFunction {
@@ -170,27 +177,30 @@ impl NewFunction {
             ui.label(format!("type {} =", self.name.trim()));
         });
         let definition = self.definition.get_or_insert_with(String::new);
-        let response = ui
+        let output = ui
             .scope(|ui| {
                 corners_of_a_line(ui);
-                ui.add_enabled(
-                    !self.pending,
-                    egui::TextEdit::multiline(definition)
-                        .hint_text("struct { value: f64, ok: bool }\nenum { Pass, Fail }")
-                        .desired_rows(2)
-                        .desired_width(220.0),
-                )
+                if self.pending {
+                    ui.disable();
+                }
+                egui::TextEdit::multiline(definition)
+                    .hint_text("struct { value: f64, ok: bool }\nenum { Pass, Fail }")
+                    .desired_rows(2)
+                    .desired_width(220.0)
+                    .show(ui)
             })
             .inner;
+        let response = &output.response.response;
         if !self.focused {
             response.request_focus();
             self.focused = true;
         }
+        let left = self.behind.follow(ui, &output);
         let written = definition.trim().to_owned();
         let entered = std::mem::take(&mut self.entered);
         let (escape, create) =
             ui.input(|input| (input.key_pressed(egui::Key::Escape), input.key_pressed(egui::Key::Enter) && input.modifiers.command));
-        if escape && (response.has_focus() || response.lost_focus()) {
+        if escape && (response.has_focus() || left) {
             self.close();
             return None;
         }
@@ -224,16 +234,19 @@ impl NewFunction {
         let mut asked = None;
         ui.horizontal(|ui| {
             let (glyph, hint) = if self.is_type { (Icon::File, "name of the type") } else { (Icon::Diagram, "name of the function") };
-            let response = name_field(ui, glyph, &mut self.name, hint, !self.pending);
-            if !self.focused {
+            let output = name_field(ui, glyph, &mut self.name, hint, !self.pending);
+            let response = &output.response.response;
+            // A name refused under the command palette leaves its search the keyboard.
+            if !self.focused && in_front(ui.ctx(), ui.layer_id()) {
                 response.request_focus();
                 self.focused = true;
             }
+            let left = self.behind.follow(ui, &output);
             let entered = std::mem::take(&mut self.entered);
             if entered {
                 response.surrender_focus();
             }
-            if (entered || response.lost_focus()) && !self.pending {
+            if (entered || left) && !self.pending {
                 let name = self.name.trim();
                 if ui.input(|input| input.key_pressed(egui::Key::Escape)) || name.is_empty() {
                     self.close();
@@ -269,6 +282,7 @@ pub struct Renaming {
     /// `Save` enters it at the next frame that shows it.
     entered: bool,
     focused: bool,
+    behind: Behind,
     /// The name it opened with.
     old: String,
 }
@@ -320,16 +334,19 @@ impl Renaming {
         let file = self.file.clone()?;
         let mut asked = None;
         ui.horizontal(|ui| {
-            let response = name_field(ui, glyph, &mut self.name, "", !self.pending);
-            if !self.focused {
+            let output = name_field(ui, glyph, &mut self.name, "", !self.pending);
+            let response = &output.response.response;
+            // A name refused under the command palette leaves its search the keyboard.
+            if !self.focused && in_front(ui.ctx(), ui.layer_id()) {
                 response.request_focus();
                 self.focused = true;
             }
+            let left = self.behind.follow(ui, &output);
             let entered = std::mem::take(&mut self.entered);
             if entered {
                 response.surrender_focus();
             }
-            if (entered || response.lost_focus()) && !self.pending {
+            if (entered || left) && !self.pending {
                 let name = self.name.trim().to_owned();
                 if ui.input(|input| input.key_pressed(egui::Key::Escape)) || name.is_empty() || name == old {
                     self.close();
@@ -1178,7 +1195,9 @@ fn of_node(
     if let Some(doc) = callable.and_then(|callable| callable.doc.as_ref()) {
         sections.push(Section { title: Some("Documentation".to_owned()), fields: Vec::new(), text: Some(doc.clone()) });
     }
-    inspector::show(ui, "Node", &sections)
+    // The fields of each node keep their own typed text, as those of a terminal: a dialog leaves a text in its field while an
+    // agent selects another node.
+    ui.push_id(("node", name), |ui| inspector::show(ui, "Node", &sections)).inner
 }
 
 /// The inspector of one wire, its whole value: its type, where it comes from and goes, its route, its value of the last

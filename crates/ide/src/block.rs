@@ -7,7 +7,9 @@
 use std::sync::Arc;
 
 use egui::{Color32, RichText};
+use kit_shell::behind;
 use labcraft_diagram::{BlockFields, Drawing, MAX_PLACES, OutlineChoice, OwnBlock, style};
+use labcraft_editor::sources::in_front;
 use labcraft_editor::{BlockIntent, BlockView, Theme, swatch};
 use labcraft_types::{Diagnostic, Severity};
 use serde_json::{Value, json};
@@ -76,7 +78,7 @@ struct Picking {
 impl BlockPane {
     /// A size or a colour is being typed, dragged or picked, and not written yet (the gesture lock, architecture 12.5).
     pub fn typing(&self) -> bool {
-        self.top.is_some() || self.left.is_some() || self.picking.as_ref().is_some_and(|picking| picking.changed)
+        self.top.value.is_some() || self.left.value.is_some() || self.picking.as_ref().is_some_and(|picking| picking.changed)
     }
 }
 
@@ -85,9 +87,17 @@ impl BlockPane {
 pub struct BlockPane {
     view: BlockView,
     picking: Option<Picking>,
-    /// A size being typed or dragged in its field, sent when the field lets go.
-    top: Option<u32>,
-    left: Option<u32>,
+    top: Sizing,
+    left: Sizing,
+}
+
+/// A size in its field.
+#[derive(Default)]
+struct Sizing {
+    /// Being typed or dragged: sent when the field lets go.
+    value: Option<u32>,
+    /// A dialog took the keyboard from the field, which has it again once the dialog is closed (ide.md 2).
+    shut_out: bool,
 }
 
 /// What the view asks for: a command of the block, without its `file`, which the host adds; or what to say.
@@ -385,18 +395,34 @@ pub(crate) fn capital(word: &str) -> String {
 }
 
 /// A size: its value as drawn, written or not, sent when its field lets go; "Auto" removes it.
-fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Option<u32>), shown: u32, written: Option<u32>, least: u32) -> Option<Option<u32>> {
+fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Sizing), shown: u32, written: Option<u32>, least: u32) -> Option<Option<u32>> {
     ui.label(label);
     let mut sent = None;
     ui.horizontal(|ui| {
-        let mut value = editing.unwrap_or(shown);
-        let response = ui.add(egui::DragValue::new(&mut value).range(least..=MAX_PLACES).suffix(" places"));
-        if response.changed() {
-            *editing = Some(value);
-        }
-        let let_go = response.drag_stopped() || response.lost_focus() || (response.changed() && !response.dragged() && !response.has_focus());
-        if let_go && let Some(value) = editing.take().filter(|value| *value != shown || written.is_none()) {
-            sent = Some(Some(value));
+        let mut value = editing.value.unwrap_or(shown);
+        let field = egui::DragValue::new(&mut value).range(least..=MAX_PLACES).suffix(" places");
+        if editing.shut_out {
+            // Drawn without the keyboard, the field would drop its text and its selection: another one shows its number
+            // meanwhile. The id that egui gives the field is the next one.
+            let id = ui.next_auto_id();
+            ui.push_id("behind a dialog", |ui| ui.add(field));
+            if in_front(ui.ctx(), ui.layer_id()) {
+                editing.shut_out = false;
+                behind::give_back(ui, id);
+            }
+        } else {
+            let response = ui.add(field);
+            if response.changed() {
+                editing.value = Some(value);
+            }
+            editing.shut_out = behind::shut_out(ui, response.id);
+            let let_go = response.drag_stopped() || response.lost_focus() || (response.changed() && !response.dragged() && !response.has_focus());
+            if let_go
+                && !editing.shut_out
+                && let Some(value) = editing.value.take().filter(|value| *value != shown || written.is_none())
+            {
+                sent = Some(Some(value));
+            }
         }
         match written {
             Some(_) => {

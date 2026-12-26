@@ -9,6 +9,7 @@
 use egui::{Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use labcraft_types::panel::{GAP, OTHER_LEAST, OTHER_SIZE, Size};
 
+use crate::behind::{Behind, in_front};
 use crate::{Element, Hosted, Intent, Look, Panel, Theme, display_list, element_id, paint, place_size, widgets};
 
 /// The grid of the editor (spec 11.5).
@@ -156,6 +157,7 @@ pub(crate) struct Naming {
     focused: bool,
     /// The host enters it at the next frame that shows it.
     entered: bool,
+    behind: Behind,
 }
 
 impl Panel {
@@ -371,7 +373,7 @@ impl Panel {
     /// Opens the field of the name of `element`, in place over its label, holding `text` selected: its name after a drop
     /// (ide.md 3) or on F2, the text typed when the host refused it.
     pub fn name(&mut self, element: &str, text: &str) {
-        self.naming = Some(Naming { element: element.to_owned(), text: text.to_owned(), focused: false, entered: false });
+        self.naming = Some(Naming { element: element.to_owned(), text: text.to_owned(), focused: false, entered: false, behind: Behind::default() });
     }
 
     /// Whether the field of a name is open: the keys of the window then type into it.
@@ -475,29 +477,31 @@ impl Panel {
         }
     }
 
-    /// The field of a name, over the label of its element: Enter, [`Panel::enter_name`], or the focus that leaves it, renames
-    /// the element when the name changed; Escape closes it and keeps the name.
+    /// The field of a name, over the label of its element: Enter, [`Panel::enter_name`], or the focus that leaves it, but
+    /// for a dialog (ide.md 2), renames the element when the name changed; Escape closes it and keeps the name.
     fn name_field(&mut self, ui: &mut Ui, origin: Pos2, shown: &[&Element], mut naming: Naming, intents: &mut Vec<Intent>) -> Option<Naming> {
         let element = shown.iter().find(|element| element.name == naming.element)?;
         let width = (element.place.size.width as f32).max(96.0);
         let rect = Rect::from_min_size(origin + element.corner() - vec2(0.0, 2.0), vec2(width, widgets::LABEL + 4.0));
         let id = element_id(ui.scope_id(), &element.name).with("name");
         let edit = egui::TextEdit::singleline(&mut naming.text).id(id).desired_width(width).font(egui::TextStyle::Body);
-        let response = ui.put(rect, edit);
-        if !naming.focused {
+        let (response, left) = naming.behind.put(ui, rect, edit);
+        let front = in_front(ui);
+        // A name refused under the command palette leaves its search the keyboard.
+        if front && !naming.focused {
             response.request_focus();
-            crate::select_all(ui, id, &naming.text);
+            naming.behind.select_all(ui, id, &naming.text);
             naming.focused = true;
             return Some(naming);
         }
-        let escape = ui.input(|input| input.key_pressed(Key::Escape));
+        let escape = front && ui.input(|input| input.key_pressed(Key::Escape));
         if escape {
             return None;
         }
         if naming.entered {
             response.surrender_focus();
         }
-        if naming.entered || response.lost_focus() {
+        if naming.entered || left {
             let name = naming.text.trim();
             if !name.is_empty() && name != naming.element {
                 intents.push(Intent::Rename { element: naming.element.clone(), name: name.to_owned() });

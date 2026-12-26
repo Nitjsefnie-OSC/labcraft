@@ -20,7 +20,7 @@ pub const ARROWS: egui::EventFilter = egui::EventFilter { horizontal_arrows: tru
 
 /// Whether no dialog, nor the command palette, is in front of `layer` (ide.md 2, "Dialogs"), which egui tells from the frame
 /// after the dialog comes.
-pub(crate) fn in_front(ctx: &egui::Context, layer: egui::LayerId) -> bool {
+pub fn in_front(ctx: &egui::Context, layer: egui::LayerId) -> bool {
     ctx.memory(|memory| memory.allows_interaction(layer))
 }
 

@@ -4,6 +4,8 @@
 
 use egui::RichText;
 
+use crate::behind::Behind;
+
 /// A named value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
@@ -139,9 +141,14 @@ pub fn show(ui: &mut egui::Ui, title: &str, sections: &[Section]) -> Option<Answ
 /// The options of a choice shown side by side; more open in a list.
 const CHOICES_SIDE_BY_SIDE: usize = 3;
 
-/// The text being typed into an integer field, kept by egui while the field has the focus.
-#[derive(Clone, Default)]
-struct Typed(String);
+/// The text being typed into a field, kept by egui while the field has the focus, or a dialog shuts it out.
+#[derive(Clone)]
+struct Typed {
+    text: String,
+    behind: Behind,
+    /// The frame it was last drawn in: the text of a field that went away does not come back with the next field of its key.
+    drawn: u64,
+}
 
 /// Where a field of the inspector says that it holds a text changed and not given yet, until the host takes it.
 fn typing_id() -> egui::Id {
@@ -160,28 +167,51 @@ fn typed(ui: &egui::Ui) {
     ui.data_mut(|data| data.insert_temp(typing_id(), true));
 }
 
+/// The text field of `key`, made by `field`, that shows `value`: the text it gives once Enter, Ctrl+Enter in a text of several
+/// `lines`, or leaving the field ends its edit; none for Escape, nor for a text that `changed` says is the value.
+fn text_edit(
+    ui: &mut egui::Ui,
+    (key, value, lines): (egui::Id, &str, bool),
+    changed: impl Fn(&str) -> bool,
+    field: impl for<'t> FnOnce(&'t mut String) -> egui::TextEdit<'t>,
+) -> Option<String> {
+    let frame = ui.ctx().cumulative_frame_nr();
+    let kept = ui.data(|data| data.get_temp::<Typed>(key)).filter(|typed| typed.drawn + 1 >= frame);
+    let (mut text, mut behind) = kept.map_or_else(|| (value.to_owned(), Behind::default()), |typed| (typed.text, typed.behind));
+    let output = field(&mut text).show(ui);
+    let left = behind.follow(ui, &output);
+    let response = &output.response.response;
+    let written = lines && response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter) && input.modifiers.command);
+    if (response.has_focus() || behind.is_shut_out()) && !written {
+        if changed(&text) {
+            typed(ui);
+        }
+        ui.data_mut(|data| data.insert_temp(key, Typed { text, behind, drawn: frame }));
+        return None;
+    }
+    ui.data_mut(|data| data.remove::<Typed>(key));
+    if written {
+        response.surrender_focus();
+    }
+    let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
+    ((left || written) && !escaped && changed(&text)).then_some(text)
+}
+
 /// A field that edits; what the user did to it.
 fn edit(ui: &mut egui::Ui, control: &Control) -> Option<Answer> {
     match control {
         Control::Integer { key, value } => {
             let id = ui.make_persistent_id(("kit-shell-inspector-integer", key));
-            let mut text = ui.data(|data| data.get_temp::<Typed>(id)).map_or_else(|| value.to_string(), |typed| typed.0);
-            let response = ui.add(egui::TextEdit::singleline(&mut text).desired_width(72.0).font(egui::TextStyle::Monospace));
-            if response.has_focus() {
-                if text.trim() != value.to_string() {
-                    typed(ui);
-                }
-                ui.data_mut(|data| data.insert_temp(id, Typed(text.clone())));
-                return None;
-            }
-            ui.data_mut(|data| data.remove::<Typed>(id));
-            // Enter, or leaving the field: a new integer is the answer; Escape, or anything else, goes back to the value.
-            let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
-            let typed = text.trim().parse::<i64>().ok().filter(|typed| typed != value && !escaped);
-            match (response.lost_focus(), typed) {
-                (true, Some(typed)) => Some(Answer::Integer { key: key.clone(), value: typed }),
-                _ => None,
-            }
+            let shown = value.to_string();
+            let typed = text_edit(
+                ui,
+                (id, shown.as_str(), false),
+                |text| text.trim() != shown,
+                |text| egui::TextEdit::singleline(text).desired_width(72.0).font(egui::TextStyle::Monospace),
+            )?;
+            // What is no integer goes back to the value.
+            let typed = typed.trim().parse::<i64>().ok().filter(|typed| typed != value)?;
+            Some(Answer::Integer { key: key.clone(), value: typed })
         }
         Control::Choice { key, options, chosen } => {
             let mut answer = None;
@@ -209,33 +239,20 @@ fn edit(ui: &mut egui::Ui, control: &Control) -> Option<Answer> {
         Control::Button { key, text } => ui.button(text).clicked().then(|| Answer::Pressed { key: key.clone() }),
         Control::Text { key, value, lines, hint } => {
             let id = ui.make_persistent_id(("kit-shell-inspector-text", key));
-            let mut text = ui.data(|data| data.get_temp::<Typed>(id)).map_or_else(|| value.clone(), |typed| typed.0);
-            let edit = if *lines {
-                egui::TextEdit::multiline(&mut text).desired_rows(3).desired_width(f32::INFINITY)
-            } else {
-                egui::TextEdit::singleline(&mut text).desired_width(160.0).font(egui::TextStyle::Monospace)
-            };
-            let response = ui.add(edit.hint_text(hint.as_str()));
-            // Ctrl+Enter writes a text of several lines, Enter one of one line.
-            let written = *lines && response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter) && input.modifiers.command);
-            if response.has_focus() && !written {
-                if text.trim_end() != value.trim_end() {
-                    typed(ui);
-                }
-                ui.data_mut(|data| data.insert_temp(id, Typed(text.clone())));
-                return None;
-            }
-            ui.data_mut(|data| data.remove::<Typed>(id));
-            if written {
-                response.surrender_focus();
-            }
-            // Enter, or leaving the field: a new text is the answer; Escape goes back to the value.
-            let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
-            let typed = Some(text.trim_end().to_owned()).filter(|typed| typed != value.trim_end() && !escaped);
-            match (response.lost_focus() || written, typed) {
-                (true, Some(typed)) => Some(Answer::Text { key: key.clone(), value: typed }),
-                _ => None,
-            }
+            let typed = text_edit(
+                ui,
+                (id, value.as_str(), *lines),
+                |text| text.trim_end() != value.trim_end(),
+                |text| {
+                    let field = if *lines {
+                        egui::TextEdit::multiline(text).desired_rows(3).desired_width(f32::INFINITY)
+                    } else {
+                        egui::TextEdit::singleline(text).desired_width(160.0).font(egui::TextStyle::Monospace)
+                    };
+                    field.hint_text(hint.as_str())
+                },
+            )?;
+            Some(Answer::Text { key: key.clone(), value: typed.trim_end().to_owned() })
         }
     }
 }
