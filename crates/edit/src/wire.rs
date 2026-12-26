@@ -1676,7 +1676,7 @@ pub(crate) fn resolve_end(
                 (labcraft_graph::ClauseKind::In(_), None) => Slot::Source(index),
                 // The bounds of a range, by their places (9.2).
                 (labcraft_graph::ClauseKind::In(clause), Some(place)) if clause.end.is_some() => match place {
-                    0 => Slot::Source(index),
+                    0 => Slot::End(index),
                     1 => Slot::End(index),
                     _ => {
                         let bounds = (0..2).map(|place| format!("{}.{input}.{place}", node_name.shown())).collect();
