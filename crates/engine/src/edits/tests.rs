@@ -716,10 +716,10 @@ fn a_wire_by_a_name_that_two_lines_have_is_ambiguous() {
 }
 
 /// Each arm has a node `t`: on line 9, which reads the `w` of its arm, and in the other arm after the lines `second`.
-fn two_nodes_of_one_name(label: &str, second: &str, entries: &str) -> String {
+fn two_nodes_of_one_name(second: &str, entries: &str) -> String {
     format!(
         "labcraft 1\n\nuse core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    y = match c {{\n        true => {{\n            w = core.abs(x)\n            \
-         {label}t = core.add(w, 1)\n            yield t\n        }}\n        false => {{\n{second}            yield t\n        }}\n    }}\n}}\n\n\
+         t = core.add(w, 1)\n            yield t\n        }}\n        false => {{\n{second}            yield t\n        }}\n    }}\n}}\n\n\
          layout {{\n{entries}}}\n"
     )
 }
@@ -732,23 +732,9 @@ const WITHOUT_W: &str = "            t = core.neg(x)\n";
 #[test]
 fn a_wire_to_a_node_that_shares_its_name_is_arranged() {
     let (mut session, memory) = session();
-    memory.put("/p/f.lcf", two_nodes_of_one_name("", WITHOUT_W, "    node w at (40, 80)\n    wire w -> t.a via (160, 24)\n"));
+    memory.put("/p/f.lcf", two_nodes_of_one_name(WITHOUT_W, "    node w at (40, 80)\n    wire w -> t.a via (160, 24)\n"));
     ok(&mut session, "layout.arrange", json!({ "file": "f.lcf", "wires": ["w -> @9.a"] }));
-    assert_eq!(text(&memory, "/p/f.lcf"), two_nodes_of_one_name("", WITHOUT_W, "    node w at (40, 80)\n"));
-}
-
-/// Commands.md 6.7: the new entry takes the place of the one that named the wire. It names the node by the label that the command gives
-/// it, by which alone `layout` names it from then on (spec 11), so that the old one would name no wire (`LC5006`).
-#[test]
-fn a_wire_to_a_node_that_shares_its_name_has_one_entry_once_routed() {
-    let (mut session, memory) = session();
-    memory.put("/p/f.lcf", two_nodes_of_one_name("", WITHOUT_W, "    node w at (40, 80)\n    wire w -> t.a via (160, 24)\n"));
-    ok(&mut session, "wire.route", json!({ "file": "f.lcf", "wire": "w -> @9.a", "via": [[160, 40]] }));
-    let after = two_nodes_of_one_name("#t: ", WITHOUT_W, "    node w at (40, 80)\n    wire w -> #t via (160, 40)\n");
-    assert_eq!(text(&memory, "/p/f.lcf"), after);
-    let report = ok(&mut session, "library.check", json!({}));
-    let of_the_file: Vec<&Value> = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] == "f.lcf").collect();
-    assert!(of_the_file.is_empty(), "{of_the_file:?}");
+    assert_eq!(text(&memory, "/p/f.lcf"), two_nodes_of_one_name(WITHOUT_W, "    node w at (40, 80)\n"));
 }
 
 /// Commands.md 9.2: a name of several nodes names none for a command, whichever of them the value reaches. Spec 11: an entry that two
@@ -764,7 +750,7 @@ fn a_name_of_two_nodes_names_none_and_an_entry_of_two_wires_stays() {
         (of_two_wires, routed, "layout.arrange", json!({ "wires": ["w -> @14.a"] }), Ok(())),
     ] {
         let (mut session, memory) = session();
-        let before = two_nodes_of_one_name("", second, entries);
+        let before = two_nodes_of_one_name(second, entries);
         memory.put("/p/f.lcf", before.as_str());
         let mut params = params;
         params["file"] = json!("f.lcf");

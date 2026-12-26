@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use labcraft_graph::{Attached, Function, Id, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
+use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
 use labcraft_types::Name;
 
 use crate::add::coordinate;
@@ -60,19 +60,21 @@ struct Named {
     several: HashSet<Name>,
 }
 
-/// Who writes the name of a node that other nodes can have.
+/// Who wrote the name of a node. It matters when several lines have that name. A line leaves the name to the others when it has a
+/// label, or when it only gives a new name.
 #[derive(Clone, Copy)]
 enum Writer {
-    /// The name names none of them (commands.md 9.2).
+    /// A command. The name designates a node only when every other line leaves it to that node.
     Command,
-    /// An entry of `layout`, which designates the wires that match it, whichever of the nodes they reach (spec 11).
+    /// An entry of `layout`. The name can designate each node that does not leave it, or any of them when all do. The wire of the entry
+    /// tells which (spec 11).
     Entry,
 }
 
 impl Nodes {
-    /// Whether two names name the same node of `edit`: the same text, or `a`, which names one line, and `b`, which designates that
-    /// node as an entry of `layout` would (spec 11), or can when `writer` is one. The drawing names a node by its line, `@6`, when
-    /// another line has its name (commands.md 9.2).
+    /// Whether `a` and `b` name the same node of `edit`. They do when they are the same text. They do too when `a` names one line, and
+    /// `b`, read as a name that `writer` wrote, can designate its node. The drawing names a node by its line, `@6`, when another line
+    /// has its name (commands.md 9.2).
     fn same(&self, edit: &Edit, a: &str, b: &str, writer: Writer) -> bool {
         if a == b {
             return true;
@@ -130,7 +132,7 @@ impl Named {
     }
 
     /// What [`refs::designates`] says: `name` names the node at `loc`, and every other line of the name leaves it to that node.
-    /// In an entry, the node is one of those to which the other lines leave the name.
+    /// In an entry, other nodes without a label can have the name too ([`Writer::Entry`]).
     fn designates(&self, edit: &Edit, function: &Function, name: &NodeName, loc: &Loc, writer: Writer) -> bool {
         match (name.line, self.find(edit, name)) {
             (_, []) => false,
@@ -353,7 +355,8 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         }
         found => found?.clone(),
     };
-    // The wire is found as an entry of `layout` would name it; a name of several lines names no node for a command (commands.md 9.2).
+    // The wire is found also by a name that the other lines leave to its node. A name of several lines names no node for a command, all
+    // the same (commands.md 9.2).
     if let Some((_, node, _)) = parts(wire)
         && let Err(error) = refs::node(edit, edit.body_function()?, &NodeName::parse(node), "wire")
         && error.code == "edit.ambiguous"
@@ -372,20 +375,6 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         .filter(|other| parts(&other.name).is_some_and(|(_, n, _)| nodes.same(edit, n, node, Writer::Command)))
         .count()
         == 1;
-    // The entries that designate this wire go: a wire has one entry (`LC5007`). They are found before the node reached gets a label,
-    // which can leave its name to other nodes. An entry without its input designates the wire that spec 11 gives it, not every wire of
-    // its value to that node.
-    let replaced: HashSet<Id> = edit
-        .file
-        .layout
-        .iter()
-        .flat_map(|layout| &layout.items)
-        .filter(|item| {
-            matches!(&item.kind, LayoutKind::Wire { from, to, .. }
-                if designated(edit, &nodes, &of_value, &texts_of(edit, from, to)).is_some_and(|other| other.name == found.name))
-        })
-        .map(|item| item.id)
-        .collect();
     let (value, node, input) = (value.to_owned(), node.to_owned(), input.map(str::to_owned));
     let function = edit.body_function()?;
     let source = input.as_deref().is_some_and(|input| input == value && names_a_source(edit, function, &node, input));
@@ -417,9 +406,32 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         via.iter().map(|point| labcraft_graph::Point { id: edit.id(), x: coordinate(edit, point.x), y: coordinate(edit, point.y) }).collect();
     let (layout_id, item_id) = (edit.id(), edit.id());
     let mut layout = edit.file.layout.take().unwrap_or(Layout { id: layout_id, comments: Attached::default(), items: Vec::new(), end: Vec::new() });
-    // The new entry takes the place of the first of those.
-    let at = layout.items.iter().position(|item| replaced.contains(&item.id));
-    layout.items.retain(|item| !replaced.contains(&item.id));
+    // The entries that designate this wire go: a wire has one entry (`LC5007`); the new one takes the place of the first.
+    // An entry without its input designates the wire that spec 11 gives it, not every wire of its value to that node. The node
+    // reached can have a new label, by which the entries name it now.
+    let nodes = Nodes::default();
+    let mut at = None;
+    let mut index = 0;
+    layout.items.retain(|item| {
+        let keep = match &item.kind {
+            LayoutKind::Wire { from: old_from, to: old_to, .. } => {
+                designated(edit, &nodes, &of_value, &texts_of(edit, old_from, old_to)).is_none_or(|other| other.name != found.name)
+            }
+            LayoutKind::Node { .. }
+            | LayoutKind::OpenWire { .. }
+            | LayoutKind::Frame { .. }
+            | LayoutKind::Terminal { .. }
+            | LayoutKind::Element { .. }
+            | LayoutKind::Container { .. } => true,
+        };
+        if !keep && at.is_none() {
+            at = Some(index);
+        }
+        if keep {
+            index += 1;
+        }
+        keep
+    });
     let item = LayoutItem { id: item_id, comments: Attached::default(), kind: LayoutKind::Wire { from, to, via: points } };
     match at {
         Some(at) if at <= layout.items.len() => layout.items.insert(at, item),
