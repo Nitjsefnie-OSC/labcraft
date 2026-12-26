@@ -704,7 +704,7 @@ fn pill_of(graph: &Graph<'_>, (node, terminal): (usize, usize), wire: &graph::Wi
     let holds_a_constant = node.inputs.get(terminal).is_some_and(|input| input.constant.is_some());
     let is_the_end = || matches!(&node.kind, Kind::Structure(found) if wire.read.is_some_and(|read| found.is_range_end(terminal, read)));
     match (graph.range_of(node, terminal), holds_a_constant) {
-        (Some(_), constant) if constant || is_the_end() => PillOf::End,
+        (Some(_), constant) if constant && is_the_end() => PillOf::End,
         (None, true) => PillOf::Element,
         _ => PillOf::Input,
     }
