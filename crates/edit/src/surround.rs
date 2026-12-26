@@ -19,7 +19,7 @@ use crate::fragment;
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Labelled, Look, designate, designate_new, designation, pick_place, point_of, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename_reads, taken_for_a_value};
+use crate::names::{fresh, rename_reads, rename_target, taken_for_a_value};
 use crate::places::{Slot, operand_mut, rename_read, value_places, value_slots};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
@@ -1087,10 +1087,8 @@ fn fill(
 ) -> Result<(), EditError> {
     let path = |edit: &mut Edit, name: Name| Operand::Path(Path { id: edit.id(), first: name, rest: Box::new([]) });
     for output in outputs {
-        if let Some(StatementKind::Binding { targets, .. }) = statements.get_mut(output.rank).map(|statement| &mut statement.kind)
-            && let Some(Target::Name(_, name)) = targets.get_mut(output.target)
-        {
-            *name = output.inner;
+        if let Some(statement) = statements.get_mut(output.rank) {
+            rename_target(statement, output.target, output.inner);
         }
     }
     let mut targets: Vec<Target> = Vec::new();

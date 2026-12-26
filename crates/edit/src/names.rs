@@ -135,17 +135,23 @@ pub(crate) fn rename(edit: &mut Edit, judge: &dyn Judge, value: &Value, to: Name
     if !scope::binds_the_output_of_an_input(edit.body_function()?, value) {
         rename_reads(edit, judge, value, to)?;
     }
-    if let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc)
-        && let StatementKind::Binding { targets, .. } = &mut statement.kind
-        && let Some(Target::Name(_, name)) = targets.get_mut(*target)
-    {
-        *name = to;
+    if let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc) {
+        rename_target(statement, *target, to);
     }
     let still_named = scope::values(edit.body_function()?).iter().any(|other| other.name == from);
     if !still_named {
         rename_in_layout(edit, from, to, false);
     }
     Ok(())
+}
+
+/// The value that a line gives at `target`, its place among the targets, takes the name `to` there, not yet where it is read.
+pub(crate) fn rename_target(statement: &mut Statement, target: usize, to: Name) {
+    if let StatementKind::Binding { targets, .. } = &mut statement.kind
+        && let Some(Target::Name(_, name)) = targets.get_mut(target)
+    {
+        *name = to;
+    }
 }
 
 /// Each place that reads `value`, each `after:` that waits for it and each arm of an `events` that waits on it, reads `to`

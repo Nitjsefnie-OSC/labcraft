@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use labcraft_graph::{Arg, Function, Id, LayoutKind, OrderRef, StatementKind, Target};
+use labcraft_graph::{Arg, Function, Id, LayoutKind, NodeRef, OrderRef, StatementKind, Target};
 use labcraft_types::Name;
 
 use crate::delete::{Reader, inside, label_readers, readers, sources};
@@ -14,7 +14,7 @@ use crate::fragment::loop_only;
 use crate::frame::{Within, target};
 use crate::layout::{Labelled, designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename, rename_in_layout, taken, taken_for_a_value};
+use crate::names::{fresh, rename, rename_in_layout, rename_target, taken, taken_for_a_value};
 use crate::places::{Slot, operand, operand_mut, rename_read, slots, value_places};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Step, Value};
 use crate::wire::{depends_on_itself, give, names_in, node_name_of, pass};
@@ -110,6 +110,7 @@ pub(crate) fn reframe(
     let mut held: Vec<(Key, Name)> = Vec::new();
     let mut held_readers: HashMap<Key, Vec<Place>> = HashMap::new();
     let mut to_output: HashSet<Key> = HashSet::new();
+    let mut outputs_of_inputs: Vec<&Value> = Vec::new();
     for value in &values_before {
         let Bound::Line(loc, _) = &value.bound else { continue };
         if !locs.contains(loc) {
@@ -117,6 +118,15 @@ pub(crate) fn reframe(
         }
         let Some(found) = key_of(value) else { continue };
         held.push((found, value.name));
+        // A line of the body of the function with the name of an output binds that output (R-2).
+        if frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == value.name) {
+            to_output.insert(found);
+            // Nothing reads the output of an input of its name: what reads that name reads the input (R-2).
+            if scope::binds_the_output_of_an_input(&function, value) {
+                outputs_of_inputs.push(value);
+                continue;
+            }
+        }
         let places: Vec<Place> = readers(edit, judge, &function, value, &locs)
             .into_iter()
             .filter_map(|reader| match reader {
@@ -126,10 +136,6 @@ pub(crate) fn reframe(
             })
             .collect();
         held_readers.insert(found, places);
-        // A line of the body of the function with the name of an output binds that output (R-2).
-        if frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == value.name) {
-            to_output.insert(found);
-        }
     }
     let held_keys: HashSet<Key> = held.iter().map(|(found, _)| *found).collect();
     let named_before = by_name(&values_before);
@@ -207,9 +213,26 @@ pub(crate) fn reframe(
         }
     }
 
+    // The output of an input takes its name inside before the move: in the new frame, a line of its name would hide the input (R-3).
+    let mut names_inside: HashMap<Name, Name> = HashMap::new();
+    if !outputs_of_inputs.is_empty() {
+        let mut chosen = taken_for_a_value(edit, judge);
+        for value in outputs_of_inputs {
+            let Bound::Line(loc, target) = &value.bound else { continue };
+            let inner = node_name_of(edit, judge, &function, value, &chosen);
+            let inner_name = edit.intern(&inner);
+            if let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc) {
+                rename_target(statement, *target, inner_name);
+            }
+            names_inside.insert(value.name, inner_name);
+            edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(value.name).to_owned(), to: inner.clone() });
+            chosen.insert(inner);
+        }
+    }
+
     // The entries of `layout`: of the nodes moved, gone; the routes between them, kept and shifted with them when `at`
-    // places them; the routes that touch them otherwise, gone.
-    let held_names: HashSet<Name> = held.iter().map(|(_, name)| *name).collect();
+    // places them; the routes that touch them otherwise, gone. A route from an input is not one of the output of its name (R-2).
+    let held_names: HashSet<Name> = held.iter().map(|(_, name)| *name).filter(|name| !names_inside.contains_key(name)).collect();
     let moved_names: HashSet<(Name, bool)> = locs
         .iter()
         .filter_map(|loc| scope::statement(&function, loc))
@@ -240,6 +263,12 @@ pub(crate) fn reframe(
     let first_old = olds.first().copied().flatten();
     let landed = at.map(|at| Point { x: on_grid(at.x), y: on_grid(at.y) });
     let delta = first_old.zip(landed).map(|(old, new)| Point { x: new.x.saturating_sub(old.x), y: new.y.saturating_sub(old.y) });
+    // An entry of a node moved names that node as it is named inside.
+    let name_inside = |node: &mut NodeRef| {
+        if let Some(inner) = names_inside.get(&node.name).filter(|_| !node.is_label) {
+            node.name = *inner;
+        }
+    };
     if let Some(mut layout) = edit.file.layout.take() {
         let mut kept = Vec::with_capacity(layout.items.len());
         for (index, mut item) in std::mem::take(&mut layout.items).into_iter().enumerate() {
@@ -250,13 +279,19 @@ pub(crate) fn reframe(
             // the place that the node takes.
             if entries.contains(&index) {
                 match &mut item.kind {
-                    LayoutKind::Node { at, size, view, .. } if size.is_some() || view.is_some() => *at = None,
+                    LayoutKind::Node { node, at, size, view } if size.is_some() || view.is_some() => {
+                        *at = None;
+                        name_inside(node);
+                    }
                     _ => continue,
                 }
             }
             if shift.contains(&index) {
                 let Some(delta) = delta else { continue };
                 crate::fragment::shift_wire(edit, &mut item.kind, delta, "at")?;
+                if let LayoutKind::Wire { to, .. } = &mut item.kind {
+                    name_inside(&mut to.node);
+                }
             }
             kept.push(item);
         }
@@ -294,8 +329,8 @@ pub(crate) fn reframe(
     // A name of the new frame that a node moved would hide, or that hides what it reads.
     let after_move = edit.body_function()?.clone();
     let values_now = scope::values(&after_move);
-    for (_, name) in &held {
-        let twice = values_now.iter().filter(|value| value.name == *name && value.seen_in == to_now).count() > 1;
+    for (found, name) in &held {
+        let twice = values_now.iter().any(|value| value.name == *name && value.seen_in == to_now && key(&after_move, value) != Some(*found));
         let gives_an_output = to_now.is_empty() && !frame.is_empty() && after_move.signature.outputs.iter().any(|output| output.name == *name);
         if gives_an_output {
             return Err(EditError::new(
@@ -590,7 +625,8 @@ fn through_of<'t>(edit: &Edit, through: &'t BTreeMap<String, Through>, name: Nam
 /// A value of a body that the frame `depth` deep does not see: each structure around it gives it, up to that body, as
 /// `wire.connect` lifts a wire (commands.md 6.7), the arms of a `match` yielding it and a hole, a loop as `through` says.
 /// A value of a line takes a suffix inside, or the name its node would have had when it was bound to an output of the
-/// function, and the last output its name, when nothing else bears it. The name it has in each body, from its own.
+/// function, unless the caller gave it that name already, and the last output its name `before` the move, when nothing else bears it.
+/// The name it has in each body, from its own.
 #[allow(clippy::too_many_arguments)]
 fn lift(
     edit: &mut Edit,
@@ -602,7 +638,7 @@ fn lift(
     bound_to_output: bool,
     edited: &mut Edited,
 ) -> Result<Vec<(BodyPath, Name)>, EditError> {
-    let original = value.name;
+    let original = before.map_or(value.name, |before| before.name);
     let shown_name = edit.text(original).to_owned();
     let function = edit.body_function()?.clone();
     let mut frames = Vec::new();
@@ -639,8 +675,8 @@ fn lift(
         None
     };
     // Inside, a value of a line takes another name, and the readers that see it there follow.
-    let mut current = original;
-    if let Bound::Line(..) = &value.bound {
+    let mut current = value.name;
+    if matches!(value.bound, Bound::Line(..)) && current == original {
         let names = taken_for_a_value(edit, judge);
         let inner = if bound_to_output { node_name_of(edit, judge, &function, value, &names) } else { fresh(&shown_name, &names) };
         let inner_name = edit.intern(&inner);
