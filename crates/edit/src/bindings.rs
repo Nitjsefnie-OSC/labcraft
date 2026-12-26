@@ -194,6 +194,28 @@ fn names_read(edit: &Edit, statement: &Statement, loc: &Loc) -> Vec<Read> {
     found
 }
 
+/// Where the wire that `slot` of the statement at `loc` reads ends, when it ends at a structure from inside (spec 11): the structure, which
+/// of its bodies holds the wire, and the carry of a `next`, by which an entry can name that end. None for a wire that ends at a node of its
+/// own body.
+pub(crate) fn end_inside(function: &Function, statement: &Statement, loc: &Loc, slot: Slot) -> Option<(Id, usize, Option<Name>)> {
+    let next = match &statement.kind {
+        StatementKind::Binding { targets, .. } if slot == Slot::Value => targets.iter().find_map(|target| match target {
+            Target::Next(_, carry) => Some(*carry),
+            Target::Name(..) | Target::Skip(_) => None,
+        }),
+        _ => None,
+    };
+    if let Slot::Yield { arm, .. } = slot {
+        return Some((statement.id, arm, None));
+    }
+    if next.is_none() && !matches!(slot, Slot::Collect | Slot::Until) {
+        return None;
+    }
+    let (last, around) = loc.body.split_last()?;
+    let holder = scope::body(function, around)?.statements.get(last.stmt)?;
+    Some((holder.id, last.sub, next))
+}
+
 /// How many places of the file [`names_read`] and [`labels_read`] pass in a statement: its targets, the values that it reads, the elements of
 /// an array each, and what its `after:` names. The source of an arm is left to [`OutputWires::pays_for`], which counts each body.
 fn places_in(statement: &Statement) -> usize {

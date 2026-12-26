@@ -13,14 +13,14 @@ use labcraft_graph::{
 };
 use labcraft_types::Name;
 
-use crate::bindings::{Bindings, Namesakes, OutputWires, elements};
+use crate::bindings::{Bindings, Namesakes, OutputWires, elements, end_inside};
 use crate::delete::{inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Labelled, Look, designate, designate_new, designation, pick_place, point_of, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename_reads, taken_for_a_value};
-use crate::places::{Slot, operand_mut, rename_read, value_places, value_slots};
+use crate::names::{fresh, rename_reads, rename_where_read, taken_for_a_value};
+use crate::places::value_slots;
 use crate::refs::{NodeName, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Value};
 use crate::wire::{closes_a_cycle, depends_on_itself, names_in, node_name_of, type_now};
@@ -343,20 +343,10 @@ pub(crate) fn surround(
             if let Some(operand) = crate::places::operand(statement, slot) {
                 names_in(operand, &mut names);
             }
-            if routed
-                && let Some(node) = crate::keep::replaced_node(statement, loc, slot).filter(|node| node.body != seen_in)
-                && let (Some(structure), Some(step)) = (scope::statement(&function, &node), seen_in.last())
-            {
-                let next = match &statement.kind {
-                    StatementKind::Binding { targets, .. } if slot == Slot::Value => targets.iter().find_map(|target| match target {
-                        Target::Next(_, carry) => Some(*carry),
-                        Target::Name(..) | Target::Skip(_) => None,
-                    }),
-                    _ => None,
-                };
+            if routed && let Some((structure, sub, next)) = end_inside(&function, statement, loc, slot) {
                 for name in &names {
                     for input in [None, next] {
-                        ends_inside.insert((structure.id, *name, input), step.sub);
+                        ends_inside.insert((structure, *name, input), sub);
                     }
                 }
             }
@@ -1239,7 +1229,7 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                         continue;
                     }
                     let input = input.flatten();
-                    let crossing = input.filter(|name| enters_by_its_name(function, node, *name));
+                    let crossing = input.filter(|name| scope::statement(function, node).is_some_and(|line| enters_by_its_name(line, *name)));
                     if let Some(wire) = value.and_then(|id| wires.get(&id)) {
                         let has = |name: Option<Name>, waits: bool| id.is_some_and(|id| wire_reads.has(id, *wire, name, waits));
                         let (reads, waits) = (has(Some(start), false), has(Some(start), true));
@@ -1288,13 +1278,13 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
     Ok(held)
 }
 
-/// Whether a value enters the node at `loc`, a structure, by an input of its name `name`: a clause and a carry have their own.
-fn enters_by_its_name(function: &labcraft_graph::Function, loc: &Loc, name: Name) -> bool {
-    scope::statement(function, loc).is_some_and(|statement| match &statement.kind {
-        StatementKind::Binding { value: Rhs::For(_) | Rhs::Loop(_), .. } => !scope::head_names(statement, 0).contains(&name),
+/// Whether a value enters `line`, a structure, by an input of its name `name`: a clause and a carry have their own.
+pub(crate) fn enters_by_its_name(line: &Statement, name: Name) -> bool {
+    match &line.kind {
+        StatementKind::Binding { value: Rhs::For(_) | Rhs::Loop(_), .. } => !scope::head_names(line, 0).contains(&name),
         StatementKind::Binding { value: Rhs::Match(_) | Rhs::Handle(_) | Rhs::Events(_), .. } => true,
         _ => false,
-    })
+    }
 }
 
 /// In the body `inner` of a loop, the nodes that read the error that came in read the carry. A value bound in `inner` or deeper, by a line
@@ -1302,18 +1292,7 @@ fn enters_by_its_name(function: &labcraft_graph::Function, loc: &Loc, name: Name
 fn read_carry(edit: &mut Edit, judge: &dyn Judge, inner: &[scope::Step], error: Name, carry: Name) -> Result<(), EditError> {
     let bindings = Bindings::of(scope::values(edit.body_function()?));
     let came_in = |id: usize| bindings.values.get(id).is_some_and(|value| value.seen_in.len() < inner.len());
-    let places = value_places(edit, judge, edit.body_function()?, |name, seen_in| {
-        name == error && seen_in.starts_with(inner) && bindings.read(name, seen_in).is_some_and(came_in)
-    });
-    let function = edit.body_function_mut()?;
-    for (loc, read) in places {
-        for (slot, _) in read {
-            if let Some(operand) = scope::statement_mut(function, &loc).and_then(|statement| operand_mut(statement, slot)) {
-                rename_read(operand, error, carry);
-            }
-        }
-    }
-    Ok(())
+    rename_where_read(edit, judge, (error, carry), false, |seen_in| seen_in.starts_with(inner) && bindings.read(error, seen_in).is_some_and(came_in))
 }
 
 /// A `node … at` entry for a node that has none; its id.
