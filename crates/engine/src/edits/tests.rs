@@ -760,6 +760,29 @@ fn a_name_of_two_nodes_names_none_and_an_entry_of_two_wires_stays() {
     }
 }
 
+/// Each arm has a node `t`. The nodes of the first arm go to the body of the function, and the route into the node `t` of the other arm, which
+/// stays where it is, keeps its entry and its points (commands.md 6.7), whether the two values have one name or not.
+#[test]
+fn a_node_moved_into_another_frame_leaves_the_route_of_another_node_of_its_name() {
+    let mut wrong = Vec::new();
+    for value in ["u", "w"] {
+        let second = format!("            {value} = core.abs(x)\n            t = core.neg({value})\n");
+        let stays = format!("    wire {value} -> t.x via (24, 40)\n");
+        let (mut session, memory) = session();
+        memory.put("/p/f.lcf", two_nodes_of_one_name(&second, &stays));
+        let report = ok(&mut session, "library.check", json!({}));
+        let said: Vec<&Value> = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] == "f.lcf").collect();
+        assert!(said.is_empty(), "{said:?}");
+        ok(&mut session, "node.reframe", json!({ "file": "f.lcf", "nodes": ["@8", "@9"], "at": [400, 400] }));
+        let after = text(&memory, "/p/f.lcf");
+        if !after.contains(&stays) {
+            let wires: Vec<&str> = after.lines().filter(|line| line.starts_with("    wire ")).collect();
+            wrong.push(format!("{value}: {wires:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The wires of `file` with `text` in its place, as the window would draw them: what `edit` asks the session.
 fn wires_of(session: &mut Session, file: &str, text: &str) -> Vec<labcraft_edit::WireDrawn> {
     use labcraft_edit::Judge;
