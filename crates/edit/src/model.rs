@@ -195,6 +195,11 @@ impl Edit {
         id
     }
 
+    /// How many places the file has, its entries included, as its ids number them, with those that the operation added.
+    pub fn size(&self) -> usize {
+        self.next.index()
+    }
+
     /// The text of the model in canonical form, read again: what the operation would write.
     pub fn render(&self) -> Result<String, EditError> {
         let written = labcraft_format::write(&self.file, &self.names, &self.limits).map_err(|_| {

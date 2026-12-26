@@ -65,7 +65,8 @@ impl Routes {
 
 impl Labelled {
     /// The entries of the wires that end at the node at `loc`, whose line has the name `name`, by their places in the section. None when
-    /// `layout` can mean no other node by that name: every other line of it has a label or only gives a new name.
+    /// `layout` can mean no other node by that name: every other line of it has a label or only gives a new name. Past the budget of
+    /// [`Namesakes`] the list is empty: with none, every entry to the name would go along.
     pub fn routes_to(&mut self, edit: &Edit, judge: &dyn Judge, loc: &Loc, name: Name) -> Option<Vec<usize>> {
         let routes = self.routes.get_or_insert_with(|| Routes::of(edit, judge));
         let others = routes.nodes.get(&(false, name))?.iter().any(|node| node != loc);

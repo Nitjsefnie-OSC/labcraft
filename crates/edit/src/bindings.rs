@@ -2,7 +2,7 @@
 //! gives the wire of `y` a second name (spec 5.1, 11). From these, the `wire` entries of `layout` that end at an output, not at a
 //! node of its name, and, where several nodes have one name, the node at which each entry ends.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -20,6 +20,11 @@ use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::wire::{edit_node_text, input_at, input_name, names_in};
 use crate::{Input, Judge, Kind};
+
+/// The work allowed to [`Namesakes`] for one command, by place of the file and at least `MIN_WORK`: nodes inside one another, or many names of
+/// one wire, would ask for the square of a file built for it. Two walks of nodes that are not nested take at most half.
+const WORK_PER_PLACE: usize = 4;
+const MIN_WORK: usize = 1 << 18;
 
 /// The values of a function ([`scope::values`]), each known by its index among them.
 pub(crate) struct Bindings {
@@ -172,6 +177,28 @@ fn names_read(edit: &Edit, statement: &Statement, loc: &Loc) -> Vec<Read> {
     found
 }
 
+/// How many places of the file [`names_read`] and [`labels_read`] pass in a statement: its targets, the values that it reads, the elements of
+/// an array each, and what its `after:` names.
+fn places_in(statement: &Statement) -> usize {
+    fn values_in(operand: &Operand) -> usize {
+        match operand {
+            Operand::Array(_, values) => 1 + values.iter().map(values_in).sum::<usize>(),
+            _ => 1,
+        }
+    }
+    let targets = match &statement.kind {
+        StatementKind::Binding { targets, .. } => targets.len(),
+        _ => 0,
+    };
+    let anywhere = Loc { body: Vec::new(), index: 0 };
+    let values = slots(statement, &anywhere).into_iter().filter_map(|(slot, _)| operand(statement, slot)).map(values_in);
+    let waits = args(statement).into_iter().flatten().map(|arg| match arg {
+        Arg::After { refs, .. } => refs.len(),
+        Arg::Value { .. } => 0,
+    });
+    targets + values.sum::<usize>() + waits.sum::<usize>()
+}
+
 /// The labels from which a wire reaches a statement: those that its `after:` names, and its own when its output goes to `next x` (spec 11).
 fn labels_read(statement: &Statement) -> Vec<(Name, NodeInput)> {
     let mut found = Vec::new();
@@ -214,6 +241,8 @@ pub(crate) struct OutputWires<'e> {
     callees: RefCell<HashMap<String, Option<Rc<Callee>>>>,
     /// The arguments of each call, by the id of its statement.
     arguments: RefCell<HashMap<Id, Rc<[Argument]>>>,
+    /// What is left of the work of [`Namesakes`], one budget for all the names of a command. At 0, no more entry is given a node.
+    work: Cell<usize>,
 }
 
 struct Callee {
@@ -319,7 +348,29 @@ impl<'e> OutputWires<'e> {
             nodes: RefCell::default(),
             callees: RefCell::default(),
             arguments: RefCell::default(),
+            work: Cell::new(edit.size().saturating_mul(WORK_PER_PLACE).max(MIN_WORK)),
         }
+    }
+
+    /// Takes `cost`, that of a whole list before it is read, from the budget. False when less is left, and then nothing is.
+    fn spend(&self, cost: usize) -> bool {
+        let left = self.work.get().checked_sub(cost);
+        self.work.set(left.unwrap_or_default());
+        left.is_some()
+    }
+
+    /// Spends what `walks` walks of the line of a node cost ([`Found::node_reads`]), before the first: each statement in it, and each place
+    /// that a walk passes there, whether it reads a name or not.
+    fn pays_for(&self, line: &Statement, walks: usize) -> bool {
+        let mut pending = vec![line];
+        while let Some(statement) = pending.pop() {
+            let bodies = scope::subs(statement);
+            if !self.spend((bodies.len() + places_in(statement) + 1).saturating_mul(walks)) {
+                return false;
+            }
+            pending.extend(bodies.into_iter().flat_map(|(body, _)| &body.statements));
+        }
+        true
     }
 
     /// The nodes of `nodes`, all those that an entry can mean by their one name, for the entries that end at one of them.
@@ -330,7 +381,11 @@ impl<'e> OutputWires<'e> {
         // A line of the body of the function that only holds an operand gives the output of its name, and is no node (R-4). In an arm, the
         // same line is one, which `check` counts.
         let reads_an_operand = |node: &Loc| !named_as_an_output || !node.body.is_empty();
-        let reads: Vec<NodeReads<'e>> = nodes.iter().map(|node| self.node_reads(node, reads_an_operand(node))).collect();
+        // For an output of that name, `ends_at` can walk a node once more.
+        let walks = if named_as_an_output { 2 } else { 1 };
+        // All the nodes or none: beside a node that is not read, an entry that designates several wires would seem to designate one.
+        let read = if lines.iter().flatten().all(|line| self.pays_for(line, walks)) { nodes } else { &[] };
+        let reads: Vec<NodeReads<'e>> = read.iter().map(|node| self.node_reads(node, reads_an_operand(node))).collect();
         let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
         for (at, node) in reads.iter().enumerate() {
             for wire in node.wires.keys() {
@@ -554,16 +609,17 @@ impl Matches {
 
 impl<'n> Namesakes<'_, '_, 'n> {
     /// The node where the entry `from -> to` ends. None when it designates no wire to these nodes, or several, or the wire to the output of
-    /// their name ([`OutputWires::takes`]). An entry whose value only one node reads ends there, whatever input it names.
+    /// their name ([`OutputWires::takes`]), and past the budget of the command. An entry whose value only one node reads ends there, whatever
+    /// input it names.
     pub fn end(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<&'n Loc> {
-        if from.terminal.is_some() {
+        if from.terminal.is_some() || self.outputs.work.get() == 0 {
             return None;
         }
         let start = (from.node.name, from.node.is_label);
         let reached = match self.reached.get(&start) {
             Some(known) => Rc::clone(known),
             None => {
-                let found = Rc::new(self.starting_at(&from.node));
+                let found = Rc::new(self.starting_at(&from.node)?);
                 self.reached.insert(start, Rc::clone(&found));
                 found
             }
@@ -579,32 +635,48 @@ impl<'n> Namesakes<'_, '_, 'n> {
         self.nodes.get(at).filter(|node| !self.outputs.takes(from, to, Some(*node)))
     }
 
-    /// Where the wires that `from` names go.
-    fn starting_at(&self, from: &NodeRef) -> Reached {
+    /// Where the wires that `from` names go; none past the budget.
+    fn starting_at(&self, from: &NodeRef) -> Option<Reached> {
         let found = self.outputs.found();
         let wires: Vec<usize> = match from.is_label {
             true => found.labels.get(&from.name).map(|(wire, _)| *wire).into_iter().collect(),
             false => found.named.get(&from.name).into_iter().flatten().copied().collect(),
         };
+        let pairs: usize = wires.iter().filter_map(|wire| self.readers.get(wire)).map(Vec::len).sum();
+        if !self.outputs.spend(wires.len() + pairs) {
+            return None;
+        }
         let nodes = |wire: usize| self.readers.get(&wire).into_iter().flatten().map(move |at| (wire, *at));
         let mut ends: Vec<(usize, usize)> = wires.into_iter().flat_map(nodes).collect();
         let several = |ends: &[(usize, usize)]| ends.windows(2).any(|pair| matches!(pair, [(_, a), (_, b)] if a != b));
         // The judge is asked about the units only when they can matter.
         if several(&ends) {
+            // For `unnamed_inputs` and `named_inputs` too, which read them once more each.
+            let reads: usize = ends.iter().map(|(wire, at)| self.reads_of(*wire, *at).len()).sum();
+            if !self.outputs.spend(reads) {
+                return None;
+            }
             ends.retain(|(wire, at)| self.values(*wire, *at).next().is_some());
         }
         let alone = ends.first().filter(|_| !several(&ends)).map(|(_, at)| *at);
-        Reached { alone, ends, unnamed: OnceCell::new(), inputs: OnceCell::new() }
+        Some(Reached { alone, ends, unnamed: OnceCell::new(), inputs: OnceCell::new() })
     }
 
-    /// How the node `at` reads `wire`, a unit, a category or an element of its name left out.
+    /// How the node `at` reads `wire`.
+    fn reads_of(&self, wire: usize, at: usize) -> &[WireRead<'_>] {
+        self.reads.get(at).and_then(|node| node.wires.get(&wire)).map(|wire| wire.reads.as_slice()).unwrap_or_default()
+    }
+
+    /// [`Namesakes::reads_of`], a unit, a category or an element of its name left out.
     fn values(&self, wire: usize, at: usize) -> impl Iterator<Item = &WireRead<'_>> {
-        let reads = self.reads.get(at).and_then(|node| node.wires.get(&wire)).map(|wire| wire.reads.as_slice()).unwrap_or_default();
-        reads.iter().filter(move |read| self.outputs.is_value(read))
+        self.reads_of(wire, at).iter().filter(move |read| self.outputs.is_value(read))
     }
 
     /// The node that holds all the others among `ends`.
     fn around(&self, ends: &[(usize, usize)]) -> Option<usize> {
+        if !self.outputs.spend(ends.len()) {
+            return None;
+        }
         let outer = ends.iter().map(|(_, at)| *at).min()?;
         let node = self.nodes.get(outer)?;
         ends.iter().all(|(_, at)| self.nodes.get(*at).is_some_and(|other| inside(other, node))).then_some(outer)
@@ -637,7 +709,10 @@ impl<'n> Namesakes<'_, '_, 'n> {
         let names = &self.outputs.edit.names;
         let mut found = inputs.by_text.get(&terminal.text(names)).copied().unwrap_or_default();
         if let Some(wires) = terminal.name().and_then(|name| self.outputs.found().named.get(&name)) {
-            // Through the shorter list, as in `OutputWires::ends_at`.
+            // Through the shorter list, as in `OutputWires::ends_at`, and once for each entry.
+            if !self.outputs.spend(wires.len().min(inputs.crossed.len())) {
+                return None;
+            }
             let crossed: Vec<Matches> = if wires.len() < inputs.crossed.len() {
                 wires.iter().filter_map(|wire| inputs.crossed.get(wire).copied()).collect()
             } else {
@@ -738,13 +813,17 @@ impl Found {
                 let path = loc.sub(sub);
                 pending.extend(body.statements.iter().enumerate().map(|(index, inner)| (Loc { body: path.clone(), index }, inner)));
             }
-            for read in names_read(edit, statement, &loc) {
-                let Some(id) = self.bindings.read(read.name, &read.seen_in) else { continue };
+            // By the last step of its body alone: a copy of the whole path for each name read would cost the depth of the body.
+            let near = Loc { body: loc.body.last().copied().into_iter().collect(), index: loc.index };
+            for read in names_read(edit, statement, &near) {
+                let arm = read.seen_in.get(near.body.len()).map(|step| loc.sub(step.sub));
+                let seen_in = arm.as_deref().unwrap_or(&loc.body);
+                let Some(id) = self.bindings.read(read.name, seen_in) else { continue };
                 let (Some(value), Some(wire)) = (self.bindings.values.get(id), self.wires.get(&id)) else { continue };
                 // Inside, only the ends of a body reach the node itself; a value from outside crosses its edge to any reader.
                 let gives = read.at_holder || matches!(read.input, NodeInput::Next(_));
                 let at_node = loc.body.len() == depth || (gives && loc.body.len() == depth + 1);
-                let crosses = read.seen_in.len() > depth && value.seen_in.len() <= depth;
+                let crosses = seen_in.len() > depth && value.seen_in.len() <= depth;
                 let inputs = [at_node.then_some(read.input), crosses.then_some(NodeInput::Edge)];
                 let asked = match read.input {
                     NodeInput::Slot(slot @ Slot::Arg(index)) if operand(statement, slot).is_some_and(|held| self.can_be_no_value(held)) => {
