@@ -281,7 +281,7 @@ fn a_paste_asked_before_a_question_goes_on() {
 pub(super) const ASKED: &str = "Claude Code asks: Start Run";
 
 /// A press of each of `keys` in turn, with its release, and the frames that follow.
-fn press(harness: &mut Harness<'_, State>, keys: &[Key]) {
+pub(super) fn press(harness: &mut Harness<'_, State>, keys: &[Key]) {
     for &key in keys {
         harness.key_press(key);
         steps(harness, 3);
@@ -294,7 +294,7 @@ pub(super) fn typed(harness: &mut Harness<'_, State>, text: &str) {
 }
 
 /// Closes the question of [`question`], as the app does once an agent waits no more.
-fn close_question(harness: &mut Harness<'_, State>) {
+pub(super) fn close_question(harness: &mut Harness<'_, State>) {
     harness.state_mut().ide.set_agent_questions(Vec::new());
     steps(harness, 3);
 }
@@ -566,6 +566,33 @@ fn a_list_behind_a_question_takes_no_key() {
     let (controls, wrong) = (controls.join("\n"), wrong.join("\n"));
     assert!(controls.is_empty(), "A CONTROL FAILED, which says nothing of the keys:\n{controls}\nThe other cases:\n{wrong}");
     assert!(wrong.is_empty(), "a list took its keys behind the question:\n{wrong}");
+}
+
+/// A click while a question is up, here on the bar at the bottom of the window, which the question covers, closes no list; once the
+/// question is closed, Enter writes the row that was chosen before.
+#[test]
+fn a_click_behind_a_question_closes_no_list() {
+    let mut wrong = Vec::new();
+    for list in lists() {
+        let mut harness = (list.open)();
+        assert!(shows(&harness, list.shows), "CONTROL, {}: the list is open", list.name);
+        let before = text_of(&harness, list.file);
+        question(&mut harness);
+        steps(&mut harness, 4);
+        click_at(&mut harness, egui::pos2(1270.0, 795.0), Modifiers::NONE);
+        assert!(says(&harness, ASKED), "CONTROL, {}: the question is open", list.name);
+        if !shows(&harness, list.shows) || text_of(&harness, list.file) != before {
+            wrong.push(format!("{}: closed by the click", list.name));
+            continue;
+        }
+        close_question(&mut harness);
+        press(&mut harness, &vec![Key::Enter; list.enters]);
+        let text = text_of(&harness, list.file);
+        if body_of(&text) != body_of(&list.written) {
+            wrong.push(format!("{}: expected {:?}, the file holds {text:?}", list.name, list.written));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A list that a command opens while a question is up stands in front of the question, since egui puts a new area on top: Enter
