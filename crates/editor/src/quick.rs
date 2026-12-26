@@ -269,16 +269,16 @@ impl Canvas {
     /// The wires that Delete on a terminal removes (notation 2.6): of a terminal of the frame (`input x`, `output y`) or
     /// of the terminal in focus, as `wire.disconnect` names them. An input of a node, or an output of the function, has
     /// its one wire; an output of a node, or an input of the function, every wire of its value. An input that holds a
-    /// constant has none, even a `next`, which the drawing joins to its constant by a line.
+    /// constant has none, even a `next`, which the drawing joins to its constant by a line. A notch has none: the wires of
+    /// its group are those of its value outside the structure.
     pub fn wires_of_terminal(&self, terminal: Option<&str>) -> Vec<labcraft_types::WireName> {
         let Some(drawing) = self.drawing.as_ref() else { return Vec::new() };
         let port = match terminal {
             Some(name) => drawing.ports.iter().position(|port| port.frame && port.placed.is_none() && port.name == name),
             None => self.port_focus,
         };
-        let Some(port) = port.and_then(|at| drawing.ports.get(at)).filter(|port| !(port.input && matches!(port.holds, Holds::Constant(_)))) else {
-            return Vec::new();
-        };
+        let has_none = |port: &labcraft_diagram::Port| port.notch || (port.input && matches!(port.holds, Holds::Constant(_)));
+        let Some(port) = port.and_then(|at| drawing.ports.get(at)).filter(|port| !has_none(port)) else { return Vec::new() };
         let Some(wire) = port.group.and_then(|group| drawing.groups.get(group)).and_then(|group| group.wire.as_ref()) else { return Vec::new() };
         if !port.input {
             return wire.named.clone();
