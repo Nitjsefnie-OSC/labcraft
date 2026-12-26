@@ -80,7 +80,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
             let field = graph.pills.get(&(body, index)).and_then(|pill| pill.field.as_ref());
             if let (Some(&area), Some(field), graph::End::Node { node, terminal }) = (context.field_pills.get(&(body, index)), field, wire.to) {
                 let (path, value, of) = (field.path.clone(), value_of(&wire.name).to_owned(), pill_of(graph, (node, terminal), wire));
-                pills.entry((node, terminal)).or_default().push(FieldPill { path, area, value, group, of });
+                pills.entry((node, terminal)).or_default().insert(0, FieldPill { path, area, value, group, of });
             }
         }
     }
