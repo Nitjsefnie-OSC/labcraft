@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{gives, refused};
+use super::{FILE, gives, refused, run, text};
 use crate::{Op, Passage, Point, StructureKind, Through, Within};
 
 fn reframe(nodes: &[&str], inside: Option<&str>, arm: Option<&str>) -> Op {
@@ -817,6 +817,120 @@ fn f(quit: notifier<bool>, ok: bool) -> (quit: notifier<bool>, y: bool) {
 }
 ",
     );
+}
+
+/// Spec R-2: the line `v` gives the output `v`, and whatever reads `v` reads the input, wherever the line goes. Moved, the line takes the name
+/// of its node (notation 2.4), and the nodes read the input still: the node moved itself, those of its new frame, and those that wait for `v`
+/// in an `after:`. The entries of the node moved follow its name, and the routes from the input to the nodes that stay are kept (spec 11).
+#[test]
+fn a_node_that_gives_the_output_of_an_input_moves_and_each_node_reads_the_input() {
+    let into_y = |nodes: &[&str]| reframe(nodes, Some("y"), Some("true"));
+    let mut wrong = Vec::new();
+    for (case, before, op, after) in [
+        (
+            "a node of the new frame reads the input",
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    v = core.abs(x)\n    y = match ok {\n        true => {\n            a = core.add(v, 1)\n            yield a\n        }\n        false => yield v\n    }\n}\n",
+            into_y(&["v"]),
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    y, v = match ok {\n        true => {\n            a = core.add(v, 1)\n            abs = core.abs(x)\n            yield (a, abs)\n        }\n        false => yield (v, ?)\n    }\n}\n",
+        ),
+        (
+            "the node moved reads the input, in a loop",
+            "use core\n\nfn f(xs: [f64], v: f64) -> (t: [f64], v: f64) {\n    t = for x in xs {\n        s = core.mul(x, v)\n        collect s\n    }\n    v = core.add(v, 1)\n}\n",
+            with_through(reframe(&["v"], Some("t"), None), &[("v", Through::All(Passage::Last))]),
+            "use core\n\nfn f(xs: [f64], v: f64) -> (t: [f64], v: f64) {\n    t, v = for x in xs {\n        s = core.mul(x, v)\n        sum = core.add(v, 1)\n        collect s\n        last sum\n    }\n}\n",
+        ),
+        (
+            "nodes wait for the input",
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64, y: f64, z: f64) {\n    v = core.abs(x)\n    w = core.add(x, 2, after: v)\n    y = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n    z = core.add(x, 1, after: v)\n}\n",
+            into_y(&["v", "w"]),
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64, y: f64, z: f64) {\n    y, v, w = match ok {\n        true => {\n            abs = core.abs(x)\n            sum = core.add(x, 2, after: v)\n            yield (x, abs, sum)\n        }\n        false => yield (0.0, ?, ?)\n    }\n    z = core.add(x, 1, after: v)\n}\n",
+        ),
+        (
+            "the error chain",
+            "use visa\n\nfn f(s: visa.Session, x: f64, ok: bool, err: error) -> (y: f64, err: error) {\n    err = visa.close(s, err: err)\n    y = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n}\n",
+            into_y(&["err"]),
+            "use visa\n\nfn f(s: visa.Session, x: f64, ok: bool, err: error) -> (y: f64, err: error) {\n    y, err = match ok {\n        true => {\n            value = visa.close(s, err: err)\n            yield (x, value)\n        }\n        false => yield (0.0, ?)\n    }\n}\n",
+        ),
+        (
+            "two outputs of inputs",
+            "use core\n\nfn f(u: f64, v: f64, ok: bool) -> (u: f64, v: f64, y: f64) {\n    u = core.add(v, 1)\n    v = core.add(u, 2)\n    y = match ok {\n        true => yield u\n        false => yield v\n    }\n}\n",
+            into_y(&["u", "v"]),
+            "use core\n\nfn f(u: f64, v: f64, ok: bool) -> (u: f64, v: f64, y: f64) {\n    y, u, v = match ok {\n        true => {\n            sum = core.add(v, 1)\n            sum2 = core.add(u, 2)\n            yield (u, sum, sum2)\n        }\n        false => yield (v, ?, ?)\n    }\n}\n",
+        ),
+        (
+            "a label of the name",
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    #v: v = core.add(v, 1)\n    y = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n}\n\nlayout {\n    node #v at (40, 80) view standard\n}\n",
+            into_y(&["#v"]),
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    y, v = match ok {\n        true => {\n            #v: sum = core.add(v, 1)\n            yield (x, sum)\n        }\n        false => yield (0.0, ?)\n    }\n}\n\nlayout {\n    node #v view standard\n}\n",
+        ),
+        (
+            "a route between two nodes moved with `at`",
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    a = core.abs(x)\n    v = core.add(v, a)\n    y = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n}\n\nlayout {\n    node a at (40, 80)\n    node v at (160, 80)\n    wire a -> v.b via (120, 96)\n    wire v -> v.a via (24, 96)\n}\n",
+            with_at(into_y(&["a", "v"]), Point { x: 48, y: 88 }),
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    y, v = match ok {\n        true => {\n            a = core.abs(x)\n            sum = core.add(v, a)\n            yield (x, sum)\n        }\n        false => yield (0.0, ?)\n    }\n}\n\nlayout {\n    node a at (48, 88)\n    node sum at (168, 88)\n    wire a -> sum.b via (128, 104)\n}\n",
+        ),
+        (
+            "the entries of layout",
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64, y: f64) {\n    v = core.add(v, 1)\n    w = core.abs(v)\n    y = match ok {\n        true => {\n            a = core.mul(v, 2)\n            yield a\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    node v at (40, 80) view standard\n    wire v -> a via (24, 40)\n    wire v -> v via (24, 96)\n    wire v -> w via (24, 160)\n}\n",
+            into_y(&["v"]),
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64, y: f64) {\n    w = core.abs(v)\n    y, v = match ok {\n        true => {\n            a = core.mul(v, 2)\n            sum = core.add(v, 1)\n            yield (a, sum)\n        }\n        false => yield (x, ?)\n    }\n}\n\nlayout {\n    node sum view standard\n    wire v -> a via (24, 40)\n    wire v -> w via (24, 160)\n}\n",
+        ),
+    ] {
+        match run(&text(before), op) {
+            Ok(edited) if edited.texts.get(FILE) == Some(&text(after)) => {}
+            other => wrong.push(format!("{case}: {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec R-3: another line `v`, in a body around the new frame, hides the input `v`, and the node moved would read that line. In the new frame
+/// itself, that line has the name of the value moved.
+#[test]
+fn a_node_that_gives_the_output_of_an_input_does_not_move_where_a_line_hides_the_input() {
+    let program = |arm: &str| {
+        format!(
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {{\n    v = core.add(v, 1)\n    y = match ok {{\n        true => {{\n            v = core.abs(x)\n{arm}        }}\n        false => yield x\n    }}\n}}\n"
+        )
+    };
+    let around = program(
+        "            t = match ok {\n                true => yield v\n                false => yield x\n            }\n            yield t\n",
+    );
+    // The outer `v`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, then it.
+    let error = refused(&around, reframe(&["@6"], Some("t"), Some("true")), "wire.out_of_scope");
+    assert!(error.message.contains("names another value (R-3)"), "{}", error.message);
+    refused(&program("            yield v\n"), reframe(&["@6"], Some("y"), Some("true")), "name.taken");
+}
+
+/// Commands.md 6.7: the node moved keeps the name of its value. The line `v` gives no output, so the input `v` makes it a value defined twice
+/// (R-3), an error that the move takes away: in the arm, the line hides the input.
+#[test]
+fn a_node_that_has_the_name_of_an_input_alone_keeps_it() {
+    let program = |line: &str, arm: &str| {
+        format!(
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (y: f64) {{\n{line}    y = match ok {{\n        true => {arm}\n        false => yield 0.0\n    }}\n}}\n"
+        )
+    };
+    let before = program("    v = core.abs(x)\n", "yield x");
+    let after = program("", "{\n            v = core.abs(x)\n            yield x\n        }");
+    gives(&before, reframe(&["v"], Some("y"), Some("true")), &after);
+}
+
+/// Spec R-3: in the arm, the node `w` reads the line `v`, which hides the input `v`. Moved out of that arm, or into the arm of another
+/// structure, it reads that value still, which leaves by an output of a name of its own, since the input has the name `v`.
+#[test]
+fn a_node_moved_away_from_a_line_that_hides_an_input_reads_that_line() {
+    let program = |arm: &str, output: &str, given: &str, z: &str, w: &str| {
+        format!(
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {{\n    y{output} = match ok {{\n        true => {{\n{arm}        }}\n        false => yield {given}\n    }}\n{w}    z = match ok {{\n        true => {z}\n        false => yield x\n    }}\n}}\n"
+        )
+    };
+    let before = program("            v = core.abs(x)\n            w = core.add(v, 1)\n            yield v\n", "", "x", "yield v", "");
+    let left = "            v2 = core.abs(x)\n            yield (v2, v2)\n";
+    let w = "w = core.add(v2_2, 1)\n";
+    gives(&before, reframe(&["w"], None, None), &program(left, ", v2_2", "(x, ?)", "yield v", &format!("    {w}")));
+    let in_the_other = format!("{{\n            {w}            yield v\n        }}");
+    gives(&before, reframe(&["w"], Some("z"), Some("true")), &program(left, ", v2_2", "(x, ?)", &in_the_other, ""));
 }
 
 /// The notifier moved into the loop whose `events` waits on it: inside, it takes a name of its own (N-14), which the source

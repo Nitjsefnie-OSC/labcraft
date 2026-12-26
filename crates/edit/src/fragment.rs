@@ -8,6 +8,7 @@
 //! of a paste are one pass.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::hash::Hash;
 
 use labcraft_format::{Lexer, NAMELESS, TokenKind, canonicalize, read};
 use labcraft_graph::{
@@ -17,8 +18,8 @@ use labcraft_graph::{
 use labcraft_types::{Name, Report};
 
 use crate::add::{add_use, coordinate, in_range};
-use crate::bindings::OutputWires;
-use crate::delete::{label_readers, readers, take_out};
+use crate::bindings::{Bindings, OutputWires, elements};
+use crate::delete::{label_readers, readers, sources, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
 use crate::names::{fresh, fresh_copy, taken};
@@ -179,26 +180,43 @@ pub(crate) fn read_names(operand: &Operand, bare: bool, found: &mut Vec<Name>) {
     }
 }
 
-/// Every name that the function reads, in the operands at the slots that `places` gives of a statement and in its `after:`,
-/// and every label that an `after:` waits for, each once, in the order of the text.
-fn reads_of(function: &Function, bare: bool, places: impl Fn(&Statement, &Loc) -> Vec<(Slot, BodyPath)>) -> (Vec<Name>, Vec<Name>) {
+/// Two lists, each entry once, in the order of the text: every name that the function reads, with whether it is the source of an arm,
+/// and every label that an `after:` waits for. The names are those of the operands at the slots that `places` gives of a statement,
+/// those of its `after:`, and those that `notifiers` gives, each with the place of its arm.
+fn reads_of(
+    function: &Function,
+    bare: bool,
+    places: impl Fn(&Statement, &Loc) -> Vec<(Slot, BodyPath)>,
+    notifiers: impl Fn(&Statement, &Loc) -> Vec<(usize, Name)>,
+) -> (Vec<(Name, bool)>, Vec<Name>) {
     let (mut values, mut labels) = (Vec::new(), Vec::new());
+    let mut names = Vec::new();
     for loc in scope::all(function) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
+        let mut notifiers = notifiers(statement, &loc).into_iter().peekable();
         for (slot, _) in places(statement, &loc) {
-            if let Some(read) = operand(statement, slot) {
-                read_names(read, bare, &mut values);
+            // The source of an arm stands before what that arm yields.
+            if let Slot::Duration(arm) | Slot::Yield { arm, .. } = slot {
+                while let Some((_, name)) = notifiers.next_if(|(at, _)| *at <= arm) {
+                    values.push((name, true));
+                }
             }
+            if let Some(read) = operand(statement, slot) {
+                read_names(read, bare, &mut names);
+            }
+            values.extend(names.drain(..).map(|name| (name, false)));
         }
+        values.extend(notifiers.map(|(_, name)| (name, true)));
         for arg in args(statement).unwrap_or_default() {
             let Arg::After { refs, .. } = arg else { continue };
             for reference in refs {
                 match reference {
-                    OrderRef::Value(read) => read_names(read, bare, &mut values),
+                    OrderRef::Value(read) => read_names(read, bare, &mut names),
                     OrderRef::Label(label) => labels.push(label.name),
                 }
             }
         }
+        values.extend(names.drain(..).map(|name| (name, false)));
     }
     once(&mut values);
     once(&mut labels);
@@ -306,8 +324,9 @@ pub(crate) struct Clipped {
     /// The values that the nodes read and that are bound outside them, an input of the function included, each once, in
     /// the order of the text where they are first read.
     pub outside: Vec<Name>,
-    /// The same, with the inputs of the function that a node selected reads and binds again as an output of their name
-    /// (R-2): what enters a function made of the nodes (commands.md 9.8).
+    /// The same, with the notifiers that an arm of the nodes waits on (spec 6.5), which no operand holds, and the inputs of the
+    /// function that a node selected reads and binds again as an output of their name (R-2): what enters a function made of the
+    /// nodes (commands.md 9.8).
     pub entering: Vec<Name>,
     /// The labels outside that an `after:` of the nodes waits for.
     pub waited: Vec<Name>,
@@ -471,10 +490,23 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], verb: &str)
         .collect();
     let inputs: HashSet<Name> = if frame == 0 { function.signature.params.iter().map(|param| param.name).collect() } else { HashSet::new() };
     let enters = |name: &Name| bound_outside.contains(name) && (!top.contains(name) || inputs.contains(name));
-    let (read, waited) = reads_of(clip.body_function()?, false, |statement, loc| value_slots(&clip, judge, statement, loc, |name, _| enters(&name)));
+    let elements = elements(edit, function);
+    let bindings = Bindings::of(scope::values(clip.body_function()?));
+    // A value that a structure of the selection binds hides the notifier outside (R-3).
+    let hidden =
+        |name: Name, loc: &Loc| bindings.read(name, &loc.body).and_then(|id| bindings.values.get(id)).is_some_and(|value| !value.seen_in.is_empty());
+    let (read, waited) = reads_of(
+        clip.body_function()?,
+        false,
+        |statement, loc| value_slots(&clip, judge, statement, loc, |name, _| enters(&name)),
+        |statement, loc| sources(statement).into_iter().filter(|(_, name)| !elements.contains(name) && !hidden(*name, loc)).collect(),
+    );
     let waited: HashSet<Name> = waited.into_iter().collect();
-    let entering: Vec<Name> = read.into_iter().filter(enters).collect();
-    let outside: Vec<Name> = entering.iter().copied().filter(|name| !top.contains(name)).collect();
+    // Without the notifiers: a copy keeps the name of a source, which has no hole (spec 14.5).
+    let outside: Vec<Name> =
+        read.iter().filter(|(name, is_source)| !is_source && enters(name) && !top.contains(name)).map(|(name, _)| *name).collect();
+    let mut entering: Vec<Name> = read.into_iter().map(|(name, _)| name).filter(enters).collect();
+    once(&mut entering);
     let labels: Vec<Name> =
         scope::labels(function).into_iter().filter(|(label, loc)| !held.contains(loc) && waited.contains(label)).map(|(label, _)| label).collect();
 
@@ -554,10 +586,10 @@ pub(crate) fn take_out_all(edit: &mut Edit, judge: &dyn Judge, values: Vec<Name>
     Ok(())
 }
 
-/// Each name once, in the order first met.
-fn once(names: &mut Vec<Name>) {
+/// Each once, in the order first met.
+fn once<T: Copy + Eq + Hash>(found: &mut Vec<T>) {
     let mut seen = HashSet::new();
-    names.retain(|name| seen.insert(*name));
+    found.retain(|one| seen.insert(*one));
 }
 
 /// What the fragment reads without binding it where it reads it: its inputs, a name read alone that no line of its body
@@ -566,9 +598,9 @@ fn once(names: &mut Vec<Name>) {
 fn unbound(function: &Function) -> (Vec<Name>, Vec<Name>) {
     let at_top: HashSet<Name> = function.body.statements.iter().flat_map(scope::targets).collect();
     let labels: HashSet<Name> = scope::labels(function).into_iter().map(|(label, _)| label).collect();
-    let (read, waited) = reads_of(function, true, slots);
+    let (read, waited) = reads_of(function, true, slots, |_, _| Vec::new());
     let mut values: Vec<Name> = function.signature.params.iter().map(|param| param.name).collect();
-    values.extend(read.into_iter().filter(|name| !at_top.contains(name)));
+    values.extend(read.into_iter().map(|(name, _)| name).filter(|name| !at_top.contains(name)));
     once(&mut values);
     (values, waited.into_iter().filter(|label| !labels.contains(label)).collect())
 }

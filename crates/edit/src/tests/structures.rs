@@ -564,6 +564,91 @@ fn a_for_takes_the_error_chain_whatever_the_order_of_the_lines() {
     assert!(ordered.texts.get(FILE).is_some_and(|text| text.contains("carry")), "{:?}", ordered.texts.get(FILE));
 }
 
+/// Spec R-2: a name that is an input and an output designates the input where the head of a new structure reads it: the selector of a `match`
+/// or a `handle`, what a `for` goes over, the duration of a `timeout` and the source of an arm. So the structure does not read the line that
+/// gives the output, whether that line goes into the structure or, as in the second program, reads what the structure gives.
+#[test]
+fn a_structure_looks_at_the_input_that_has_the_name_of_an_output() {
+    let judge = typed(&[("ok", TypeKind::Bool), ("vs", TypeKind::Array), ("err", TypeKind::Error)]);
+    let ok = |lines: &str| format!("use core\n\nfn f(ok: bool, x: f64) -> (ok: bool, y: f64) {{\n{lines}}}\n");
+    let vs = |lines: &str| format!("use array\n\nfn f(vs: [f64], x: f64) -> (vs: [f64]) {{\n{lines}}}\n");
+    let n = |lines: &str| format!("use core\n\nfn f(n: i32) -> (n: i32) {{\n{lines}}}\n");
+    let quit = |lines: &str| format!("use notifier\n\nfn f(quit: notifier<bool>) -> (quit: notifier<bool>) {{\n{lines}}}\n");
+    let d = |lines: &str| format!("use core\n\nfn f(d: duration) -> (d: duration) {{\n{lines}}}\n");
+    let err = |lines: &str| format!("use visa\n\nfn f(r: string, err: error) -> (err: error) {{\n{lines}}}\n");
+    let mut wrong = Vec::new();
+    for (before, op, after) in [
+        (
+            ok("    ok = core.lt(x, 1)\n    y = core.abs(x)\n"),
+            with_selector(surround(StructureKind::Match, &["ok"]), "ok"),
+            ok(
+                "    ok = match ok {\n        true => {\n            lt = core.lt(x, 1)\n            yield lt\n        }\n        false => yield ?\n    }\n    y = core.abs(x)\n",
+            ),
+        ),
+        (
+            ok("    y = core.abs(x)\n    ok = core.lt(y, 1)\n"),
+            with_selector(surround(StructureKind::Match, &["y"]), "ok"),
+            ok(
+                "    y = match ok {\n        true => {\n            abs = core.abs(x)\n            yield abs\n        }\n        false => yield ?\n    }\n    ok = core.lt(y, 1)\n",
+            ),
+        ),
+        (
+            vs("    vs, _ = array.repeat(x, 3)\n"),
+            with_over(surround(StructureKind::For, &["vs"]), "vs"),
+            vs("    vs = for v in vs {\n        array2, _ = array.repeat(x, 3)\n        collect array2\n    }\n"),
+        ),
+        (
+            n("    n = core.quotient(n, 2)\n"),
+            with_over(surround(StructureKind::For, &["n"]), "0..n"),
+            n("    n = for i in 0..n {\n        quotient = core.quotient(n, 2)\n        collect quotient\n    }\n"),
+        ),
+        (
+            quit("    quit = notifier.new(initial: false)\n"),
+            with_arm(surround(StructureKind::Events, &["quit"]), "quit(q)"),
+            quit(
+                "    quit = events {\n        quit(q) => {\n            value = notifier.new(initial: false)\n            yield value\n        }\n    }\n",
+            ),
+        ),
+        (
+            d("    d = core.add(d, 1 s)\n"),
+            with_arm(surround(StructureKind::Events, &["d"]), "timeout d"),
+            d("    d = events {\n        timeout d => {\n            sum = core.add(d, 1 s)\n            yield sum\n        }\n    }\n"),
+        ),
+        (
+            err("    _, err = visa.open(r, err: err)\n"),
+            with_selector(surround(StructureKind::Handle, &["err"]), "err"),
+            err(
+                "    err = handle err {\n        ok => {\n            _, err2 = visa.open(r, err: err)\n            yield err2\n        }\n        _(other) => yield err\n    }\n",
+            ),
+        ),
+    ] {
+        match run_with(&judge, &before, op) {
+            Ok(edited) if edited.texts.get(FILE) == Some(&text(&after)) => {}
+            other => wrong.push(format!("{before}{other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec 5.2: a selector that the nodes make, or that reads what they make, is a cycle. So is the selector `ok` in an arm, where the line `ok`
+/// hides the input (R-3) and gives no output. `ok.result` names what the node `ok` gives, not the input (commands.md 9.2), and so do the
+/// `node.output` of a `for` and of the source of an arm.
+#[test]
+fn a_structure_that_reads_what_its_nodes_make_is_a_cycle_beside_an_input_of_the_name() {
+    let judge = typed(&[("ok", TypeKind::Bool)]);
+    let in_an_arm = "use core\n\nfn f(ok: bool, x: f64) -> (ok: bool, y: f64) {\n    y = match ok {\n        true => {\n            a = core.abs(x)\n            ok = core.lt(a, 1)\n            b = match ok {\n                true => yield a\n                false => yield x\n            }\n            yield b\n        }\n        false => yield x\n    }\n    ok = core.lt(y, 1)\n}\n";
+    let own = "use core\n\nfn f(ok: bool, x: f64) -> (ok: bool, y: f64) {\n    ok = core.lt(x, 1)\n    y = core.abs(x)\n}\n";
+    // The `ok` of the arm by its line, 9: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, `y`, `true`, `a`, then it.
+    for (before, node, selector) in [(CHAIN, "a", "b"), (in_an_arm, "@9", "ok"), (in_an_arm, "a", "ok"), (own, "ok", "ok.result")] {
+        refused_with(&judge, before, with_selector(surround(StructureKind::Match, &[node]), selector), "wire.cycle", "selector");
+    }
+    let array = "use array\n\nfn f(vs: [f64], x: f64) -> (vs: [f64]) {\n    vs, _ = array.repeat(x, 3)\n}\n";
+    refused_with(&judge, array, with_over(surround(StructureKind::For, &["vs"]), "vs.array"), "wire.cycle", "over");
+    // No notifier, since the judge of these tests does not know the outputs of `notifier.new`: the cycle is judged by the names alone.
+    let queue = "use queue\n\nfn f(q: queue<f64>) -> (q: queue<f64>) {\n    q, _ = queue.new(3)\n}\n";
+    refused_with(&judge, queue, with_arm(surround(StructureKind::Events, &["q"]), "q.queue(x)"), "wire.cycle", "arm");
+}
+
 /// A judge of a library that has a type `abs`, which counts how many times it is asked for the types.
 struct Counted(Cell<usize>);
 
@@ -2284,6 +2369,36 @@ fn a_node_in_an_arm_is_no_corner_of_the_new_function() {
     let edited = extracted(&judge, &before, &["m"], "take", "take.lcf");
     let made = format!("fn take(c: bool, x: f64) -> (m: f64) {{\n{structure}}}\n\nlayout {{\n    node n at (16, 24)\n}}\n");
     assert_eq!(edited.texts.get("take.lcf"), Some(&text(&made)));
+}
+
+/// Spec R-23: the source of an arm is an element of the panel, or an element parameter, even if a value has its name. So the notifier `quit`
+/// is no output when it goes without the `events`, and no input when the `events` goes. R-1 refuses to a value the name of an element.
+#[test]
+fn an_element_that_an_events_waits_on_is_neither_an_input_nor_an_output() {
+    let judge = typed(&[("quit", TypeKind::Other)]);
+    let waits = waiting_on("quit", "#wait: _ = loop", "stop", "", "");
+    let made = "    #q: quit = notifier.new(initial: false)\n";
+    for (inputs, panel) in [("", "\npanel {\n    control quit: button\n}\n"), ("quit: element bool", "")] {
+        let program = |lines: &str| format!("use notifier\n\nfn f({inputs}) -> () {{\n{lines}}}\n{panel}");
+        for (node, rest) in [("#q", waits.as_str()), ("#wait", made)] {
+            let edited = extracted(&judge, &program(&format!("{made}{waits}")), &[node], "part", "part.lcf");
+            assert_eq!(edited.texts.get(FILE), Some(&text(&program(&format!("    #part: part()\n{rest}")))), "{node}");
+        }
+    }
+}
+
+/// Commands.md 9.8: the wires between the nodes keep their routes. The notifier `e2` of the loop, which hides the error `e2` that leaves
+/// (R-3), keeps its name, and so does the route from it to the arm that waits on it.
+#[test]
+fn a_notifier_that_has_the_name_of_the_error_that_leaves_keeps_its_route() {
+    let judge = typed(&[("e1", TypeKind::Error), ("e2", TypeKind::Error)]);
+    let waits = waiting_on("e2", "#wait: _ = loop", "stop", "        e2 = notifier.new(initial: false)\n", "");
+    let before = format!(
+        "use notifier\nuse time\n\nfn f(e1: error) -> (done: error) {{\n    #first: e2 = time.wait(1 s, err: e1)\n    done = time.wait(1 s, err: e2)\n{waits}}}\n\nlayout {{\n    wire e2 -> stop.e2 via (24, 40)\n}}\n"
+    );
+    let edited = extracted(&judge, &before, &["#first", "#wait"], "part", "part.lcf");
+    let made = edited.texts.get("part.lcf").map(String::as_str).unwrap_or_default();
+    assert!(made.contains("    wire e2 -> stop.e2 via (24, 40)\n"), "{made}");
 }
 
 /// An error category is no value (R-1): the nodes extracted read `raw` alone, which is the one input.

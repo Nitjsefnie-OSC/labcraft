@@ -127,23 +127,31 @@ pub fn of_function_output(output: &str, call: &str) -> String {
 
 /// Renames a value bound by a line: the target, every reader that sees it, and the entries of `layout` that name it.
 pub(crate) fn rename(edit: &mut Edit, judge: &dyn Judge, value: &Value, to: Name) -> Result<(), EditError> {
-    let Bound::Line(loc, target) = &value.bound else {
+    if !matches!(value.bound, Bound::Line(..)) {
         return Err(EditError::internal("only a value of a line is renamed"));
-    };
+    }
     let from = value.name;
     // The output of an input of its name (R-2): reading the name reads the input, so no reader follows the rename.
     if !scope::binds_the_output_of_an_input(edit.body_function()?, value) {
         rename_reads(edit, judge, value, to)?;
     }
-    if let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc)
-        && let StatementKind::Binding { targets, .. } = &mut statement.kind
-        && let Some(Target::Name(_, name)) = targets.get_mut(*target)
-    {
-        *name = to;
-    }
+    rename_target(edit, value, to)?;
     let still_named = scope::values(edit.body_function()?).iter().any(|other| other.name == from);
     if !still_named {
         rename_in_layout(edit, from, to, false);
+    }
+    Ok(())
+}
+
+/// The target of the line of `value` named `to`, and nothing else: no reader follows, as when the value gives an output that shares
+/// its name with an input, which the readers of that name read (R-2).
+pub(crate) fn rename_target(edit: &mut Edit, value: &Value, to: Name) -> Result<(), EditError> {
+    if let Bound::Line(loc, index) = &value.bound
+        && let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc)
+        && let StatementKind::Binding { targets, .. } = &mut statement.kind
+        && let Some(Target::Name(_, name)) = targets.get_mut(*index)
+    {
+        *name = to;
     }
     Ok(())
 }

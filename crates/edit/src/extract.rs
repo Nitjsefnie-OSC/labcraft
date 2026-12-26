@@ -9,7 +9,8 @@ use labcraft_format::{is_name, read};
 use labcraft_graph::{Arg, Decl, LayoutKind, OrderRef, Rhs, Statement, StatementKind, Target};
 use labcraft_types::{Limits, Name};
 
-use crate::bindings::OutputWires;
+use crate::bindings::{OutputWires, elements};
+use crate::delete::sources;
 use crate::fragment::{self, Clipped};
 use crate::layout::{Labelled, Look, designate_new, shown};
 use crate::model::Edit;
@@ -307,7 +308,7 @@ fn crossing(edit: &Edit, judge: &dyn Judge, value: &Value) -> Result<Crossing, E
 }
 
 /// Each name read outside the statements `held`, with the bodies where it is read: by the operands of a node, for the names
-/// that `wanted` takes, and by its `after:`.
+/// that `wanted` takes, by its `after:`, and by the arms of an `events`, whose sources are notifiers but for the elements (spec 6.5, R-23).
 fn reads_outside(
     edit: &Edit,
     judge: &dyn Judge,
@@ -316,6 +317,7 @@ fn reads_outside(
     wanted: impl Fn(Name) -> bool,
 ) -> HashMap<Name, Vec<BodyPath>> {
     let mut found: HashMap<Name, Vec<BodyPath>> = HashMap::new();
+    let elements = elements(edit, function);
     for loc in scope::all(function).into_iter().filter(|loc| !held.contains(loc)) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
         let mut names = Vec::new();
@@ -335,6 +337,7 @@ fn reads_outside(
                 }
             }
         }
+        names.extend(sources(statement).into_iter().map(|(_, name)| name).filter(|name| !elements.contains(name)));
         for name in names {
             found.entry(name).or_default().push(loc.body.clone());
         }
