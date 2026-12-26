@@ -236,6 +236,42 @@ fn a_copy_keeps_the_route_of_an_order_wire() {
     }
 }
 
+/// The value `k` that `t` reads stays behind, so the route of its wire does too (commands.md 6.7). The `k` that the arm of `n` binds is
+/// another value (R-3), and comes with `n`.
+#[test]
+fn a_copy_leaves_the_route_of_a_value_that_stays_behind() {
+    let before = "use core\n\nfn f(x: f64, c: bool) -> () {\n    k = core.abs(x)\n    n = match c {\n        true => {\n            k = core.abs(x)\n            yield k\n        }\n        false => yield 1.0\n    }\n    t = core.add(n, k)\n}\n\nlayout {\n    node n at (40, 80)\n    node t at (240, 120)\n    wire k -> t.b via (120, 40)\n    wire n -> t.a via (200, 80)\n}\n";
+    let copied = "labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    n = match ? {\n        true => {\n            k = core.abs()\n            yield k\n        }\n        false => yield 1.0\n    }\n    t = core.add(n)\n}\n\nlayout {\n    node n at (0, 0)\n    node t at (200, 40)\n    wire n -> t.a via (160, 0)\n}\n";
+    assert_eq!(copy(before, &["n", "t"]).as_deref(), Ok(copied));
+}
+
+/// Commands.md 6.7: a copy and a paste keep the route of a value that an arm of `n` binds, up to the end of the arm, and leave that of the
+/// `k` outside, which `n` and `t` read by the same name (R-3): the input `k` of a text is not pasted (9.1).
+#[test]
+fn a_copy_and_a_paste_tell_the_routes_of_two_values_of_one_name_apart() {
+    let nodes = |c: &str, k: &str, t: &str| {
+        format!(
+            "    n = match {c} {{\n        true => {{\n            k = core.abs(1.0)\n            yield k\n        }}\n        false => yield {k}\n    }}\n    t = core.add({t})\n"
+        )
+    };
+    let layout = |outside: &str| format!("\nlayout {{\n    node n at (0, 0)\n    node t at (200, 40)\n{outside}    wire n -> t.a via (160, 0)\n}}\n");
+    let inside = "    wire k -> n via (8, 8)\n";
+    let of_two = "    wire k -> n.k via (16, 16)\n    wire k -> t.b via (80, -40)\n";
+    // Each arm yields its `k` when the second reads the one outside: no entry tells these two wires apart (spec 11).
+    for (k, entries, kept) in [("1.0", format!("{inside}    wire k -> t.b via (80, -40)\n"), inside), ("k", of_two.to_owned(), "")] {
+        let program = |head: &str, first: &str| format!("use core\n\nfn {head} -> () {{\n{first}{}}}\n{}", nodes("c", k, "n, k"), layout(&entries));
+        let hole = if k == "k" { "?" } else { k };
+        let copied = format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}}}\n{}", nodes("?", hole, "n"), layout(kept));
+        assert_eq!(copy(&program("f(x: f64, c: bool)", "    k = core.abs(x)\n"), &["n", "t"]).as_deref(), Ok(copied.as_str()), "{k}");
+        let pasted = format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{}    y = b\n}}\n{}",
+            nodes("?", hole, "n"),
+            layout(kept)
+        );
+        gives(TWO, paste(&text(&program("g(k: f64, c: bool)", "")), 0, 0), &pasted);
+    }
+}
+
 /// Spec 11: `d = x` and `ys = v` only give a wire a second name, so the entries of `d` and `ys` are those of the nodes copied: the
 /// view, the size of the frame, and the wire between the two nodes, counted from their corner.
 #[test]
