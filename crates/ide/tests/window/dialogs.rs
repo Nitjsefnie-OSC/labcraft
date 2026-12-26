@@ -34,7 +34,7 @@ fn ctrl(harness: &mut Harness<'_, State>, key: Key) {
     steps(harness, 4);
 }
 
-fn says(harness: &Harness<'_, State>, text: &str) -> bool {
+pub(super) fn says(harness: &Harness<'_, State>, text: &str) -> bool {
     harness.query_all_by_label_contains(text).next().is_some()
 }
 
@@ -42,7 +42,7 @@ fn settings(harness: &mut Harness<'_, State>) {
     harness.get_by_label("Settings…").click();
 }
 
-fn question(harness: &mut Harness<'_, State>) {
+pub(super) fn question(harness: &mut Harness<'_, State>) {
     let question = Question {
         id: 1,
         client: "Claude Code".to_owned(),
@@ -278,7 +278,7 @@ fn a_paste_asked_before_a_question_goes_on() {
 }
 
 /// The question that [`question`] asks, as the dialog says it.
-const ASKED: &str = "Claude Code asks: Start Run";
+pub(super) const ASKED: &str = "Claude Code asks: Start Run";
 
 /// A press of each of `keys` in turn, with its release, and the frames that follow.
 fn press(harness: &mut Harness<'_, State>, keys: &[Key]) {
@@ -288,7 +288,7 @@ fn press(harness: &mut Harness<'_, State>, keys: &[Key]) {
     }
 }
 
-fn typed(harness: &mut Harness<'_, State>, text: &str) {
+pub(super) fn typed(harness: &mut Harness<'_, State>, text: &str) {
     harness.input_mut().events.push(egui::Event::Text(text.to_owned()));
     steps(harness, 2);
 }

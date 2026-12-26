@@ -144,7 +144,7 @@ fn types(harness: &mut Harness<'_, State>, text: &str) {
 
 /// Quick insertion on the empty canvas, `searched` typed in it. The click stays clear of the bottom of the canvas, since the
 /// notice of a refusal moves the drawing down.
-fn quick(harness: &mut Harness<'_, State>, searched: &str) {
+pub(super) fn quick(harness: &mut Harness<'_, State>, searched: &str) {
     let (on_a, _) = canvas_element(harness, "a, core.mul");
     click_at(harness, on_a + egui::vec2(40.0, 160.0), Modifiers::NONE);
     harness.key_press(Key::Space);
