@@ -7,7 +7,7 @@ use labcraft_diagram::{Drawing, ElementInput, Holds};
 
 use crate::fields::texts_of;
 use crate::select::node_rect;
-use crate::sources::take_key;
+use crate::sources::{clicked_elsewhere, take_key};
 use crate::wiring::centre;
 
 /// How near its terminal the pointer finds an input, in units.
@@ -159,8 +159,7 @@ impl Naming {
             return Closed::Picked(row.name.clone());
         }
         let fresh = std::mem::replace(&mut self.fresh, false);
-        let clicked_elsewhere = ctx.input(|input| input.pointer.any_click().then(|| input.pointer.interact_pos()).flatten());
-        if !fresh && clicked_elsewhere.is_some_and(|at| !area.response.rect.contains(at)) {
+        if !fresh && clicked_elsewhere(ctx, &area.response) {
             return Closed::Cancelled;
         }
         Closed::Open

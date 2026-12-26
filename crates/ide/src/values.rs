@@ -7,7 +7,7 @@
 
 use egui::RichText;
 use labcraft_editor::Seen;
-use labcraft_editor::sources::{Offers, take_key};
+use labcraft_editor::sources::{Offers, clicked_elsewhere, take_key};
 use serde_json::{Value, json};
 
 /// What the value is for: nodes of one frame surrounded, or a clause.
@@ -172,8 +172,7 @@ impl ValueList {
         if let Some(row) = clicked.or(enter.then_some(self.chosen)).and_then(|at| rows.get(at)) {
             return self.chosen_text(*row).map_or(Chosen::Cancelled, Chosen::Value);
         }
-        let clicked_elsewhere = ctx.input(|input| input.pointer.any_click().then(|| input.pointer.interact_pos()).flatten());
-        if !first && clicked_elsewhere.is_some_and(|at| !area.response.rect.contains(at)) {
+        if !first && clicked_elsewhere(ctx, &area.response) {
             return Chosen::Cancelled;
         }
         Chosen::Open
@@ -209,8 +208,7 @@ impl ValueList {
         if enter && !typed.is_empty() {
             return Chosen::Value(typed.to_owned());
         }
-        let clicked_elsewhere = ctx.input(|input| input.pointer.any_click().then(|| input.pointer.interact_pos()).flatten());
-        if !first && clicked_elsewhere.is_some_and(|at| !area.response.rect.contains(at)) {
+        if !first && clicked_elsewhere(ctx, &area.response) {
             return Chosen::Cancelled;
         }
         Chosen::Open

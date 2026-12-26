@@ -9,7 +9,7 @@ use egui::RichText;
 use labcraft_edit::DefaultReading;
 use labcraft_editor::NoType;
 use labcraft_editor::insertion::Catalog;
-use labcraft_editor::sources::take_key;
+use labcraft_editor::sources::{clicked_elsewhere, take_key};
 use serde_json::{Value, json};
 
 /// The types of the language first (spec 3.1), the frequent ones at the top, then numbers with the units of an
@@ -438,8 +438,7 @@ impl TypeList {
         if let Some(ty) = picked {
             return self.chosen(ty);
         }
-        let clicked_elsewhere = ctx.input(|input| input.pointer.any_click().then(|| input.pointer.interact_pos()).flatten());
-        if !first && clicked_elsewhere.is_some_and(|at| !area.response.rect.contains(at)) {
+        if !first && clicked_elsewhere(ctx, &area.response) {
             return self.dismissed();
         }
         Closed::Open
