@@ -855,7 +855,7 @@ fn a_field_left_as_it_was_takes_what_an_agent_writes() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A text that the user changed stays his when an agent writes behind the question, and is written over that when he enters it.
+/// A text that the user changed stays when an agent writes behind the question, and is written over that once the user enters it.
 #[test]
 fn a_text_changed_stays_when_an_agent_writes_behind_a_question() {
     let mut wrong = Vec::new();

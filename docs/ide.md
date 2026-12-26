@@ -694,7 +694,7 @@ not read opens on `Text`.
   - several: how many, and the actions they share.
 
   A field changed in the inspector calls the command of the same gesture, and is one step of the history. A text or a
-  number that the user leaves as he found it calls none, even when an agent or another window changed that value
+  number in which the user changes nothing calls none, even when an agent or another window changed that value
   meanwhile.
 
   *(planned)* The `Inspector` shows and changes what is selected, and the help (next) explains it, so that nothing is
