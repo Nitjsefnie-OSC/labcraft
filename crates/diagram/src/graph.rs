@@ -1184,7 +1184,7 @@ impl<'a> Builder<'a> {
                 if let (End::Node { node, terminal }, Some(pill)) = (wire.to, graph.pills.get(&(body, index)))
                     && let Some(input) = graph.nodes.get_mut(node).and_then(|node| node.inputs.get_mut(terminal))
                 {
-                    input.seldom_mut().pills.push(pill.text.clone());
+                    input.seldom_mut().pills.insert(0, pill.text.clone());
                 }
             }
         }
