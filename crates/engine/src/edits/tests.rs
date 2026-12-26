@@ -1776,6 +1776,24 @@ fn an_events_that_hears_a_panel_element_stays_with_the_function_of_its_panel() {
     assert_eq!((text(&memory, "/p/h.lcf"), made), (before.to_owned(), String::new()));
 }
 
+/// Commands.md 9.8: an input is a value that the nodes read and that is bound outside them. The node `a` reads the `k` of its arm, which
+/// hides the `k` outside (spec R-3), so the new function has the inputs `ok` and `x` alone.
+#[test]
+fn a_value_that_an_arm_hides_is_no_input_of_a_function_made_of_the_match() {
+    let (mut session, memory) = session();
+    let function = |head: &str, lines: &str| format!("labcraft 1\n\nuse core\n\nfn {head} {{\n{lines}}}\n");
+    let of_y = "    y = match ok {\n        true => {\n            k = core.neg(x)\n            a = core.add(k, 1)\n            yield a\n        }\n        false => yield x\n    }\n";
+    let caller = |y: &str| function("h(x: f64, ok: bool) -> (y: f64, z: f64)", &format!("    k = core.abs(x)\n{y}    z = core.abs(k)\n"));
+    memory.put("/p/h.lcf", caller(of_y));
+    let report = ok(&mut session, "library.check", json!({}));
+    assert_eq!(report["summary"]["errors"], 0, "{report}");
+    ok(&mut session, "function.extract", json!({ "file": "h.lcf", "nodes": ["y"], "name": "made" }));
+    // The places in `layout` come from the drawing, and say nothing of the inputs.
+    let without_layout = |path: &str| text(&memory, path).split("\nlayout {").next().unwrap_or_default().to_owned();
+    let after = (caller("    y = made(ok, x)\n"), function("made(ok: bool, x: f64) -> (y: f64)", of_y));
+    assert_eq!((without_layout("/p/h.lcf"), without_layout("/p/made.lcf")), after);
+}
+
 /// A function of `v`, with nothing to import, from which a node is extracted.
 const ADDS: &str = "labcraft 1\n\nuse core\n\nfn v(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n}\n";
 
