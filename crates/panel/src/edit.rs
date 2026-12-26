@@ -485,18 +485,21 @@ impl Panel {
         let rect = Rect::from_min_size(origin + element.corner() - vec2(0.0, 2.0), vec2(width, widgets::LABEL + 4.0));
         let id = element_id(ui.scope_id(), &element.name).with("name");
         let edit = egui::TextEdit::singleline(&mut naming.text).id(id).desired_width(width).font(egui::TextStyle::Body);
+        // An Escape of the frame in which the field takes the keyboard back was pressed for what was in front.
+        let waited = naming.behind.shut_out(ui, id);
         let (response, left) = naming.behind.put(ui, rect, edit);
         // A name refused, which opens the field again with the text typed, leaves the keyboard to the search of the command palette
         // or of a list in use.
-        let refused = naming.text != naming.element;
-        if !naming.focused && in_front(ui) && !(refused && taken(ui)) {
+        let refused = !naming.focused && naming.text != naming.element;
+        let front = in_front(ui) && !(refused && taken(ui));
+        if front && !naming.focused {
             response.request_focus();
             naming.behind.select_all(ui, id, &naming.text);
             naming.focused = true;
             return Some(naming);
         }
-        // Escape takes the keyboard from the field: while the field waits for it, or takes it in this frame, the key is not for it.
-        if left && ui.input(|input| input.key_pressed(Key::Escape)) {
+        // Whether it has the keyboard or not: egui takes the keyboard away from a field whose view was not shown for a moment.
+        if front && !waited && ui.input(|input| input.key_pressed(Key::Escape)) {
             return None;
         }
         if naming.entered {
