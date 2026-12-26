@@ -750,11 +750,13 @@ impl TypeView {
             });
         let escape = ctx.input(|input| input.key_pressed(Key::Escape));
         let clicked_elsewhere = ctx.input(|input| input.pointer.any_pressed().then(|| input.pointer.interact_pos()).flatten());
+        // Behind a dialog, its keys and its clicks are the dialog's (ide.md 2).
+        let front = in_front(ctx, area.response.layer_id);
         let opened_now = area.response.rect.min == at && ctx.input(|input| input.pointer.any_released());
         if let Some(found) = chosen {
             self.listed = None;
             wanted.push(Wanted::Go(found));
-        } else if escape || (!opened_now && clicked_elsewhere.is_some_and(|pressed| !area.response.rect.contains(pressed))) {
+        } else if front && (escape || (!opened_now && clicked_elsewhere.is_some_and(|pressed| !area.response.rect.contains(pressed)))) {
             self.listed = None;
         }
     }
