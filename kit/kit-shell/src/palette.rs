@@ -181,6 +181,15 @@ impl Palette {
         self.open
     }
 
+    fn modal() -> egui::Modal {
+        egui::Modal::new(egui::Id::unique("kit-shell-palette"))
+    }
+
+    /// Its layer, by which the host tells the palette from a dialog when a modal is in front.
+    pub fn layer() -> egui::LayerId {
+        Palette::modal().area.layer()
+    }
+
     /// The rows listed for the query now, as indices into `entries`.
     pub fn rows(&self, entries: &[Entry]) -> Vec<usize> {
         match read_query(&self.query) {
@@ -201,7 +210,7 @@ impl Palette {
             return None;
         }
         let mut chosen = None;
-        let modal = egui::Modal::new(egui::Id::unique("kit-shell-palette")).show(ctx, |ui| {
+        let modal = Palette::modal().show(ctx, |ui| {
             ui.set_width(560.0_f32.min(ctx.content_rect().width() - 32.0));
             chosen = match self.form.take() {
                 Some(form) => self.show_form(ui, entries, form),

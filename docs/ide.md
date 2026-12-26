@@ -160,7 +160,11 @@ floating one included; one that was hidden stands behind the others, and an area
   toggles, the agent, the house. The version with the mark of a newer one leaves after the workspaces only. Each has
   another way: a menu, a key or the command palette. The logo, the menus, the search, the theme, the settings and the
   buttons of the window stay, with some empty bar to move the window.
-- **Dialogs** *(planned)*: their content scrolls, their buttons stay at the bottom, always in view (the piece is in
+- **Dialogs.** While a dialog is in front of a window, no key of the window runs a command, but Ctrl+Shift+P and F1, which
+  open the command palette over the dialog, and Shift+F5 (`Abort`), which ends the run: the question of an agent comes up
+  by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. A field of a
+  dialog has the keys of a text field, Ctrl+Z included. A detached window of the system (section 9) keeps its keys.
+  *(planned)* The content of a dialog scrolls, and its buttons stay at the bottom, always in view (the piece is in
   `kit-shell`).
 
 **The menus**. `View` keeps what the user turns on and off while working; what is set once is in `Settings`

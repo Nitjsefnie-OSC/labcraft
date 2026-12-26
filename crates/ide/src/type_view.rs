@@ -340,8 +340,10 @@ impl TypeView {
         if clicked_elsewhere.is_some_and(|at| !area.inner_rect.contains(at)) {
             self.focused = false;
         }
-        // A field of the window that has the keyboard (the list of types, the palette) takes its keys.
-        if self.focused && !self.fixed() && self.typed.is_none() && self.doc.is_none() && !ui.ctx().text_edit_focused() {
+        // A field of the window that has the keyboard (the list of types, the palette) takes its keys, and so does a dialog in
+        // front of the form.
+        let behind = !ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
+        if self.focused && !behind && !self.fixed() && self.typed.is_none() && self.doc.is_none() && !ui.ctx().text_edit_focused() {
             self.keys(ui, host);
         }
         self.uses_list(ui.ctx(), &mut wanted);
