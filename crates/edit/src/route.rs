@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 
-use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
+use labcraft_graph::{Attached, Function, Id, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
 use labcraft_types::Name;
 
 use crate::add::coordinate;
@@ -60,17 +60,26 @@ struct Named {
     several: HashSet<Name>,
 }
 
+/// Who writes the name of a node that other nodes can have.
+#[derive(Clone, Copy)]
+enum Writer {
+    /// The name names none of them (commands.md 9.2).
+    Command,
+    /// An entry of `layout`, which designates the wires that match it, whichever of the nodes they reach (spec 11).
+    Entry,
+}
+
 impl Nodes {
     /// Whether two names name the same node of `edit`: the same text, or `a`, which names one line, and `b`, which designates that
-    /// node as an entry of `layout` would (spec 11). The drawing names a node by its line, `@6`, when another line has its name
-    /// (commands.md 9.2).
-    fn same(&self, edit: &Edit, a: &str, b: &str) -> bool {
+    /// node as an entry of `layout` would (spec 11), or can when `writer` is one. The drawing names a node by its line, `@6`, when
+    /// another line has its name (commands.md 9.2).
+    fn same(&self, edit: &Edit, a: &str, b: &str, writer: Writer) -> bool {
         if a == b {
             return true;
         }
         let Ok(function) = edit.body_function() else { return false };
         let named = self.0.get_or_init(|| Named::of(edit, function));
-        matches!(named.find(edit, &NodeName::parse(a)), [one] if named.designates(edit, function, &NodeName::parse(b), one))
+        matches!(named.find(edit, &NodeName::parse(a)), [one] if named.designates(edit, function, &NodeName::parse(b), one, writer))
     }
 
     /// The names by which the wire that the drawing of `edit` names `wire` is found again in the drawing of another text, the surest
@@ -121,7 +130,8 @@ impl Named {
     }
 
     /// What [`refs::designates`] says: `name` names the node at `loc`, and every other line of the name leaves it to that node.
-    fn designates(&self, edit: &Edit, function: &Function, name: &NodeName, loc: &Loc) -> bool {
+    /// In an entry, the node is one of those to which the other lines leave the name.
+    fn designates(&self, edit: &Edit, function: &Function, name: &NodeName, loc: &Loc, writer: Writer) -> bool {
         match (name.line, self.find(edit, name)) {
             (_, []) => false,
             (_, [one]) => one == loc,
@@ -129,7 +139,11 @@ impl Named {
             (Some(_), _) => refs::designates(edit, function, name, loc),
             (None, found) => {
                 let left = edit.names.find(&name.text).and_then(|text| self.entries.get(&(name.is_label, text)));
-                found.binary_search(loc).is_ok() && left.is_none_or(|left| left.iter().all(|other| other == loc))
+                found.binary_search(loc).is_ok()
+                    && left.is_none_or(|left| match writer {
+                        Writer::Command => left.iter().all(|other| other == loc),
+                        Writer::Entry => left.is_empty() || left.binary_search(loc).is_ok(),
+                    })
             }
         }
     }
@@ -137,14 +151,22 @@ impl Named {
 
 /// The wires drawn that `value -> node.input` names in `edit`: the input left out, every wire of that value to that node;
 /// several, those that reach an input without a name (spec 11).
-fn named<'a>(edit: &Edit, nodes: &Nodes, drawn: &[&'a WireDrawn], value: &str, node: &str, input: Option<&str>) -> Vec<&'a WireDrawn> {
+fn named<'a>(
+    edit: &Edit,
+    nodes: &Nodes,
+    drawn: &[&'a WireDrawn],
+    value: &str,
+    node: &str,
+    input: Option<&str>,
+    writer: Writer,
+) -> Vec<&'a WireDrawn> {
     let found: Vec<&WireDrawn> = drawn
         .iter()
         .copied()
         .filter(|candidate| {
             parts(&candidate.name).is_some_and(|(v, n, i)| {
                 // The selector of a `match` is drawn without its place, `n -> m`, and an entry names it `m.0` too (commands.md 9.2).
-                v == value && input.is_none_or(|input| Some(input) == i || (input == "0" && i.is_none())) && nodes.same(edit, n, node)
+                v == value && input.is_none_or(|input| Some(input) == i || (input == "0" && i.is_none())) && nodes.same(edit, n, node, writer)
             })
         })
         .collect();
@@ -184,7 +206,7 @@ fn chosen<'a>(edit: &Edit, nodes: &Nodes, of_value: &ByValue<'a>, wire: &str) ->
         return Err(EditError::invalid("wire", "a wire is named `value -> node` or `value -> node.input`"));
     };
     let input = input.map(|input| source_input(input).unwrap_or(input));
-    let found = named(edit, nodes, of_value.get(value).map_or(&[][..], Vec::as_slice), value, node, input);
+    let found = named(edit, nodes, of_value.get(value).map_or(&[][..], Vec::as_slice), value, node, input, Writer::Command);
     match found.as_slice() {
         [one] => Ok(one),
         [] => Err(EditError::new("edit.unknown", format!("no wire `{value} -> {}` is drawn in this function", end_of(node, input))).of("wire")),
@@ -239,7 +261,8 @@ pub(crate) fn texts_of(edit: &Edit, from: &TerminalRef, to: &TerminalRef) -> Tex
 /// The wire drawn that an entry designates, read as spec 11 reads it, its nodes read in `edit`: none when it designates
 /// none, or several.
 fn designated<'a>(edit: &Edit, nodes: &Nodes, of_value: &ByValue<'a>, (value, node, input): &Texts) -> Option<&'a WireDrawn> {
-    match named(edit, nodes, of_value.get(value.as_str()).map_or(&[][..], Vec::as_slice), value, node, input.as_deref()).as_slice() {
+    let drawn = of_value.get(value.as_str()).map_or(&[][..], Vec::as_slice);
+    match named(edit, nodes, drawn, value, node, input.as_deref(), Writer::Entry).as_slice() {
         [one] => Some(*one),
         _ => None,
     }
@@ -273,7 +296,7 @@ pub(crate) fn entry_names(
         return designated(edit, nodes, of_value, &texts).is_some_and(|found| found.name == drawn);
     }
     let Some((v, n, i)) = parts(wire) else { return false };
-    v == texts.0 && texts.2 == i.map(plain) && nodes.same(edit, n, &texts.1)
+    v == texts.0 && texts.2 == i.map(plain) && nodes.same(edit, n, &texts.1, Writer::Command)
 }
 
 /// Whether `via` is the points of a route: one at least, no more than a route has, within the bounds of a coordinate.
@@ -346,9 +369,23 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         .get(value)
         .map_or(&[][..], Vec::as_slice)
         .iter()
-        .filter(|other| parts(&other.name).is_some_and(|(_, n, _)| nodes.same(edit, n, node)))
+        .filter(|other| parts(&other.name).is_some_and(|(_, n, _)| nodes.same(edit, n, node, Writer::Command)))
         .count()
         == 1;
+    // The entries that designate this wire go: a wire has one entry (`LC5007`). They are found before the node reached gets a label,
+    // which can leave its name to other nodes. An entry without its input designates the wire that spec 11 gives it, not every wire of
+    // its value to that node.
+    let replaced: HashSet<Id> = edit
+        .file
+        .layout
+        .iter()
+        .flat_map(|layout| &layout.items)
+        .filter(|item| {
+            matches!(&item.kind, LayoutKind::Wire { from, to, .. }
+                if designated(edit, &nodes, &of_value, &texts_of(edit, from, to)).is_some_and(|other| other.name == found.name))
+        })
+        .map(|item| item.id)
+        .collect();
     let (value, node, input) = (value.to_owned(), node.to_owned(), input.map(str::to_owned));
     let function = edit.body_function()?;
     let source = input.as_deref().is_some_and(|input| input == value && names_a_source(edit, function, &node, input));
@@ -380,32 +417,9 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         via.iter().map(|point| labcraft_graph::Point { id: edit.id(), x: coordinate(edit, point.x), y: coordinate(edit, point.y) }).collect();
     let (layout_id, item_id) = (edit.id(), edit.id());
     let mut layout = edit.file.layout.take().unwrap_or(Layout { id: layout_id, comments: Attached::default(), items: Vec::new(), end: Vec::new() });
-    // The entries that designate this wire go: a wire has one entry (`LC5007`); the new one takes the place of the first.
-    // An entry without its input designates the wire that spec 11 gives it, not every wire of its value to that node. The node
-    // reached can have a new label, by which the entries name it now.
-    let nodes = Nodes::default();
-    let mut at = None;
-    let mut index = 0;
-    layout.items.retain(|item| {
-        let keep = match &item.kind {
-            LayoutKind::Wire { from: old_from, to: old_to, .. } => {
-                designated(edit, &nodes, &of_value, &texts_of(edit, old_from, old_to)).is_none_or(|other| other.name != found.name)
-            }
-            LayoutKind::Node { .. }
-            | LayoutKind::OpenWire { .. }
-            | LayoutKind::Frame { .. }
-            | LayoutKind::Terminal { .. }
-            | LayoutKind::Element { .. }
-            | LayoutKind::Container { .. } => true,
-        };
-        if !keep && at.is_none() {
-            at = Some(index);
-        }
-        if keep {
-            index += 1;
-        }
-        keep
-    });
+    // The new entry takes the place of the first of those.
+    let at = layout.items.iter().position(|item| replaced.contains(&item.id));
+    layout.items.retain(|item| !replaced.contains(&item.id));
     let item = LayoutItem { id: item_id, comments: Attached::default(), kind: LayoutKind::Wire { from, to, via: points } };
     match at {
         Some(at) if at <= layout.items.len() => layout.items.insert(at, item),
