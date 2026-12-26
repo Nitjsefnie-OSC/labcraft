@@ -4,13 +4,16 @@
 //! `wire.connect` from the path. The fields and their fit are the drawing's (`labcraft_diagram::fields_for`). The list is
 //! that of quick insertion.
 
-use egui::{Key, Modifiers, Pos2, Rect, RichText, Vec2};
+use egui::{Key, Pos2, Rect, RichText, Vec2};
 use labcraft_diagram::FieldFit;
 use labcraft_editor::Intent;
+use labcraft_editor::sources::take_key;
 
 use crate::list::{self, MOST, Popup, ROW};
 
 const WIDTH: f32 = 320.0;
+/// The id of the area of the list.
+const AREA: &str = "labcraft-fields";
 
 /// The rows drawn at most *(proposed)*, as the other lists: the search narrows them.
 const SHOWN: usize = 200;
@@ -82,7 +85,7 @@ impl FieldList {
     /// Draws the list. The arrows move in it, Enter writes the field chosen, Escape or a click elsewhere closes it. A field
     /// that does not fit is greyed, and choosing it writes nothing.
     pub fn show(&mut self, ctx: &egui::Context) -> Closed {
-        let key = |key: Key| ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+        let key = |key: Key| take_key(ctx, AREA, key);
         let (down, up, enter, escape) = (key(Key::ArrowDown), key(Key::ArrowUp), key(Key::Enter), key(Key::Escape));
         if escape {
             return Closed::Cancelled;
@@ -96,7 +99,7 @@ impl FieldList {
         let height = (rows.len().max(1) as f32 * ROW).min(MOST);
         let label = format!("Show all ({hidden} more)");
         let popup = Popup {
-            id: "labcraft-fields",
+            id: AREA,
             beside: self.beside,
             width: WIDTH,
             least: height,
@@ -154,6 +157,8 @@ fn line(ui: &mut egui::Ui, offer: &FieldFit, chosen: bool, current: bool) -> egu
 
 #[cfg(test)]
 mod tests {
+    use egui::Modifiers;
+
     use super::*;
 
     /// A frame of `list` in a window of 800 × 600, with these keys pressed.

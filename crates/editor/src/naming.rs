@@ -7,10 +7,14 @@ use labcraft_diagram::{Drawing, ElementInput, Holds};
 
 use crate::fields::texts_of;
 use crate::select::node_rect;
+use crate::sources::take_key;
 use crate::wiring::centre;
 
 /// How near its terminal the pointer finds an input, in units.
 const REACH: f32 = 6.0;
+
+/// The id of the area of the list.
+const AREA: &str = "labcraft-element-list";
 
 /// The input that names an element under `unit`, by its index in [`Drawing::element_inputs`]: the terminal of an element
 /// parameter, or its tag (or its hole) left of it, level with it; a `ui.get` or a `ui.set` anywhere on its face.
@@ -102,14 +106,8 @@ impl Naming {
         // Made again each frame: a new drawing may change what fits.
         let rows = rows(drawing, found);
         let offered: Vec<usize> = rows.iter().enumerate().filter(|(_, row)| row.fits).map(|(at, _)| at).collect();
-        let (down, up, enter, escape) = ctx.input_mut(|input| {
-            (
-                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Enter),
-                input.consume_key(egui::Modifiers::NONE, egui::Key::Escape),
-            )
-        });
+        let key = |key: egui::Key| take_key(ctx, AREA, key);
+        let (down, up, enter, escape) = (key(egui::Key::ArrowDown), key(egui::Key::ArrowUp), key(egui::Key::Enter), key(egui::Key::Escape));
         if escape {
             return Closed::Cancelled;
         }
@@ -130,7 +128,7 @@ impl Naming {
             "" => format!("The element of {}", found.to),
             ty => format!("The element of {}: element {ty}", found.to),
         };
-        let area = egui::Area::new(egui::Id::unique("labcraft-element-list")).order(egui::Order::Foreground).fixed_pos(corner).show(ctx, |ui| {
+        let area = egui::Area::new(egui::Id::unique(AREA)).order(egui::Order::Foreground).fixed_pos(corner).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(200.0);
                 ui.label(RichText::new(title).small().weak());

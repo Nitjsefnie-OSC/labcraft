@@ -2,13 +2,15 @@
 //! element parameters and the notifiers that have no arm yet, then `timeout 1 s`, each the arm it writes, worked out by the
 //! canvas ([`labcraft_editor::sources`]); then "Type it…", the field of notation 2.6. The list is that of quick insertion.
 
-use egui::{Key, Modifiers, Rect, RichText};
+use egui::{Key, Rect, RichText};
 use labcraft_editor::Theme;
-use labcraft_editor::sources::{Group, Offer, bare};
+use labcraft_editor::sources::{Group, Offer, bare, take_key};
 
 use crate::list::{self, MOST, Popup, ROW, TITLE};
 
 const WIDTH: f32 = 320.0;
+/// The id of the area of the list.
+const AREA: &str = "labcraft-events-arms";
 
 /// The rows drawn at most *(proposed)*, as the other lists: the search narrows them.
 const SHOWN: usize = 200;
@@ -75,7 +77,7 @@ impl ArmList {
 
     /// Draws the list. The arrows move in it, Enter adds the arm, Escape or a click elsewhere closes it.
     pub fn show(&mut self, ctx: &egui::Context, theme: Theme) -> Closed {
-        let key = |key: Key| ctx.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+        let key = |key: Key| take_key(ctx, AREA, key);
         let (down, up, enter, escape) = (key(Key::ArrowDown), key(Key::ArrowUp), key(Key::Enter), key(Key::Escape));
         if escape {
             return Closed::Cancelled;
@@ -85,7 +87,7 @@ impl ArmList {
         let (chosen, rest) = (self.chosen, self.query.trim().is_empty());
         let height = self.height();
         let popup = Popup {
-            id: "labcraft-events-arms",
+            id: AREA,
             beside: self.beside,
             width: WIDTH,
             least: height,
@@ -139,7 +141,7 @@ fn line(ui: &mut egui::Ui, offer: &Offer, chosen: bool, theme: Theme) -> egui::R
 
 #[cfg(test)]
 mod tests {
-    use egui::{Pos2, Vec2};
+    use egui::{Modifiers, Pos2, Vec2};
 
     use super::*;
 

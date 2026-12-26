@@ -6,10 +6,10 @@
 
 use super::*;
 
-const STEP: &str =
+pub(super) const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
 
-const MAIN: &str = "labcraft 1\n\nuse core\n\nfn main(step: Step, volts: f64[V]) -> (under: bool, over: bool) {\n    under = core.lt(volts, ?)\n    over = core.gt(volts, step.low)\n}\n";
+pub(super) const MAIN: &str = "labcraft 1\n\nuse core\n\nfn main(step: Step, volts: f64[V]) -> (under: bool, over: bool) {\n    under = core.lt(volts, ?)\n    over = core.gt(volts, step.low)\n}\n";
 
 /// The session draws the file again, as the watcher of the app asks it to once a command wrote it.
 fn redrawn(harness: &mut Harness<'_, State>) {

@@ -162,8 +162,10 @@ floating one included; one that was hidden stands behind the others, and an area
   buttons of the window stay, with some empty bar to move the window.
 - **Dialogs.** While a dialog is in front of a window, no key of the window runs a command, but Ctrl+Shift+P and F1, which
   open the command palette over the dialog, and Shift+F5 (`Abort`), which ends the run: the question of an agent comes up
-  by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. A field of a
-  dialog has the keys of a text field, Ctrl+Z included. A detached window of the system (section 9) keeps its keys.
+  by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. A list open over
+  the window (quick insertion, the types and the units, the arms, the fields, the values, the sources, the elements) takes
+  no key while a dialog or the palette is in front of the list. A field of a dialog has the keys of a text field, Ctrl+Z
+  included. A detached window of the system (section 9) keeps its keys.
   *(planned)* The content of a dialog scrolls, and its buttons stay at the bottom, always in view (the piece is in
   `kit-shell`).
 
