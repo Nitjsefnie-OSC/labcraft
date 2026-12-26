@@ -81,6 +81,15 @@ impl BlockPane {
     pub fn typing(&self) -> bool {
         self.top.value.is_some() || self.left.value.is_some() || self.picking.as_ref().is_some_and(|picking| picking.changed)
     }
+
+    /// After each pass of the window: a view that something else replaced drops the size and the colour that it held, which no
+    /// field shows any more (ide.md 2). One pass without it is not enough: the dock can lay out and draw no pane.
+    pub fn drop_unseen(&mut self) {
+        if self.unseen > 1 {
+            (self.top, self.left, self.picking) = (Sizing::default(), Sizing::default(), None);
+        }
+        self.unseen = self.unseen.saturating_add(1);
+    }
 }
 
 /// What the view of a function keeps between two frames.
@@ -90,6 +99,8 @@ pub struct BlockPane {
     picking: Option<Picking>,
     top: Sizing,
     left: Sizing,
+    /// The passes of the window since the one that drew the view last.
+    unseen: u8,
 }
 
 /// A size in its field.
@@ -127,6 +138,7 @@ impl BlockPane {
     pub fn show(&mut self, ui: &mut egui::Ui, drawing: &Arc<Drawing>, theme: Theme, diagnostics: &[&Diagnostic]) -> Vec<Asked> {
         let mut asked = Vec::new();
         let Some(own) = drawing.block.as_deref() else { return asked };
+        self.unseen = 0;
         if ui.available_width() >= SIDE_BY_SIDE {
             ui.horizontal_top(|ui| {
                 let height = ui.available_height();

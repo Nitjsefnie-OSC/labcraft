@@ -1738,6 +1738,7 @@ impl Ide {
             let detached = view.detached.iter().filter_map(WindowShown::tab);
             view.opened.iter().cloned().chain(detached).any(|tab| file_of_opened(view, &tab) == Some(file))
         };
+        self.blocks.values_mut().for_each(block::BlockPane::drop_unseen);
         // Taken in every frame, so that what a field said in one frame never counts in the next.
         let inspector = kit_shell::inspector::take_typing(ctx);
         self.inspector_typing = inspector;
