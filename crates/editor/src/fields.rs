@@ -1060,8 +1060,7 @@ fn text_edit(
     };
     let output = styled(edit.interactive(!field.pending)).show(ui);
     let response = output.response;
-    // egui gives this range only in a frame where the field has the keyboard; in another, that of `output.state` has lost the
-    // selection.
+    // Not the range of `output.state`, which has lost the selection in a frame without the keyboard; `cursor_range` is `None` there.
     field.range = output.cursor_range.or(field.range);
     if front && (!field.focused || field.refocus || field.shut_out) {
         // With its filter at once: the arrows that choose a row, pressed on the next frame, must not move the focus onto
