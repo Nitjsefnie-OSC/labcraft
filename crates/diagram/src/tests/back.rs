@@ -118,6 +118,30 @@ fn a_wire_that_goes_back_a_little_passes_under_the_structure_that_it_leaves() {
     assert!(wrong.is_empty(), "{} routes:\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// The reader stands 16 or 32 above the loop, its left edge 8 or 16 left of the right edge of the loop: the short way is the mirror
+/// image of the one to a reader under it, and exact. It goes out 8 right of the loop; up to the one height that is 8 from both blocks
+/// (16 between them) or 16 from both (32); back to 8 left of the terminals of the reader, which reach 3 out of it; up to the
+/// input, 32 under the top of a block 40 high; and in.
+#[test]
+fn a_wire_that_goes_back_a_little_passes_above_the_structure_that_it_leaves() {
+    let text = function(LOOP, CLOSE);
+    let Edges { right, z, .. } = edges(&text);
+    let mut wrong = Vec::new();
+    for (gap, clear) in [(16, 8), (32, 16)] {
+        for offset in [8, 16] {
+            let above = (right - offset, CORNER.1 - gap - 40);
+            let points = route(&drawing_with_layout(&text, &entries(above, (right + 120, z))), "e", "err");
+            let (out, back, from) = (right + 8, above.0 - 11, points[0].1 / 100);
+            let (across, to) = (CORNER.1 - clear, above.1 + 32);
+            let short = [(right, from), (out, from), (out, across), (back, across), (back, to), (above.0, to)];
+            if points != short.map(|(x, y)| (100 * x, 100 * y)) {
+                wrong.push(format!("{offset} back, {gap} above ({right}, {}): {points:?}, not {short:?} in units", CORNER.1));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} routes:\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// To a reader under the left half of the structure, or to one that stands left of it, the wire runs over the nodes: 16 above
 /// the structure at least.
 #[test]
