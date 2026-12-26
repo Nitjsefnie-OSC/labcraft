@@ -177,7 +177,8 @@ fn canonicalize_layout(file: &mut File, ordered: bool, map: &SourceMap, names: &
         _ if !ordered => None,
         Decl::Function(function) => {
             let outputs: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
-            let mut nodes = nodes_of(&function.body, &outputs);
+            let (mut nodes, mut sized) = (HashSet::new(), HashSet::new());
+            add_nodes(&function.body, &outputs, &mut nodes, &mut sized);
             // Terminals of the frame, not nodes: an entry that names one is for `check` to judge (spec 11).
             let frame = function.signature.params.iter().map(|param| param.name).chain(function.signature.outputs.iter().map(|output| output.name));
             nodes.extend(frame.map(|name| (name, false)));
@@ -185,8 +186,6 @@ fn canonicalize_layout(file: &mut File, ordered: bool, map: &SourceMap, names: &
             let mut starts = nodes.clone();
             add_values(&function.body, &mut starts);
             let passed = function.signature.params.iter().filter(|param| param.element).map(|param| param.name).collect();
-            let mut sized = HashSet::new();
-            add_sized(&function.body, &outputs, &mut sized);
             let inputs = function.signature.params.iter().map(|param| param.name).collect();
             let elements = file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name).collect();
             Some(Known { nodes, starts, passed, sized, inputs, outputs, elements })
@@ -515,45 +514,39 @@ fn add_clauses(clauses: &[Clause], values: &mut HashSet<(Name, bool)>) {
     }
 }
 
-/// What the `layout` section can designate, in every body of the function (spec 11): a node by its label if it
+/// What the `layout` section can designate, in `body` and in every body inside it (spec 11): a node by its label if it
 /// has one, or else by the name of its line. Giving a value a new name creates no node, while a name given to a
 /// constant does (5.1). `fmt` reads one file, so it cannot tell `Verdict.Pass` from `step.low`: `check` judges those.
-fn nodes_of(body: &Body, outputs: &HashSet<Name>) -> HashSet<(Name, bool)> {
-    let mut nodes = HashSet::new();
-    add_nodes(body, outputs, &mut nodes);
-    nodes
-}
-
-/// The named constants that are a text or an array, in every body of the function. The elements of an array are not looked at:
-/// one file cannot tell the name of a constant from that of a wire, and `check` judges it.
-fn add_sized(body: &Body, outputs: &HashSet<Name>, sized: &mut HashSet<(Name, bool)>) {
+/// `sized` gets the named constants that are a text or an array. The elements of an array are not looked at: one file
+/// cannot tell the name of a constant from that of a wire, and `check` judges it.
+fn add_nodes(body: &Body, outputs: &HashSet<Name>, nodes: &mut HashSet<(Name, bool)>, sized: &mut HashSet<(Name, bool)>) {
+    // Only a line of the body of the function binds an output (R-2). In a body inside, a line of that name binds a value of its own (R-3).
+    let no_outputs = HashSet::new();
     for statement in &body.statements {
+        let node = node_of(statement, outputs);
+        nodes.extend(node);
         let StatementKind::Binding { value, .. } = &statement.kind else { continue };
         match value {
-            Rhs::Operand(Operand::Text(..) | Operand::Array(..) | Operand::Bracket(..)) => add_node(statement, outputs, sized),
+            Rhs::Operand(Operand::Text(..) | Operand::Array(..) | Operand::Bracket(..)) => sized.extend(node),
             Rhs::Operand(_) | Rhs::Call(_) | Rhs::Struct(_) => {}
             Rhs::Match(_) | Rhs::Handle(_) | Rhs::Events(_) => {
                 for arm in value.arms() {
-                    add_sized(&arm.body, outputs, sized);
+                    add_nodes(&arm.body, &no_outputs, nodes, sized);
                 }
             }
-            Rhs::For(structure) => add_sized(&structure.body, outputs, sized),
-            Rhs::Loop(structure) => add_sized(&structure.body, outputs, sized),
+            Rhs::For(structure) => add_nodes(&structure.body, &no_outputs, nodes, sized),
+            Rhs::Loop(structure) => add_nodes(&structure.body, &no_outputs, nodes, sized),
         }
     }
 }
 
-fn add_nodes(body: &Body, outputs: &HashSet<Name>, nodes: &mut HashSet<(Name, bool)>) {
-    for statement in &body.statements {
-        add_node(statement, outputs, nodes);
-    }
-}
-
-fn add_node(statement: &Statement, outputs: &HashSet<Name>, nodes: &mut HashSet<(Name, bool)>) {
+/// How `layout` designates the node of a line, by its name and whether it is a label; none for a line that is no node or has no name.
+/// `outputs`: the outputs that a line of its body can bind.
+fn node_of(statement: &Statement, outputs: &HashSet<Name>) -> Option<(Name, bool)> {
     let (first, value) = match &statement.kind {
         StatementKind::Binding { targets, value } => (first_name(targets), Some(value)),
         StatementKind::Call(_) => (None, None),
-        StatementKind::Gather(_, _) | StatementKind::Until(_) => return,
+        StatementKind::Gather(_, _) | StatementKind::Until(_) => return None,
     };
     // A line that binds an output, a carry or nothing is a terminal, whatever its value (R-4).
     let no_node = match value {
@@ -561,27 +554,10 @@ fn add_node(statement: &Statement, outputs: &HashSet<Name>, nodes: &mut HashSet<
         Some(Rhs::Operand(_)) => first.is_none_or(|name| outputs.contains(&name)),
         _ => false,
     };
-    if !no_node {
-        match (statement.label, first) {
-            (Some(label), _) => {
-                nodes.insert((label.name, true));
-            }
-            (None, Some(name)) => {
-                nodes.insert((name, false));
-            }
-            (None, None) => {}
-        }
+    if no_node {
+        return None;
     }
-    match value {
-        Some(value @ (Rhs::Match(_) | Rhs::Handle(_) | Rhs::Events(_))) => {
-            for arm in value.arms() {
-                add_nodes(&arm.body, outputs, nodes);
-            }
-        }
-        Some(Rhs::For(structure)) => add_nodes(&structure.body, outputs, nodes),
-        Some(Rhs::Loop(structure)) => add_nodes(&structure.body, outputs, nodes),
-        Some(Rhs::Call(_) | Rhs::Struct(_) | Rhs::Operand(_)) | None => {}
-    }
+    statement.label.map(|label| (label.name, true)).or(first.map(|name| (name, false)))
 }
 
 fn plain_point(point: &mut Point, names: &mut Interner) {
