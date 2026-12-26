@@ -2180,7 +2180,7 @@ pub(crate) fn stubbed_net_shapes(
             // From the next pill outward to its own, then on to the terminal.
             Some((outermost, next)) => cut_before(branch, outermost).zip(next).and_then(|(mut rest, next)| {
                 let tail = cut_at(&mut rest, stub.pill);
-                past.extend(cut_at(&mut rest, next).map(|points| Shape::Wire { points, style }));
+                past.extend(cut_at(&mut rest, next).filter(|_| false).map(|points| Shape::Wire { points, style }));
                 tail
             }),
         };
