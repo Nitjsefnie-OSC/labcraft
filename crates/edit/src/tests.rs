@@ -1719,6 +1719,38 @@ fn a_wire_to_an_output_keeps_its_end_when_a_node_of_its_name_gets_a_label() {
     }
 }
 
+/// Which entries follow which label is found once for the nodes that one command labels. This test guards against a timeout: 300 nodes `t`
+/// get a label beside 20,000 other entries to that name, and finding it again for each node takes far longer. It asserts no bound on the
+/// cost. The last node `t` gets none: canonical form would leave out the other entries if no node had their name.
+#[test]
+fn a_command_that_labels_many_nodes_of_one_name_beside_many_entries_is_linear() {
+    let (many, others) = (300, 20_000);
+    let label = |at: usize| if at == 0 { "#t".to_owned() } else { format!("#t{}", at + 1) };
+    let given = |at: usize, labelled: bool| labelled && at < many;
+    let others: String = (0..others).map(|at| format!("    wire x -> t.p{at:05} via (8, 8)\n")).collect();
+    let program = |labelled: bool| {
+        let end = |at: usize| if given(at, labelled) { label(at) } else { "t".to_owned() };
+        let nodes: String = (0..=many)
+            .map(|at| {
+                let line = if given(at, labelled) { format!("{}: t", label(at)) } else { "t".to_owned() };
+                format!(
+                    "    m{at:03} = match c {{\n        true => {{\n            w{at:03} = core.abs(x)\n            {line} = core.add(w{at:03}, 1)\n            \
+                     yield t\n        }}\n        false => yield x\n    }}\n"
+                )
+            })
+            .collect();
+        let mut views: Vec<String> = (0..many).filter(|_| labelled).map(|at| format!("    node {} view compact\n", label(at))).collect();
+        views.sort();
+        let wires: String = (0..=many).map(|at| format!("    wire w{at:03} -> {}.a via (8, 8)\n", end(at))).collect();
+        format!("use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n{nodes}    y = x\n}}\n\nlayout {{\n{}{wires}{others}}}\n", views.concat())
+    };
+    // The first `match` is on line 6, and each takes eight lines, the fourth of them that of its node `t`.
+    let lines: Vec<String> = (0..many).map(|at| format!("@{}", 9 + 8 * at)).collect();
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let edited = run_with(&program(false), viewing(&lines, Some(labcraft_graph::View::Compact)), vec![]).unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(edited.texts.get(FILE) == Some(&text(&program(true))), "an entry follows the label of another node, or none");
+}
+
 /// The node `y` of the line `NODE = …` of `body` gets the label `#y`: the text that this gives, and the one where the entry `wire {before}`
 /// says `wire {after}`.
 #[track_caller]

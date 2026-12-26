@@ -34,6 +34,16 @@ fn with_at(op: Op, at: Point) -> Op {
     }
 }
 
+/// Commands.md 6.7 and spec 11: `w` and the node `t` that reads it leave the arm, and the wire between them keeps its route, counted 8 further
+/// each way as `w` goes from (40, 80) to (48, 88). The node of the other arm is named `t` too, so the one moved gets a label, which that
+/// route follows.
+#[test]
+fn a_route_between_nodes_moved_follows_the_label_of_its_end() {
+    let before = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    y = match c {\n        true => {\n            w = core.abs(x)\n            t = core.add(w, 1)\n            yield t\n        }\n        false => {\n            u = core.abs(x)\n            t = core.mul(u, 2)\n            yield t\n        }\n    }\n}\n\nlayout {\n    node w at (40, 80)\n    wire w -> t.a via (104, 96)\n}\n";
+    let after = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    w = core.abs(x)\n    #t: t = core.add(w, 1)\n    y = match c {\n        true => yield t\n        false => {\n            u = core.abs(x)\n            t = core.mul(u, 2)\n            yield t\n        }\n    }\n}\n\nlayout {\n    node w at (48, 88)\n    wire w -> #t.a via (112, 104)\n}\n";
+    gives(before, with_at(reframe(&["w", "@9"], None, None), Point { x: 48, y: 88 }), after);
+}
+
 const ARM: &str = "use core
 
 fn f(x: f64, on: bool) -> (y: f64) {

@@ -12,7 +12,7 @@ use labcraft_types::Name;
 use crate::delete::{Reader, inside, label_readers, readers, sources};
 use crate::fragment::loop_only;
 use crate::frame::{Within, target};
-use crate::layout::{designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
+use crate::layout::{Labelled, designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, rename_in_layout, taken, taken_for_a_value};
 use crate::places::{Slot, operand, operand_mut, rename_read, slots, value_places};
@@ -518,7 +518,7 @@ pub(crate) fn reframe(
     }
 
     // The places: the first node on the grid of its new frame at `at`, the others as far as they were from it.
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     let mut names = Vec::with_capacity(moved.len());
     let mut new_locs = Vec::with_capacity(moved.len());
     for id in &moved {
@@ -535,7 +535,7 @@ pub(crate) fn reframe(
         }
         names.push(shown(edit, designated));
     }
-    for (loc, label) in &labelled {
+    for (loc, label) in &labelled.given {
         let before = new_locs.iter().position(|found| found == loc);
         if let Some(line) = before.and_then(|rank| locs.get(rank)).and_then(|old| edit.lines.get(old)) {
             edited.renamed.push(Renamed { file: edit.path.clone(), from: format!("@{line}"), to: label.clone() });

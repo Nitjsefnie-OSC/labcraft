@@ -807,6 +807,103 @@ fn a_new_label_takes_no_route_of_another_node_of_the_name() {
     gives(&before, label(10, "q"), &program("#q: ", "", "    wire j -> y.a via (8, 8)\n    wire k -> y via (16, 16)\n"));
 }
 
+/// Each arm of a function has a node `t` that reads its own `w`: `core.add(w, 1)` on line 9 and `second` on line 14. The entry
+/// `wire w -> {end}` follows a label of the second node, and no label of the first.
+#[track_caller]
+fn goes_with_the_second(second: &str, end: &str) {
+    let program = |labels: [&str; 2], end: &str| {
+        let [a, b] = labels;
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    y = match c {{\n        true => {{\n            w = core.abs(x)\n            \
+             {a}t = core.add(w, 1)\n            yield x\n        }}\n        false => {{\n            w = core.abs(1.0)\n            \
+             {b}t = {second}\n            yield x\n        }}\n    }}\n}}\n\nlayout {{\n    wire w -> {end} via (8, 8)\n}}\n"
+        )
+    };
+    let before = program(["", ""], end);
+    gives(&before, label(14, "q"), &program(["", "#q: "], &end.replacen('t', "#q", 1)));
+    gives(&before, label(9, "q"), &program(["#q: ", ""], end));
+}
+
+/// Spec 11: of the wires of `w` to the nodes `t`, an entry without an input designates the one that reaches an input without a name: a value
+/// of a variant, an element of an array, a selector, a duration, an `until`. A value of a variant is named by its place too.
+#[test]
+fn an_entry_without_an_input_follows_the_label_of_the_node_whose_input_has_no_name() {
+    let block = |head: &str, line: &str| format!("{head} {{\n                {line}\n            }}");
+    for second in [
+        "Reading.Value(w)".to_owned(),
+        "[1.0, w]".to_owned(),
+        block("match w", "_ => yield x"),
+        block("events", "timeout w => yield x"),
+        block("loop", "until w"),
+    ] {
+        goes_with_the_second(&second, "t");
+    }
+    goes_with_the_second("Reading.Value(w)", "t.0");
+}
+
+/// Spec 11: an input of a structure bears the name of the value that crosses its edge, and the order wire of a label gives it neither a name
+/// nor a place. `wire #s -> t.0` designates no wire, so it follows no label of the two nodes `t`.
+#[test]
+fn an_order_wire_enters_a_structure_at_no_place() {
+    let program = |label: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    #s: w = core.abs(x)\n    y = match c {{\n        true => {{\n            \
+             {label}t = for i in 0..3 {{\n                a = core.abs(x, after: #s)\n                last a\n            }}\n            \
+             yield t\n        }}\n        false => {{\n            t = core.abs(x, after: #s)\n            yield t\n        }}\n    }}\n}}\n\n\
+             layout {{\n    wire #s -> t.0 via (8, 8)\n}}\n"
+        )
+    };
+    gives(&program(""), label(9, "q"), &program("#q: "));
+}
+
+/// The judge of the table, with a record of each call that `resolved` is asked about, and of each that `callable` is.
+#[derive(Default)]
+struct AskedApart {
+    resolved: RefCell<Vec<String>>,
+    searched: RefCell<Vec<String>>,
+}
+
+impl Judge for AskedApart {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        self.searched.borrow_mut().push(call.to_owned());
+        Table.callable(file, call)
+    }
+    fn resolved(&self, file: &str, call: &str) -> Option<crate::Callable> {
+        self.resolved.borrow_mut().push(call.to_owned());
+        Table.resolved(file, call)
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<labcraft_types::Diagnostic> {
+        Table.errors(file, text)
+    }
+}
+
+/// A callee that the check does not know can cost a check of the project. When several nodes of one name read the value of an entry that
+/// names an input, a label asks once for each of their callees as the check resolves it, and searches for none.
+#[test]
+fn a_label_searches_for_no_callee() {
+    let arms: String = ["0", "1", "2", "_"]
+        .iter()
+        .zip(["lib.a", "core.add", "lib.b", "lib.a"])
+        .map(|(pattern, call)| {
+            format!("        {pattern} => {{\n            w = core.abs(x)\n            t = {call}(w)\n            yield t\n        }}\n")
+        })
+        .collect();
+    let before = super::text(&format!(
+        "use core\nuse lib\n\nfn f(x: f64, n: i32) -> (y: f64) {{\n    y = match n {{\n{arms}    }}\n}}\n\nlayout {{\n    wire w -> t.a via (8, 8)\n}}\n"
+    ));
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let judge = AskedApart::default();
+    // The node of the arm `1`: the first arm starts on line 8, and each takes five lines, the third of them that of its node.
+    let edited = apply(&files, &label(15, "q"), &judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = edited.texts.get(FILE).unwrap();
+    assert!(after.contains("            #q: t = core.add(w)\n") && after.contains("    wire w -> #q.a via (8, 8)\n"), "{after}");
+    assert_eq!(judge.searched.into_inner(), Vec::<String>::new());
+    let mut resolved = judge.resolved.into_inner();
+    resolved.sort();
+    assert_eq!(resolved, ["core.add", "lib.a", "lib.b"]);
+}
+
 #[test]
 fn set_label_refuses_a_line_without_a_node_or_a_label_taken() {
     assert_eq!(refused(TWO, label(1, "#a1"), "edit.unknown").parameter, Some("line"));

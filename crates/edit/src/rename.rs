@@ -5,11 +5,12 @@
 
 use std::collections::BTreeSet;
 
-use labcraft_graph::{Arg, Label, LayoutItem, LayoutKind, Operand, OrderRef, Rhs, StatementKind};
+use labcraft_graph::{Arg, Label, LayoutItem, LayoutKind, NodeRef, Operand, OrderRef, Rhs, StatementKind};
 use labcraft_types::Name;
 
 use crate::add::read_constant;
 use crate::bindings::OutputWires;
+use crate::layout::Labelled;
 use crate::model::Edit;
 use crate::names::{given, rename, taken};
 use crate::refs::{NodeName, find_nodes, nearest, node};
@@ -118,10 +119,11 @@ pub(crate) fn set_label(edit: &mut Edit, judge: &dyn Judge, line: u32, label: &s
             // The entries of `layout` that named the node by the name of its line name it by its label now (spec 11): a
             // node with a label is named by it.
             let line_name = scope::line_name(statement);
+            let routes = line_name.and_then(|line_name| Labelled::default().routes_to(edit, judge, loc, line_name));
             let statement = scope::statement_mut(edit.body_function_mut()?, loc).ok_or_else(|| EditError::internal("a node that went"))?;
             statement.label = Some(Label { id, name });
             if let Some(line_name) = line_name {
-                by_label(edit, judge, loc, line_name, name);
+                by_label(edit, judge, loc, (line_name, name), routes, true);
             }
         }
     }
@@ -129,36 +131,39 @@ pub(crate) fn set_label(edit: &mut Edit, judge: &dyn Judge, line: u32, label: &s
     Ok(())
 }
 
-/// The `node` and `frame … size` entries, and the ends of `wire` entries that end at the node, that name it by `line_name` name
-/// it by `label`; a wire that starts at a value keeps its value, and one that ends at an output of the function its end (spec 11).
-/// `loc` is the node. Of a value that goes to both, the output keeps the entry whose name its own line reads. The node takes an entry
-/// whose name it reads, if the label then names one wire and no other entry names that wire ([`OutputWires::takes`]).
-pub(crate) fn by_label(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, line_name: Name, label: Name) {
-    let Some(function) = edit.function() else { return };
-    let outputs = OutputWires::of(edit, judge, function, edit.file.layout.iter().flat_map(|layout| &layout.items));
-    let ends_here = |item: &LayoutItem| {
-        matches!(&item.kind, LayoutKind::Wire { from, to, .. }
-            if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to, Some(loc)))
+/// The entries of the node at `loc` that name it by the name of its line, `line_name`, name it by `label`: the ends of the `wire` entries
+/// `routes`, by their places in the section, and with `places` the `node` and `frame … size` entries. [`Labelled::routes_to`] gives `routes`
+/// when `layout` can mean several nodes by that name. Without `routes`, each `wire` entry to the name goes along, but one that ends at an
+/// output of the function (spec 11): of a value that goes to both, the output keeps the entry whose name its own line reads. The node
+/// takes an entry whose name it reads, if the label then names one wire and no other entry names that wire ([`OutputWires::takes`]).
+pub(crate) fn by_label(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, (line_name, label): (Name, Name), routes: Option<Vec<usize>>, places: bool) {
+    let routes = routes.unwrap_or_else(|| {
+        let Some(function) = edit.function() else { return Vec::new() };
+        let items = || edit.file.layout.iter().flat_map(|layout| &layout.items);
+        let outputs = OutputWires::of(edit, judge, function, items());
+        let ends_here = |item: &LayoutItem| {
+            matches!(&item.kind, LayoutKind::Wire { from, to, .. }
+                if !to.node.is_label && to.node.name == line_name && !outputs.takes(from, to, Some(loc)))
+        };
+        items().enumerate().filter(|(_, item)| ends_here(item)).map(|(index, _)| index).collect()
+    });
+    let Some(layout) = &mut edit.file.layout else { return };
+    let named_by_label = |node: &mut NodeRef| {
+        node.is_label = true;
+        node.name = label;
     };
-    let ends: Vec<bool> = edit.file.layout.iter().flat_map(|layout| &layout.items).map(ends_here).collect();
-    for (item, ends) in edit.file.layout.iter_mut().flat_map(|layout| &mut layout.items).zip(ends) {
-        match &mut item.kind {
-            LayoutKind::Frame { node: None, .. }
-            | LayoutKind::OpenWire { .. }
-            | LayoutKind::Terminal { .. }
-            | LayoutKind::Element { .. }
-            | LayoutKind::Container { .. } => {}
-            LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => {
-                if !node.is_label && node.name == line_name {
-                    node.is_label = true;
-                    node.name = label;
-                }
-            }
-            LayoutKind::Wire { to, .. } => {
-                if ends {
-                    to.node.is_label = true;
-                    to.node.name = label;
-                }
+    for index in routes {
+        if let Some(LayoutItem { kind: LayoutKind::Wire { to, .. }, .. }) = layout.items.get_mut(index) {
+            named_by_label(&mut to.node);
+        }
+    }
+    if places {
+        for item in &mut layout.items {
+            if let LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } = &mut item.kind
+                && !node.is_label
+                && node.name == line_name
+            {
+                named_by_label(node);
             }
         }
     }

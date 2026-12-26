@@ -1035,6 +1035,42 @@ fn a_route_to_a_node_of_a_name_of_two_arms_goes() {
     );
 }
 
+/// Commands.md 9.6 and spec 11: the node `d` of the function and that of an arm have one name, and each entry ends at the one that reads its
+/// value. The first is surrounded and gets a label. The wire of `x`, from outside, crosses the edge and loses its route, the one of `a`,
+/// surrounded too, keeps it, counted from the corner (40, 80), and the one into the node of the arm stays.
+#[test]
+fn a_route_to_one_of_two_nodes_goes_with_the_node_surrounded() {
+    let judge = Drawn(typed(&[]));
+    let program = |lines: &str, around: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n{lines}    m = match c {{\n        true => {{\n            \
+             k = core.abs(1.0)\n            d = core.mul(k, 2)\n            yield d\n        }}\n        false => yield x\n    }}\n{around}    \
+             y = m\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let around = |lines: &str| format!("    #match_node: _ = match ? {{\n        _ => {{\n{lines}        }}\n    }}\n");
+    let stays = "    wire k -> d.a via (24, 40)\n";
+    for (lines, nodes, entries, lines_after, entries_after) in [
+        (
+            "    d = core.add(x, 1)\n",
+            &["@6"][..],
+            format!("{stays}    wire x -> d.a via (8, 88)\n"),
+            "            #d: d = core.add(x, 1)\n",
+            format!("    node #d at (0, 0)\n    node #match_node at (40, 80)\n{stays}"),
+        ),
+        (
+            "    a = core.abs(x)\n    d = core.add(a, 1)\n",
+            &["a", "@7"],
+            format!("    wire a -> d.a via (120, 96)\n{stays}"),
+            "            a = core.abs(x)\n            d = core.add(a, 1)\n",
+            format!("    node #match_node at (40, 80)\n    node a at (0, 0)\n    wire a -> d.a via (80, 16)\n{stays}"),
+        ),
+    ] {
+        let op = with_selector(surround(StructureKind::Match, nodes), "?");
+        gives_with(&judge, &program(lines, "", &entries), op, &program("", &around(lines_after), &entries_after));
+    }
+}
+
 /// Spec 11: an input of a structure bears the name of the value that crosses its edge, `n.a`, and so the name that the value takes
 /// inside, also when a line of another arm, `n = v`, has the name of the structure. `a -> n` is the part inside, to the `collect`, or
 /// to the `yield` of a `match`. The input of a carry bears the name of the carry, `a` in `carry a = a`, which stays.

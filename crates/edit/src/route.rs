@@ -10,7 +10,7 @@ use labcraft_types::Name;
 
 use crate::add::coordinate;
 use crate::fragment::{self, Index};
-use crate::layout::{designate, value_of};
+use crate::layout::{Labelled, designate, value_of};
 use crate::model::Edit;
 use crate::refs::{self, NodeName};
 use crate::scope::{self, Loc};
@@ -386,9 +386,9 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         node_ref(edit, &node)
     } else {
         let loc = refs::node(edit, function, &NodeName::parse(&node), "wire")?;
-        let mut labelled = Vec::new();
+        let mut labelled = Labelled::default();
         let designation = designate(edit, judge, &loc, &mut labelled)?;
-        for (loc, label) in labelled {
+        for (loc, label) in labelled.given {
             if let Some(line) = edit.lines.get(&loc) {
                 edited.renamed.push(crate::Renamed { file: edit.path.clone(), from: format!("@{line}"), to: label });
             }

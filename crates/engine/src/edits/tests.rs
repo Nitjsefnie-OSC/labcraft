@@ -813,7 +813,7 @@ const ONE_MATCH: &str = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    y 
 
 /// Spec 11: a `wire` entry designates the one wire that matches it, whichever of the nodes of the name that wire ends at. A label given
 /// to a node takes the entries of the wires of that node and no others, whichever command gives the label, and a clean file stays clean.
-/// Each row gives two nodes of one name, the entries before, and the entries after a label on the node of each line.
+/// Each row gives a function where several lines have one name, the entries before, and the entries after a label on the node of each line.
 #[test]
 fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
     let mut wrong = Vec::new();
@@ -845,6 +845,13 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
             with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "w = core.neg(x); t = [w, 1.0]; yield w", ""),
             &["w -> t"],
             &[(9, &["w -> t"]), (14, &["w -> #t"])],
+        ),
+        (
+            "an array of an arm that has the name of an output, whose element has no name either",
+            "y",
+            with_two_arms(ARRAY_BESIDE.0, ARRAY_BESIDE.1, ARRAY_BESIDE.2, ARRAY_BESIDE.3),
+            &["k -> y"],
+            &[(9, &["k -> y"])],
         ),
         (
             "a second name of the value, given in the arm",
@@ -918,6 +925,30 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
             &[(10, &["a -> #t.s", "w -> #t.w", "w -> t.x"]), (18, &["a -> t.s", "w -> t.w", "w -> #t.x"])],
         ),
         (
+            "a loop, by the order wire that enters it and the one that starts at a label in it",
+            "t",
+            with_two_arms(
+                ONE_MATCH,
+                "#s: w = core.abs(x); t = for i in 0..3, carry s = 0.0 {;     a = core.neg(w, after: #s);     #inc: next s = core.add(a, s); }; yield t",
+                "t = core.neg(x); yield t",
+                "",
+            ),
+            &["#inc -> t.s", "#s -> t"],
+            &[(9, &["#inc -> #t.s", "#s -> #t"]), (16, &["#inc -> t.s", "#s -> t"])],
+        ),
+        (
+            "a selector by its place",
+            "t",
+            with_two_arms(
+                ONE_MATCH,
+                "w = core.lt(x, 1); t = match w {;     true => yield x;     false => yield 2.0; }; yield t",
+                "w = core.lt(x, 2); t = core.select(w, x, 1); yield t",
+                "",
+            ),
+            &["w -> t.0", "w -> t.condition"],
+            &[(9, &["w -> #t.0", "w -> t.condition"]), (17, &["w -> t.0", "w -> #t.condition"])],
+        ),
+        (
             "a unit that has the name of the value",
             "t",
             with_two_arms(ONE_MATCH, "s = core.abs(x); t = core.add(s, 1); yield t", "s = core.neg(x); t = core.with_unit(x, [s]); yield s", ""),
@@ -966,6 +997,18 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
             &["j -> y.a", "k -> y"],
             &[(10, &["j -> y.a", "k -> y"]), (15, &["j -> #y.a", "k -> y"])],
         ),
+        (
+            "an output that takes by its name the value that one node reads",
+            "y",
+            with_two_arms(
+                "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = core.abs(x)\n    n = match c {",
+                "k = m; y = core.neg(k); yield y",
+                "y = core.abs(x); yield y",
+                "    y = m\n",
+            ),
+            &["m -> y"],
+            &[(10, &["m -> y"]), (14, &["m -> y"])],
+        ),
     ] {
         for (line, after) in labels {
             for (id, params) in commands_that_label(*line, name) {
@@ -974,6 +1017,29 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
                     wrong.push(format!("{case}, {id} of @{line}: {found:?}"));
                 }
             }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What [`with_two_arms`] takes for two nodes `y` that read `k`, a call and an array, beside an output `y`.
+const ARRAY_BESIDE: (&str, &str, &str, &str) = (
+    "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    n = match c {",
+    "k = core.abs(x); y = core.add(k, 1); yield y",
+    "k = core.neg(x); y = [k, 1.0]; yield k",
+    "    y = n\n",
+);
+
+/// Canonical form leaves out an entry that names an array by its label when an output has the name of its line. The entry of the array goes
+/// with the label all the same: under the old name, it would designate the wire of the other node.
+#[test]
+fn a_label_of_an_array_that_has_the_name_of_an_output_keeps_no_entry() {
+    let program = with_two_arms(ARRAY_BESIDE.0, ARRAY_BESIDE.1, ARRAY_BESIDE.2, ARRAY_BESIDE.3);
+    let mut wrong = Vec::new();
+    for (id, params) in commands_that_label(14, "y") {
+        let found = routes_after(&program, &["k -> y"], id, params);
+        if found != (Vec::new(), Vec::new(), Vec::new()) {
+            wrong.push(format!("{id}: {found:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -1045,6 +1111,49 @@ fn the_route_into_a_node_that_shares_its_name_follows_the_label_of_a_command() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A route between two nodes that a command puts in another frame stays, counted from the corner of that frame (commands.md 6.7 and 9.6),
+/// and follows the label that the command gives to the node where it ends, whose name a node of the other arm has too.
+#[test]
+fn a_route_between_nodes_put_in_another_frame_follows_the_label() {
+    let surround = json!({ "file": "f.lcf", "kind": "for", "over": "0..3", "nodes": ["w", "@9"] });
+    let reframe = json!({ "file": "f.lcf", "nodes": ["w", "@9"], "at": [48, 88] });
+    let mut wrong = Vec::new();
+    for (id, params, given) in [("structure.surround", surround, "x"), ("node.reframe", reframe, "t")] {
+        let first = format!("w = core.abs(x); t = core.add(w, 1); yield {given}");
+        let program = with_two_arms(ONE_MATCH, &first, "t = core.neg(x); yield t", "");
+        let (before, wires, after) = routes_after(&program, &["w -> t.a"], id, params);
+        let kept = matches!(wires.as_slice(), [one] if one.starts_with("    wire w -> #t.a via ("));
+        if !before.is_empty() || !kept || !after.is_empty() {
+            wrong.push(format!("{id}: {before:?}, {wires:?}, {after:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A label asks for the callee of a call as the check resolves it. This test guards against a timeout: each arm calls a function of its own
+/// in a library that the file does not use, and a search for such a function checks the project with that library. It asserts no bound
+/// on the cost.
+#[test]
+fn a_label_beside_many_calls_that_nothing_resolves_is_linear() {
+    let many = 1_000;
+    let arms: String = (0..many)
+        .map(|at| {
+            let pattern = if at + 1 == many { "_".to_owned() } else { at.to_string() };
+            format!("        {pattern} => {{\n            w = core.abs(x)\n            t = far.f{at}(w)\n            yield t\n        }}\n")
+        })
+        .collect();
+    let entries: String = (0..many).map(|at| format!("    wire w -> t.a{at:04} via (8, 8)\n")).collect();
+    let before =
+        format!("labcraft 1\n\nuse core\n\nfn f(x: f64, n: i32) -> (y: f64) {{\n    y = match n {{\n{arms}    }}\n}}\n\nlayout {{\n{entries}}}\n");
+    for (id, params) in commands_that_label(9, "t").into_iter().take(2) {
+        let (mut session, memory) = session();
+        memory.put("/p/f.lcf", before.as_str());
+        ok(&mut session, id, params);
+        let after = text(&memory, "/p/f.lcf");
+        assert!(after.contains("            #t: t = far.f0(w)\n") && after.matches("    wire w -> t.a").count() == many, "{id}");
+    }
 }
 
 /// The wires of `file` with `text` in its place, as the window would draw them: what `edit` asks the session.

@@ -1,22 +1,25 @@
 //! What each name of a function reads where it stands (spec R-2, R-3), and the values that are one wire, since a line `x = y`
 //! gives the wire of `y` a second name (spec 5.1, 11). From these, the `wire` entries of `layout` that end at an output, not at a
-//! node of its name.
+//! node of its name, and, where several nodes have one name, the node at which each entry ends.
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-use labcraft_graph::{Arg, Function, Id, LayoutItem, LayoutKind, Operand, OrderRef, Rhs, Statement, StatementKind, Target, Terminal, TerminalRef};
+use labcraft_graph::{
+    Arg, Function, Id, LayoutItem, LayoutKind, NodeRef, Operand, OrderRef, Rhs, Statement, StatementKind, Target, Terminal, TerminalRef,
+};
 use labcraft_types::Name;
 
-use crate::constant::args_that_fill;
-use crate::delete::sources;
+use crate::constant::{args_among, args_that_fill};
+use crate::delete::{inside, sources};
 use crate::fragment::read_names;
-use crate::model::Edit;
+use crate::model::{Edit, Inputs};
 use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
-use crate::wire::names_in;
-use crate::{Input, Judge};
+use crate::wire::{edit_node_text, input_at, input_name, names_in};
+use crate::{Input, Judge, Kind};
 
 /// The values of a function ([`scope::values`]), each known by its index among them.
 pub(crate) struct Bindings {
@@ -111,7 +114,9 @@ enum NodeInput {
     Next(Name),
     /// Where a value from outside a structure crosses its edge, whatever reads it inside.
     Edge,
-    /// Without a name: the selector and the durations, or what the body of this index gives by its `yield`, `collect`, `last` or `until`.
+    /// Without a name or a place: the duration of a `timeout`, or the wire of a label where it crosses the edge of a structure.
+    Nameless,
+    /// Without a name: the selector, which is at place 0, or what the body of this index gives by its `yield`, `collect`, `last` or `until`.
     Unnamed(Option<usize>),
 }
 
@@ -144,7 +149,8 @@ fn names_read(edit: &Edit, statement: &Statement, loc: &Loc) -> Vec<Read> {
         let input = match (next, slot) {
             (Some(carry), _) => NodeInput::Next(carry),
             (None, Slot::End(clause)) => NodeInput::Slot(Slot::Source(clause)),
-            (None, Slot::Selector | Slot::Duration(_)) => NodeInput::Unnamed(None),
+            (None, Slot::Selector) => NodeInput::Unnamed(None),
+            (None, Slot::Duration(_)) => NodeInput::Nameless,
             (None, Slot::Yield { arm, .. }) => NodeInput::Unnamed(Some(arm)),
             (None, Slot::Collect | Slot::Until) => NodeInput::Unnamed(loc.body.last().map(|step| step.sub)),
             (None, _) => NodeInput::Slot(slot),
@@ -166,6 +172,28 @@ fn names_read(edit: &Edit, statement: &Statement, loc: &Loc) -> Vec<Read> {
     found
 }
 
+/// The labels from which a wire reaches a statement: those that its `after:` names, and its own when its output goes to `next x` (spec 11).
+fn labels_read(statement: &Statement) -> Vec<(Name, NodeInput)> {
+    let mut found = Vec::new();
+    for arg in args(statement).into_iter().flatten() {
+        if let Arg::After { refs, .. } = arg {
+            found.extend(refs.iter().filter_map(|reference| match reference {
+                OrderRef::Label(label) => Some((label.name, NodeInput::After)),
+                OrderRef::Value(_) => None,
+            }));
+        }
+    }
+    if let (Some(label), StatementKind::Binding { targets, value }) = (statement.label, &statement.kind)
+        && !matches!(value, Rhs::Operand(_))
+    {
+        found.extend(targets.iter().filter_map(|target| match target {
+            Target::Next(_, carry) => Some((label.name, NodeInput::Next(*carry))),
+            Target::Name(..) | Target::Skip(_) => None,
+        }));
+    }
+    found
+}
+
 /// Which `wire` entries end at an output of the function that has the name of a node too. The wires of the outputs are found once, for
 /// the first entry that needs them, and what a node reads once, for the first entry that asks about that node. What is found for a pair of
 /// names, or for a name and a node, is kept, so that many entries stay near linear.
@@ -182,6 +210,23 @@ pub(crate) struct OutputWires<'e> {
     /// Whether a value, by its name, is on the wire of an output.
     on_the_wire: RefCell<HashMap<(Name, Name), bool>>,
     nodes: RefCell<HashMap<Loc, NodeReads<'e>>>,
+    /// By the text of its call; none for a callee that the check does not resolve. The judge is asked once for each.
+    callees: RefCell<HashMap<String, Option<Rc<Callee>>>>,
+    /// The arguments of each call, by the id of its statement.
+    arguments: RefCell<HashMap<Id, Rc<[Argument]>>>,
+}
+
+struct Callee {
+    kind: Kind,
+    inputs: Inputs,
+}
+
+/// An argument of a call.
+struct Argument {
+    /// Whether it reads no value, whatever value has its name (R-1, R-5).
+    no_value: bool,
+    /// The input that it fills, as an entry writes it: `b`, `0`, `parts.2`. None when only an unknown callee tells.
+    input: Option<String>,
 }
 
 struct Found {
@@ -194,6 +239,8 @@ struct Found {
     given: HashMap<Name, Given>,
     /// The elements that an argument can name alone: those of the panel and the element parameters (spec 10.1).
     elements: HashSet<Name>,
+    /// The order wire that starts at each label, known by an index past those of the values, and how deep the body of the label is.
+    labels: HashMap<Name, (usize, usize)>,
 }
 
 /// What an output takes.
@@ -270,7 +317,27 @@ impl<'e> OutputWires<'e> {
             wires_with_terminal: OnceCell::new(),
             on_the_wire: RefCell::default(),
             nodes: RefCell::default(),
+            callees: RefCell::default(),
+            arguments: RefCell::default(),
         }
+    }
+
+    /// The nodes of `nodes`, all those that an entry can mean by their one name, for the entries that end at one of them.
+    pub fn namesakes<'n>(&self, nodes: &'n [Loc]) -> Namesakes<'_, 'e, 'n> {
+        let lines: Vec<Option<&'e Statement>> = nodes.iter().map(|node| scope::statement(self.function, node)).collect();
+        let name = lines.first().copied().flatten().and_then(scope::line_name);
+        let named_as_an_output = name.is_some_and(|name| self.outputs.contains(&name));
+        // A line of the body of the function that only holds an operand gives the output of its name, and is no node (R-4). In an arm, the
+        // same line is one, which `check` counts.
+        let reads_an_operand = |node: &Loc| !named_as_an_output || !node.body.is_empty();
+        let reads: Vec<NodeReads<'e>> = nodes.iter().map(|node| self.node_reads(node, reads_an_operand(node))).collect();
+        let mut readers: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (at, node) in reads.iter().enumerate() {
+            for wire in node.wires.keys() {
+                readers.entry(*wire).or_default().push(at);
+            }
+        }
+        Namesakes { outputs: self, nodes, lines, reads, readers, reached: HashMap::new() }
     }
 
     /// Whether the entry `from -> to` ends at the output of the function that has the name of `to`, not at `node`, a line of that name.
@@ -313,11 +380,10 @@ impl<'e> OutputWires<'e> {
     /// The nodes of `nodes`, all of one name, that read each name: where an entry of that name can end, when [`OutputWires::takes_by_name`]
     /// does not say. Each node is walked once, and the judge is not asked, so [`OutputWires::takes`] still decides for each node.
     pub fn readers<'n>(&self, nodes: &[&'n Loc]) -> HashMap<Name, Vec<&'n Loc>> {
-        let found = self.found();
         let mut known = self.nodes.borrow_mut();
         let mut readers: HashMap<Name, Vec<&Loc>> = HashMap::new();
         for &node in nodes {
-            let reads = known.entry(node.clone()).or_insert_with_key(|node| found.node_reads(self.edit, self.function, node));
+            let reads = known.entry(node.clone()).or_insert_with_key(|node| self.node_reads(node, false));
             for name in &reads.names {
                 readers.entry(*name).or_default().push(node);
             }
@@ -329,6 +395,46 @@ impl<'e> OutputWires<'e> {
         self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs))
     }
 
+    fn node_reads(&self, node: &Loc, reads_an_operand: bool) -> NodeReads<'e> {
+        self.found().node_reads(self.edit, self.function, node, reads_an_operand)
+    }
+
+    /// The arguments of the call of `statement`, none for another line. The judge is asked for its callee as the check resolves it: a
+    /// search for a callee that the check does not know can cost a check of the project.
+    fn arguments(&self, statement: &Statement) -> Rc<[Argument]> {
+        if let Some(known) = self.arguments.borrow().get(&statement.id) {
+            return Rc::clone(known);
+        }
+        let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { return Rc::from([]) };
+        let ask = |text: &String| {
+            let callable = self.judge.resolved(&self.edit.path, text)?;
+            Some(Rc::new(Callee { kind: callable.kind, inputs: Inputs::of(callable.inputs) }))
+        };
+        let callee = self.callees.borrow_mut().entry(edit_node_text(self.edit, call)).or_insert_with_key(ask).clone();
+        let non_values = callee.as_ref().map(|callee| args_among(self.edit, call, &callee.inputs, Input::takes_no_value)).unwrap_or_default();
+        let variadic_at = callee.as_ref().and_then(|callee| callee.inputs.list.iter().position(|input| input.variadic));
+        let mut position = 0;
+        let argument = |(index, arg): (usize, &Arg)| {
+            let input = match arg {
+                Arg::Value { name: Some(name), .. } => Some(self.edit.text(*name).to_owned()),
+                Arg::Value { name: None, .. } => {
+                    position += 1;
+                    callee.as_ref().and_then(|callee| input_at(callee.kind, &callee.inputs.list, variadic_at, position - 1))
+                }
+                Arg::After { .. } => None,
+            };
+            Argument { no_value: non_values.contains(&index), input }
+        };
+        let found: Rc<[Argument]> = call.args.iter().enumerate().map(argument).collect();
+        self.arguments.borrow_mut().insert(statement.id, Rc::clone(&found));
+        found
+    }
+
+    /// Whether what `read` reads is a value, not a unit, a category or an element of its name.
+    fn is_value(&self, read: &WireRead<'_>) -> bool {
+        !read.asked.is_some_and(|(call, index)| self.arguments(call).get(index).is_some_and(|argument| argument.no_value))
+    }
+
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):
     /// the node reads the value by that name, no entry with a terminal takes that wire to a node of the name, and the value reaches one
     /// input of the node in all, or exactly one without a name. Beside such an entry with a terminal, two entries could name one wire
@@ -337,7 +443,7 @@ impl<'e> OutputWires<'e> {
         let Some(wires) = found.named.get(&value) else { return false };
         let with_terminal = self.wires_with_terminal(found).get(&output);
         let mut nodes = self.nodes.borrow_mut();
-        let node = nodes.entry(node.clone()).or_insert_with_key(|node| found.node_reads(self.edit, self.function, node));
+        let node = nodes.entry(node.clone()).or_insert_with_key(|node| self.node_reads(node, false));
         if !node.names.contains(&value) {
             return false;
         }
@@ -352,7 +458,7 @@ impl<'e> OutputWires<'e> {
         };
         let named_already = with_terminal.is_some_and(|named| read.iter().any(|wire| named.contains(wire)));
         let ends = !named_already && {
-            let taken: Vec<&Taken> = read.iter().filter_map(|wire| node.wires.get(wire)).map(|wire| wire.taken(self.edit, self.judge)).collect();
+            let taken: Vec<&Taken> = read.iter().filter_map(|wire| node.wires.get(wire)).map(|wire| wire.taken(self)).collect();
             let named: usize = taken.iter().map(|wire| wire.named).sum();
             let unnamed: usize = taken.iter().map(|wire| wire.unnamed).sum();
             taken.iter().any(|wire| wire.names.contains(&value)) && (unnamed == 1 || (unnamed == 0 && named == 1))
@@ -378,22 +484,201 @@ impl<'e> OutputWires<'e> {
 }
 
 impl WireReads<'_> {
-    fn taken(&self, edit: &Edit, judge: &dyn Judge) -> &Taken {
+    fn taken(&self, outputs: &OutputWires<'_>) -> &Taken {
         self.taken.get_or_init(|| {
-            let mut non_values: HashMap<Id, HashSet<usize>> = HashMap::new();
             let (mut names, mut inputs) = (HashSet::new(), HashSet::new());
-            for read in &self.reads {
-                if let Some((call, index)) = read.asked
-                    && non_values.entry(call.id).or_insert_with(|| args_that_fill(edit, judge, call, Input::takes_no_value)).contains(&index)
-                {
-                    continue;
-                }
+            for read in self.reads.iter().filter(|read| outputs.is_value(read)) {
                 names.insert(read.name);
                 inputs.insert(read.input);
             }
-            let unnamed = inputs.iter().filter(|input| matches!(input, NodeInput::Unnamed(_))).count();
+            let unnamed = inputs.iter().filter(|input| matches!(input, NodeInput::Nameless | NodeInput::Unnamed(_))).count();
             Taken { names, named: inputs.len() - unnamed, unnamed }
         })
+    }
+}
+
+/// The nodes that an entry can mean by one name, and which of them each entry ends at, read as `check` reads it (spec 11): it counts the
+/// wires of all these nodes for one entry, so no node can be asked alone.
+pub(crate) struct Namesakes<'o, 'e, 'n> {
+    outputs: &'o OutputWires<'e>,
+    /// The nodes in order, an outer one before those inside it, with the line of each and what it reads.
+    nodes: &'n [Loc],
+    lines: Vec<Option<&'e Statement>>,
+    reads: Vec<NodeReads<'e>>,
+    /// The nodes that each wire reaches, by their places in `nodes`.
+    readers: HashMap<usize, Vec<usize>>,
+    /// By the name where an entry starts, and whether it is a label.
+    reached: HashMap<(Name, bool), Rc<Reached>>,
+}
+
+/// Where the wires of one name reach the nodes.
+struct Reached {
+    /// The only node that they reach.
+    alone: Option<usize>,
+    /// Each wire with each node that it reaches.
+    ends: Vec<(usize, usize)>,
+    /// The inputs without a name that they reach.
+    unnamed: OnceCell<Matches>,
+    inputs: OnceCell<NamedInputs>,
+}
+
+/// The inputs that the wires of one name reach, for an entry that names one.
+#[derive(Default)]
+struct NamedInputs {
+    /// By what an entry writes after the node.
+    by_text: HashMap<String, Matches>,
+    /// By the wire that crosses the edge of a structure there: each of its names names that input.
+    crossed: HashMap<usize, Matches>,
+}
+
+/// How many wires match an entry, and the node where the last one ends.
+#[derive(Clone, Copy, Default)]
+struct Matches {
+    count: usize,
+    node: usize,
+}
+
+impl Matches {
+    fn add(&mut self, count: usize, node: usize) {
+        if count > 0 {
+            *self = Matches { count: self.count + count, node };
+        }
+    }
+
+    fn only(self) -> Option<usize> {
+        (self.count == 1).then_some(self.node)
+    }
+}
+
+impl<'n> Namesakes<'_, '_, 'n> {
+    /// The node where the entry `from -> to` ends. None when it designates no wire to these nodes, or several, or the wire to the output of
+    /// their name ([`OutputWires::takes`]). An entry whose value only one node reads ends there, whatever input it names.
+    pub fn end(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<&'n Loc> {
+        if from.terminal.is_some() {
+            return None;
+        }
+        let start = (from.node.name, from.node.is_label);
+        let reached = match self.reached.get(&start) {
+            Some(known) => Rc::clone(known),
+            None => {
+                let found = Rc::new(self.starting_at(&from.node));
+                self.reached.insert(start, Rc::clone(&found));
+                found
+            }
+        };
+        let at = match (reached.alone, to.terminal) {
+            (Some(at), _) => at,
+            (None, Some(terminal)) => self.at_input(&reached, terminal)?,
+            // The wire goes to the output of that name too, by an input without a name. Beside the output, a node counts as one with the nodes
+            // inside it, which the wire reaches across the edge of the outer node.
+            (None, None) if self.outputs.takes_by_name(from, to).is_none() => self.around(&reached.ends)?,
+            (None, None) => reached.unnamed.get_or_init(|| self.unnamed_inputs(&reached.ends)).only()?,
+        };
+        self.nodes.get(at).filter(|node| !self.outputs.takes(from, to, Some(*node)))
+    }
+
+    /// Where the wires that `from` names go.
+    fn starting_at(&self, from: &NodeRef) -> Reached {
+        let found = self.outputs.found();
+        let wires: Vec<usize> = match from.is_label {
+            true => found.labels.get(&from.name).map(|(wire, _)| *wire).into_iter().collect(),
+            false => found.named.get(&from.name).into_iter().flatten().copied().collect(),
+        };
+        let nodes = |wire: usize| self.readers.get(&wire).into_iter().flatten().map(move |at| (wire, *at));
+        let mut ends: Vec<(usize, usize)> = wires.into_iter().flat_map(nodes).collect();
+        let several = |ends: &[(usize, usize)]| ends.windows(2).any(|pair| matches!(pair, [(_, a), (_, b)] if a != b));
+        // The judge is asked about the units only when they can matter.
+        if several(&ends) {
+            ends.retain(|(wire, at)| self.values(*wire, *at).next().is_some());
+        }
+        let alone = ends.first().filter(|_| !several(&ends)).map(|(_, at)| *at);
+        Reached { alone, ends, unnamed: OnceCell::new(), inputs: OnceCell::new() }
+    }
+
+    /// How the node `at` reads `wire`, a unit, a category or an element of its name left out.
+    fn values(&self, wire: usize, at: usize) -> impl Iterator<Item = &WireRead<'_>> {
+        let reads = self.reads.get(at).and_then(|node| node.wires.get(&wire)).map(|wire| wire.reads.as_slice()).unwrap_or_default();
+        reads.iter().filter(move |read| self.outputs.is_value(read))
+    }
+
+    /// The node that holds all the others among `ends`.
+    fn around(&self, ends: &[(usize, usize)]) -> Option<usize> {
+        let outer = ends.iter().map(|(_, at)| *at).min()?;
+        let node = self.nodes.get(outer)?;
+        ends.iter().all(|(_, at)| self.nodes.get(*at).is_some_and(|other| inside(other, node))).then_some(outer)
+    }
+
+    fn unnamed_inputs(&self, ends: &[(usize, usize)]) -> Matches {
+        let mut found = Matches::default();
+        for &(wire, at) in ends {
+            let inputs: HashSet<NodeInput> = self.values(wire, at).filter_map(|read| self.without_a_name(at, read.input)).collect();
+            found.add(inputs.len(), at);
+        }
+        found
+    }
+
+    /// `input` if it has no name. The places of the elements of an array, or of the values of a variant, count as one (spec 11).
+    fn without_a_name(&self, at: usize, input: NodeInput) -> Option<NodeInput> {
+        match input {
+            NodeInput::Nameless | NodeInput::Unnamed(_) | NodeInput::Slot(Slot::Value) => Some(input),
+            NodeInput::Slot(Slot::Element(_)) => Some(NodeInput::Slot(Slot::Element(0))),
+            NodeInput::Slot(Slot::Arg(_)) => {
+                let numbered = self.written(at, input).is_some_and(|text| Terminal::place_of(&text).is_some());
+                numbered.then_some(NodeInput::Slot(Slot::Arg(0)))
+            }
+            NodeInput::Slot(_) | NodeInput::After | NodeInput::Source(_) | NodeInput::Next(_) | NodeInput::Edge => None,
+        }
+    }
+
+    fn at_input(&self, reached: &Reached, terminal: Terminal) -> Option<usize> {
+        let inputs = reached.inputs.get_or_init(|| self.named_inputs(&reached.ends));
+        let names = &self.outputs.edit.names;
+        let mut found = inputs.by_text.get(&terminal.text(names)).copied().unwrap_or_default();
+        if let Some(wires) = terminal.name().and_then(|name| self.outputs.found().named.get(&name)) {
+            // Through the shorter list, as in `OutputWires::ends_at`.
+            let crossed: Vec<Matches> = if wires.len() < inputs.crossed.len() {
+                wires.iter().filter_map(|wire| inputs.crossed.get(wire).copied()).collect()
+            } else {
+                inputs.crossed.iter().filter(|(wire, _)| wires.contains(wire)).map(|(_, matches)| *matches).collect()
+            };
+            crossed.into_iter().for_each(|matches| found.add(matches.count, matches.node));
+        }
+        found.only()
+    }
+
+    fn named_inputs(&self, ends: &[(usize, usize)]) -> NamedInputs {
+        let mut found = NamedInputs::default();
+        for &(wire, at) in ends {
+            let mut texts: HashSet<String> = HashSet::new();
+            let mut crosses = false;
+            for read in self.values(wire, at) {
+                crosses |= read.input == NodeInput::Edge;
+                let Some(text) = self.written(at, read.input) else { continue };
+                // The parameter alone names a value of a variadic one too.
+                texts.extend(text.rsplit_once('.').map(|(param, _)| param.to_owned()));
+                texts.insert(text);
+            }
+            for text in texts {
+                found.by_text.entry(text).or_default().add(1, at);
+            }
+            if crosses {
+                found.crossed.entry(wire).or_default().add(1, at);
+            }
+        }
+        found
+    }
+
+    /// The input `input` of the node `at`, as an entry writes it after the node.
+    fn written(&self, at: usize, input: NodeInput) -> Option<String> {
+        let line = self.lines.get(at).copied().flatten()?;
+        match input {
+            NodeInput::Slot(Slot::Arg(index)) => self.outputs.arguments(line).get(index)?.input.clone(),
+            NodeInput::Slot(slot) => input_name(self.outputs.edit, self.outputs.judge, line, slot),
+            NodeInput::After => Some("after".to_owned()),
+            NodeInput::Source(name) | NodeInput::Next(name) => Some(self.outputs.edit.text(name).to_owned()),
+            NodeInput::Unnamed(None) => Some("0".to_owned()),
+            NodeInput::Nameless | NodeInput::Unnamed(Some(_)) | NodeInput::Edge => None,
+        }
     }
 }
 
@@ -429,16 +714,19 @@ impl Found {
         }
         let parameters = function.signature.params.iter().filter(|param| param.element).map(|param| param.name);
         let elements = edit.file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name).chain(parameters).collect();
-        Found { bindings, wires, named, given, elements }
+        let depths = scope::labels(function).into_iter().map(|(label, loc)| (label, loc.body.len()));
+        let labels = (bindings.values.len()..).zip(depths).map(|(wire, (label, depth))| (label, (wire, depth))).collect();
+        Found { bindings, wires, named, given, elements, labels }
     }
 
-    /// What `node` reads, in one walk of its line and of what it holds; nothing for a line that only holds an operand: canonical form
-    /// keeps no entry that ends at the label of a line `y = [k, 1.0]` when an output is named `y`.
-    fn node_reads<'f>(&self, edit: &Edit, function: &'f Function, node: &Loc) -> NodeReads<'f> {
+    /// What `node` reads, in one walk of its line and of what it holds. With `reads_an_operand` false, as [`OutputWires::takes`] asks, a
+    /// line that only holds an operand reads nothing: canonical form keeps no entry that ends at the label of a line `y = [k, 1.0]` when an
+    /// output is named `y`.
+    fn node_reads<'f>(&self, edit: &Edit, function: &'f Function, node: &Loc, reads_an_operand: bool) -> NodeReads<'f> {
         let mut found = NodeReads::default();
         let line = scope::statement(function, node);
         let mut pending: Vec<(Loc, &Statement)> = line
-            .filter(|line| !matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(_), .. }))
+            .filter(|line| reads_an_operand || !matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(_), .. }))
             .map(|line| (node.clone(), line))
             .into_iter()
             .collect();
@@ -465,6 +753,15 @@ impl Found {
                 for input in inputs.into_iter().flatten() {
                     found.names.insert(read.name);
                     found.wires.entry(*wire).or_default().reads.push(WireRead { name: read.name, input, asked });
+                }
+            }
+            for (label, input) in labels_read(statement) {
+                let Some(&(wire, home)) = self.labels.get(&label) else { continue };
+                let at_node = loc.body.len() == depth || (matches!(input, NodeInput::Next(_)) && loc.body.len() == depth + 1);
+                // An input of a structure bears the name of the value that crosses its edge, and a label gives it none (spec 11).
+                let crosses = loc.body.len() > depth && home <= depth;
+                for input in [at_node.then_some(input), crosses.then_some(NodeInput::Nameless)].into_iter().flatten() {
+                    found.wires.entry(wire).or_default().reads.push(WireRead { name: label, input, asked: None });
                 }
             }
         }

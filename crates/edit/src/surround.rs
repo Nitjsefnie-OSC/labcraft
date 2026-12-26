@@ -13,11 +13,11 @@ use labcraft_graph::{
 };
 use labcraft_types::Name;
 
-use crate::bindings::{Bindings, OutputWires};
+use crate::bindings::{Bindings, Namesakes, OutputWires};
 use crate::delete::{inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
-use crate::layout::{Designation, Look, designate, designate_new, designation, pick_place, point_of, shown};
+use crate::layout::{Designation, Labelled, Look, designate, designate_new, designation, pick_place, point_of, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename, taken_for_a_value};
 use crate::places::{Slot, operand_mut, rename_read, value_places, value_slots};
@@ -156,20 +156,22 @@ impl<'a> Nodes<'a> {
 
 /// The nodes of the name of an end, those surrounded, or inside one, apart from the others, and where the entries to that name end, found
 /// once for all the entries of the same value and the same input.
-struct Ends<'a> {
+struct Ends<'a, 'o, 'e> {
     inside: Nodes<'a>,
     outside: Nodes<'a>,
+    /// All of them, found for the first entry whose end depends on what the nodes of both sides read.
+    both: Option<Namesakes<'o, 'e, 'a>>,
     known: HashMap<(bool, Name, Option<Terminal>), End<'a>>,
 }
 
-impl<'a> Ends<'a> {
-    fn of(before: &Before<'a>, name: (bool, Name)) -> Ends<'a> {
+impl<'a, 'o, 'e> Ends<'a, 'o, 'e> {
+    fn of(before: &Before<'a>, name: (bool, Name)) -> Ends<'a, 'o, 'e> {
         let (inside, outside) = before.entries_of.get(&name).into_iter().flatten().partition(|loc| (before.in_selection)(loc));
         let nodes = |nodes| Nodes { nodes, readers: OnceCell::new() };
-        Ends { inside: nodes(inside), outside: nodes(outside), known: HashMap::new() }
+        Ends { inside: nodes(inside), outside: nodes(outside), both: None, known: HashMap::new() }
     }
 
-    fn end(&mut self, before: &Before<'a>, outputs: &OutputWires<'_>, from: &TerminalRef, to: &TerminalRef) -> End<'a> {
+    fn end(&mut self, before: &Before<'a>, outputs: &'o OutputWires<'e>, from: &TerminalRef, to: &TerminalRef) -> End<'a> {
         let entry = (from.node.is_label, from.node.name, to.terminal);
         if let Some(known) = self.known.get(&entry) {
             return *known;
@@ -182,7 +184,10 @@ impl<'a> Ends<'a> {
             Some(false) => match (self.inside.nodes.as_slice(), self.outside.nodes.as_slice()) {
                 ([one], []) | ([], [one]) => End::Node(one),
                 ([_, ..], []) => End::Inside,
-                _ => End::Elsewhere,
+                _ => {
+                    let nodes = before.entries_of.get(&(to.node.is_label, to.node.name)).map(Vec::as_slice).unwrap_or_default();
+                    self.both.get_or_insert_with(|| outputs.namesakes(nodes)).end(from, to).map_or(End::Elsewhere, End::Node)
+                }
             },
             None => {
                 let mut inside = self.inside.ends(outputs, from, to);
@@ -193,7 +198,7 @@ impl<'a> Ends<'a> {
                         [node] => End::Node(node),
                         _ => End::Elsewhere,
                     },
-                    // The nodes outside are asked about only here, since a question to the judge can cost a check of the project.
+                    // The nodes outside are asked about only here, where they can matter.
                     _ if self.outside.ends(outputs, from, to).next().is_some() => End::Elsewhere,
                     // The route to one of several nodes is kept in the frame that the nodes surrounded leave, and not deeper.
                     (Some(node), None) if !of_several || node.body == before.frame => End::Node(node),
@@ -642,7 +647,7 @@ pub(crate) fn surround(
     };
     // The entries counted in the new frame: they move together when the structure does and its nodes must not.
     let mut held = rewrite_layout(edit, judge, &before, &entries, corner)?;
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     let nodes_now = fragment::index(edit.body_function()?);
     for (rank, at, look) in &placed {
         let loc = Loc { body: inner_body.clone(), index: *rank };
@@ -677,7 +682,7 @@ pub(crate) fn surround(
     }
     // `edit.lines` holds the lines before the command: a node of the new arm was at its old place, and the structure,
     // new, had no `@N` to rename.
-    for (loc, label) in &labelled {
+    for (loc, label) in &labelled.given {
         let before = if loc.body == inner_body { locs.get(loc.index) } else { None };
         if let Some(line) = before.and_then(|old| edit.lines.get(old)) {
             edited.renamed.push(Renamed { file: edit.path.clone(), from: format!("@{line}"), to: label.clone() });
@@ -771,7 +776,7 @@ fn empty(edit: &mut Edit, judge: &dyn Judge, within: &Within, given: &Given, edi
     crate::add::push(edit, &frame, structure)?;
     let body = scope::body(edit.body_function()?, &frame).ok_or_else(|| EditError::internal("a frame that went"))?;
     let loc = Loc { body: frame.clone(), index: body.statements.len().saturating_sub(1) };
-    let mut labelled = Vec::new();
+    let mut labelled = Labelled::default();
     let named = designate(edit, judge, &loc, &mut labelled)?;
     let structure_shown = shown(edit, named);
     if let Some(at) = given.at {
