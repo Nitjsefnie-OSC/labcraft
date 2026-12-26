@@ -1755,10 +1755,9 @@ fn command_names(graph: &Graph<'_>) -> Vec<Option<String>> {
     graph.nodes.iter().map(name).collect()
 }
 
-/// The tooltips of the terminals of the frame of a body.
-/// The tooltips of the terminals of the frame of a body: a terminal on the right that a converted value reaches (an
-/// output, a `next`) says the whole conversion, as an input of a node does (notation 4.2). Their area reaches inside the
-/// frame as far as the terminal does, so that the box of a range, which grows outside, never covers the body.
+/// The tooltips of the terminals of the frame of a body: a terminal on the right that a converted value reaches (an output, a
+/// `next`, a `yield`, a `collect`, a `last`) says the whole conversion, as an input of a node does (notation 4.2). Their area
+/// reaches inside the frame as far as the terminal does, so that the box of a range, which grows outside, never covers the body.
 fn frame_hints(graph: &Graph<'_>, body: usize, frame: &place::FrameAt, placed: Option<usize>, within: Option<usize>) -> Vec<Hint> {
     let mut hints = Vec::new();
     let Some(of) = graph.bodies.get(body) else { return hints };

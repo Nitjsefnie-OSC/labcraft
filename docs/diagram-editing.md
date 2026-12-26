@@ -883,8 +883,8 @@ edge in the same way, with the mark of what it would make (`[•]`, `•]`, `↻
   it" on (2.5), the fields that fit come first: the struct is written with its mismatch only when none fits;
 - a field goes to an input of a node or of a structure; `collect`, `last`, `until`, `yield`, `next`, an
   `after:`, an output of the function and a new output of a structure or of an arm take the value itself, and offer no
-  field. The text may still write a path there (spec 5.1): its pill opens no list, and a click on it selects the wire
-  under it;
+  field. The text may still write a path there (spec 5.1): its pill, which an `after:` does not show, opens no list, and a
+  click on it selects the wire under it;
 - it writes the path as the argument (`core.lt(volts, step.high)`), in one `wire.connect` from `step.high`. A click on
   the pill `.high` ([3.3](visual-notation.md)) opens the list again and changes the field, the route kept. When a line reads
   the field (`m = step.high`), the path takes the place of `m` where it was read, without its route, and the line stays; a

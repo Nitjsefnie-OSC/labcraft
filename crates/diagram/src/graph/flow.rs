@@ -511,7 +511,7 @@ impl<'a> Builder<'a> {
                         && flow.outputs.contains_key(&output)
                     {
                         flow.defs.insert(output, entry.clone());
-                        // The node gives the value before its conversion into the output, which the wire of each reader shows (notation 4.2).
+                        // The wire of each reader starts at the node, before the conversion into the output, and shows that conversion (notation 4.2).
                         if let Some(way) = self.way(&Way::default(), "", *id) {
                             let family = super::family(self.types(), &self.checked.libraries, entry.3, &self.holds);
                             flow.second_names.insert(output, SecondName { family, way: *way });
