@@ -1140,3 +1140,21 @@ fn a_structure_chosen_in_front_of_a_question_is_not_placed_behind_it() {
     close_question(&mut harness);
     enter_places_the_match(&mut harness);
 }
+
+/// A field in place of the canvas is open when a question comes, and quick insertion opens in front of the question, by its command:
+/// once the question is closed, what is typed still goes to the search of the list, and not to the field.
+#[test]
+fn a_list_in_use_keeps_the_keyboard_from_a_field_in_place_once_a_question_is_closed() {
+    let mut harness = typed_in_its_box("3.1");
+    question(&mut harness);
+    steps(&mut harness, 4);
+    harness.state_mut().ide.ask("ide.quick_insert");
+    steps(&mut harness, 4);
+    typed(&mut harness, "mul");
+    assert!(says(&harness, ASKED) && holds(&harness, "mul"), "CONTROL: the list is open in front of the question, and has the keyboard");
+    assert!(holds(&harness, "3.1"), "CONTROL: the field is open still, with what was typed");
+    close_question(&mut harness);
+    typed(&mut harness, "zz");
+    let list = holds(&harness, "mulzz");
+    assert!(list, "the search of the list lost what is typed; the field took it: {}", holds(&harness, "3.1zz"));
+}
