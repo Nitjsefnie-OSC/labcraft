@@ -456,3 +456,43 @@ fn make_required_takes_the_default_of_an_input_of_the_function() {
         assert_eq!(text_of(&harness, path()), DEFAULTS, "`{input}` in {theme}");
     }
 }
+
+/// The field of the constant `2.0`, `3.0` typed in it and not entered, when the question of an agent comes; `keys` are pressed
+/// one frame later. The text of the file after that.
+fn typed_behind_a_question(keys: &[Key]) -> String {
+    use labcraft_ide::agents::{Asks, Question};
+    let mut harness = on("light", "100 %");
+    let number = box_of(&harness, "y.b");
+    double_click(&mut harness, number.center());
+    typed(&mut harness, "3.0");
+    assert_eq!(field(&harness).1, "3.0", "the field is open, and holds what is typed");
+    assert_eq!(text_of(&harness, path()), SPLIT, "nothing is written before the question");
+    let question = Question {
+        id: 1,
+        client: "Claude Code".to_owned(),
+        signed: "Claude Code".to_owned(),
+        project: "/p".to_owned(),
+        asks: Asks::Connect,
+        seconds_left: 58,
+    };
+    harness.state_mut().ide.set_agent_questions(vec![question]);
+    steps(&mut harness, 1);
+    for &key in keys {
+        harness.key_press(key);
+    }
+    steps(&mut harness, 5);
+    assert!(harness.query_all_by_label_contains("Claude Code wants to connect").next().is_some(), "the question is open");
+    text_of(&harness, path())
+}
+
+/// No key pressed: the question alone writes nothing.
+#[test]
+fn a_question_over_a_field_writes_nothing_with_no_key() {
+    assert_eq!(typed_behind_a_question(&[]), SPLIT);
+}
+
+/// Enter in the frame after the question comes writes nothing.
+#[test]
+fn enter_behind_a_question_writes_nothing_from_a_field() {
+    assert_eq!(typed_behind_a_question(&[Key::Enter]), SPLIT);
+}
