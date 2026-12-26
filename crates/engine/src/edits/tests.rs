@@ -15,6 +15,7 @@ use crate::{CommandError, Config, Memory, Session, Shipped, Still, Workspace};
 mod entries;
 mod given_names;
 mod members;
+mod probe;
 
 const START: &str = "labcraft 1\n\nfn f(x: f64) -> (y: f64) {\n    y = x\n}\n";
 /// Not canonical: undo must give these bytes back.
