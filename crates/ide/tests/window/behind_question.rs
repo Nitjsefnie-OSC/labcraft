@@ -1334,6 +1334,66 @@ fn a_definition_opened_under_the_palette_leaves_it_the_keyboard() {
     assert_eq!(file(&harness, "/p/Plan.lct").as_deref(), Some("labcraft 1\n\ntype Plan = i8\n"));
 }
 
+/// The question goes away with a list in use in front of it, which has `mul` in its search: `zz` typed then goes there too.
+fn typed_in_the_list(harness: &mut Harness<'static, State>, name: &str) -> bool {
+    question(harness);
+    steps(harness, 4);
+    list_in_front(harness, name);
+    close_question(harness);
+    typed(harness, "zz");
+    holds(harness, "mulzz")
+}
+
+/// Escape closes the list, and leaves the keyboard to the field that waits for it.
+fn close_the_list(harness: &mut Harness<'static, State>, name: &str) {
+    press(harness, &[Key::Escape]);
+    assert!(!holds(harness, "mulzz"), "CONTROL, {name}: the list is closed");
+}
+
+/// A name that is sent since a list has the keyboard once the question is closed, and that is refused, leaves it to the list; once the
+/// list is closed, the field has it.
+#[test]
+fn a_name_refused_under_a_list_in_use_leaves_it_the_keyboard() {
+    let mut wrong = Vec::new();
+    for (name, refused, more, corrected) in REFUSED {
+        let field = outside_named(name);
+        let mut harness = (field.open)();
+        typed(&mut harness, refused);
+        let kept = typed_in_the_list(&mut harness, name);
+        assert_eq!(sent(&harness, field.command), 1, "CONTROL, {name}: sent as the question is closed");
+        if !kept || !holds(&harness, refused) {
+            wrong.push(format!("{name}: the list holds what is typed: {kept}, the field its name: {}", holds(&harness, refused)));
+            continue;
+        }
+        close_the_list(&mut harness, name);
+        typed(&mut harness, more);
+        press(&mut harness, &[Key::Enter]);
+        steps(&mut harness, 4);
+        for (path, text) in (field.written)(corrected) {
+            if file(&harness, &path) != text {
+                wrong.push(format!("{name}: {path} holds {:?}", file(&harness, &path)));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The name of a new type ends in the same way, and the field of its definition opens under the list: it leaves it the keyboard, and
+/// has it once the list is closed.
+#[test]
+fn a_definition_opened_under_a_list_in_use_leaves_it_the_keyboard() {
+    let mut harness = new_in_project("New type");
+    typed(&mut harness, "Plan");
+    let kept = typed_in_the_list(&mut harness, "the name of a new type");
+    assert!(says(&harness, "type Plan ="), "CONTROL: the definition is open");
+    assert!(kept, "the list has the keyboard, and what is typed");
+    close_the_list(&mut harness, "the definition of a new type");
+    typed(&mut harness, "i8");
+    ctrl_enter(&mut harness);
+    steps(&mut harness, 4);
+    assert_eq!(file(&harness, "/p/Plan.lct").as_deref(), Some("labcraft 1\n\ntype Plan = i8\n"));
+}
+
 /// The command palette over a field takes the keyboard for its search, which writes the field, as a click elsewhere does; the
 /// definition of a new type waits for Ctrl+Enter, whatever has the keyboard.
 #[test]
