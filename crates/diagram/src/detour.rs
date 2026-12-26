@@ -1009,6 +1009,13 @@ mod tests {
             Scene { obstacles: &self.obstacles, ends: &self.ends, nodes: &self.nodes, sources: &self.sources, axis: None, width: 40_000, bodies: 1 }
         }
 
+        /// A second wire, of another value, which goes to a terminal on the right of the frame.
+        fn add_beside(&mut self, wire: [(i64, i64); 2]) {
+            self.ends.extend(Case::new(Vec::new(), &[wire]).ends);
+            self.nodes.push((Some(0), None));
+            self.sources.push((End::Left(1), false));
+        }
+
         /// The routes after the second try of those of `routes`, one by wire, in units.
         fn around(&self, routes: &[&[(i64, i64)]]) -> Vec<Vec<(i64, i64)>> {
             self.around_in(&self.scene(), routes)
@@ -1120,6 +1127,177 @@ mod tests {
         let found = case.around_in(&Scene { width: 200_000, ..case.scene() }, &[into, STRAIGHT]);
         assert_eq!(found[0], into);
         assert_ne!(found[1], STRAIGHT);
+    }
+
+    /// A source block from 100 across to `right`, from 100 down to 200, whose wire leaves at 150, and a reader 32 under it, its
+    /// left edge at `left`, reached at 252. With them, the way over the source: 16 above it at 84, 8 after it, 8 before it.
+    fn back_under(right: i64, left: i64) -> (Case, Vec<(i64, i64)>) {
+        let blocks = vec![block((100, right), (100, 200)), block((left, left + 40), (232, 272))];
+        let over = vec![(right, 150), (right + 8, 150), (right + 8, 84), (92, 84), (92, 252), (left, 252)];
+        (Case::new(blocks, &[[(right, 150), (left, 252)]]), over)
+    }
+
+    /// The way under the source of [`back_under`]: at 216, 16 from both blocks, 8 after the one and 8 before the other.
+    fn under(right: i64, left: i64) -> Vec<(i64, i64)> {
+        vec![(right, 150), (right + 8, 150), (right + 8, 216), (left - 8, 216), (left - 8, 252), (left, 252)]
+    }
+
+    /// Back by 8 under a source `w` wide, the way over it is 258 + 2 * w long (8, 66, w + 16, 168 and w), the way under it 142
+    /// (8, 66, 24, 36 and 8): 250 shorter at 67, which is not enough, 252 at 68 (notation 2.2).
+    #[test]
+    fn a_wire_goes_back_under_its_source_when_that_is_more_than_250_shorter() {
+        for (right, short) in [(167, false), (168, true), (300, true)] {
+            let (case, over) = back_under(right, right - 8);
+            assert_eq!(case.around(&[&over]), [if short { under(right, right - 8) } else { over.clone() }], "to {right}");
+        }
+    }
+
+    /// A wire at 180, from 4 right of the source on, crosses the way under it and not the way over it: that counts for 160,
+    /// so the source is 80 wider before the wire goes under it, 148 and not 68.
+    #[test]
+    fn a_crossing_counts_for_a_wire_that_goes_back() {
+        for (right, short) in [(247, false), (248, true)] {
+            let (mut case, over) = back_under(right, right - 8);
+            let crossed = [(right + 4, 180), (right + 100, 180)];
+            case.add_beside(crossed);
+            assert_eq!(case.around(&[&over, &crossed])[0], if short { under(right, right - 8) } else { over.clone() }, "to {right}");
+        }
+    }
+
+    /// The reader stands 16 under the source, so that only the height 208 is 8 from both: the wire that goes back takes it when no
+    /// other wire runs there.
+    #[test]
+    fn a_wire_that_goes_back_does_not_run_on_another_wire() {
+        let (mut case, over) = back_under(300, 292);
+        case.obstacles[1] = block((292, 332), (216, 272));
+        let short = [(300, 150), (308, 150), (308, 208), (284, 208), (284, 252), (292, 252)];
+        assert_eq!(case.around(&[&over])[0], short);
+        let there = [(250, 208), (390, 208)];
+        case.add_beside(there);
+        assert_eq!(case.around(&[&over, &there])[0], over);
+    }
+
+    /// A wire that goes back takes no step from one that crosses a node, however many blocks the search of that one reads, and
+    /// has steps for its own: the first wire has the same route whether the second goes back from a node of the body or
+    /// not, and the second goes under its source. The first goes round a wall 170 high; 37 and 53 scatter the blocks right of it. The
+    /// second is that of [`back_under`], 500 lower.
+    #[test]
+    fn a_wire_that_goes_back_has_steps_of_its_own() {
+        let lower = |points: Vec<(i64, i64)>| -> Vec<(i64, i64)> { points.into_iter().map(|(x, y)| (x, y + 500)).collect() };
+        let (over, short) = (lower(back_under(200, 192).1), lower(under(200, 192)));
+        // With the fewest blocks the first search has steps left, with the most it has none.
+        for count in (0..=480).step_by(12) {
+            let mut blocks = behind_a_wall(20, 190);
+            blocks.extend([block((100, 200), (600, 700)), block((192, 232), (732, 772))]);
+            let at = |k: i64| (216 + 37 * k % 180, 53 * k % 580 - 400);
+            blocks.extend((0..count).map(at).map(|(x, y)| block((x, x + 4), (y, y + 4))));
+            let mut case = Case::new(blocks, &[[(116, 172), (196, 172)], [(200, 650), (192, 752)]]);
+            let [back, not_back] = [3, usize::MAX].map(|from| {
+                case.nodes[1] = (Some(from), Some(4));
+                case.around_in(&Scene { axis: Some(18_800), ..case.scene() }, &[STRAIGHT, &over])
+            });
+            assert_eq!(back[0], not_back[0], "{count} blocks");
+            assert_eq!((&back[1], &not_back[1]), (&short, &over), "{count} blocks");
+        }
+    }
+
+    /// The first wire spends all the steps: as in a function of very many bodies, there are only 512 for each node and wire,
+    /// and the 30 blocks left of a wall too high to pass over make its search read more. So the second wire, which crosses a
+    /// block, has no search and stays at 708, the only height 8 from both the source and the reader of the third. The third
+    /// wire goes back, on steps of its own, and keeps its first route rather than run on the second.
+    #[test]
+    fn a_wire_that_goes_back_keeps_clear_of_one_that_had_no_steps() {
+        let mut blocks = behind_a_wall(-2_000, 190);
+        blocks.extend([block((100, 200), (600, 700)), block((192, 232), (716, 772)), block((300, 310), (700, 716))]);
+        blocks.extend((0..30).map(|k: i64| (4 + 37 * k % 87, 46 + 53 * k % 105)).map(|(x, y)| block((x, x + 4), (y, y + 4))));
+        let mut case = Case::new(blocks, &[[(116, 172), (196, 172)], [(150, 708), (390, 708)], [(200, 650), (192, 752)]]);
+        case.nodes[1] = (Some(0), None);
+        case.nodes[2] = (Some(3), Some(4));
+        let across = [(150, 708), (390, 708)];
+        let over = [(200, 650), (208, 650), (208, 584), (92, 584), (92, 752), (192, 752)];
+        let scene = Scene { axis: Some(18_800), bodies: usize::MAX, ..case.scene() };
+        assert_eq!(case.around_in(&scene, &[STRAIGHT, &across, &over]), [STRAIGHT, &across, &over]);
+    }
+
+    /// Two wires leave a source from 100 to 300 across, at 170 and at 130; the first reader is 32 under the source, the second
+    /// 16 under the first. The first wire goes under the source as in [`under`], at 216. The second would cross it there, for
+    /// 160, so it goes down right of the first reader, 8 from it at 340, and back between the two readers at 280: 282 long,
+    /// against 250 and the crossing.
+    #[test]
+    fn two_wires_that_go_back_keep_clear_of_each_other() {
+        let blocks = vec![block((100, 300), (100, 200)), block((292, 332), (232, 272)), block((292, 332), (288, 328))];
+        let mut case = Case::new(blocks, &[[(300, 170), (292, 252)], [(300, 130), (292, 308)]]);
+        case.nodes[1].1 = Some(2);
+        let first = [(300, 170), (308, 170), (308, 84), (92, 84), (92, 252), (292, 252)];
+        let second = [(300, 130), (316, 130), (316, 76), (84, 76), (84, 308), (292, 308)];
+        let short = [(300, 170), (308, 170), (308, 216), (284, 216), (284, 252), (292, 252)];
+        let beside = [(300, 130), (340, 130), (340, 280), (284, 280), (284, 308), (292, 308)];
+        assert_eq!(case.around(&[&first, &second]), [short, beside]);
+    }
+
+    /// One value goes to a node right of its source, straight at 150, and to one 32 under it. The way over the source leaves the
+    /// straight wire at 316, the way under it at 308, 8 after the source: the junction moves there.
+    #[test]
+    fn a_value_read_ahead_and_under_its_source_has_its_junction_where_the_short_way_leaves() {
+        let blocks = vec![block((100, 300), (100, 200)), block((360, 390), (134, 166)), block((292, 332), (232, 272))];
+        let mut case = Case::new(blocks, &[[(300, 150), (360, 150)], [(300, 150), (292, 252)]]);
+        case.nodes[1].1 = Some(2);
+        case.sources[1] = case.sources[0];
+        let hundredths = |points: &[(i64, i64)]| -> Vec<(i64, i64)> { points.iter().map(|&(x, y)| (100 * x, 100 * y)).collect() };
+        let ahead = hundredths(&[(300, 150), (360, 150)]);
+        let over = hundredths(&[(300, 150), (316, 150), (316, 84), (92, 84), (92, 252), (292, 252)]);
+        let routed = |under: Vec<(i64, i64)>, leaves: (i64, i64)| Routed {
+            wires: vec![0, 1],
+            branches: vec![ahead.clone(), under],
+            junctions: hundredths(&[leaves]),
+            right: vec![false; 2],
+            via: false,
+        };
+        let (found, _) = around_nodes(&case.scene(), vec![routed(over, (316, 150))], |routes| routes);
+        assert_eq!(found, [routed(hundredths(&under(300, 292)), (308, 150))]);
+    }
+
+    /// One value goes ahead by a vertical at 312, and to a reader under its source: the way under the source leaves that vertical
+    /// where the other wire turns, at 180, and goes on down to 216. It takes no vertical of its own at 308, 4 beside that one.
+    #[test]
+    fn a_short_way_shares_the_vertical_of_its_value() {
+        let blocks = vec![block((100, 300), (100, 200)), block((360, 390), (170, 186)), block((292, 332), (232, 272))];
+        let mut case = Case::new(blocks, &[[(300, 150), (360, 180)], [(300, 150), (292, 252)]]);
+        case.nodes[1].1 = Some(2);
+        case.sources[1] = case.sources[0];
+        let ahead = [(300, 150), (312, 150), (312, 180), (360, 180)];
+        let over = [(300, 150), (320, 150), (320, 84), (92, 84), (92, 252), (292, 252)];
+        let short = [(300, 150), (312, 150), (312, 216), (284, 216), (284, 252), (292, 252)];
+        let hundredths = |points: &[(i64, i64)]| -> Vec<(i64, i64)> { points.iter().map(|&(x, y)| (100 * x, 100 * y)).collect() };
+        let routed = Routed { wires: vec![0, 1], branches: vec![hundredths(&ahead), hundredths(&over)], right: vec![false; 2], ..Routed::default() };
+        let (found, _) = around_nodes(&case.scene(), vec![routed], |routes| routes);
+        assert_eq!(found[0].branches, [hundredths(&ahead), hundredths(&short)]);
+    }
+
+    /// Under a source from 100 to 300, whose middle is at 200, the wire goes to a reader that starts at 201 and not to one
+    /// that starts at 200; under one from 100 to 700, to a reader that starts 249 back and not to one that starts 250 back.
+    /// A reader that starts at the right edge of the source, or right of it, is not one that the wire goes back to.
+    #[test]
+    fn only_a_wire_to_a_node_near_the_right_edge_of_its_source_goes_back_under_it() {
+        let near = [(300, 108, false), (300, 200, false), (300, 201, true), (300, 299, true), (300, 300, false), (300, 310, false)];
+        for (right, left, short) in near.into_iter().chain([(700, 450, false), (700, 451, true)]) {
+            let (case, over) = back_under(right, left);
+            let found = case.around_in(&Scene { width: 80_000, ..case.scene() }, &[&over]);
+            assert_eq!(found, [if short { under(right, left) } else { over.clone() }], "from {right} to {left}");
+        }
+    }
+
+    /// The way under the source of [`back_under`] is shut: the reader touches the source, or a block fills the room between the
+    /// two. No way passes over the source or under the reader instead: the first route stays.
+    #[test]
+    fn a_wire_that_goes_back_keeps_its_route_when_the_way_under_its_source_is_shut() {
+        let (mut touching, over) = back_under(300, 292);
+        touching.obstacles[1] = block((292, 332), (200, 272));
+        let (mut filled, _) = back_under(300, 292);
+        filled.obstacles.push(block((280, 340), (200, 232)));
+        for case in [touching, filled] {
+            assert_eq!(case.around(&[&over])[0], over);
+        }
     }
 
     /// Down the edge of a block that another touches: only beside that other is it not crossed.
