@@ -278,26 +278,28 @@ fn the_wire_to_an_output_by_a_second_name_stays_behind() {
     );
 }
 
-/// Spec 11: `wire k -> y` ends at the node `y` of the arm, which reads `k`, so a copy and a paste of that arm take its entry. The entry
-/// `wire m -> y`, whose name the line of the output reads, stays behind.
+/// Spec 11: `wire k -> y` ends at the node `y` of the arm, a call or an array that reads `k`, so a copy and a paste of that arm take its
+/// entry. The entry `wire m -> y`, whose name the line of the output reads, stays behind.
 #[test]
 fn the_wire_that_a_node_reads_by_a_second_name_comes_with_the_node() {
-    let program = node_that_reads_beside_an_output("y");
-    let nodes = |y: &str| {
-        format!(
-            "    m = core.abs()\n    n = match ? {{\n        true => {{\n            k = m\n            {y} = core.abs(k)\n            yield {y}\n        \
-             }}\n        false => yield ?\n    }}\n"
-        )
-    };
     let layout = |y: &str| format!("layout {{\n    node {y} at (16, 24) view compact\n    wire k -> {y} via (8, 32)\n}}\n");
-    let copied = format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}}}\n\n{}", nodes("y"), layout("y"));
-    assert_eq!(copy(&program, &["m", "n"]).as_deref(), Ok(copied.as_str()));
-    let pasted = format!(
-        "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{}    y2 = m\n    y = b\n}}\n\n{}",
-        nodes("y2"),
-        layout("y2")
-    );
-    gives(TWO, paste(&text(&program), 400, 200), &pasted);
+    for node in ["core.abs(k)", "[k, 1.0]"] {
+        let program = node_that_reads_beside_an_output("y").replace("core.abs(k)", node);
+        let nodes = |y: &str| {
+            format!(
+                "    m = core.abs()\n    n = match ? {{\n        true => {{\n            k = m\n            {y} = {node}\n            yield {y}\n        \
+                 }}\n        false => yield ?\n    }}\n"
+            )
+        };
+        let copied = format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}}}\n\n{}", nodes("y"), layout("y"));
+        assert_eq!(copy(&program, &["m", "n"]).as_deref(), Ok(copied.as_str()), "{node}");
+        let pasted = format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{}    y2 = m\n    y = b\n}}\n\n{}",
+            nodes("y2"),
+            layout("y2")
+        );
+        gives(TWO, paste(&text(&program), 400, 200), &pasted);
+    }
 }
 
 /// Spec 11: `wire k -> y.x` names the wire into the node `y` of the arm by its input, so `wire k -> y` is that of the output, which a
