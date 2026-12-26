@@ -1020,12 +1020,7 @@ impl Ide {
             let detached = view.detached.iter().filter_map(WindowShown::tab);
             view.opened.iter().cloned().chain(detached).any(|tab| file_of_opened(view, &tab) == Some(file))
         };
-        let typing = self.drawn.values().any(|drawn| drawn.canvas.typing())
-            || self.texts.iter().any(|(file, editing)| editing.dirty() && open(file))
-            || self.blocks.values().any(block::BlockPane::typing)
-            || self.renaming.typing()
-            || self.new_function.typing();
-        if typing {
+        if self.holds_unwritten() || self.texts.iter().any(|(file, editing)| editing.dirty() && open(file)) {
             stops.push("a text typed and not written".to_owned());
         }
         if !self.agent_view.connected.is_empty() {
