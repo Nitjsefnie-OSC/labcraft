@@ -715,7 +715,7 @@ fn a_wire_by_a_name_that_two_lines_have_is_ambiguous() {
     assert_eq!(text(&memory, "/p/f.lcf"), after);
 }
 
-/// Each arm has a node `t`: on line 9, which reads the `w` of its arm, and in the other arm after the lines `second`.
+/// Each arm has a node `t`: on line 9, which reads the `w` of its arm, and in the other arm, among the lines `second`.
 fn two_nodes_of_one_name(second: &str, entries: &str) -> String {
     format!(
         "labcraft 1\n\nuse core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    y = match c {{\n        true => {{\n            w = core.abs(x)\n            \
