@@ -1675,20 +1675,27 @@ fn a_node_that_goes_leaves_the_wire_to_the_output_of_its_name() {
     assert_eq!(edited.texts.get(FILE), Some(&text(&by_a_second_name(&called))));
 }
 
-/// Spec 11: `wire k -> y` ends at the node `y` of the arm, which reads `k`, though the value goes to the output `y` too, as `m`.
-/// The node surrounded or extracted, that wire crosses the edge and loses its route; the wire to the output keeps its own.
+/// Spec 11: `wire k -> y` ends at the node `y` of the arm, a call or an array that reads `k`, though the value goes to the output `y` too,
+/// as `m`. The node surrounded or extracted, that wire crosses the edge and loses its route (commands.md 9.6 and 9.8); the wire to the
+/// output keeps its own.
 #[test]
 fn a_node_that_goes_takes_the_wire_that_it_reads_by_a_second_name() {
     let judge = Drawn(typed(&[("k", TypeKind::Other), ("y", TypeKind::Other)]));
-    let before = node_that_reads_beside_an_output("y");
-    let surrounded = reads_beside_an_output(
-        "            #y: y = match ? {\n                _ => {\n                    y2 = core.abs(k)\n                    yield y2\n                }\n            }\n",
-        "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
-    );
-    gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@10"]), "?"), &surrounded);
-    let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
-    let called = reads_beside_an_output("            #y: y = take(k)\n", "    node #y at (16, 24)\n");
-    assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
+    for node in ["core.abs(k)", "[k, 1.0]"] {
+        let before =
+            reads_beside_an_output(&format!("            y = {node}\n"), "    node y at (16, 24) view compact\n    wire k -> y via (8, 32)\n");
+        let surrounded = reads_beside_an_output(
+            &format!(
+                "            #y: y = match ? {{\n                _ => {{\n                    y2 = {node}\n                    yield y2\n                \
+                 }}\n            }}\n"
+            ),
+            "    node #y at (16, 24)\n    node y2 at (0, 0) view compact\n",
+        );
+        gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["@10"]), "?"), &surrounded);
+        let edited = extracted(&judge, &before, &["@10"], "take", "take.lcf");
+        let called = reads_beside_an_output("            #y: y = take(k)\n", "    node #y at (16, 24)\n");
+        assert_eq!(edited.texts.get(FILE), Some(&text(&called)), "{node}");
+    }
 }
 
 /// Spec 11: `wire z -> y.x` names the wire into the node `y` by its input, so `wire z -> y` is that of the output. The node surrounded or
