@@ -1,0 +1,79 @@
+# OSC: the drawing of one program by labcraft-cli, by the code of `main` and by a branch, kept as an artifact.
+name: OSC drawings of 961
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    name: ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - side: before
+          ref: ${{ inputs.base_ref }}
+        - side: after
+          ref: ${{ inputs.target_ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: Draw
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/out"
+        cat > "$RUNNER_TEMP/p/two.lcf" <<'LCF'
+        labcraft 1
+
+        use core
+
+        fn two(x: f64, c: bool) -> (y: f64) {
+            y = match c {
+                true => {
+                    w = core.abs(x)
+                    t = core.add(w, 1)
+                    yield t
+                }
+                false => {
+                    t = core.neg(x)
+                    yield t
+                }
+            }
+        }
+
+        layout {
+            node w at (40, 80)
+            wire w -> t.a via (160, 24)
+        }
+        LCF
+        cargo build --locked -p labcraft-cli
+        ./target/debug/labcraft-cli check "$RUNNER_TEMP/p"
+        ./target/debug/labcraft-cli diagram --svg --theme light --out "$RUNNER_TEMP/out" "$RUNNER_TEMP/p" two
+        cat "$RUNNER_TEMP/out/two.svg"
+    - uses: actions/upload-artifact@v4
+      with:
+        name: ${{ matrix.side }}
+        path: ${{ runner.temp }}/out/two.svg
