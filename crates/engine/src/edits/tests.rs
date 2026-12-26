@@ -763,6 +763,7 @@ fn the_routes_inside_a_structure_go_with_it_to_a_new_function() {
             &[],
             &["err -> d via (24, 24)", "err2 -> s via (16, 16)"],
         ),
+        ("the line `err = err2`, for one entry", given_by_a_line, &["e -> s via (8, 8)"], json!(["err", "seen"]), &[], &[]),
         ("the name of a new output", an_output_now, &["k -> k via (8, 8)", "k -> z.array via (200, 40)"], json!(["k"]), &[], &[]),
         ("a second name that goes with the nodes", second_name_inside, &["v -> d via (8, 8)"], json!(["v", "z"]), &[], &["v -> d via (8, 8)"]),
         ("a second name", second_name, &["v -> z via (200, 40)"], json!(["v"]), &[], &[]),
