@@ -1982,7 +1982,7 @@ fn wire_groups(
             let next = row.get(&wire).and_then(|_| row.range(wire + 1..).next()).map(|(_, &area)| from_end(area, end));
             let nearest = row.first_key_value().is_some_and(|(&first, _)| first == wire);
             let own = of.wires.get(wire).map(|wire| size::wire_style(wire.family, core));
-            let past = stubs.get(&wire).map_or(own, |stub| stub.past).filter(|_| nearest);
+            let past = stubs.get(&wire).map_or(own, |stub| stub.past).filter(|_| nearest || next.is_some());
             let pill = row.get(&wire).copied().unwrap_or(outermost);
             stubs.insert(wire, routing::FieldStub { pill: from_end(pill, end), past, row: Some((from_end(outermost, end), next)) });
         }
