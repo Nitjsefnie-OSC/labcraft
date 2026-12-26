@@ -440,11 +440,16 @@ pub(crate) fn surround(
             value.name == name && scope::sees(&function, value, &frame) && matches!(&value.bound, Bound::Line(loc, _) if in_selection(loc))
         })
     };
+    // No node makes an input, which a name reads also when an output has that name (R-2); `node.output` names what its node makes.
+    let reads_an_input =
+        |name: Name| bindings.read(name, &frame).and_then(|id| values.get(id)).is_some_and(|value| matches!(value.bound, Bound::Input));
     let read_names: Vec<(Name, &'static str)> = selector_value
         .iter()
-        .map(|value| (value.name, "selector"))
-        .chain(over.iter().flat_map(|over| over.names.iter().map(|name| (*name, "over"))))
-        .chain(event.iter().flat_map(|event| event.reads.iter().map(|name| (*name, "arm"))))
+        .map(|value| (value.name, "selector", heads.selector.is_some()))
+        .chain(over.iter().flat_map(|over| over.names.iter().map(|name| (*name, "over", heads.over.is_some()))))
+        .chain(event.iter().flat_map(|event| event.reads.iter().map(|name| (*name, "arm", heads.arm.is_some()))))
+        .filter(|(name, _, of_a_node)| *of_a_node || !reads_an_input(*name))
+        .map(|(name, parameter, _)| (name, parameter))
         .collect();
     if let Some((name, parameter)) = read_names.iter().find(|(name, _)| made_inside(*name)) {
         return Err(EditError::new(
