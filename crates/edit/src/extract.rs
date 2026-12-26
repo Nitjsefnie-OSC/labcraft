@@ -3,29 +3,30 @@
 //! outside its outputs, named as the values, so that nothing outside changes; an error that enters and one that leaves
 //! become its `err` (9.6). The call stands where the nodes were, and the nodes keep their places relative to one another.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 
 use labcraft_format::{is_name, read};
-use labcraft_graph::{Arg, Decl, LayoutKind, OrderRef, Rhs, Statement, StatementKind, Target};
+use labcraft_graph::{Decl, Id, LayoutKind, Rhs, Statement, StatementKind, Terminal};
 use labcraft_types::{Limits, Name};
 
-use crate::bindings::{OutputWires, elements};
+use crate::bindings::{Bindings, elements};
 use crate::delete::sources;
-use crate::fragment::{self, Clipped};
+use crate::fragment::{self, Becomes, Clipped, Kept};
 use crate::layout::{Labelled, Look, designate_new, shown};
 use crate::model::Edit;
-use crate::names::fresh;
-use crate::places::{args, operand, value_slots};
-use crate::scope::{self, BodyPath, Bound, Loc, Value};
+use crate::names::{fresh, rename_target, rename_where_read, taken_for_a_value};
+use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
 use crate::surround::{push_entry, type_of};
-use crate::wire::{depends_on_itself, names_in};
+use crate::wire::depends_on_itself;
 use crate::{EditError, Edited, Files, Judge, Kind, Lookup, Point, Renamed, TypeKind, cut};
 
 /// The name of the input and of the output of the error chain (spec 7).
 const ERR: &str = "err";
 
-/// A value that crosses the edge of the selection: its name, as the caller has it, and its type as `check` writes it.
+/// A value that crosses the edge of the selection: its index among [`Clipped::bindings`], its name, as the caller has it, and its type as
+/// `check` writes it.
 struct Crossing {
+    id: usize,
     name: Name,
     ty: String,
     error: bool,
@@ -62,50 +63,39 @@ pub fn extract(
     if nodes.is_empty() {
         return Err(EditError::invalid("nodes", "`nodes` names at least one node"));
     }
-    let Clipped { mut clip, outer, held, entering, waited, mut items, origin, drawn, .. } =
-        fragment::clip(&edit, judge, nodes, "moved into a function")?;
+    let Clipped { mut clip, outer, held, bindings, inside, entering, waited, mut items, leaves, origin, drawn, .. } =
+        fragment::clip(&edit, judge, nodes, Becomes::Function)?;
     let function = edit.body_function()?.clone();
     let frame: BodyPath = outer.first().map(|loc| loc.body.clone()).unwrap_or_default();
     refuse_panel(&edit, judge, &function, &held)?;
 
-    // What enters: each value read from outside, as the frame sees it, with its type.
-    let mut values: HashMap<Name, Vec<Value>> = HashMap::new();
-    for value in scope::values(&function) {
-        values.entry(value.name).or_default().push(value);
-    }
-    let made_inside = |value: &Value| matches!(&value.bound, Bound::Line(loc, _) | Bound::Head(loc, _) if held.contains(loc));
+    // What enters: each value read from outside, with its type.
     let mut inputs: Vec<Crossing> = Vec::new();
-    for read_name in &entering {
-        let mut candidates: Vec<&Value> =
-            values.get(read_name).into_iter().flatten().filter(|value| !made_inside(value) && scope::sees(&function, value, &frame)).collect();
-        // The output of an input of its name is not what a reader reads (R-2).
-        if candidates.iter().any(|value| matches!(value.bound, Bound::Input)) {
-            candidates.retain(|value| matches!(value.bound, Bound::Input));
+    for id in entering {
+        if let Some(value) = bindings.values.get(id) {
+            inputs.push(crossing(&edit, judge, id, value)?);
         }
-        let Some(value) = candidates.first() else { continue };
-        inputs.push(crossing(&edit, judge, value)?);
     }
 
     // What leaves: each value that a node selected binds and that is read outside, or that is an output of the function.
-    let made: HashSet<Name> = outer.iter().filter_map(|loc| scope::statement(&function, loc)).flat_map(scope::targets).collect();
-    let reads_outside = reads_outside(&edit, judge, &function, &held, |name| made.contains(&name));
+    let is_inside = |id: usize| inside.get(id).is_some_and(|inside| *inside);
+    let is_made = |id: usize| is_inside(id) && bindings.values.get(id).is_some_and(|value| value.seen_in.len() == frame.len());
+    let others: Vec<Loc> = scope::all(&function).into_iter().filter(|loc| !fragment::holds(&outer, loc)).collect();
+    let (read_outside, _) =
+        fragment::values_read(&edit, judge, &function, &others, |name, seen_in| bindings.read(name, seen_in).filter(|id| is_made(*id)));
+    let read_outside: HashSet<usize> = read_outside.into_iter().map(|(id, _)| id).collect();
     let mut outputs: Vec<Crossing> = Vec::new();
-    for loc in &outer {
-        let Some(StatementKind::Binding { targets, .. }) = scope::statement(&function, loc).map(|statement| &statement.kind) else { continue };
-        for (index, target) in targets.iter().enumerate() {
-            let Target::Name(_, bound) = target else { continue };
-            let value = Value { name: *bound, bound: Bound::Line(loc.clone(), index), seen_in: frame.clone() };
-            let of_function = frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == *bound);
-            let read = reads_outside.get(bound).is_some_and(|places| places.iter().any(|seen_in| scope::sees(&function, &value, seen_in)));
-            if of_function || read {
-                outputs.push(crossing(&edit, judge, &value)?);
-            }
+    for (id, value) in bindings.values.iter().enumerate().filter(|(id, _)| is_made(*id)) {
+        let of_function = frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == value.name);
+        if of_function || read_outside.contains(&id) {
+            outputs.push(crossing(&edit, judge, id, value)?);
         }
     }
 
     // The error chain: exactly one error in and one out, when no other value of the new function bears `err`, nor a type.
     // It goes last on each side (spec 7).
-    let chain = match chain(&clip, judge, &inputs, &outputs)? {
+    let named_err = |id: usize| is_inside(id) && bindings.values.get(id).is_some_and(|value| edit.text(value.name) == ERR);
+    let chain = match chain(&edit, judge, &inputs, &outputs, (0..bindings.values.len()).filter(|id| named_err(*id))) {
         Some((entering, leaving)) => {
             let input = inputs.remove(entering);
             inputs.push(input);
@@ -116,45 +106,21 @@ pub fn extract(
         None => false,
     };
     let mut edited = Edited::default();
-    let err = clip.intern(ERR);
-    if chain {
-        let from_in = inputs.last().map(|found| found.name);
-        let mut from_out = outputs.last().map(|found| found.name);
-        // Beside the input `err`, the name `err` reads that input (R-2): an open wire from the error that leaves needs the value
-        // to have a name of its own.
-        if from_out == Some(err) && starts_open(&items, err) {
-            let value = scope::values(clip.body_function()?)
-                .into_iter()
-                .find(|value| value.name == err && matches!(value.bound, Bound::Line(..)))
-                .ok_or_else(|| EditError::internal("the error that leaves went"))?;
-            let to = fresh(ERR, &crate::names::taken_for_a_value(&clip, judge));
-            let name = clip.intern(&to);
-            crate::names::rename(&mut clip, judge, &value, name)?;
-            rename_items(&mut items, err, name);
-            edited.renamed.push(Renamed { file: new_file.to_owned(), from: ERR.to_owned(), to });
-            from_out = Some(name);
+    // The signature first, with the names of the caller: a rename then sees that the name of an input and of an output reads the input (R-2).
+    sign(&mut clip, name, &signature(&edit, name, &inputs, &outputs, false))?;
+    if chain && let (Some(entering), Some(leaving)) = (inputs.last(), outputs.last()) {
+        let reads_it = |name: Name, seen_in: &[Step]| bindings.read(name, seen_in).filter(|id| *id == leaving.id);
+        let is_read = !fragment::values_read(&edit, judge, &function, &held, reads_it).0.is_empty() || starts_open(&items, leaving.id);
+        let made = bindings.values.get(leaving.id).and_then(|value| made_by(&function, &outer, value));
+        let made = made.ok_or_else(|| EditError::internal("the error that leaves went"))?;
+        for (from, to) in rename_errors(&mut clip, judge, (entering, leaving), is_read, &made, &mut items)? {
+            let (from, to) = (clip.text(from).to_owned(), clip.text(to).to_owned());
+            edited.renamed.push(Renamed { file: new_file.to_owned(), from, to });
         }
-        if let Some(from) = from_in.filter(|from| *from != err) {
-            crate::names::rename_everywhere(&mut clip, judge, from, err)?;
-            edited.renamed.push(Renamed { file: new_file.to_owned(), from: clip.text(from).to_owned(), to: ERR.to_owned() });
-        }
-        if let Some(from) = from_out.filter(|from| *from != err) {
-            let open = starts_open(&items, from);
-            if give_err(&mut clip, judge, from, err, open)? {
-                rename_items(&mut items, from, err);
-            }
-        }
+        sign(&mut clip, name, &signature(&edit, name, &inputs, &outputs, true))?;
     }
 
-    // The new function: its name, its signature, the `use` lines it needs, and its places.
-    let signature_text = signature(&edit, name, &inputs, &outputs, chain);
-    let signature = read_signature(&mut clip, &signature_text)?;
-    let new_name = clip.intern(name);
-    {
-        let function = clip.body_function_mut()?;
-        function.name = new_name;
-        function.signature = signature;
-    }
+    // The `use` lines that the new function needs, and its places.
     clip.file.uses = fragment::needed(&clip, &edit.file.uses)?;
     // A type of the signature can name a library that the caller does not import (`visa.Session` given by `dmm.open`).
     for found in inputs.iter().chain(&outputs) {
@@ -166,12 +132,13 @@ pub fn extract(
     }
     // The labels outside that the nodes waited for go to the call.
     fragment::take_out_all(&mut clip, judge, Vec::new(), waited.clone())?;
+    fragment::settle_routes(&clip, judge, &mut items, Becomes::Function)?;
     let bare = clip.render()?;
     let wanted = corner_of(&clip, judge, new_file, &bare);
     match wanted {
         Some(corner) => fragment::shift_items(&mut clip, &mut items, corner)?,
         // Not drawn: what was counted from the corner of the selection is placed automatically.
-        None => items.retain(|(_, in_frame)| !in_frame),
+        None => items.retain(|kept| !kept.in_frame),
     }
     fragment::set_layout(&mut clip, items);
     // An array can read there as a wire what was a constant here.
@@ -182,9 +149,12 @@ pub fn extract(
     }
 
     // The caller: the call in place of the nodes, their entries of `layout` gone, the call where they were.
-    let label = call_label(&edit, &function, &held, &outputs, name)?;
+    let label = call_label(&edit, &function, &outer, &outputs, name)?;
     let call = call_statement(&mut edit, name, &inputs, &outputs, chain, label.as_deref(), &waited)?;
-    forget_held(&mut edit, judge, &function, &held);
+    // The routes inside go with the nodes to the new function, those that crossed the edge are drawn again (commands.md 9.8).
+    if let Some(layout) = &mut edit.file.layout {
+        layout.items.retain(|item| !leaves.contains(&item.id));
+    }
     let at = outer.first().map(|loc| loc.index).unwrap_or(0);
     {
         let body = scope::body_mut(edit.body_function_mut()?, &frame).ok_or_else(|| EditError::internal("a frame that went"))?;
@@ -219,21 +189,105 @@ pub fn extract(
     crate::cycle::refuse(files, edited, limits)
 }
 
-/// Whether one of these entries is an open wire from `name`.
-fn starts_open(items: &[(labcraft_graph::LayoutItem, bool)], name: Name) -> bool {
-    items.iter().any(|(item, _)| matches!(&item.kind, LayoutKind::OpenWire { from, .. } if *from == name))
+/// Whether one of these entries is an open wire from the value `id`.
+fn starts_open(items: &[Kept], id: usize) -> bool {
+    items.iter().any(|kept| kept.start == Some(id) && matches!(kept.item.kind, LayoutKind::OpenWire { .. }))
 }
 
-/// The entries of the new function follow a value renamed: a `node` entry that names its line, a `wire` from it.
-fn rename_items(items: &mut [(labcraft_graph::LayoutItem, bool)], from: Name, to: Name) {
-    for (item, _) in items.iter_mut() {
-        match &mut item.kind {
-            LayoutKind::Node { node, .. } | LayoutKind::Frame { node: Some(node), .. } if !node.is_label && node.name == from => node.name = to,
-            LayoutKind::Wire { from: start, .. } if !start.node.is_label && start.node.name == from => start.node.name = to,
-            LayoutKind::OpenWire { from: start, .. } if *start == from => *start = to,
+/// Where the new function gives an output, as a value of it, and the line that gives it.
+struct Made {
+    value: Value,
+    line: Id,
+}
+
+/// The place of `value`, which a line of the frame of `outer` binds, in the function made of these nodes.
+fn made_by(function: &labcraft_graph::Function, outer: &[Loc], value: &Value) -> Option<Made> {
+    let Bound::Line(loc, target) = &value.bound else { return None };
+    let here = Loc { body: Vec::new(), index: outer.binary_search(loc).ok()? };
+    let value = Value { name: value.name, bound: Bound::Line(here, *target), seen_in: Vec::new() };
+    Some(Made { value, line: scope::statement(function, loc)?.id })
+}
+
+/// In the new function, whose signature has the names of the caller, the error that enters takes the name `err`, with what reads it, and the
+/// error that leaves becomes the output `err`: renamed, when nothing reads it, nor an open wire starts at it (`is_read`), else given by a line
+/// `err = from`, since a reader of `err` reads the input (R-2). That error then gives up the name `err` for one of its own. The entries follow.
+/// Gives what was renamed.
+fn rename_errors(
+    clip: &mut Edit,
+    judge: &dyn Judge,
+    (entering, leaving): (&Crossing, &Crossing),
+    is_read: bool,
+    made: &Made,
+    items: &mut [Kept],
+) -> Result<Vec<(Name, Name)>, EditError> {
+    let err = clip.intern(ERR);
+    let own = if !is_read {
+        err
+    } else if leaving.name != err {
+        leaving.name
+    } else {
+        let own = fresh(ERR, &taken_for_a_value(clip, judge));
+        clip.intern(&own)
+    };
+    let mut renamed = Vec::new();
+    if own != leaving.name {
+        if is_read {
+            rename_reads_of_the_body(clip, judge, (leaving.name, own))?;
+        }
+        rename_target(clip, &made.value, own)?;
+        renamed.push((leaving.name, own));
+    }
+    if entering.name != err {
+        rename_reads_of_the_body(clip, judge, (entering.name, err))?;
+        // An input and an output of one name (R-2) take the new one together.
+        if !renamed.contains(&(entering.name, err)) {
+            renamed.push((entering.name, err));
+        }
+    }
+    if is_read {
+        let line = format!("{ERR} = {}\n", clip.text(own));
+        let statement = read_statement(clip, &line)?;
+        clip.body_function_mut()?.body.statements.push(statement);
+    }
+    let name_of = |value: Option<usize>| match value? {
+        id if id == leaving.id => Some(own),
+        id if id == entering.id => Some(err),
+        _ => None,
+    };
+    for kept in items {
+        let start = name_of(kept.start);
+        // The line that gives the error can have its name.
+        let end = |name: &mut Name| {
+            if kept.node == Some(made.line) && *name == leaving.name {
+                *name = own;
+            }
+        };
+        match &mut kept.item.kind {
+            LayoutKind::Node { node, .. } | LayoutKind::Frame { node: Some(node), .. } if !node.is_label => end(&mut node.name),
+            LayoutKind::Wire { from, to, .. } => {
+                if let Some(name) = start {
+                    kept.renamed = from.node.name != name;
+                    from.node.name = name;
+                    if kept.crosses {
+                        to.terminal = Some(Terminal::Name(name));
+                    }
+                }
+                if !to.node.is_label {
+                    end(&mut to.node.name);
+                }
+            }
+            LayoutKind::OpenWire { from, .. } => *from = start.unwrap_or(*from),
             _ => {}
         }
     }
+    Ok(renamed)
+}
+
+/// What reads `from`, an input or a line of the body of the function, reads `to`. A value of a structure that hides it keeps its readers (R-3).
+fn rename_reads_of_the_body(clip: &mut Edit, judge: &dyn Judge, (from, to): (Name, Name)) -> Result<(), EditError> {
+    let bindings = Bindings::of(scope::values(clip.body_function()?));
+    let of_the_body = |id: usize| bindings.values.get(id).is_some_and(|value| value.seen_in.is_empty());
+    rename_where_read(clip, judge, (from, to), true, |seen_in| bindings.read(from, seen_in).is_some_and(of_the_body))
 }
 
 /// A name that a function or a type of the library bears, a library that a file of the library imports (R-1), or a
@@ -256,7 +310,7 @@ fn refuse_taken(edit: &Edit, judge: &dyn Judge, path: &str, name: &str) -> Resul
 }
 
 /// A node that reads or writes a panel element, or waits on one, stays with its call (spec 8.2, Q-24).
-fn refuse_panel(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, held: &HashSet<Loc>) -> Result<(), EditError> {
+fn refuse_panel(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Function, held: &[Loc]) -> Result<(), EditError> {
     let panel = elements(edit, function);
     for loc in held {
         let Some(statement) = scope::statement(function, loc) else { continue };
@@ -292,7 +346,7 @@ fn refuse_panel(edit: &Edit, judge: &dyn Judge, function: &labcraft_graph::Funct
 }
 
 /// What crosses, with its type as `check` writes it. A value whose type is not known yet is `params.invalid`.
-fn crossing(edit: &Edit, judge: &dyn Judge, value: &Value) -> Result<Crossing, EditError> {
+fn crossing(edit: &Edit, judge: &dyn Judge, id: usize, value: &Value) -> Result<Crossing, EditError> {
     let found = type_of(edit, judge, value);
     if found.kind == TypeKind::Unknown || found.shown.is_empty() {
         return Err(EditError::invalid(
@@ -312,84 +366,28 @@ fn crossing(edit: &Edit, judge: &dyn Judge, value: &Value) -> Result<Crossing, E
             ),
         ));
     }
-    Ok(Crossing { name: value.name, ty: found.shown, error: found.kind == TypeKind::Error })
-}
-
-/// Each name read outside the statements `held`, with the bodies where it is read: by the operands of a node, for the names
-/// that `wanted` takes, by its `after:`, and by the arms of an `events`, whose sources are notifiers but for the elements (spec 6.5, R-23).
-fn reads_outside(
-    edit: &Edit,
-    judge: &dyn Judge,
-    function: &labcraft_graph::Function,
-    held: &HashSet<Loc>,
-    wanted: impl Fn(Name) -> bool,
-) -> HashMap<Name, Vec<BodyPath>> {
-    let mut found: HashMap<Name, Vec<BodyPath>> = HashMap::new();
-    let elements = elements(edit, function);
-    for loc in scope::all(function).into_iter().filter(|loc| !held.contains(loc)) {
-        let Some(statement) = scope::statement(function, &loc) else { continue };
-        let mut names = Vec::new();
-        for (slot, seen_in) in value_slots(edit, judge, statement, &loc, |name, _| wanted(name)) {
-            if let Some(read) = operand(statement, slot) {
-                names_in(read, &mut names);
-            }
-            for name in names.drain(..) {
-                found.entry(name).or_default().push(seen_in.clone());
-            }
-        }
-        for arg in args(statement).unwrap_or_default() {
-            let Arg::After { refs, .. } = arg else { continue };
-            for reference in refs {
-                if let OrderRef::Value(read) = reference {
-                    names_in(read, &mut names);
-                }
-            }
-        }
-        names.extend(sources(statement).into_iter().map(|(_, name)| name).filter(|name| !elements.contains(name)));
-        for name in names {
-            found.entry(name).or_default().push(loc.body.clone());
-        }
-    }
-    found
+    Ok(Crossing { id, name: value.name, ty: found.shown, error: found.kind == TypeKind::Error })
 }
 
 /// The places of the error chain among the inputs and the outputs, when exactly one error enters and one leaves, and no
-/// other value of the new function bears `err`, nor a type of the library, whose name R-1 refuses to a value.
-fn chain(clip: &Edit, judge: &dyn Judge, inputs: &[Crossing], outputs: &[Crossing]) -> Result<Option<(usize, usize)>, EditError> {
-    let entering: Vec<usize> = inputs.iter().enumerate().filter(|(_, found)| found.error).map(|(index, _)| index).collect();
-    let leaving: Vec<usize> = outputs.iter().enumerate().filter(|(_, found)| found.error).map(|(index, _)| index).collect();
-    let ([entering], [leaving]) = (entering.as_slice(), leaving.as_slice()) else { return Ok(None) };
-    let is_err = |name: Name| clip.text(name) == ERR;
-    let other = |list: &[Crossing], chosen: usize| list.iter().enumerate().any(|(index, found)| index != chosen && is_err(found.name));
-    let leaving_name = outputs.get(*leaving).map(|found| found.name);
-    let other_err = clip.refused_types(judge).contains(ERR)
-        || other(inputs, *entering)
-        || other(outputs, *leaving)
-        || scope::values(clip.body_function()?).iter().any(|value| is_err(value.name) && Some(value.name) != leaving_name);
-    Ok((!other_err).then_some((*entering, *leaving)))
-}
-
-/// The error `from` that leaves becomes the output `err`: renamed, when the new function does not read it, else given
-/// by a line `err = from`, since a reader of `err` reads the input (R-2), where an open wire from it would start (`open`).
-/// Whether it was renamed.
-fn give_err(clip: &mut Edit, judge: &dyn Judge, from: Name, err: Name, open: bool) -> Result<bool, EditError> {
-    let (read_inside, value) = {
-        let function = clip.body_function()?;
-        let read_inside = open || reads_outside(clip, judge, function, &HashSet::new(), |name| name == from).contains_key(&from);
-        let value = scope::values(function)
-            .into_iter()
-            .find(|value| value.name == from && matches!(&value.bound, Bound::Line(loc, _) if loc.body.is_empty()));
-        (read_inside, value)
+/// other value of the new function bears `err`, nor a type of the library, whose name R-1 refuses to a value. `named_err`: the values of
+/// that name that the nodes bind, the one that leaves included.
+fn chain(
+    edit: &Edit,
+    judge: &dyn Judge,
+    inputs: &[Crossing],
+    outputs: &[Crossing],
+    mut named_err: impl Iterator<Item = usize>,
+) -> Option<(usize, usize)> {
+    let only_error = |list: &[Crossing]| {
+        let mut errors = list.iter().enumerate().filter(|(_, found)| found.error).map(|(index, _)| index);
+        errors.next().filter(|_| errors.next().is_none())
     };
-    if read_inside {
-        let line = format!("{ERR} = {}\n", clip.text(from));
-        let statement = read_statement(clip, &line)?;
-        clip.body_function_mut()?.body.statements.push(statement);
-        return Ok(false);
-    }
-    let value = value.ok_or_else(|| EditError::internal("the error that leaves went"))?;
-    crate::names::rename(clip, judge, &value, err)?;
-    Ok(true)
+    let (entering, leaving) = (only_error(inputs)?, only_error(outputs)?);
+    let other_input = inputs.iter().enumerate().any(|(index, found)| index != entering && edit.text(found.name) == ERR);
+    let leaving_id = outputs.get(leaving)?.id;
+    let other_err = other_input || named_err.any(|id| id != leaving_id) || edit.refused_types(judge).contains(ERR);
+    (!other_err).then_some((entering, leaving))
 }
 
 /// Each crossing as `name: type`; with the error chain, the last one is `err`, written `last`.
@@ -406,6 +404,16 @@ fn signature(edit: &Edit, name: &str, inputs: &[Crossing], outputs: &[Crossing],
     let params = typed(edit, inputs, chain, &format!("{ERR}: error = none"));
     let results = typed(edit, outputs, chain, &format!("{ERR}: error"));
     format!("labcraft 1\n\nfn {name}({}) -> ({}) {{\n}}\n", params.join(", "), results.join(", "))
+}
+
+/// Gives the function of `clip` the name `name` and the signature of `text`, which [`signature`] writes.
+fn sign(clip: &mut Edit, name: &str, text: &str) -> Result<(), EditError> {
+    let signature = read_signature(clip, text)?;
+    let name = clip.intern(name);
+    let function = clip.body_function_mut()?;
+    function.name = name;
+    function.signature = signature;
+    Ok(())
 }
 
 /// The signature that `text`, a whole file, declares, read with the names of `edit`.
@@ -434,13 +442,14 @@ fn read_statement(edit: &mut Edit, line: &str) -> Result<Statement, EditError> {
 fn call_label(
     edit: &Edit,
     function: &labcraft_graph::Function,
-    held: &HashSet<Loc>,
+    outer: &[Loc],
     outputs: &[Crossing],
     name: &str,
 ) -> Result<Option<String>, EditError> {
+    let held = |loc: &Loc| fragment::holds(outer, loc);
     let waited_outside: BTreeSet<String> = scope::labels(function)
         .into_iter()
-        .filter(|(label, loc)| held.contains(loc) && crate::delete::label_readers(function, *label).iter().any(|reader| !held.contains(reader.loc())))
+        .filter(|(label, loc)| held(loc) && crate::delete::label_readers(function, *label).iter().any(|reader| !held(reader.loc())))
         .map(|(label, _)| edit.text(label).to_owned())
         .collect();
     let mut waited = waited_outside.into_iter();
@@ -489,41 +498,6 @@ fn call_statement(
     }
     line.push_str(&format!("{name}({})\n", args.join(", ")));
     read_statement(edit, &line)
-}
-
-/// The entries of `layout` of the nodes selected and of the wires that reach them or leave them go: the routes inside go
-/// with them to the new function, those that crossed the edge are drawn again (commands.md 9.8).
-fn forget_held(edit: &mut Edit, judge: &dyn Judge, function: &labcraft_graph::Function, held: &HashSet<Loc>) {
-    let nodes_of = fragment::index(function);
-    let entries_of = fragment::entry_index(function, &nodes_of);
-    let values_inside: HashSet<Name> = scope::values(function)
-        .into_iter()
-        .filter(|value| matches!(&value.bound, Bound::Line(loc, _) | Bound::Head(loc, _) if held.contains(loc)))
-        .map(|value| value.name)
-        .collect();
-    let labels_inside: HashSet<Name> = scope::labels(function).into_iter().filter(|(_, loc)| held.contains(loc)).map(|(label, _)| label).collect();
-    // The call gives values of the same names, where an open wire that went with its node would start again.
-    let stays: HashSet<Name> = scope::values(function)
-        .into_iter()
-        .filter(|value| match &value.bound {
-            Bound::Line(loc, _) | Bound::Head(loc, _) => !held.contains(loc),
-            Bound::Input => true,
-        })
-        .map(|value| value.name)
-        .collect();
-    let is_held = |loc: Option<&Loc>| loc.is_some_and(|loc| held.contains(loc));
-    let Some(mut layout) = edit.file.layout.take() else { return };
-    let outputs = OutputWires::of(edit, judge, function, &layout.items);
-    layout.items.retain(|item| match &item.kind {
-        LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => !is_held(fragment::named_by(&entries_of, node)),
-        LayoutKind::Wire { from, to, .. } => {
-            let from_inside = if from.node.is_label { labels_inside.contains(&from.node.name) } else { values_inside.contains(&from.node.name) };
-            !from_inside && !is_held(fragment::end_of(&outputs, &nodes_of, &entries_of, from, to))
-        }
-        LayoutKind::OpenWire { from, .. } => stays.contains(from),
-        LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => true,
-    });
-    edit.file.layout = Some(layout);
 }
 
 /// Where the drawing of the new function puts the top-left corner of its nodes, when it draws it. Each is found by its line, since

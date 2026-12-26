@@ -482,6 +482,12 @@ impl<'e> OutputWires<'e> {
         readers
     }
 
+    /// The wire of the value that `name` reads in the body `frame` ([`Bindings::wires`]).
+    pub fn wire_read(&self, name: Name, frame: &[Step]) -> Option<usize> {
+        let found = self.found();
+        found.wires.get(&found.bindings.read(name, frame)?).copied()
+    }
+
     fn found(&self) -> &Found {
         self.found.get_or_init(|| Found::of(self.edit, self.function, &self.outputs))
     }
@@ -625,6 +631,8 @@ struct Reached {
     ends: Vec<(usize, usize)>,
     /// The inputs without a name that they reach.
     unnamed: OnceCell<Matches>,
+    /// The inputs that they reach in all.
+    all: OnceCell<Matches>,
     inputs: OnceCell<NamedInputs>,
 }
 
@@ -637,17 +645,32 @@ struct NamedInputs {
     crossed: HashMap<usize, Matches>,
 }
 
-/// How many wires match an entry, and the node where the last one ends.
+/// The wires that an entry matches ([`Namesakes::designated`]).
+pub(crate) struct Designated {
+    /// The entry designates a wire when it matches one, and none when it matches none or several (`LC5004`, `LC5006`).
+    pub count: usize,
+    /// The last wire that matches, as [`OutputWires::wire_read`] gives it, and the input that the entry has to name beside it: two entries
+    /// that have both the same designate one wire (`LC5007`).
+    pub wire: usize,
+    pub input: Option<Terminal>,
+    /// How many inputs without a name the wires of its start reach, whatever input it names.
+    pub unnamed: usize,
+    /// Whether these wires reach the node at all. An argument of an unknown callee has no input that an entry can name.
+    pub reaches: bool,
+}
+
+/// How many wires match an entry, and the last one, with the node where it ends.
 #[derive(Clone, Copy, Default)]
 struct Matches {
     count: usize,
     node: usize,
+    wire: usize,
 }
 
 impl Matches {
-    fn add(&mut self, count: usize, node: usize) {
+    fn add(&mut self, count: usize, node: usize, wire: usize) {
         if count > 0 {
-            *self = Matches { count: self.count + count, node };
+            *self = Matches { count: self.count + count, node, wire };
         }
     }
 
@@ -664,24 +687,47 @@ impl<'n> Namesakes<'_, '_, 'n> {
         if from.terminal.is_some() || self.outputs.work.get() == 0 {
             return None;
         }
-        let start = (from.node.name, from.node.is_label);
-        let reached = match self.reached.get(&start) {
-            Some(known) => Rc::clone(known),
-            None => {
-                let found = Rc::new(self.starting_at(&from.node)?);
-                self.reached.insert(start, Rc::clone(&found));
-                found
-            }
-        };
+        let reached = self.reached(&from.node)?;
         let at = match (reached.alone, to.terminal) {
             (Some(at), _) => at,
-            (None, Some(terminal)) => self.at_input(&reached, terminal)?,
+            (None, Some(terminal)) => self.at_input(&reached, terminal)?.only()?,
             // The wire goes to the output of that name too, by an input without a name. Beside the output, a node counts as one with the nodes
             // inside it, which the wire reaches across the edge of the outer node.
             (None, None) if self.outputs.takes_by_name(from, to).is_none() => self.around(&reached.ends)?,
             (None, None) => reached.unnamed.get_or_init(|| self.unnamed_inputs(&reached.ends)).only()?,
         };
         self.nodes.get(at).filter(|node| !self.outputs.takes(from, to, Some(*node)))
+    }
+
+    /// The wires that the entry `from -> to` matches. Unlike [`Namesakes::end`], this says whether the entry names one wire of the node
+    /// where alone its value goes. None past the budget.
+    pub fn designated(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<Designated> {
+        if self.outputs.work.get() == 0 {
+            return None;
+        }
+        let reached = self.reached(&from.node)?;
+        let unnamed = *reached.unnamed.get_or_init(|| self.unnamed_inputs(&reached.ends));
+        let all = *reached.all.get_or_init(|| self.all_inputs(&reached.ends));
+        let matched = match to.terminal {
+            _ if from.terminal.is_some() => Matches::default(),
+            None if unnamed.count == 1 => unnamed,
+            None => all,
+            Some(terminal) => self.at_input(&reached, terminal)?,
+        };
+        // The name of the only input adds nothing.
+        let input = to.terminal.filter(|terminal| all.count > 1 || terminal.name().is_none());
+        Some(Designated { count: matched.count, wire: matched.wire, input, unnamed: unnamed.count, reaches: !reached.ends.is_empty() })
+    }
+
+    /// [`Namesakes::starting_at`], found once for each name.
+    fn reached(&mut self, from: &NodeRef) -> Option<Rc<Reached>> {
+        let start = (from.name, from.is_label);
+        if let Some(known) = self.reached.get(&start) {
+            return Some(Rc::clone(known));
+        }
+        let found = Rc::new(self.starting_at(from)?);
+        self.reached.insert(start, Rc::clone(&found));
+        Some(found)
     }
 
     /// Where the wires that `from` names go; none past the budget.
@@ -708,7 +754,7 @@ impl<'n> Namesakes<'_, '_, 'n> {
             ends.retain(|(wire, at)| self.values(*wire, *at).next().is_some());
         }
         let alone = ends.first().filter(|_| !several(&ends)).map(|(_, at)| *at);
-        Some(Reached { alone, ends, unnamed: OnceCell::new(), inputs: OnceCell::new() })
+        Some(Reached { alone, ends, unnamed: OnceCell::new(), all: OnceCell::new(), inputs: OnceCell::new() })
     }
 
     /// How the node `at` reads `wire`.
@@ -735,7 +781,26 @@ impl<'n> Namesakes<'_, '_, 'n> {
         let mut found = Matches::default();
         for &(wire, at) in ends {
             let inputs: HashSet<NodeInput> = self.values(wire, at).filter_map(|read| self.without_a_name(at, read.input)).collect();
-            found.add(inputs.len(), at);
+            found.add(inputs.len(), at, wire);
+        }
+        found
+    }
+
+    /// Every input that these wires reach, as `check` counts them for an entry that names none: the values of one variadic parameter, like
+    /// the places without a name, count as one (spec 11).
+    fn all_inputs(&self, ends: &[(usize, usize)]) -> Matches {
+        let mut found = Matches::default();
+        for &(wire, at) in ends {
+            let input = |read: &WireRead<'_>| match (self.without_a_name(at, read.input), read.input) {
+                (Some(unnamed), _) => (Some(unnamed), None),
+                (None, NodeInput::Slot(Slot::Arg(_))) => match self.written(at, read.input) {
+                    Some(text) => (None, Some(text.rsplit_once('.').map_or_else(|| text.clone(), |(param, _)| param.to_owned()))),
+                    None => (Some(read.input), None),
+                },
+                (None, input) => (Some(input), None),
+            };
+            let inputs: HashSet<(Option<NodeInput>, Option<String>)> = self.values(wire, at).map(input).collect();
+            found.add(inputs.len(), at, wire);
         }
         found
     }
@@ -752,7 +817,8 @@ impl<'n> Namesakes<'_, '_, 'n> {
         }
     }
 
-    fn at_input(&self, reached: &Reached, terminal: Terminal) -> Option<usize> {
+    /// None past the budget.
+    fn at_input(&self, reached: &Reached, terminal: Terminal) -> Option<Matches> {
         let inputs = reached.inputs.get_or_init(|| self.named_inputs(&reached.ends));
         let names = &self.outputs.edit.names;
         let mut found = inputs.by_text.get(&terminal.text(names)).copied().unwrap_or_default();
@@ -766,9 +832,9 @@ impl<'n> Namesakes<'_, '_, 'n> {
             } else {
                 inputs.crossed.iter().filter(|(wire, _)| wires.contains(wire)).map(|(_, matches)| *matches).collect()
             };
-            crossed.into_iter().for_each(|matches| found.add(matches.count, matches.node));
+            crossed.into_iter().for_each(|matches| found.add(matches.count, matches.node, matches.wire));
         }
-        found.only()
+        Some(found)
     }
 
     fn named_inputs(&self, ends: &[(usize, usize)]) -> NamedInputs {
@@ -784,10 +850,10 @@ impl<'n> Namesakes<'_, '_, 'n> {
                 texts.insert(text);
             }
             for text in texts {
-                found.by_text.entry(text).or_default().add(1, at);
+                found.by_text.entry(text).or_default().add(1, at, wire);
             }
             if crosses {
-                found.crossed.entry(wire).or_default().add(1, at);
+                found.crossed.entry(wire).or_default().add(1, at, wire);
             }
         }
         found
