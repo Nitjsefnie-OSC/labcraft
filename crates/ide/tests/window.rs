@@ -5474,6 +5474,8 @@ mod canvas_menus;
 mod constants;
 #[path = "window/constructions.rs"]
 mod constructions;
+#[path = "window/descriptions.rs"]
+mod descriptions;
 #[path = "window/fields.rs"]
 mod fields;
 #[path = "window/in_its_box.rs"]

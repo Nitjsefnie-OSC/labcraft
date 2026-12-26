@@ -5006,6 +5006,7 @@ const EDITS: &[&str] = &[
     "signature.rename",
     "signature.set_type",
     "signature.set_default",
+    "signature.set_doc",
     "value.rename",
     "block.set_terminal",
     "block.set_size",
