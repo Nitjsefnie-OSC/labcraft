@@ -582,7 +582,7 @@ pub struct TerminalsAt {
 type WiresByReader = HashMap<(String, Reader), Vec<(usize, usize)>>;
 
 /// What a wire reaches, for the `wire` entries of the `layout` section: a node by what designates it there, whether that is a
-/// label and its name, which nodes of several bodies can share, or an output of the function by name.
+/// label and its text, or an output of the function by name. Nodes of several bodies can share a name, not a label.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Reader {
     Node((bool, Name)),
@@ -1303,7 +1303,7 @@ impl<'a> Builder<'a> {
         let mut index: Option<WiresByReader> = None;
         // The points that the entries without a place give to several wires each: bounded, since `[x, x, …]` can have a
         // million elements and a route thousands of points. Past the bound, those wires take their automatic route.
-        // Those of the entries whose name designates several nodes are counted apart, and so take none from the others.
+        // The points of the entries whose name designates several nodes are counted apart, and so take none from the others.
         let (mut spread, mut shared_spread) = (0_usize, 0_usize);
         // The wires looked at for these entries: a value that each of the nodes reads costs all of them for each entry.
         let mut looked = 0_usize;
@@ -1325,7 +1325,7 @@ impl<'a> Builder<'a> {
             let name = (to.node.is_label, to.node.name);
             let several = flow.designations.get(&name).is_some_and(|nodes| nodes.len() > 1);
             // `check` also counts wires that the graph does not have under this name: those of a second name of the value, and of
-            // a label from an outer body.
+            // a label from an outer body. It takes no start that names a terminal, nor an input that only the graph names.
             if several && self.resolved().wire_refused(item.id) {
                 continue;
             }

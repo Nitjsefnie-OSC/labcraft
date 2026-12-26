@@ -104,8 +104,8 @@ pub struct Resolved {
     reads_panel_live: bool,
     /// The panel elements whose `format:` cannot show their type (`LC5021`), by the id of the item.
     refused_formats: HashSet<Id>,
-    /// The `wire` entries of the `layout` section that `check` warns name no wire, or several (`LC5004`, `LC5006`), by the id of the
-    /// item.
+    /// The entries `wire a -> b` of the `layout` section of a function with a diagram that `check` warns name no wire, or several
+    /// (`LC5004`, `LC5006`), by the id of the item. None of an `extern`, and no open wire.
     refused_wires: HashSet<Id>,
 }
 
@@ -176,8 +176,9 @@ impl Resolved {
         self.refused_wires.insert(item);
     }
 
-    /// `check` warns that the `wire` entry of this id names no wire, or several (`LC5004`, `LC5006`, spec 11), whatever the reports
-    /// list. False too when it did not judge the entry: in a function with an error, or past a budget.
+    /// `check` warns that the entry `wire a -> b` of this id, in a function with a diagram, names no wire, or several (`LC5004`,
+    /// `LC5006`, spec 11), whatever the reports list. False for an open wire and in an `extern`, and when `check` did not judge the
+    /// entry: in a function with an error, or past a budget.
     pub fn wire_refused(&self, item: Id) -> bool {
         self.refused_wires.contains(&item)
     }
