@@ -204,7 +204,9 @@ impl NewFunction {
         let entered = std::mem::take(&mut self.entered);
         let (escape, create) =
             ui.input(|input| (input.key_pressed(egui::Key::Escape), input.key_pressed(egui::Key::Enter) && input.modifiers.command));
-        if escape && (response.has_focus() || left) {
+        // Escape takes the keyboard from a field that has it: one that has it here took it in this frame, and the key was for what was
+        // in front.
+        if escape && left {
             self.close();
             return None;
         }

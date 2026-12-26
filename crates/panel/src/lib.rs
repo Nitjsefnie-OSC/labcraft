@@ -552,10 +552,12 @@ impl Panel {
             .return_key(None)
             // The arrows stay in the field; Escape leaves it only when nothing is typed, as in egui.
             .event_filter(EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: false, escape });
+        // A key of the frame in which the field takes the keyboard back was pressed for what was in front.
+        let waited = typed.behind.shut_out(ui, id);
         let (response, _) = typed.behind.put(ui, at, edit);
         // What this frame typed counts: a key that comes with it finds the field changed.
         let unchanged = typed.changed().is_none();
-        if response.has_focus() {
+        if response.has_focus() && !waited {
             for key in pressed_keys(ui) {
                 match key {
                     Key::Enter => {

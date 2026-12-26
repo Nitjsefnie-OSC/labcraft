@@ -632,10 +632,12 @@ impl TypeView {
         if left {
             ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
         }
-        let escape = (field.has_focus() || left) && ui.input(|input| input.key_pressed(Key::Escape));
+        // Escape takes the keyboard from a field that has it: one that has it here took it in this frame, and the key was for what was
+        // in front.
+        let escape = left && ui.input(|input| input.key_pressed(Key::Escape));
         let done = if left && !escape && !typed.text.trim().is_empty() {
             Some(Line::Named(typed.member.clone(), typed.text.trim().to_owned()))
-        } else if left || escape {
+        } else if left {
             Some(Line::Unnamed)
         } else {
             None

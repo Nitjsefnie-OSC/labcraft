@@ -488,16 +488,15 @@ impl Panel {
         let (response, left) = naming.behind.put(ui, rect, edit);
         // A name refused, which opens the field again with the text typed, leaves the keyboard to the search of the command palette
         // or of a list in use.
-        let refused = !naming.focused && naming.text != naming.element;
-        let front = in_front(ui) && !(refused && taken(ui));
-        if front && !naming.focused {
+        let refused = naming.text != naming.element;
+        if !naming.focused && in_front(ui) && !(refused && taken(ui)) {
             response.request_focus();
             naming.behind.select_all(ui, id, &naming.text);
             naming.focused = true;
             return Some(naming);
         }
-        let escape = front && ui.input(|input| input.key_pressed(Key::Escape));
-        if escape {
+        // Escape takes the keyboard from the field: while the field waits for it, or takes it in this frame, the key is not for it.
+        if left && ui.input(|input| input.key_pressed(Key::Escape)) {
             return None;
         }
         if naming.entered {
