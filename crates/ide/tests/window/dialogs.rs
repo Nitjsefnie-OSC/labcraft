@@ -951,6 +951,41 @@ fn a_field_goes_on_once_a_dialog_is_closed() {
     }
 }
 
+/// The file once a question comes up over the field open in `harness` and is closed, then `5` is typed and entered.
+fn typed_over_after_a_question(harness: &mut Harness<'_, State>) -> String {
+    question(harness);
+    steps(harness, 4);
+    assert!(says(harness, ASKED), "CONTROL: the question is open");
+    close_question(harness);
+    assert!(!says(harness, ASKED), "CONTROL: the question is closed");
+    typed(harness, "5");
+    press(harness, &[Key::Enter]);
+    steps(harness, 4);
+    split(harness)
+}
+
+/// A field just opened has all of its text selected, and a question leaves it so: what is typed once the question is closed
+/// replaces the text.
+#[test]
+fn a_field_just_opened_is_typed_over_once_a_question_is_closed() {
+    let mut harness = constant_at("100 %");
+    assert!(holds(&harness, "2.0"), "CONTROL: the field is open, with the constant");
+    assert_eq!(typed_over_after_a_question(&mut harness), split_with("5"));
+}
+
+/// A refusal selects all of the text of its field again, and a question leaves it so: what is typed once the question is closed
+/// replaces the text refused.
+#[test]
+fn a_field_refused_is_typed_over_once_a_question_is_closed() {
+    let mut harness = typed_in_its_box("3.0 +");
+    press(&mut harness, &[Key::Enter]);
+    steps(&mut harness, 4);
+    assert_eq!(sent(&harness, "input.set_constant"), 1, "CONTROL: the field is sent");
+    assert_eq!(split(&harness), in_its_box::SPLIT, "CONTROL: `3.0 +` reads as no value");
+    assert!(holds(&harness, "3.0 +"), "CONTROL: the field refused stays open");
+    assert_eq!(typed_over_after_a_question(&mut harness), split_with("5"));
+}
+
 /// The command palette, opened over a field in place, takes the keyboard for its search, and that ends the edit: the field is
 /// written, and a command chosen there acts on the text written. A field refused then does not take the keyboard back from the
 /// search, and takes it once the palette is closed, all of its text selected.
