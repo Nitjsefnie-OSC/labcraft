@@ -797,6 +797,38 @@ fn an_entry_that_names_no_one_wire_does_not_go_to_a_new_function() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
+/// Spec 11: an entry between two nodes extracted that names several wires (`LC5006`), or none (`LC5004`), stays as the file has it, and an
+/// entry of one wire stays beside it, whichever of the two comes first. Each program runs many times: the order in which a set gives the
+/// wires that an entry matches changes from one run to the next, and what the command writes does not.
+#[test]
+fn an_entry_that_names_no_one_wire_takes_the_place_of_no_other() {
+    const RUNS: usize = 32;
+    // `both` is a value of each arm, so `both -> n` names two wires, and `second` is a second name of the wire of the first arm. The entries
+    // of a file are in the order of the names (spec 5.2), so each of the two entries comes first in one of the programs.
+    let in_two_arms = |both: &str, second: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, c: bool) -> (n: f64) {{\n    n = match c {{\n        true => {{\n            {both} = core.abs(x)\n            {second} = {both}\n            yield {second}\n        }}\n        false => {{\n            {both} = core.neg(x)\n            yield {both}\n        }}\n    }}\n}}\n"
+        )
+    };
+    let (several_first, several_last) = (in_two_arms("a", "b"), in_two_arms("b", "a"));
+    // The new function has no input, so `a` is its first value.
+    let no_input =
+        "use core\n\nfn h() -> (y: [f64]) {\n    a = core.abs(1.0)\n    y = for i in 0..3 {\n        d = core.neg(a)\n        collect d\n    }\n}\n";
+    let mut wrong = Vec::new();
+    for (program, nodes, entries, code) in [
+        (several_first.as_str(), json!(["n"]), ["a -> n via (8, 8)", "b -> n via (16, 16)"], "LC5006"),
+        (several_last.as_str(), json!(["n"]), ["a -> n via (8, 8)", "b -> n via (16, 16)"], "LC5006"),
+        (no_input, json!(["a", "y"]), ["a -> d via (8, 8)", "a -> d.bogus via (16, 16)"], "LC5004"),
+        (no_input, json!(["a", "y"]), ["a -> d.bogus via (8, 8)", "a -> d.x via (16, 16)"], "LC5004"),
+    ] {
+        let found: BTreeSet<_> = (0..RUNS).map(|_| routes_extracted(program, &entries, &nodes)).collect();
+        if found != BTreeSet::from([(Vec::new(), owned(&entries), owned(&[code]))]) {
+            wrong.push((program, entries, found));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// The `until` of a `for` removed (commands.md 9.10) takes the routes of its wire with it (spec 11): the file checks clean,
 /// with no entry left that names nothing (`LC5006`), and undo gives back every byte.
 #[test]
@@ -2123,7 +2155,7 @@ fn a_name_that_the_nodes_hide_is_an_input_where_it_is_read_outside_what_hides_it
     let own = "            k = core.neg(x)\n";
     let mut wrong = Vec::new();
     for (case, y, structure, call, made) in [
-        ("read in the other arm", "f64", arms(&format!("{own}            yield k\n"), "k"), "ok, k, x", "ok: bool, k: f64, x: f64"),
+        ("read in the other arm", "f64", arms("            k = core.neg(1.0)\n            yield k\n", "k"), "ok, k", "ok: bool, k: f64"),
         (
             "a hidden `after:`",
             "f64",
