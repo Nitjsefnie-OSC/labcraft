@@ -36,7 +36,7 @@ pub(crate) fn no_list(drawing: &Drawing, (port, pill): (usize, usize)) -> Option
         return Some("A line outside the structure reads this field: change it in the view `Text`");
     }
     let element = input.pills.get(pill).is_some_and(|pill| pill.of == PillOf::Element);
-    element.then_some("This field is in an array written in place: change it in the view `Text`")
+    (element && pill > 0).then_some("This field is in an array written in place: change it in the view `Text`")
 }
 
 /// A click on the pill of the field that an input reads, `at` as [`pill_under`] gives it (notation 2.7): the list of the fields of the value
