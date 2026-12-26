@@ -579,10 +579,10 @@ type Rows = Vec<(&'static str, String, &'static str, Vec<(i64, Vec<&'static str>
 
 const INTS: &str = "(s: Limits, t: Limits, j: i32, k: i16, l: i16) -> (y: [i32])";
 
-/// The programs where several wires with a pill end on one input: the bounds of a range, which enter at two points, and the elements of an
-/// array written in a call or in a clause, which enter at one. No bound converts by itself, the two meet in one type (spec 3.4): the
-/// conversion of a bound is that of a second name, `n = k`.
-fn several_on_one_input() -> Rows {
+/// The programs where a pill shares its input with a box or with other wires: the bounds of a range, which enter at two points when both are
+/// wires, and the elements of an array written in a call or in a clause, which enter at one. No bound converts by itself, the two meet in one
+/// type (spec 3.4): the conversion of a bound is that of a second name, `n = k`.
+fn pills_that_share_an_input() -> Rows {
     let end = crate::style::compact_pitch();
     let walked = |lines: &str, bounds: &str| format!("{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n");
     let array = |elements: &str| format!("    y = same([{elements}])\n");
@@ -604,6 +604,18 @@ fn several_on_one_input() -> Rows {
         (INTS, array("s.n, k"), "y.v", vec![(0, vec![".n", "\u{2192}"])]),
         (INTS, array("j, k, s.n"), "y.v", vec![(0, vec!["\u{2192}", ".n"])]),
         (INTS, "    y = for x in [s.n, s.last_index] {\n        collect x\n    }\n".to_owned(), "y.x", vec![(0, vec![".n", ".last"])]),
+        // One pill, beside the box alone, a constant bound or a wire without a pill.
+        (INTS, walked("", "0..s.n"), "y.i", vec![(0, vec![".n"])]),
+        (INTS, walked("", "s.n..9"), "y.i", vec![(0, vec![".n"])]),
+        (INTS, walked("", "j..s.n"), "y.i", vec![(0, vec![]), (end, vec![".n"])]),
+        (INTS, walked("", "s.n..j"), "y.i", vec![(0, vec![".n"]), (end, vec![])]),
+        (named, walked(lines, "0..n"), "y.i", vec![(0, vec!["\u{2192}"])]),
+        (INTS, array("s.n"), "y.v", vec![(0, vec![".n"])]),
+        (INTS, array("s.n, 1"), "y.v", vec![(0, vec![".n"])]),
+        (INTS, array("s.n, j"), "y.v", vec![(0, vec![".n"])]),
+        (INTS, array("j, s.n"), "y.v", vec![(0, vec![".n"])]),
+        (INTS, array("j, k"), "y.v", vec![(0, vec!["\u{2192}"])]),
+        (INTS, "    y = for x in [s.n] {\n        collect x\n    }\n".to_owned(), "y.x", vec![(0, vec![".n"])]),
     ]
 }
 
@@ -614,11 +626,12 @@ fn sides_of(to: &str) -> &'static [&'static str] {
 
 /// Notation 3.2 and 3.3: of the pills of several wires into one input, the first in the text stands nearest it, and each other one steps
 /// outward past the one before, on every side of a block, so that each reads whole: none covers another one, a terminal, a constant (the box
-/// of the array), the box of a range or a block. The frame holds them all, and the drawing is the same each time.
+/// of the array), the box of a range or a block; so does one alone beside such a box. The frame holds them all, and the drawing is the same
+/// each time.
 #[test]
 fn two_pills_on_one_input_do_not_overlap() {
     let mut wrong = Vec::new();
-    for (signature, body, to, points) in several_on_one_input() {
+    for (signature, body, to, points) in pills_that_share_an_input() {
         for &side in sides_of(to) {
             let drawing = drawn_on(side, signature, &body);
             let pills = pills_drawn(&drawing);
@@ -655,6 +668,9 @@ fn two_pills_on_one_input_are_clear_of_those_of_the_next_input() {
         (INTS, both("[s.n, s.last_index]", "[t.last_index, t.n]"), 4),
         (INTS, both("[s.n, s.last_index]", "[1, 2]"), 2),
         (INTS, both("[1, 2]", "[s.n, s.last_index]"), 2),
+        (INTS, both("[s.n]", "[j, s.last_index]"), 2),
+        (INTS, format!("    a = s.last_index\n{}", both("[a]", "[1, 2]")), 1),
+        (INTS, "    y = for i in 0..s.n, j in t.last_index..9 {\n        collect i\n    }\n".to_owned(), 2),
         (INTS, "    y = for i in s.n..s.last_index, j in t.last_index..t.n {\n        collect i\n    }\n".to_owned(), 4),
         (
             "(s: Limits) -> (z: i32, y: [i32])",
@@ -678,11 +694,11 @@ fn two_pills_on_one_input_are_clear_of_those_of_the_next_input() {
 
 /// Notation 2.7 and 3.3: past the pill nearest the input, the wire has the family of what it shows; between two pills, it is the one that
 /// enters the pill nearer the input, the wire of the struct before a field, by which one sees that this pill too reads the struct. No wire is
-/// over the pill of another one, whether they carry one value or several.
+/// over the pill of another one, whether they carry one value or several, also when it has no pill itself.
 #[test]
 fn the_wire_between_two_pills_is_the_one_that_enters_the_inner_pill() {
     let mut wrong = Vec::new();
-    for (signature, body, to, points) in several_on_one_input() {
+    for (signature, body, to, points) in pills_that_share_an_input() {
         for &side in sides_of(to) {
             let drawing = drawn_on(side, signature, &body);
             let pills = pills_drawn(&drawing);
@@ -833,6 +849,8 @@ fn a_pill_before_the_right_edge_covers_nothing() {
         ("(x: f64[mV], v: f64[V], on: bool) -> (y: f64[V])", chosen("v", "x"), 1, false),
         (two, chosen("[s.low, s.inner.high]", "[]"), 2, true),
         (two, chosen("[s.low, t.low]", "[]"), 2, true),
+        ("(s: Limits, v: f64, on: bool) -> (y: [f64])", chosen("[s.low, v]", "[]"), 1, true),
+        ("(s: Limits, v: f64, on: bool) -> (y: [f64])", chosen("[v, s.low]", "[]"), 1, true),
         (two, chosen("[s.low, t.low, s.inner.high]", "[]"), 3, true),
     ] {
         let files = files_of(signature, &body);

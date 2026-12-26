@@ -319,7 +319,7 @@ fn a_click_on_the_pill_before_the_right_edge_selects_its_wire() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Its fields are the bounds of the ranges and the elements of the arrays below.
+/// `Ends`, whose fields are the bounds of the ranges and the elements of the arrays below.
 const ENDS: &str = "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n";
 
 /// The text of a pill, then what a click on it gives: the start of the wire of its list, its end and the field chosen, or what the click says;
@@ -419,8 +419,14 @@ fn a_click_on_the_pill_of_a_bound_replaces_that_bound() {
 #[test]
 fn a_click_on_the_pill_of_an_element_written_in_a_call_opens_no_list() {
     let why = "This field is in an array written in place: change it in the view `Text`";
-    for body in ["    y = same([s.n, s.k])\n", "    y = same([s.n, t.k])\n", "    y = for i in [s.n, t.k] {\n        collect i\n    }\n"] {
-        let expected: Vec<ClickedPill> = [".n", ".k"].map(|text| (text.to_owned(), Err(why.to_owned()), false)).to_vec();
+    for (body, pills) in [
+        ("    y = same([s.n, s.k])\n", &[".n", ".k"][..]),
+        ("    y = same([s.n, t.k])\n", &[".n", ".k"]),
+        ("    y = for i in [s.n, t.k] {\n        collect i\n    }\n", &[".n", ".k"]),
+        ("    y = same([s.n])\n", &[".n"]),
+        ("    y = same([x, s.k])\n", &[".k"]),
+    ] {
+        let expected: Vec<ClickedPill> = pills.iter().map(|text| ((*text).to_owned(), Err(why.to_owned()), false)).collect();
         assert_eq!(clicks_on_the_pills(body), expected, "{body}");
     }
 }

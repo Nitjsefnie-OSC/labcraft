@@ -353,6 +353,12 @@ fn ranged(lines: &str, bounds: &str, routes: &str) -> String {
     format!("fn f(s: Ends, t: Ends, x: i32) -> (y: [i32]) {{\n{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n}}\n{layout}")
 }
 
+/// A `for` with a range `i`, an array walked `v` and a carry `c`.
+fn clauses() -> String {
+    "fn f(s: Ends, xs: [i32]) -> (z: i32, y: [i32]) {\n    z, y = for i in 0..3, v in xs, carry c = 1 {\n        next c = c\n        collect v\n    }\n}\n"
+        .to_owned()
+}
+
 /// Runs each command on its text, and tells all those that do not give what the row says: the text after, or the code of the refusal.
 #[track_caller]
 fn check_ranges(rows: Vec<(String, Op, Result<String, &str>)>) {
@@ -412,7 +418,6 @@ fn a_bound_of_a_range_keeps_or_loses_its_route_as_any_input_does() {
 /// on what the loop does not have, is `edit.unknown`, as the place of a value that a node does not have; what is no number is `params.invalid`.
 #[test]
 fn a_place_that_is_no_bound_is_refused() {
-    let looped = "fn f(s: Ends, xs: [i32]) -> (z: i32, y: [i32]) {\n    z, y = for i in 0..3, v in xs, carry c = 1 {\n        next c = c\n        collect v\n    }\n}\n";
     let rows = [
         ("z.i.2", "edit.unknown"),
         ("z.i.10", "edit.unknown"),
@@ -424,7 +429,7 @@ fn a_place_that_is_no_bound_is_refused() {
         ("z.i.end", "params.invalid"),
         ("z.i.-1", "params.invalid"),
     ];
-    check_ranges(rows.map(|(to, code)| (looped.to_owned(), connect("s.n", to, true), Err(code))).to_vec());
+    check_ranges(rows.map(|(to, code)| (clauses(), connect("s.n", to, true), Err(code))).to_vec());
 }
 
 /// Commands.md 6.7, 9.2: the end of a range takes a constant and loses it as an input does. It is no value to add or to remove, and a wire is
@@ -450,15 +455,21 @@ fn the_end_of_a_range_in_the_other_commands() {
         (plain("2..x"), Op::InputClearConstant { file: file.clone(), to: end.clone(), arm: None }, Err("params.invalid")),
         (plain("2..x"), Op::InputSetElement { file: file.clone(), to: end.clone(), element: Some("stop".to_owned()) }, Err("params.invalid")),
         (plain("2..x"), Op::InputAddValue { file: file.clone(), to: end.clone(), count: 1 }, Err("params.invalid")),
-        // A range is no variadic parameter either.
+        // Nor is a range, an array walked or a carry a variadic parameter: whatever a clause of a loop gives is one value.
         (plain("2..x"), Op::InputAddValue { file: file.clone(), to: "y.i".to_owned(), count: 1 }, Err("params.invalid")),
+        (clauses(), Op::InputAddValue { file: file.clone(), to: "z.v".to_owned(), count: 1 }, Err("params.invalid")),
+        (clauses(), Op::InputAddValue { file: file.clone(), to: "z.c".to_owned(), count: 1 }, Err("params.invalid")),
+        (clauses(), Op::InputAddValue { file: file.clone(), to: "z.w".to_owned(), count: 1 }, Err("edit.unknown")),
         (plain("2..x"), Op::InputRemoveValue { file, to: end }, Err("params.invalid")),
         (plain("2..x"), cut("x -> y.i"), Ok(plain("2..?"))),
         (plain("2..x"), cut("x -> y.i.1"), Err("edit.unknown")),
         (plain("x..2"), cut("x -> y.i.1"), Err("edit.unknown")),
     ]);
-    let error = run_with(&of_ends(), &plain("2..x"), &cut("x -> y.i.1")).expect_err("no wire has that name");
-    assert!(error.message.contains("`x -> y.i`"), "{error:?}");
+    // The refusal gives the name of the wire where one name is enough: `s` that gives both bounds, or `t` that gives none, has no such name.
+    for (bounds, wire, named) in [("2..x", "x -> y.i.1", true), ("s.n..s.k", "s -> y.i.1", false), ("2..x", "t -> y.i.1", false)] {
+        let error = run_with(&of_ends(), &plain(bounds), &cut(wire)).expect_err("no wire has that name");
+        assert_eq!((error.code, error.message.contains(" -> y.i`")), ("edit.unknown", named), "{error:?}");
+    }
     // Nor does `view.select` take it.
     let source = text(&plain("2..x"));
     let mut files = Files::new();
