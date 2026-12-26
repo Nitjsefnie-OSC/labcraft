@@ -164,3 +164,25 @@ fn delete_on_a_notch_selected_writes_nothing() {
     steps(&mut harness, 4);
     assert_eq!(text_of(&harness, "/p/main.lcf"), text);
 }
+
+/// With the setting "click on a terminal" on `wire`, one click on the notch of `x` starts a wire: Delete gives up that wire, and the wire
+/// of `x` to `z`, outside the structure, stays.
+#[test]
+fn delete_on_a_wire_started_on_a_notch_by_one_click_writes_nothing() {
+    let of_a_match = "labcraft 1\n\nuse core\n\nfn main(x: f64, on: bool) -> (y: f64, z: f64) {\n    y = match on {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield 0.0\n    }\n    z = core.abs(x)\n}\n";
+    let of_a_for = "labcraft 1\n\nuse core\n\nfn main(x: f64, xs: [f64]) -> (y: [f64], z: f64) {\n    y = for i in xs {\n        t = core.add(i, x)\n        collect t\n    }\n    z = core.abs(x)\n}\n";
+    for (what, text) in [("a `match`", of_a_match), ("a `for`", of_a_for)] {
+        let mut harness = harness_with(fake_with(&[("/p/main.lcf", text)]), prefs_with(CLICK_TERMINAL, json!("wire")));
+        steps(&mut harness, 4);
+        let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+        let to_screen = screen_of(&harness, "z", "z, core.abs");
+        let notch = drawing.ports.iter().find(|port| port.input && !port.frame && port.name.is_empty() && port.caption == "x").unwrap();
+        click_at(&mut harness, to_screen(egui::pos2(notch.x as f32, notch.y as f32) / 100.0), egui::Modifiers::NONE);
+        assert!(harness.state_mut().ide.shown_canvas("main").unwrap().0.wiring_by_clicks(), "{what}: a wire under way");
+        let selected = selection(&harness);
+        harness.key_press(egui::Key::Delete);
+        steps(&mut harness, 4);
+        let found = text_of(&harness, "/p/main.lcf");
+        assert!(found == text, "{what}, selected before Delete: {selected:?}, the text found:\n{found}");
+    }
+}
