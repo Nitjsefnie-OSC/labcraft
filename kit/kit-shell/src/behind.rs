@@ -21,13 +21,14 @@ pub fn shut_out(ui: &egui::Ui, id: egui::Id) -> bool {
     !in_front(ui) && ui.memory(|memory| memory.had_focus_last_frame(id) && !memory.has_focus(id))
 }
 
-/// What a text edit keeps while a dialog is in front of it.
-#[derive(Clone, Copy, Debug, Default)]
+/// What a text edit keeps while a dialog is in front of it, and the value that its text started from.
+#[derive(Clone, Debug, Default)]
 pub struct Behind {
     shut_out: bool,
     /// The cursor and the selection when the field last had the keyboard: egui drops the selection of a text edit that has
     /// no keyboard.
     range: Option<CCursorRange>,
+    started: Option<String>,
 }
 
 impl Behind {
@@ -63,5 +64,21 @@ impl Behind {
             lines::focus(ui, field.id);
         }
         field.lost_focus() && !self.shut_out
+    }
+
+    /// Once [`Behind::follow`] is called: a `text` left as it started takes `value`, the one that the field shows now, which
+    /// another author may have changed meanwhile, all of it selected if the whole text was. A text that the user changed stays.
+    pub fn take_value(&mut self, ui: &egui::Ui, id: egui::Id, text: &mut String, value: &str) {
+        let started = self.started.get_or_insert_with(|| value.to_owned());
+        if started == value || text != started {
+            return;
+        }
+        let whole = CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count())).as_sorted_char_range();
+        let all = !text.is_empty() && self.range.is_some_and(|range| range.as_sorted_char_range() == whole);
+        value.clone_into(started);
+        value.clone_into(text);
+        if all {
+            self.select_all(ui, id, value);
+        }
     }
 }

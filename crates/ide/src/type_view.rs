@@ -177,6 +177,10 @@ impl TypeView {
         if self.selected.as_ref().is_some_and(|selected| !names.contains(selected)) {
             self.selected = None;
         }
+        // The name of a member that is gone, renamed by an agent for instance: its field goes with its line.
+        if self.typed.as_ref().and_then(|typed| typed.member.as_ref()).is_some_and(|member| !names.contains(member)) {
+            self.typed = None;
+        }
     }
 
     /// Nothing is changed from the form: a type of a shipped library, or a text of `Text` not written yet.
@@ -377,13 +381,12 @@ impl TypeView {
         let field = &output.response.response;
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
         behind.follow(ui, &output);
+        behind.take_value(ui, field.id, &mut doc, &form.doc);
         if field.has_focus() || behind.is_shut_out() {
             self.doc = Some((doc, behind));
-        } else if let Some((typed, _)) = self.doc.take()
-            && typed.trim_end() != form.doc
-        {
+        } else if self.doc.take().is_some() && doc.trim_end() != form.doc {
             // Written when the field gives the keyboard back, and not when a dialog takes it.
-            self.send(host, "type.set_doc", json!({ "doc": typed }), Sent::Other);
+            self.send(host, "type.set_doc", json!({ "doc": doc }), Sent::Other);
         }
     }
 

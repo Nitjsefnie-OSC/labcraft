@@ -1937,6 +1937,11 @@ impl Ide {
                 Err(error) => self.renaming.refused(&error.message),
             }
         }
+        // The function or the type is gone, renamed by an agent for instance: the field of its name goes with its line.
+        let listed = |file: &str| view.functions.iter().any(|listed| listed.file == file) || view.types.iter().any(|listed| listed.file == file);
+        if !self.renaming.pending && self.renaming.file.as_deref().is_some_and(|file| !listed(file)) {
+            self.renaming.close();
+        }
         self.take_deleted(view);
         if let Some(file) = &self.open_created {
             let tab = match view.functions.iter().find(|listed| listed.file == *file) {

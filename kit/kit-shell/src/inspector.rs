@@ -181,6 +181,7 @@ fn text_edit(
     let output = field(&mut text).show(ui);
     let left = behind.follow(ui, &output);
     let response = &output.response.response;
+    behind.take_value(ui, response.id, &mut text, value);
     let written = lines && response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter) && input.modifiers.command);
     if (response.has_focus() || behind.is_shut_out()) && !written {
         if changed(&text) {

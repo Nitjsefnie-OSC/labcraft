@@ -7,7 +7,8 @@
 use std::sync::Arc;
 
 use egui::{Color32, RichText};
-use kit_shell::{behind, lines};
+use kit_shell::behind::{self, Behind};
+use kit_shell::lines;
 use labcraft_diagram::{BlockFields, Drawing, MAX_PLACES, OutlineChoice, OwnBlock, style};
 use labcraft_editor::sources::{clicked_elsewhere, in_front};
 use labcraft_editor::{BlockIntent, BlockView, Theme, swatch};
@@ -98,6 +99,8 @@ struct Sizing {
     value: Option<u32>,
     /// A dialog took the keyboard from the field, which has it again once the dialog is closed (ide.md 2).
     shut_out: bool,
+    /// As the block was last drawn.
+    shown: Option<u32>,
 }
 
 /// What the view asks for: a command of the block, without its `file`, which the host adds; or what to say.
@@ -399,11 +402,16 @@ fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Sizing), shown: u32
     let mut sent = None;
     ui.horizontal(|ui| {
         let mut value = editing.value.unwrap_or(shown);
+        // The id that egui gives the field.
+        let id = ui.next_auto_id();
+        // A number left as it was takes a new one by itself, but keeps the selection of the old one, which may be shorter.
+        if editing.shown.replace(shown).is_some_and(|before| before != shown) && editing.value.is_none() {
+            Behind::default().select_all(ui, id, &shown.to_string());
+        }
         let field = egui::DragValue::new(&mut value).range(least..=MAX_PLACES).suffix(" places");
         if editing.shut_out {
             // Drawn without the keyboard, the field would drop its text and its selection: another one shows its number
-            // meanwhile. The id that egui gives the field is the next one.
-            let id = ui.next_auto_id();
+            // meanwhile.
             ui.push_id("behind a dialog", |ui| ui.add(field));
             if in_front(ui.ctx(), ui.layer_id()) {
                 editing.shut_out = false;
