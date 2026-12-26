@@ -6,9 +6,7 @@
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};
 
-/// The keys that a text edit keeps while it has the keyboard, kept from the frame that gives it back: an arrow pressed on the
-/// next frame does not move the keyboard to another widget.
-const KEYS: egui::EventFilter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: false, escape: false };
+use crate::lines;
 
 /// Whether no dialog, nor the command palette, is in front of what `ui` draws, which egui tells from the frame after the
 /// dialog comes.
@@ -21,11 +19,6 @@ pub(crate) fn in_front(ui: &egui::Ui) -> bool {
 /// the field has lost it by then.
 pub fn shut_out(ui: &egui::Ui, id: egui::Id) -> bool {
     !in_front(ui) && ui.memory(|memory| memory.had_focus_last_frame(id) && !memory.has_focus(id))
-}
-
-/// Gives the keyboard back to the field `id`, for the next time it is drawn.
-pub fn give_back(ui: &egui::Ui, id: egui::Id) {
-    ui.memory_mut(|memory| memory.request_focus_with_filter(id, KEYS));
 }
 
 /// What a text edit keeps while a dialog is in front of it.
@@ -66,7 +59,7 @@ impl Behind {
             if let Some(range) = self.range {
                 self.select(ui, field.id, range);
             }
-            give_back(ui, field.id);
+            lines::focus(ui, field.id);
         }
         field.lost_focus() && !self.shut_out
     }
