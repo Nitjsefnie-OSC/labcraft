@@ -1476,6 +1476,52 @@ fn a_structure_surrounds_its_nodes_where_they_are() {
     assert!(float.message.contains("`f64`"), "{}", float.message);
 }
 
+/// `structure.surround` changes no value that a node reads (commands.md 9.6): `check` finds no error but the hole of the new structure.
+/// The nodes read the input `err`, or `v`, that has the name of their output (R-2), and an `e1` of an arm that hides the error that enters a
+/// loop (R-3); an `events` outside waits on the notifier surrounded (6.5). Around the notifier, a `for` gives an array, which the arm
+/// outside does not take (`LC4011`).
+#[test]
+fn a_structure_leaves_each_node_the_value_that_it_reads() {
+    let close = "use time\n\nfn h(err: error) -> (err: error) {\n    err = time.wait(1 s, err: err)\n}\n";
+    let same = "use core\n\nfn h(v: f64, x: f64) -> (v: f64, w: f64) {\n    v = core.abs(x)\n    w = core.add(v, 1)\n}\n";
+    let hide = "use time\n\nfn h(ok: bool) -> (err: error) {\n    e1 = time.wait(1 s)\n    e2 = match ok {\n        true => {\n            e1 = time.wait(2 s)\n            e3 = time.wait(1 s, err: e1)\n            yield e3\n        }\n        false => yield e1\n    }\n    err = e2\n}\n";
+    let notify = "use notifier\n\nfn h() -> () {\n    quit = notifier.new(initial: false)\n    _ = loop {\n        stop = events {\n            quit(q) => yield q\n            timeout 1 s => yield false\n        }\n        until stop\n    }\n}\n";
+    let around_a_hole = |nodes: &[&str]| json!({ "file": "h.lcf", "kind": "match", "selector": "?", "nodes": nodes });
+    for (before, params, written, code) in [
+        (close, around_a_hole(&["err"]), "            err2 = time.wait(1 s, err: err)\n            yield err2\n", "LC2101"),
+        (
+            same,
+            around_a_hole(&["v", "w"]),
+            "            abs = core.abs(x)\n            sum = core.add(v, 1)\n            yield (abs, sum)\n",
+            "LC2101",
+        ),
+        (
+            hide,
+            json!({ "file": "h.lcf", "kind": "loop", "nodes": ["e2"] }),
+            "                e3 = time.wait(1 s, err: e1)\n                yield e3\n            }\n            false => yield err2\n",
+            "LC2101",
+        ),
+        (notify, around_a_hole(&["quit"]), "            quit2 = notifier.new(initial: false)\n            yield quit2\n", "LC2101"),
+        (
+            notify,
+            json!({ "file": "h.lcf", "kind": "for", "over": "0..3", "nodes": ["quit"] }),
+            "        quit2 = notifier.new(initial: false)\n        collect quit2\n",
+            "LC4011",
+        ),
+    ] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", format!("labcraft 1\n\n{before}"));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{report}");
+        ok(&mut session, "structure.surround", params);
+        let after = text(&memory, "/p/h.lcf");
+        assert!(after.contains(written), "{after}");
+        let report = ok(&mut session, "library.check", json!({}));
+        let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["severity"] == "error");
+        assert_eq!(found.map(|found| found["code"].as_str().unwrap_or_default()).collect::<Vec<_>>(), [code], "{after}");
+    }
+}
+
 /// A wire out of a loop takes the value out as a carry of its type, which the check gives, or as a `last` (commands.md
 /// 6.7, `through`); a part of a structure is one step, undone at once.
 #[test]

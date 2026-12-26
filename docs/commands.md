@@ -1100,7 +1100,7 @@ saying so.
     (9.1). When the nodes give nothing outside, the structure gives nothing: its target is `_`, and its arms have no
     `yield` (spec 6.1);
   - in a loop, it becomes a `collect` output, an array of its values. A reader that does not take an array shows
-    `LC3001`.
+    `LC3001`, and an arm of an `events` whose source is the value shows `LC4011`.
 
   The output keeps the name of the value, so that what reads it outside, an output of the function included, does not
   change; inside, the value takes a suffix (N-14: `b2`, `e2_2` for a name that ends in a digit, and `e2_3` for `e2_2`), and its readers there follow, which `renamed` lists. A value that was

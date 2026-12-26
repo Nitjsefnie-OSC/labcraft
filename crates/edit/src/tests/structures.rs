@@ -264,6 +264,274 @@ fn the_error_chain_goes_through_the_other_arms_and_through_a_carry() {
     );
 }
 
+/// Spec R-2: a name that is an input and an output designates the input where it is read. Surrounded, the line that gives the output takes
+/// a name of its own inside (commands.md 9.6, N-14), and what reads the input reads it still: the line itself (`err: err`), another
+/// node surrounded (`v` in `w`), whatever the order of the lines, an `after:`, the source of an arm, and a structure among the nodes.
+#[test]
+fn a_node_surrounded_reads_the_input_that_has_the_name_of_its_output() {
+    let same = "use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    v, w = match ? {\n        _ => {\n            abs = core.abs(x)\n            sum = core.add(v, 1)\n            yield (abs, sum)\n        }\n    }\n}\n";
+    for (before, nodes, after) in [
+        (
+            "use visa\n\nfn f(r: string, err: error) -> (err: error) {\n    _, err = visa.open(r, err: err)\n}\n",
+            &["err"][..],
+            "use visa\n\nfn f(r: string, err: error) -> (err: error) {\n    err = match ? {\n        _ => {\n            _, err2 = visa.open(r, err: err)\n            yield err2\n        }\n    }\n}\n",
+        ),
+        ("use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    v = core.abs(x)\n    w = core.add(v, 1)\n}\n", &["v", "w"], same),
+        ("use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    w = core.add(v, 1)\n    v = core.abs(x)\n}\n", &["v", "w"], same),
+        (
+            "use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    v = core.abs(x)\n    w = core.add(x, 1, after: v)\n}\n",
+            &["v", "w"],
+            "use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {\n    v, w = match ? {\n        _ => {\n            abs = core.abs(x)\n            sum = core.add(x, 1, after: v)\n            yield (abs, sum)\n        }\n    }\n}\n",
+        ),
+        (
+            "use notifier\n\nfn f(quit: notifier<bool>) -> (quit: notifier<bool>, y: bool) {\n    quit = notifier.new(initial: false)\n    y = events {\n        quit(q) => yield q\n    }\n}\n",
+            &["quit", "y"],
+            "use notifier\n\nfn f(quit: notifier<bool>) -> (quit: notifier<bool>, y: bool) {\n    quit, y = match ? {\n        _ => {\n            value = notifier.new(initial: false)\n            value2 = events {\n                quit(q) => yield q\n            }\n            yield (value, value2)\n        }\n    }\n}\n",
+        ),
+        (
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64) {\n    v = core.abs(x)\n    w = match ok {\n        true => {\n            a = core.add(v, 1)\n            yield a\n        }\n        false => yield v\n    }\n}\n",
+            &["v", "w"],
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64) {\n    v, w = match ? {\n        _ => {\n            abs = core.abs(x)\n            value = match ok {\n                true => {\n                    a = core.add(v, 1)\n                    yield a\n                }\n                false => yield v\n            }\n            yield (abs, value)\n        }\n    }\n}\n",
+        ),
+    ] {
+        gives_with(&typed(&[]), before, with_selector(surround(StructureKind::Match, nodes), "?"), after);
+    }
+}
+
+/// A `for` over a hole and a `loop` around `nodes`, each with its head, which holds `carry` unless that is empty, and its `until`.
+fn loops(nodes: &[&str], carry: &str) -> [(Op, String, &'static str); 2] {
+    let comma = if carry.is_empty() { "" } else { ", " };
+    [
+        (with_over(surround(StructureKind::For, nodes), "?"), format!("for item in ?{comma}{carry}"), ""),
+        (surround(StructureKind::Loop, nodes), format!("loop {carry}").trim_end().to_owned(), "        until ?\n"),
+    ]
+}
+
+/// Spec R-2 and commands.md 9.6: in a `for` or a `loop` around the line that gives the output `v`, the node beside that line reads the input
+/// `v` still, and the new structure alone reads the name given inside, by its `collect` or its `next`. The input `err` is the error that
+/// enters, so the node that reads `err` reads the carry.
+#[test]
+fn a_node_surrounded_by_a_loop_reads_the_input_or_the_carry_not_its_output() {
+    let same = |lines: &str| format!("use core\n\nfn f(v: f64, x: f64) -> (v: f64, w: f64) {{\n{lines}}}\n");
+    for (op, head, until) in loops(&["v", "w"], "") {
+        gives_with(
+            &typed(&[]),
+            &same("    v = core.abs(x)\n    w = core.add(v, 1)\n"),
+            op,
+            &same(&format!(
+                "    v, w = {head} {{\n        abs = core.abs(x)\n        sum = core.add(v, 1)\n        collect abs\n        collect sum\n{until}    }}\n"
+            )),
+        );
+    }
+    let open = |lines: &str| format!("use visa\n\nfn f(r: string, err: error) -> (err: error) {{\n{lines}}}\n");
+    for (op, head, until) in loops(&["err"], "carry err3 = err") {
+        gives_with(
+            &typed(&[("err", TypeKind::Error)]),
+            &open("    _, err = visa.open(r, err: err)\n"),
+            op,
+            &open(&format!("    err = {head} {{\n        _, err2 = visa.open(r, err: err3)\n        next err3 = err2\n{until}    }}\n")),
+        );
+    }
+}
+
+/// Spec R-3: in an arm, the line `v` hides the input `v`, so the node beside it reads that line, and follows its name inside.
+#[test]
+fn a_node_surrounded_in_an_arm_reads_the_line_that_hides_an_input() {
+    let program = |lines: &str| {
+        format!(
+            "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (y: f64) {{\n    y = match ok {{\n        true => {{\n{lines}            z = core.add(v, w)\n            yield z\n        }}\n        false => yield v\n    }}\n}}\n"
+        )
+    };
+    gives_with(
+        &typed(&[]),
+        &program("            v = core.abs(x)\n            w = core.add(v, 1)\n"),
+        with_selector(surround(StructureKind::Match, &["v", "w"]), "?"),
+        &program(
+            "            v, w = match ? {\n                _ => {\n                    v2 = core.abs(x)\n                    w2 = core.add(v2, 1)\n                    yield (v2, w2)\n                }\n            }\n",
+        ),
+    );
+}
+
+/// Commands.md 9.6, "The error chain": the nodes that read the error that enters read the carry. The `e1` that an arm, a pattern, a carry or
+/// an `in` clause binds is another value, which hides that error (R-3): the nodes that read this `e1` do not read the carry. A clause reads outside its body.
+#[test]
+fn a_value_that_hides_the_error_that_enters_a_loop_is_not_the_carry() {
+    let judge = typed(&["e1", "e2", "e3"].map(|name| (name, TypeKind::Error)));
+    let program = |lines: &str| {
+        format!("use visa\n\nfn f(r: string, es: [error], ok: bool) -> (err: error) {{\n    s, e1 = visa.open(r)\n{lines}    err = e2\n}}\n")
+    };
+    for node in [
+        "e2 = match ok {\n    true => {\n        t, e1 = visa.open(r)\n        e3 = visa.close(t, err: e1)\n        yield e3\n    }\n    false => yield ENTERS\n}\n",
+        "e2 = handle ENTERS {\n    ok => yield none\n    _(e1) => {\n        e3 = visa.close(s, err: e1)\n        yield e3\n    }\n}\n",
+        "e2 = loop carry e1 = ENTERS {\n    e3 = visa.close(s, err: e1)\n    next e1 = e3\n    until true\n}\n",
+        "e2 = for e1 in es, carry e = ENTERS {\n    e3 = g(e1, e)\n    next e = e3\n}\n",
+    ] {
+        let indented = |by: &str| node.lines().map(|line| format!("{by}{line}\n")).collect::<String>();
+        let before = program(&indented("    ").replace("ENTERS", "e1"));
+        let inside = indented("        ").replacen("e2 =", "e2_2 =", 1).replace("ENTERS", "err2");
+        for (op, head, until) in loops(&["e2"], "carry err2 = e1") {
+            gives_with(&judge, &before, op, &program(&format!("    e2 = {head} {{\n{inside}        next err2 = e2_2\n{until}    }}\n")));
+        }
+    }
+}
+
+/// Commands.md 9.6, "The error chain": no error enters when the nodes read only an `e1` of their own, which hides the one outside (R-3). A
+/// loop then gives a `collect`, and the other arm of a `match` a hole. The line of `e2` waits for no line, so it comes before that of `s`, by
+/// name (spec 5.2).
+#[test]
+fn an_error_that_a_value_inside_hides_does_not_enter() {
+    let kinds = ["e1", "e2", "e3"].map(|name| (name, TypeKind::Error));
+    let program =
+        |lines: &str| format!("use visa\n\nfn f(r: string, ok: bool) -> (err: error) {{\n{lines}    s, e1 = visa.open(r)\n    err = e2\n}}\n");
+    let node = |by: &str, name: &str| {
+        format!(
+            "{by}{name} = match ok {{\n{by}    true => {{\n{by}        t, e1 = visa.open(r)\n{by}        e3 = visa.close(t, err: e1)\n{by}        yield e3\n{by}    }}\n{by}    false => yield none\n{by}}}\n"
+        )
+    };
+    let before = program(&node("    ", "e2"));
+    for (op, head, until) in loops(&["e2"], "") {
+        let inside = node("        ", "e2_2");
+        gives_with(&typed(&kinds), &before, op, &program(&format!("    e2 = {head} {{\n{inside}        collect e2_2\n{until}    }}\n")));
+    }
+    let inside = node("            ", "e2_2");
+    gives_with(
+        &typed(&[&kinds[..], &[("ok", TypeKind::Bool)]].concat()),
+        &before,
+        with_selector(surround(StructureKind::Match, &["e2"]), "ok"),
+        &program(&format!(
+            "    e2 = match ok {{\n        true => {{\n{inside}            yield e2_2\n        }}\n        false => yield ?\n    }}\n"
+        )),
+    );
+}
+
+/// The loop `head`, which waits in an `events` on `source`, in the value `stop`, after the lines `first` and before the lines `last`.
+fn waiting_on(source: &str, head: &str, stop: &str, first: &str, last: &str) -> String {
+    format!(
+        "    {head} {{\n{first}        {stop} = events {{\n            {source}(q) => yield q\n            timeout 1 s => yield false\n        }}\n{last}        until {stop}\n    }}\n"
+    )
+}
+
+/// Commands.md 9.6 and spec 6.5: an arm of an `events` outside reads the notifier that it names as its source, so the notifier becomes an
+/// output, whose name the arm keeps, whether an operand reads it too or not: from the arm of a `match`, or as a `collect` of a loop. Its
+/// route in the loop outside goes, as that of any value of the nodes.
+#[test]
+fn a_notifier_that_an_events_outside_waits_on_becomes_an_output() {
+    let made = "quit = notifier.new(initial: false)\n";
+    let waits = waiting_on("quit", "_ = loop", "stop", "", "");
+    let around_match =
+        "    quit = match ? {\n        _ => {\n            quit2 = notifier.new(initial: false)\n            yield quit2\n        }\n    }\n";
+    let program = |lines: &str, end: &str| format!("use notifier\n\nfn f() -> () {{\n{lines}}}\n{end}");
+    for (rest, entries, entries_after) in [
+        (waits.clone(), "", ""),
+        (format!("{waits}    e = notifier.send(quit, true)\n"), "", ""),
+        (
+            waits.clone(),
+            "\nlayout {\n    node quit at (40, 80)\n    wire quit -> stop.quit via (24, 40)\n}\n",
+            "\nlayout {\n    node quit at (40, 80)\n    node quit2 at (0, 0)\n}\n",
+        ),
+    ] {
+        gives_with(
+            &typed(&[]),
+            &program(&format!("    {made}{rest}"), entries),
+            with_selector(surround(StructureKind::Match, &["quit"]), "?"),
+            &program(&format!("{around_match}{rest}"), entries_after),
+        );
+    }
+    for (op, head, until) in loops(&["quit"], "") {
+        let collected = format!("    quit = {head} {{\n        quit2 = notifier.new(initial: false)\n        collect quit2\n{until}    }}\n");
+        gives_with(&typed(&[]), &program(&format!("    {made}{waits}"), ""), op, &program(&format!("{collected}{waits}"), ""));
+    }
+}
+
+/// Commands.md 9.6 and spec 6.5: an `events` surrounded with the notifier that it waits on names that notifier by the name inside, and so does
+/// the route `quit -> halt.quit` into that `events` (spec 11). The route into the `events` outside goes.
+#[test]
+fn an_events_surrounded_with_its_notifier_follows_the_name_inside() {
+    let program = |lines: &str, entry: &str| {
+        let outside = waiting_on("quit", "#b: _ = loop", "stop", "", "");
+        format!("use notifier\n\nfn f() -> () {{\n{lines}{outside}}}\n\nlayout {{\n{entry}}}\n")
+    };
+    let beside = waiting_on("quit", "#a: _ = loop", "halt", "", "");
+    let beside_after: String = waiting_on("quit2", "#a: _ = loop", "halt", "", "").lines().map(|line| format!("        {line}\n")).collect();
+    gives_with(
+        &typed(&[]),
+        &program(
+            &format!("    quit = notifier.new(initial: false)\n{beside}"),
+            "    wire quit -> halt.quit via (24, 40)\n    wire quit -> stop.quit via (24, 40)\n",
+        ),
+        with_selector(surround(StructureKind::Match, &["quit", "#a"]), "?"),
+        &program(
+            &format!(
+                "    quit = match ? {{\n        _ => {{\n            quit2 = notifier.new(initial: false)\n{beside_after}            yield quit2\n        }}\n    }}\n"
+            ),
+            "    wire quit2 -> halt.quit2 via (24, 40)\n",
+        ),
+    );
+}
+
+/// Spec R-23 and R-3: the source of an arm outside is an element of the panel, or an element parameter, even if a value has its name, or a
+/// value of its loop, bound by a line or by a carry, that hides the value of the nodes. None of these arms reads the `quit` of the nodes.
+#[test]
+fn a_source_outside_that_is_no_value_of_the_nodes_gives_no_output() {
+    let waits = waiting_on("quit", "#wait: _ = loop", "stop", "", "");
+    let line = waiting_on("quit", "#wait: _ = loop", "stop", "        quit = notifier.new(initial: true)\n", "");
+    let carry = waiting_on("quit", "#wait: _ = loop carry quit = other", "stop", "", "        next quit = quit\n");
+    for (inputs, outside, panel) in [
+        ("", &waits, "\npanel {\n    control quit: button\n}\n"),
+        ("quit: element bool", &waits, ""),
+        ("", &line, ""),
+        ("other: notifier<bool>", &carry, ""),
+    ] {
+        let program = |lines: &str| format!("use notifier\n\nfn f({inputs}) -> () {{\n{lines}{outside}}}\n{panel}");
+        gives_with(
+            &typed(&[]),
+            &program("    #q: quit = notifier.new(initial: false)\n"),
+            with_selector(surround(StructureKind::Match, &["#q"]), "?"),
+            &program("    #match_node: _ = match ? {\n        _ => {\n            #q: quit = notifier.new(initial: false)\n        }\n    }\n"),
+        );
+    }
+}
+
+/// What each node of a structure surrounded reads is found through one table of the values (R-3), for the carry of the error that enters.
+/// This test guards against a timeout: an arm holds 20,000 nodes that read the error, and a walk of that arm for each read makes the command
+/// quadratic. It asserts no bound on the cost.
+#[test]
+fn a_loop_around_an_arm_of_many_nodes_that_read_the_error_is_linear() {
+    let arm = |by: &str, error: &str| -> String {
+        let lines: String = (0..20_000).map(|at| format!("{by}        a{at:06} = visa.close(s, err: {error})\n")).collect();
+        format!("match ok {{\n{by}    true => {{\n{lines}{by}        yield a000000\n{by}    }}\n{by}    false => yield {error}\n{by}}}\n")
+    };
+    let program = |line: &str| format!("use visa\n\nfn f(s: visa.Session, ok: bool, err: error) -> (err: error) {{\n    err = {line}}}\n");
+    let before = program(&arm("    ", "err"));
+    let edited = run_with(&typed(&[("err", TypeKind::Error)]), &before, surround(StructureKind::Loop, &["err"]));
+    let edited = edited.unwrap_or_else(|error| panic!("{error:?}"));
+    let value = arm("        ", "err2");
+    let after = text(&program(&format!("loop carry err2 = err {{\n        value = {value}        next err2 = value\n        until ?\n    }}\n")));
+    assert!(edited.texts.get(FILE) == Some(&after), "a node does not read the carry, or another line changed");
+}
+
+/// What each node outside the structure reads is found through one table of the values (R-3), to tell which values become outputs. This test
+/// guards against a timeout: a loop outside holds 20,000 nodes that read a `quit` of that loop, after 20,000 other lines, and a walk of that
+/// loop for each read makes the command quadratic. It asserts no bound on the cost.
+#[test]
+fn a_structure_beside_many_nodes_that_read_a_value_of_the_same_name_is_linear() {
+    let many = 20_000;
+    let others: String = (0..many).map(|at| format!("        a{at:06} = core.abs(x)\n")).collect();
+    let readers: String = (0..many).map(|at| format!("        s{at:06} = notifier.send(quit, true)\n")).collect();
+    let program = |lines: &str| {
+        text(&format!(
+            "use core\nuse notifier\n\nfn f(x: f64) -> () {{\n{lines}    #wait: _ = loop {{\n{others}        quit = notifier.new(initial: true)\n{readers}        until true\n    }}\n}}\n"
+        ))
+    };
+    let before = program("    #q: quit = notifier.new(initial: false)\n");
+    let mut files = Files::new();
+    files.insert(FILE, &before);
+    let op = with_selector(surround(StructureKind::Match, &["#q"]), "?");
+    let edited = apply(&files, &op, &typed(&[]), &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = program("    #match_node: _ = match ? {\n        _ => {\n            #q: quit = notifier.new(initial: false)\n        }\n    }\n");
+    assert!(edited.texts.get(FILE) == Some(&after), "the `quit` of the loop made an output, or another line changed");
+}
+
 /// [`Typed`], which knows no type of a value that a line makes while the line is 0: the check gives lines only to a file
 /// whose lines are in canonical order (`Edit::lines` is empty otherwise).
 struct Unlined(Typed);
@@ -892,6 +1160,50 @@ fn a_route_from_the_error_that_enters_a_loop_takes_the_name_of_its_carry() {
     );
     gives_with(&judge, &before, surround(StructureKind::Loop, &["e2"]), &in_a_loop);
     gives_with(&judge, &before, with_selector(surround(StructureKind::Match, &["e2"]), "?"), &in_a_match);
+}
+
+/// Spec R-2 and 11: `v -> a` and `v -> w`, to the `yield` of the other arm, start at the input `v`, and are in frames that `w` holds: they
+/// stay, by that name. `v -> w.v`, from the input to the edge of `w`, crosses the edge of the new structure, and goes. In a loop, the
+/// input `err` is the error that enters, so `err -> e` carries `err2`.
+#[test]
+fn a_route_from_an_input_that_has_the_name_of_an_output_keeps_the_name() {
+    gives_with(
+        &typed(&[]),
+        "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64) {\n    v = core.abs(x)\n    w = match ok {\n        true => {\n            a = core.add(v, 1)\n            yield a\n        }\n        false => yield v\n    }\n}\n\nlayout {\n    wire v -> a via (24, 40)\n    wire v -> w via (24, 100)\n    wire v -> w.v via (120, 96)\n}\n",
+        with_selector(surround(StructureKind::Match, &["v", "w"]), "?"),
+        "use core\n\nfn f(v: f64, x: f64, ok: bool) -> (v: f64, w: f64) {\n    v, w = match ? {\n        _ => {\n            abs = core.abs(x)\n            value = match ok {\n                true => {\n                    a = core.add(v, 1)\n                    yield a\n                }\n                false => yield v\n            }\n            yield (abs, value)\n        }\n    }\n}\n\nlayout {\n    wire v -> a via (24, 40)\n    wire v -> value via (24, 100)\n}\n",
+    );
+    gives_with(
+        &typed(&[("err", TypeKind::Error), ("e", TypeKind::Error)]),
+        "use visa\n\nfn f(r: string, ok: bool, err: error) -> (err: error) {\n    err = match ok {\n        true => {\n            _, e = visa.open(r, err: err)\n            yield e\n        }\n        false => yield err\n    }\n}\n\nlayout {\n    wire err -> e via (24, 40)\n}\n",
+        surround(StructureKind::Loop, &["err"]),
+        "use visa\n\nfn f(r: string, ok: bool, err: error) -> (err: error) {\n    err = loop carry err2 = err {\n        value = match ok {\n            true => {\n                _, e = visa.open(r, err: err2)\n                yield e\n            }\n            false => yield err2\n        }\n        next err2 = value\n        until ?\n    }\n}\n\nlayout {\n    wire err2 -> e via (24, 40)\n}\n",
+    );
+}
+
+/// Spec R-3 and 11: the `e1` of the first arm hides the error that enters, so `e1 -> e3`, into the node that reads it, stays, and so does
+/// `e1 -> h.e1`, into the structure that reads it. `e1 -> e2`, to the `yield` of the other arm, starts at the error that enters: it names
+/// the carry.
+#[test]
+fn a_route_from_a_value_that_hides_the_error_that_enters_keeps_its_name() {
+    let judge = typed(&["e1", "e2", "e3"].map(|name| (name, TypeKind::Error)));
+    let program = |lines: &str, entries: &str| {
+        format!(
+            "use visa\n\nfn f(r: string, ok: bool) -> (err: error) {{\n    s, e1 = visa.open(r)\n{lines}    err = e2\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    gives_with(
+        &judge,
+        &program(
+            "    e2 = match ok {\n        true => {\n            t, e1 = visa.open(r)\n            e3 = visa.close(t, err: e1)\n            h = match ok {\n                true => yield e1\n                false => yield e3\n            }\n            yield h\n        }\n        false => yield e1\n    }\n",
+            "    wire e1 -> e2 via (100, 150)\n    wire e1 -> e3 via (24, 40)\n    wire e1 -> h.e1 via (24, 72)\n",
+        ),
+        surround(StructureKind::Loop, &["e2"]),
+        &program(
+            "    e2 = loop carry err2 = e1 {\n        e2_2 = match ok {\n            true => {\n                t, e1 = visa.open(r)\n                e3 = visa.close(t, err: e1)\n                h = match ok {\n                    true => yield e1\n                    false => yield e3\n                }\n                yield h\n            }\n            false => yield err2\n        }\n        next err2 = e2_2\n        until ?\n    }\n",
+            "    wire e1 -> e3 via (24, 40)\n    wire e1 -> h.e1 via (24, 72)\n    wire err2 -> e2_2 via (100, 150)\n",
+        ),
+    );
 }
 
 /// Spec 11: `z = e1` gives the wire of the error a second name. In a loop, that line reads the carry, and so the wire into `e3` is no more

@@ -2095,10 +2095,10 @@ pub(crate) fn depends_on_itself(function: &Function, at: &Loc) -> bool {
     let inputs: HashSet<Name> = if at.body.is_empty() { function.signature.params.iter().map(|param| param.name).collect() } else { HashSet::new() };
     let reads: HashSet<Name> = deep_reads(statement).into_iter().filter(|name| !inputs.contains(name)).collect();
     // A structure that reads what it binds itself: the source of an arm of an `events`, in it or deeper, that names one of
-    // its outputs, which no operand holds (spec 6.5).
+    // its outputs, which no operand holds (spec 6.5). The name of an input reads the input (R-2).
     let mut sources = HashSet::new();
     deep_sources(statement, &mut sources);
-    if scope::targets(statement).into_iter().any(|name| sources.contains(&name)) {
+    if scope::targets(statement).into_iter().any(|name| sources.contains(&name) && !inputs.contains(&name)) {
         return true;
     }
     let starts: Vec<usize> = body
