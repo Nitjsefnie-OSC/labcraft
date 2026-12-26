@@ -2126,7 +2126,7 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   (ide.md 7). **`kit-text-egui`** paints it and takes its keys. **`kit-shell`**: the top bar, the bars of icons, the
   header of a panel, the line of a list or of a tree and what the arrows do from it (`lines`), a key drawn as caps
   (`key`), the workspaces with its planned entries, the start page, the command palette and its JSON form, the
-  inspector as a list of fields, the window of one document (`document`), the kinds of file that open in a tab and their views (`kinds`; ide.md 3 and 11), on egui
+  inspector as a list of fields, what a text field keeps behind a dialog (`behind`), the window of one document (`document`), the kinds of file that open in a tab and their views (`kinds`; ide.md 3 and 11), on egui
   and `craft-ui`. Docking and detached windows come from `craft-ui-panels` and `craft-ui-patterns` (a detached tab is a
   floating window of the dock, which keeps its place; with the feature `native-windows` of `ide`, which the desktop app
   turns on, `ide` draws it in a window of the system of its own, `kit_shell::document` (a `DocumentWindow` of
@@ -2194,7 +2194,7 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   window follows the result of each of these commands (`Ide::edits`): a failure puts the nodes of a move back, and a
   node named by its line that got a label stays selected by its label (`renamed`). The settings "fix every node at the
   first move" (off) and "mark the fixed nodes" (on) are preferences of the user, in the dialog `Settings` and the palette.
-  The inspector of `kit-shell` has fields that edit (`Control`: an integer, a
+  The inspector of `kit-shell` has fields that edit (`Control`: an integer, a text, a
   choice, a button), which give back what the user did (`Answer`): for a node, X and Y (`node.place`), its view
   (`node.set_view`) and "Remove the fixed position" (`layout.arrange`); for several, the view and the button.
 - **The commands of a wire.** `Intent::Wire` is `wire.connect`, `Intent::Rewire` a `commands.batch` ("Move wire"),
@@ -2218,6 +2218,14 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   too. `edit` reads a template through `Judge::template`, which the session gives from `check` (`template_read`), so
   that a template refused has the message of `check`; a field of the template is an input by its name (`text.u`). A
   field opens on `Port::literal`, the constant as the file writes it, escapes kept, which `diagram` gives up to 4 KiB: a longer one is edited in the view `Text`. When a field closes, the canvas takes the keyboard back.
+- **Behind a dialog** (ide.md 2). egui says whether a layer is behind a modal (`Memory::allows_interaction`), from the
+  frame after the dialog comes. `editor/src/sources.rs` asks it for the lists and the picker of a colour: `in_front`,
+  `take_key` and `clicked_elsewhere`; the palette of `kit-shell` asks it for its keys. The fields of the inspector, of
+  `Project` and of a type each keep a `kit_shell::behind::Behind`: it tells the keyboard lost to a dialog, which ends no
+  edit, from the keyboard that a widget in front took, as the search of the palette does, and gives it back with the
+  selection. The size of a block is a number field of egui, which drops its text when it is drawn without the keyboard:
+  another one is drawn in its place meanwhile. The texts of the inspector are kept for each function, terminal, node and
+  element: one goes away with its field when an agent selects something else behind the dialog.
 - **The context menus** (notation 2.6) are data before they are drawn (`editor/menu.rs`). `Canvas::under_a_right_click` says
   what the click is on, in the order in which a click takes things (`Target`); `Canvas::open_menu` selects it; `Around`
   builds the groups of its menu from the drawing, each `Item` an `Entry`, what it does, and why it is greyed. The canvas
@@ -2489,7 +2497,9 @@ As `editor` takes the shapes of `diagram` and gives intents (12.6), `panel` take
   move or a resize asked and shown where it lands until `engine` gives the elements back, or `ide` says it was refused,
   and the field of a name open over its element. The field of a `numeric` or a `text_box` that has the focus while the panel is operated
   is likewise a text field of egui over its widget, with the id of its element, so that its caret, its selection and its
-  keys are those of every text field of the window (#614); its widget draws the rest of it, and the whole of it at rest. The selection is the session's (`view.select` with `elements`). The list of a `dropdown` is drawn on a layer
+  keys are those of every text field of the window (#614); its widget draws the rest of it, and the whole of it at rest.
+  When a dialog takes the focus, this field and that of a name go on without it, and get it back once the dialog is closed
+  (`behind.rs`, the rule of `kit_shell::behind`, 12.7). The selection is the session's (`view.select` with `elements`). The list of a `dropdown` is drawn on a layer
   of egui above the panel, so that it shows over the elements under it and past the edge of the panel.
 - **Accessibility**: each element allocates its own response, with a stable id from its name and the role of its kind
   (D-03), as the nodes of the canvas do.

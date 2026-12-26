@@ -164,14 +164,18 @@ floating one included; one that was hidden stands behind the others, and an area
   buttons of the window stay, with some empty bar to move the window.
 - **Dialogs.** While a dialog is in front of a window, no key of the window runs a command, but Ctrl+Shift+P and F1, which
   open the command palette over the dialog, and Shift+F5 (`Abort`), which ends the run: the question of an agent comes up
-  by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. A list open over
-  the window (quick insertion, the types and the units, the arms, the fields, the values, the sources, the elements) takes
-  no key while a dialog or the palette is in front of the list. A dialog that comes up over a field in place of the
-  canvas or over a structure held as the tool ([diagram-editing.md](diagram-editing.md) 2.6, 2.7) writes nothing. The
-  field keeps its text; `Save`, with the palette in front, still enters it. The tool stays held, but Tab to a button of
-  the dialog gives it up. Once the dialog is closed, Enter (Ctrl+Enter in a text of several lines) writes the field, or
-  places the structure still held. A field of a dialog has the keys of a text field, Ctrl+Z included. A detached window
-  of the system (section 9) keeps its keys.
+  by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. Behind a
+  dialog, the palette runs no row and no form. A list open over the window (quick insertion, the types and the units, the
+  arms, the fields, the values, the sources, the elements) and the picker of a colour of the block take no key and no
+  click while a dialog or the palette is in front of them: they stay open as they were. A dialog that comes up over a
+  field writes nothing and sends nothing: a field in place of the canvas ([diagram-editing.md](diagram-editing.md) 2.6), a
+  control of the view `Panel` during a run, the name of an element there, a field of the `Inspector`, of `Project` or of a
+  type, and a size of a block. The field keeps its text, and once the dialog is closed it has the keyboard again, its
+  cursor and its selection as they were: its key or a click elsewhere then writes it. Meanwhile, `Save`, with the palette
+  in front, enters the fields that it always enters. A click that opens a dialog is a click elsewhere, and writes the
+  field first. A structure held as the tool ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but Tab to a button
+  of the dialog gives it up; Enter places it once the dialog is closed. A field of a dialog has the keys of a text field,
+  Ctrl+Z included. A detached window of the system (section 9) keeps its keys.
   *(planned)* The content of a dialog scrolls, and its buttons stay at the bottom, always in view (the piece is in
   `kit-shell`).
 
@@ -477,7 +481,7 @@ function has no panel to show now: see Problems", as the view `Block` does: neve
   9.9), each at most once per frame of the window, the last value set; a `chart` keeps its history until the next run,
   which clears it when it starts. A control is operated as a user expects: a click on a `button` presses it (held, it
   is pressed until the pointer is released, for a `held` or a `released` button), a `switch` flips, a `numeric` or a
-  `text_box` takes its value when it is entered (Enter, or the focus that leaves it): entering its field, by Tab or a
+  `text_box` takes its value when it is entered (Enter, or the focus that leaves it, but for a dialog, section 2): entering its field, by Tab or a
   click, selects the value shown, all of it (the text its `format:` writes when that is its value in decimal, otherwise
   its value as the language writes it, `5` for `101` shown with `b`, and nothing for a value cut by its report), so that
   what is typed takes its place, and a click in the field or ← and
@@ -999,7 +1003,8 @@ documentation, MIT OR Apache-2.0; when they are stable, they are offered to `cra
 - the shell of the window, `kit-shell`: the top bar, the bars of icons, the header of a view, the line of a list or of a
   tree, the caps of the keys, the workspaces with their planned entries (*(planned)* the planned panels in their
   place, section 6), the start page,
-  the command palette and its JSON form, the inspector as a list of fields, the settings view (the tabs of the
+  the command palette and its JSON form, the inspector as a list of fields, what a text field keeps behind a dialog
+  (section 2), the settings view (the tabs of the
   stores, the rail, the row and the marker, section 2), and the kinds of file that open in a tab
   with their views ("kind of file → its views", `kit_shell::kinds`), which the IDE fills (#364);
 - the docking and the detached windows come from `craft-ui` and `craft-window`, the bar of a detached window from
