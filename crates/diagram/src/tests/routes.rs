@@ -30,7 +30,7 @@ fn two_arms(ty: &str, arms: [&str; 2], entry: &str) -> String {
 /// from the corner of the frame of its arm (spec 11), above `w`, which is placed at (40, 80).
 #[test]
 fn a_via_to_a_node_with_the_name_of_a_node_of_another_arm_is_kept() {
-    let main = "labcraft 1\n\nuse core\n\nfn two(x: f64, c: bool) -> (y: f64) {\n    y = match c {\n        true => {\n            \
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64, c: bool) -> (y: f64) {\n    y = match c {\n        true => {\n            \
                 w = core.abs(x)\n            t = core.add(w, 1)\n            yield t\n        }\n        false => {\n            \
                 t = core.neg(x)\n            yield t\n        }\n    }\n}\n\nlayout {\n    node w at (40, 80)\n    wire w -> t.a via (160, 24)\n}\n";
     let drawing = drawing_of(main);
