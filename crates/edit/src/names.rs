@@ -143,8 +143,8 @@ pub(crate) fn rename(edit: &mut Edit, judge: &dyn Judge, value: &Value, to: Name
     Ok(())
 }
 
-/// The target of the line of `value` named `to`, and nothing else: an output that shares its name with an input, whose
-/// readers read the input (R-2).
+/// The target of the line of `value` named `to`, and nothing else: no reader follows, as when the value gives an output that shares
+/// its name with an input, which the readers of that name read (R-2).
 pub(crate) fn rename_target(edit: &mut Edit, value: &Value, to: Name) -> Result<(), EditError> {
     if let Bound::Line(loc, index) = &value.bound
         && let Some(statement) = scope::statement_mut(edit.body_function_mut()?, loc)
