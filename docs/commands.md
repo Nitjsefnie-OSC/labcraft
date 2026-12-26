@@ -1232,8 +1232,9 @@ both files.
   their box where the automatic placement of that function puts the top-left corner of its nodes, and the wires
   between them keep their `via` points, as for `fragment.paste`. Inside a structure of the nodes, so does the wire of a
   value from outside, which an input gives there: its points stay as written, in the frame of the arm or of the loop
-  (spec 11), and its entry starts at the name that the value has in the new function, `err` in the error chain. Such an
-  entry goes when it names no one wire there, as by a second name that the caller alone gives the value.
+  (spec 11), and its entry starts at the name that the value has in the new function, `err` in the error chain. Any of
+  these entries goes when it names no one wire there: by a second name that the caller alone gives the value, or by a
+  name that is now that of an output too, as `wire k -> k` for `k = for k in xs { … }`.
 - **What stays.** The `use` lines of the caller stay, as after `node.delete`. The callers of the caller do not
   change: its signature does not.
 - `names.function` gives the name of the new function, `names.file` its file, and `names.node` the call, as a command
