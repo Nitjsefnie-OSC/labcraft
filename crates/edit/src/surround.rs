@@ -13,7 +13,7 @@ use labcraft_graph::{
 };
 use labcraft_types::Name;
 
-use crate::bindings::{Bindings, Namesakes, OutputWires};
+use crate::bindings::{Bindings, Namesakes, OutputWires, elements};
 use crate::delete::{inside, label_readers};
 use crate::fragment;
 use crate::frame::{Within, target};
@@ -308,7 +308,7 @@ pub(crate) fn surround(
         }
     }
 
-    // What crosses the frame, in one walk of the function: what the nodes surrounded read, and where each value is read
+    // What crosses the frame, in one walk of the function: what the nodes surrounded read, and what they make that is read
     // outside them; and what they and the nodes in them name, which the value of an event may not take. For the `wire` entries of
     // `layout`, when it has some: the body of each wire that ends at a structure from inside, and the reads of each wire.
     let selected: HashSet<usize> = locs.iter().map(|loc| loc.index).collect();
@@ -327,7 +327,8 @@ pub(crate) fn surround(
     let mut read_inside: HashSet<Name> = HashSet::new();
     // By their indices in `values`: a value bound inside the nodes can hide one from outside (R-3).
     let mut values_read_inside: HashSet<usize> = HashSet::new();
-    let mut read_outside: HashMap<Name, Vec<BodyPath>> = HashMap::new();
+    let mut read_outside: HashSet<Name> = HashSet::new();
+    let elements = elements(edit, &function);
     let mut held_values: HashSet<Name> = HashSet::new();
     let mut ends_inside = EndsInside::new();
     let mut wire_reads = WireReads::default();
@@ -401,9 +402,13 @@ pub(crate) fn surround(
                 held_values.extend(scope::head_names(statement, sub));
             }
         } else {
-            for (name, seen_in) in reads {
-                read_outside.entry(name).or_default().push(seen_in);
-            }
+            // The notifier of an arm is read too, unless the source is an element (spec 6.5, R-23). A value bound in a body between the
+            // frame and the reader hides the value of the nodes (R-3).
+            let sources = crate::delete::sources(statement).into_iter().map(|(_, name)| name).filter(|name| !elements.contains(name));
+            let read = reads.iter().map(|(name, seen_in)| (*name, seen_in.as_slice())).chain(sources.map(|name| (name, loc.body.as_slice())));
+            let of_the_frame = |id: usize| values.get(id).is_some_and(|value| value.seen_in == frame);
+            let made_there = read.filter(|(name, seen_in)| made.contains(name) && bindings.read(*name, seen_in).is_some_and(of_the_frame));
+            read_outside.extend(made_there.map(|(name, _)| name));
         }
     }
     // This list holds the path of each statement, which grows with the depth of the statement: the list is not kept past the walk.
@@ -461,9 +466,8 @@ pub(crate) fn surround(
         for (target, found) in targets.iter().enumerate() {
             let Target::Name(_, name) = found else { continue };
             let value = Value { name: *name, bound: Bound::Line(loc.clone(), target), seen_in: frame.clone() };
-            let read_outside = read_outside.get(name).is_some_and(|places| places.iter().any(|seen_in| scope::sees(&function, &value, seen_in)));
             let bound_to_output = is_output_of_function(*name);
-            if !read_outside && !bound_to_output {
+            if !read_outside.contains(name) && !bound_to_output {
                 continue;
             }
             // The value inside: a suffix, or the name of its node when it was bound to an output (notation 2.4).

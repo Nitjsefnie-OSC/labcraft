@@ -95,6 +95,12 @@ impl Bindings {
     }
 }
 
+/// The elements that an argument or the source of an arm can name alone: those of the panel and the element parameters (spec 10.1).
+pub(crate) fn elements(edit: &Edit, function: &Function) -> HashSet<Name> {
+    let parameters = function.signature.params.iter().filter(|param| param.element).map(|param| param.name);
+    edit.file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name).chain(parameters).collect()
+}
+
 /// A name that a statement reads.
 pub(crate) struct Read {
     pub name: Name,
@@ -266,7 +272,7 @@ struct Found {
     named: HashMap<Name, HashSet<usize>>,
     /// What the first line of each output gives it; none for an output that no line gives.
     given: HashMap<Name, Given>,
-    /// The elements that an argument can name alone: those of the panel and the element parameters (spec 10.1).
+    /// [`elements`].
     elements: HashSet<Name>,
     /// The order wire that starts at each label, known by an index past those of the values, and how deep the body of the label is.
     labels: HashMap<Name, (usize, usize)>,
@@ -789,11 +795,9 @@ impl Found {
             }
             given.insert(value.name, taken);
         }
-        let parameters = function.signature.params.iter().filter(|param| param.element).map(|param| param.name);
-        let elements = edit.file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name).chain(parameters).collect();
         let depths = scope::labels(function).into_iter().map(|(label, loc)| (label, loc.body.len()));
         let labels = (bindings.values.len()..).zip(depths).map(|(wire, (label, depth))| (label, (wire, depth))).collect();
-        Found { bindings, wires, named, given, elements, labels }
+        Found { bindings, wires, named, given, elements: elements(edit, function), labels }
     }
 
     /// What `node` reads, in one walk of its line and of what it holds. With `reads_an_operand` false, as [`OutputWires::takes`] asks, a

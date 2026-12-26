@@ -404,6 +404,94 @@ fn an_error_that_a_value_inside_hides_does_not_enter() {
     );
 }
 
+/// The loop `head`, which waits in an `events` on `source`, in the value `stop`, after the lines `first` and before the lines `last`.
+fn waiting_on(source: &str, head: &str, stop: &str, first: &str, last: &str) -> String {
+    format!(
+        "    {head} {{\n{first}        {stop} = events {{\n            {source}(q) => yield q\n            timeout 1 s => yield false\n        }}\n{last}        until {stop}\n    }}\n"
+    )
+}
+
+/// Commands.md 9.6 and spec 6.5: an arm of an `events` outside reads the notifier that it names as its source, so the notifier becomes an
+/// output, whose name the arm keeps, whether an operand reads it too or not: from the arm of a `match`, or as a `collect` of a loop. Its
+/// route in the loop outside goes, as that of any value of the nodes.
+#[test]
+fn a_notifier_that_an_events_outside_waits_on_becomes_an_output() {
+    let made = "quit = notifier.new(initial: false)\n";
+    let waits = waiting_on("quit", "_ = loop", "stop", "", "");
+    let around_match =
+        "    quit = match ? {\n        _ => {\n            quit2 = notifier.new(initial: false)\n            yield quit2\n        }\n    }\n";
+    let program = |lines: &str, end: &str| format!("use notifier\n\nfn f() -> () {{\n{lines}}}\n{end}");
+    for (rest, entries, entries_after) in [
+        (waits.clone(), "", ""),
+        (format!("{waits}    e = notifier.send(quit, true)\n"), "", ""),
+        (
+            waits.clone(),
+            "\nlayout {\n    node quit at (40, 80)\n    wire quit -> stop.quit via (24, 40)\n}\n",
+            "\nlayout {\n    node quit at (40, 80)\n    node quit2 at (0, 0)\n}\n",
+        ),
+    ] {
+        gives_with(
+            &typed(&[]),
+            &program(&format!("    {made}{rest}"), entries),
+            with_selector(surround(StructureKind::Match, &["quit"]), "?"),
+            &program(&format!("{around_match}{rest}"), entries_after),
+        );
+    }
+    for (op, head, until) in loops(&["quit"], "") {
+        let collected = format!("    quit = {head} {{\n        quit2 = notifier.new(initial: false)\n        collect quit2\n{until}    }}\n");
+        gives_with(&typed(&[]), &program(&format!("    {made}{waits}"), ""), op, &program(&format!("{collected}{waits}"), ""));
+    }
+}
+
+/// Commands.md 9.6 and spec 6.5: an `events` surrounded with the notifier that it waits on names that notifier by the name inside, and so does
+/// the route `quit -> halt.quit` into that `events` (spec 11). The route into the `events` outside goes.
+#[test]
+fn an_events_surrounded_with_its_notifier_follows_the_name_inside() {
+    let program = |lines: &str, entry: &str| {
+        let outside = waiting_on("quit", "#b: _ = loop", "stop", "", "");
+        format!("use notifier\n\nfn f() -> () {{\n{lines}{outside}}}\n\nlayout {{\n{entry}}}\n")
+    };
+    let beside = waiting_on("quit", "#a: _ = loop", "halt", "", "");
+    let beside_after: String = waiting_on("quit2", "#a: _ = loop", "halt", "", "").lines().map(|line| format!("        {line}\n")).collect();
+    gives_with(
+        &typed(&[]),
+        &program(
+            &format!("    quit = notifier.new(initial: false)\n{beside}"),
+            "    wire quit -> halt.quit via (24, 40)\n    wire quit -> stop.quit via (24, 40)\n",
+        ),
+        with_selector(surround(StructureKind::Match, &["quit", "#a"]), "?"),
+        &program(
+            &format!(
+                "    quit = match ? {{\n        _ => {{\n            quit2 = notifier.new(initial: false)\n{beside_after}            yield quit2\n        }}\n    }}\n"
+            ),
+            "    wire quit2 -> halt.quit2 via (24, 40)\n",
+        ),
+    );
+}
+
+/// Spec R-23 and R-3: the source of an arm outside is an element of the panel, or an element parameter, even if a value has its name, or a
+/// value of its loop, bound by a line or by a carry, that hides the value of the nodes. None of these arms reads the `quit` of the nodes.
+#[test]
+fn a_source_outside_that_is_no_value_of_the_nodes_gives_no_output() {
+    let waits = waiting_on("quit", "#wait: _ = loop", "stop", "", "");
+    let line = waiting_on("quit", "#wait: _ = loop", "stop", "        quit = notifier.new(initial: true)\n", "");
+    let carry = waiting_on("quit", "#wait: _ = loop carry quit = other", "stop", "", "        next quit = quit\n");
+    for (inputs, outside, panel) in [
+        ("", &waits, "\npanel {\n    control quit: button\n}\n"),
+        ("quit: element bool", &waits, ""),
+        ("", &line, ""),
+        ("other: notifier<bool>", &carry, ""),
+    ] {
+        let program = |lines: &str| format!("use notifier\n\nfn f({inputs}) -> () {{\n{lines}{outside}}}\n{panel}");
+        gives_with(
+            &typed(&[]),
+            &program("    #q: quit = notifier.new(initial: false)\n"),
+            with_selector(surround(StructureKind::Match, &["#q"]), "?"),
+            &program("    #match_node: _ = match ? {\n        _ => {\n            #q: quit = notifier.new(initial: false)\n        }\n    }\n"),
+        );
+    }
+}
+
 /// [`Typed`], which knows no type of a value that a line makes while the line is 0: the check gives lines only to a file
 /// whose lines are in canonical order (`Edit::lines` is empty otherwise).
 struct Unlined(Typed);
