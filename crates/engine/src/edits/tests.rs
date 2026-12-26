@@ -3982,6 +3982,22 @@ fn a_value_moved_beside_a_node_that_reads_the_input_of_its_name_leaves_that_node
     assert_eq!(text(&memory, "/p/h.lcf"), after);
 }
 
+/// Commands.md 6.7: "a move that would make a structure read its own output" is `wire.cycle`, and nothing is written. The name in an `after:`
+/// is an input of its line, and of the line of the structure that holds it (spec 5.2), so in an arm of the `match` that gives `on` the node
+/// would make that `match` wait for itself.
+#[test]
+fn a_node_that_waits_for_an_output_of_a_match_does_not_move_into_that_match() {
+    let (mut session, memory) = session();
+    let before = "labcraft 1\n\nuse core\n\nfn h(x: f64, w: f64, ok: bool) -> (y: f64) {\n    y, on = match ok {\n        true => yield (x, ok)\n        false => yield (w, ok)\n    }\n    n = core.abs(x, after: on)\n}\n";
+    memory.put("/p/h.lcf", before);
+    let report = ok(&mut session, "library.check", json!({}));
+    assert_eq!(report["summary"]["errors"], 0, "{report}");
+    let given = session.execute("node.reframe", &json!({ "file": "h.lcf", "nodes": ["n"], "inside": "y", "arm": "true" }));
+    let after = text(&memory, "/p/h.lcf");
+    assert_eq!(given.map_err(|error| error.code), Err("wire.cycle"), "{after}");
+    assert_eq!(after, before);
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
