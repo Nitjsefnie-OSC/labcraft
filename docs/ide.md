@@ -166,16 +166,18 @@ floating one included; one that was hidden stands behind the others, and an area
   open the command palette over the dialog, and Shift+F5 (`Abort`), which ends the run: the question of an agent comes up
   by itself, and the run may drive a real instrument. The palette in front gives the window its keys back. Behind a
   dialog, the palette runs no row and no form. A list open over the window (quick insertion, the types and the units, the
-  arms, the fields, the values, the sources, the elements) and the picker of a colour of the block take no key and no
-  click while a dialog or the palette is in front of them: they stay open as they were. A dialog that comes up over a
-  field writes nothing and sends nothing: a field in place of the canvas ([diagram-editing.md](diagram-editing.md) 2.6), a
-  control of the view `Panel` during a run, the name of an element there, a field of the `Inspector`, of `Project` or of a
-  type, and a size of a block. The field keeps its text, and once the dialog is closed it has the keyboard again, its
-  cursor and its selection as they were: its key or a click elsewhere then writes it. Meanwhile, `Save`, with the palette
-  in front, enters the fields that it always enters. A click that opens a dialog is a click elsewhere, and writes the
-  field first. A structure held as the tool ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but Tab to a button
-  of the dialog gives it up; Enter places it once the dialog is closed. A field of a dialog has the keys of a text field,
-  Ctrl+Z included. A detached window of the system (section 9) keeps its keys.
+  arms, the fields, the values, the sources, the elements, the uses of a member of a type, the menu of the agents, the
+  list of a `dropdown`) and the picker of a colour of the block take no key and no click while a dialog or the palette is
+  in front of them: they stay open as they were, but the field of a search has the keyboard again only on a click. A
+  dialog that comes up over a field writes nothing and sends nothing: a field in place of the canvas
+  ([diagram-editing.md](diagram-editing.md) 2.6), a control of the view `Panel` during a run, the name of an element
+  there, a field of the `Inspector`, of `Project` or of a type, and a size of a block. The field keeps its text, and once
+  the dialog is closed it has the keyboard again, its cursor and its selection as they were: what ends its edit with no
+  dialog then ends it. Meanwhile, `Save`, with the palette in front, enters the fields that it always enters. A click that
+  opens a dialog is a click elsewhere, and writes the field first. A structure held as the tool
+  ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but Tab to a button of the dialog gives it up; Enter places
+  it once the dialog is closed. A field of a dialog has the keys of a text field, Ctrl+Z included. A detached window of
+  the system (section 9) keeps its keys.
   *(planned)* The content of a dialog scrolls, and its buttons stay at the bottom, always in view (the piece is in
   `kit-shell`).
 
@@ -503,7 +505,7 @@ function has no panel to show now: see Problems", as the view `Block` does: neve
   written (#610);
   a `dropdown` opens its list under it on a click, Space or Enter, over the rest of the panel (or over it, where the
   window has more room there), and sends the variant clicked, or the one the arrows light when Enter or Space is pressed;
-  Escape, a press elsewhere, or the focus that leaves it, closes the list and sends nothing, and a press on another
+  Escape, a press elsewhere, or the focus that leaves it, but for a dialog, closes the list and sends nothing, and a press on another
   control also operates it, as it would with no list open;
   Space or Enter on a `button` presses it as the pointer does; each is `run.set_element`, as an agent does it. An indicator is never edited. Editing waits for the end of the run, and the
   values stay shown after it, until the next run or a change of the file.

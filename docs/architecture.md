@@ -2219,11 +2219,12 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   that a template refused has the message of `check`; a field of the template is an input by its name (`text.u`). A
   field opens on `Port::literal`, the constant as the file writes it, escapes kept, which `diagram` gives up to 4 KiB: a longer one is edited in the view `Text`. When a field closes, the canvas takes the keyboard back.
 - **Behind a dialog** (ide.md 2). egui says whether a layer is behind a modal (`Memory::allows_interaction`), from the
-  frame after the dialog comes. `editor/src/sources.rs` asks it for the lists and the picker of a colour: `in_front`,
-  `take_key` and `clicked_elsewhere`; the palette of `kit-shell` asks it for its keys. The fields of the inspector, of
+  frame after the dialog comes. `editor/src/sources.rs` asks it for the lists, the menu of the agents and the picker of a
+  colour: `in_front`, `take_key` and `clicked_elsewhere`; the palette of `kit-shell` asks it for its keys, and `panel` for
+  the list of a `dropdown`. The fields of the inspector, of
   `Project` and of a type each keep a `kit_shell::behind::Behind`: it tells the keyboard lost to a dialog, which ends no
   edit, from the keyboard that a widget in front took, as the search of the palette does, and gives it back with the
-  selection. The size of a block is a number field of egui, which drops its text when it is drawn without the keyboard:
+  selection, once the window has the focus. The size of a block is a number field of egui, which drops its text when it is drawn without the keyboard:
   another one is drawn in its place meanwhile. The texts of the inspector are kept for each function, terminal, node and
   element: one goes away with its field when an agent selects something else behind the dialog.
 - **The context menus** (notation 2.6) are data before they are drawn (`editor/menu.rs`). `Canvas::under_a_right_click` says
