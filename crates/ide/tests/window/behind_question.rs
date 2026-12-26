@@ -343,6 +343,21 @@ fn the_palette_over_a_question_runs_its_row() {
     assert_eq!(text_of(&harness, "/p/main.lcf"), MAIN.replace("core.add(a, 1.0)", "core.add(a, 2.0)"));
 }
 
+/// F1 with the palette already open under the question opens it again, in front, with the keyboard.
+#[test]
+fn f1_brings_the_palette_in_front_of_a_question() {
+    let mut harness = harness(fake());
+    press(&mut harness, &[Key::F1]);
+    question_comes(&mut harness, &[]);
+    press(&mut harness, &[Key::F1]);
+    assert!(palette_field(&harness).is_focused(), "the search has the keyboard");
+    typed(&mut harness, "input.set_constant {\"file\": \"main.lcf\", \"to\": \"y.b\", \"value\": \"2.0\", \"replace\": true}");
+    press(&mut harness, &[Key::Enter]);
+    steps(&mut harness, 4);
+    assert!(says(&harness, ASKED), "the question is still open");
+    assert_eq!(text_of(&harness, "/p/main.lcf"), MAIN.replace("core.add(a, 1.0)", "core.add(a, 2.0)"));
+}
+
 /// The list of types that the insertion of a `notifier.new` waits for, `f64` typed in it, and what it covers.
 fn waiting_for_a_type() -> (Harness<'static, State>, egui::Rect) {
     let mut harness = harness(fake());
@@ -426,7 +441,7 @@ fn the_answer_to_a_question_writes_no_colour() {
     done_writes_the_colour(harness);
 }
 
-/// Nor is it one for the picker.
+/// A click in the palette is not a click elsewhere for the picker either.
 #[test]
 fn a_click_in_the_palette_writes_no_colour() {
     let (mut harness, picker) = picking_a_colour();
@@ -738,6 +753,17 @@ fn outside() -> Vec<Outside> {
     ]
 }
 
+fn outside_named(name: &str) -> Outside {
+    outside().into_iter().find(|field| field.name == name).expect("CONTROL: a field of this name")
+}
+
+/// What an agent does once the user has allowed it, and the frames in which the window reads it.
+fn agent_does(harness: &mut Harness<'static, State>, command: &str, params: &Value) {
+    harness.state().host.session.borrow_mut().execute(command, params).unwrap();
+    harness.state().host.session.borrow_mut().files_changed();
+    steps(harness, 8);
+}
+
 /// The question comes `frames` frames before `key`, over `field`: the files and the field stay as they are, and the window
 /// still says that it holds a text not written (architecture 12.5). What is wrong, else none.
 fn asked_over(harness: &mut Harness<'static, State>, field: &Outside, (key, frames): (Option<Key>, usize)) -> Option<String> {
@@ -784,6 +810,159 @@ fn a_field_out_of_the_canvas_goes_on_once_a_question_is_closed() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// What an agent writes under a field of [`outside`]: the field, the command with its parameters, and what the field then shows.
+fn written_by_an_agent() -> [(&'static str, &'static str, Value, &'static str); 4] {
+    [
+        ("the documentation of a function", "function.set_doc", json!({ "file": "main.lcf", "doc": "Halves." }), "Halves."),
+        ("the width of an element", "panel.resize", json!({ "file": "panelled.lcf", "element": "x", "size": [1000, 48] }), "1000"),
+        ("the documentation of a type", "type.set_doc", json!({ "file": "Step.lct", "doc": "One step." }), "One step."),
+        ("the top size of a block", "block.set_size", json!({ "file": "psu/set.lcf", "top": 12 }), "12"),
+    ]
+}
+
+/// A field open and left as it was holds nothing of the user: it takes the value that an agent writes, before the question is closed or
+/// after, says no text typed (architecture 12.5), and writes nothing on a click elsewhere.
+#[test]
+fn a_field_left_as_it_was_takes_what_an_agent_writes() {
+    let mut wrong = Vec::new();
+    for (name, command, params, value) in written_by_an_agent() {
+        let field = outside_named(name);
+        for closed_before in [false, true] {
+            let mut harness = (field.open)();
+            let before = field.files(&harness);
+            question(&mut harness);
+            steps(&mut harness, 4);
+            assert!(says(&harness, ASKED), "CONTROL, {name}: the question is open");
+            if closed_before {
+                close_question(&mut harness);
+            }
+            agent_does(&mut harness, command, &params);
+            let files = field.files(&harness);
+            assert_ne!(files, before, "CONTROL, {name}: the agent wrote");
+            close_question(&mut harness);
+            let held = holds(&harness, value) || holds(&harness, &format!("{value} places"));
+            let lock = gesture(&harness);
+            click_at(&mut harness, egui::pos2(640.0, 795.0), Modifiers::NONE);
+            steps(&mut harness, 4);
+            let sent = sent(&harness, field.command);
+            if !held || lock.is_some() || field.files(&harness) != files || sent != 0 {
+                wrong.push(format!("{name}, closed before: {closed_before}: holds `{value}`: {held}, the gesture: {lock:?}, sent {sent} times"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A text that the user changed stays his when an agent writes behind the question, and is written over that when he enters it.
+#[test]
+fn a_text_changed_stays_when_an_agent_writes_behind_a_question() {
+    let mut wrong = Vec::new();
+    for (name, command, params, _) in written_by_an_agent() {
+        let field = outside_named(name);
+        let mut harness = field.with_text();
+        question(&mut harness);
+        steps(&mut harness, 4);
+        assert_eq!(sent(&harness, field.command), 0, "DEFECT, {name}: the question wrote what was typed");
+        agent_does(&mut harness, command, &params);
+        close_question(&mut harness);
+        assert!(holds(&harness, field.typed), "{name}: the field holds what the user typed");
+        (field.end)(&mut harness);
+        steps(&mut harness, 4);
+        wrong.extend(field.wrong(&harness, field.typed));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A number left as it was, all of it selected, takes a longer one with all of that selected: what is typed is the whole number.
+#[test]
+fn a_number_that_an_agent_changed_is_typed_over_whole() {
+    let mut wrong = Vec::new();
+    for (name, command, params, number) in written_by_an_agent().into_iter().filter_map(|(name, command, params, _)| match name {
+        "the width of an element" => Some((name, command, params, "176")),
+        "the top size of a block" => Some((name, command, params, "7")),
+        _ => None,
+    }) {
+        let field = outside_named(name);
+        for closed_before in [false, true] {
+            let mut harness = (field.open)();
+            question(&mut harness);
+            steps(&mut harness, 4);
+            if closed_before {
+                close_question(&mut harness);
+            }
+            agent_does(&mut harness, command, &params);
+            close_question(&mut harness);
+            typed(&mut harness, number);
+            (field.end)(&mut harness);
+            steps(&mut harness, 4);
+            wrong.extend(field.wrong(&harness, number).map(|found| format!("closed before: {closed_before}, {found}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The field of a name goes away with what it names, when an agent renames that behind the question: the text typed is written
+/// nowhere, and holds no agent up.
+#[test]
+fn the_field_of_a_name_closes_when_an_agent_renames_what_it_names() {
+    let mut wrong = Vec::new();
+    for (name, command, params, written) in [
+        ("the name of a function", "function.rename", json!({ "file": "main.lcf", "name": "start" }), renamed_to("start")),
+        (
+            "the name of an element on the panel",
+            "panel.rename",
+            json!({ "file": "panelled.lcf", "element": "x", "name": "ohms" }),
+            element_renamed("ohms"),
+        ),
+        (
+            "the name of a member of a type",
+            "type.rename_member",
+            json!({ "file": "Step.lct", "member": "low", "name": "floor" }),
+            only("/p/Step.lct", STEP.replace("low:", "floor:")),
+        ),
+    ] {
+        let field = outside_named(name);
+        for text in [None, Some(field.typed)] {
+            let mut harness = (field.open)();
+            if let Some(text) = text {
+                typed(&mut harness, text);
+            }
+            question(&mut harness);
+            steps(&mut harness, 4);
+            assert_eq!(sent(&harness, field.command), 0, "DEFECT, {name}: the question wrote what was typed");
+            agent_does(&mut harness, command, &params);
+            close_question(&mut harness);
+            click_at(&mut harness, egui::pos2(640.0, 795.0), Modifiers::NONE);
+            steps(&mut harness, 4);
+            let kept = written.iter().all(|(path, text)| file(&harness, path) == *text);
+            let (held, lock, sent) = (text.is_some_and(|text| holds(&harness, text)), gesture(&harness), sent(&harness, field.command));
+            if !kept || held || lock.is_some() || sent != 0 {
+                wrong.push(format!(
+                    "{name}, typed {text:?}: the files as the agent left them: {kept}, held: {held}, the gesture: {lock:?}, sent {sent} times"
+                ));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The form of a type has its keys again once an agent renamed the member whose name was being typed.
+#[test]
+fn the_form_of_a_type_has_its_keys_once_the_member_typed_is_gone() {
+    let mut harness = name_of_a_member();
+    typed(&mut harness, "least");
+    question(&mut harness);
+    steps(&mut harness, 4);
+    assert_eq!(sent(&harness, "type.rename_member"), 0, "DEFECT: the question wrote what was typed");
+    agent_does(&mut harness, "type.rename_member", &json!({ "file": "Step.lct", "member": "low", "name": "floor" }));
+    close_question(&mut harness);
+    harness.get_by_label("Move high").click();
+    steps(&mut harness, 3);
+    press(&mut harness, &[Key::Delete]);
+    steps(&mut harness, 4);
+    assert_eq!(text_of(&harness, "/p/Step.lct"), "labcraft 1\n\ntype Step = struct { floor: f64 }\n");
 }
 
 /// The question goes away while another window has the focus, as when the user answers its agent in a terminal: the field waits for
@@ -848,7 +1027,7 @@ const REFUSED: [(&str, &str, &str, &str); 3] = [
 fn a_name_refused_is_corrected_once_a_question_is_closed() {
     let mut wrong = Vec::new();
     for (name, refused, more, corrected) in REFUSED {
-        let field = outside().into_iter().find(|field| field.name == name).expect("CONTROL: a field of this name");
+        let field = outside_named(name);
         let mut harness = (field.open)();
         typed(&mut harness, refused);
         press(&mut harness, &[Key::Enter]);
@@ -908,7 +1087,7 @@ fn an_arrow_right_after_a_question_moves_the_cursor_of_a_field() {
 fn a_name_refused_under_the_palette_leaves_it_the_keyboard() {
     let mut wrong = Vec::new();
     for (name, refused, more, corrected) in REFUSED {
-        let field = outside().into_iter().find(|field| field.name == name).expect("CONTROL: a field of this name");
+        let field = outside_named(name);
         let mut harness = (field.open)();
         typed(&mut harness, refused);
         press(&mut harness, &[Key::F1]);
