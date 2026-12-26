@@ -760,6 +760,293 @@ fn a_name_of_two_nodes_names_none_and_an_entry_of_two_wires_stays() {
     }
 }
 
+/// `labcraft 1`, then `head` up to the line that opens a `match` of a `bool`, its two arms, and `tail`, the lines after the `match`. The
+/// lines of an arm, its `yield` included, are parted by `; `.
+fn with_two_arms(head: &str, first: &str, second: &str, tail: &str) -> String {
+    let lines = |arm: &str| arm.split("; ").map(|line| format!("            {line}\n")).collect::<String>();
+    let (first, second) = (lines(first), lines(second));
+    format!("labcraft 1\n\n{head}\n        true => {{\n{first}        }}\n        false => {{\n{second}        }}\n    }}\n{tail}}}\n")
+}
+
+/// The lines of `wire` entries, in one order. An entry that gives no points gets some of its own, by its rank.
+fn wire_lines(entries: &[&str]) -> Vec<String> {
+    let line = |(rank, entry): (usize, &&str)| match entry.contains(" via ") {
+        true => format!("    wire {entry}"),
+        false => format!("    wire {entry} via ({}, {})", 304 + 8 * rank, 416 + 8 * rank),
+    };
+    let mut lines: Vec<String> = entries.iter().enumerate().map(line).collect();
+    lines.sort();
+    lines
+}
+
+/// What `check` says of `program` with the `wire` entries `entries`, then the lines of the entries that the command `id` leaves, in the
+/// order of [`wire_lines`], and what `check` says of the file after it.
+fn routes_after(program: &str, entries: &[&str], id: &str, params: Value) -> (Vec<String>, Vec<String>, Vec<String>) {
+    let (mut session, memory) = session();
+    memory.put("/p/f.lcf", format!("{program}\nlayout {{\n{}\n}}\n", wire_lines(entries).join("\n")));
+    let said = |session: &mut Session| -> Vec<String> {
+        let report = ok(session, "library.check", json!({}));
+        let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] == "f.lcf");
+        found.map(|found| format!("{}: {}", found["code"], found["message"])).collect()
+    };
+    let before = said(&mut session);
+    ok(&mut session, id, params);
+    let mut wires: Vec<String> = text(&memory, "/p/f.lcf").lines().filter(|line| line.starts_with("    wire ")).map(str::to_owned).collect();
+    wires.sort();
+    (before, wires, said(&mut session))
+}
+
+/// The commands that give the node on line `line`, whose line has the name `name`, the label of that name.
+fn commands_that_label(line: u32, name: &str) -> [(&'static str, Value); 4] {
+    let node = format!("@{line}");
+    let place = json!({ "file": "f.lcf", "node": node, "at": [120, 80] });
+    [
+        ("node.set_label", json!({ "file": "f.lcf", "line": line, "label": name })),
+        ("node.place", place.clone()),
+        ("node.move", json!({ "file": "f.lcf", "nodes": [node], "by": [40, 40] })),
+        ("commands.batch", json!({ "commands": [{ "id": "node.place", "params": place }] })),
+    ]
+}
+
+/// The lines of a function up to the `match` that gives its output.
+const ONE_MATCH: &str = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    y = match c {";
+
+/// Spec 11: a `wire` entry designates the one wire that matches it, whichever of the nodes of the name that wire ends at. A label given
+/// to a node takes the entries of the wires of that node and no others, whichever command gives the label, and a clean file stays clean.
+/// Each row gives two nodes of one name, the entries before, and the entries after a label on the node of each line.
+#[test]
+fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
+    let mut wrong = Vec::new();
+    for (case, name, program, before, labels) in [
+        (
+            "one node has the input",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "t = core.neg(x); yield t", ""),
+            &["w -> t.a"][..],
+            &[(9, &["w -> #t.a"][..]), (13, &["w -> t.a"])][..],
+        ),
+        (
+            "one node reads the value, and the entry names no input",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "t = core.neg(x); yield t", ""),
+            &["w -> t"],
+            &[(9, &["w -> #t"]), (13, &["w -> t"])],
+        ),
+        (
+            "each arm binds the value",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "w = core.neg(x); t = core.neg(w); yield t", ""),
+            &["w -> t.a", "w -> t.x"],
+            &[(9, &["w -> #t.a", "w -> t.x"]), (14, &["w -> t.a", "w -> #t.x"])],
+        ),
+        (
+            "of two wires, an entry without an input designates the one to an input without a name",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "w = core.neg(x); t = [w, 1.0]; yield w", ""),
+            &["w -> t"],
+            &[(9, &["w -> t"]), (14, &["w -> #t"])],
+        ),
+        (
+            "a second name of the value, given in the arm",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); k = w; t = core.add(k, 1); yield t", "w = core.neg(x); t = core.neg(w); yield t", ""),
+            &["w -> t.a", "w -> t.x"],
+            &[(10, &["w -> #t.a", "w -> t.x"]), (15, &["w -> t.a", "w -> #t.x"])],
+        ),
+        (
+            "a second name of the value, given outside",
+            "t",
+            with_two_arms(
+                "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = core.abs(x)\n    z = m\n    y = match c {",
+                "t = core.add(z, 1); yield t",
+                "t = core.neg(x); yield t",
+                "",
+            ),
+            &["m -> t.a"],
+            &[(10, &["m -> #t.a"]), (14, &["m -> t.a"])],
+        ),
+        (
+            "an argument by its name",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(1, b: w); yield t", "w = core.neg(x); t = core.add(w, 1); yield t", ""),
+            &["w -> t.a", "w -> t.b"],
+            &[(9, &["w -> t.a", "w -> #t.b"]), (14, &["w -> #t.a", "w -> t.b"])],
+        ),
+        (
+            "elements of arrays by their places",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = [1.0, w]; yield w", "w = core.neg(x); t = [w, 1.0]; yield w", ""),
+            &["w -> t.0", "w -> t.1"],
+            &[(9, &["w -> t.0", "w -> #t.1"]), (14, &["w -> #t.0", "w -> t.1"])],
+        ),
+        (
+            "values of a variadic parameter by their places",
+            "t",
+            with_two_arms(
+                "use string\n\nfn f(x: string, c: bool) -> (y: string) {\n    y = match c {",
+                "w = string.concat(x, \"a\"); t = string.concat(x, \"b\", w); yield t",
+                "w = string.concat(x, \"c\"); t = string.concat(w, \"d\"); yield t",
+                "",
+            ),
+            &["w -> t.parts.0", "w -> t.parts.2"],
+            &[(9, &["w -> t.parts.0", "w -> #t.parts.2"]), (14, &["w -> #t.parts.0", "w -> t.parts.2"])],
+        ),
+        (
+            "an order wire from a value",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.neg(x, after: w); yield t", "w = core.neg(x); t = core.abs(w); yield t", ""),
+            &["w -> t.after", "w -> t.x"],
+            &[(9, &["w -> #t.after", "w -> t.x"]), (14, &["w -> t.after", "w -> #t.x"])],
+        ),
+        (
+            "an order wire from a label",
+            "t",
+            with_two_arms(ONE_MATCH, "#s: w = core.abs(x); t = core.neg(x, after: #s); yield t", "t = core.neg(x); yield t", ""),
+            &["#s -> t.after"],
+            &[(9, &["#s -> #t.after"]), (13, &["#s -> t.after"])],
+        ),
+        (
+            "a loop, by its carry and by the other name of a value that crosses its edge",
+            "t",
+            with_two_arms(
+                ONE_MATCH,
+                "w = core.abs(x); k = w; t = for i in 0..3, carry s = 0.0 {;     a = core.add(k, s);     next s = a; }; yield t",
+                "w = core.neg(x); t = core.neg(w); yield t",
+                "",
+            ),
+            &["a -> t.s", "w -> t.w", "w -> t.x"],
+            &[(10, &["a -> #t.s", "w -> #t.w", "w -> t.x"]), (18, &["a -> t.s", "w -> t.w", "w -> #t.x"])],
+        ),
+        (
+            "a unit that has the name of the value",
+            "t",
+            with_two_arms(ONE_MATCH, "s = core.abs(x); t = core.add(s, 1); yield t", "s = core.neg(x); t = core.with_unit(x, [s]); yield s", ""),
+            &["s -> t"],
+            &[(9, &["s -> #t"]), (14, &["s -> t"])],
+        ),
+        (
+            "three nodes of the name",
+            "t",
+            with_two_arms(
+                "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    g = core.abs(x)\n    t = core.neg(g)\n    z = core.abs(t)\n    y = match c {",
+                "w = core.abs(z); t = core.add(w, 1); yield t",
+                "w = core.abs(x); t = core.neg(w); yield t",
+                "",
+            ),
+            &["g -> t.x", "w -> t.a", "w -> t.x"],
+            &[
+                (7, &["g -> #t.x", "w -> t.a", "w -> t.x"]),
+                (12, &["g -> t.x", "w -> #t.a", "w -> t.x"]),
+                (17, &["g -> t.x", "w -> t.a", "w -> #t.x"]),
+            ],
+        ),
+        (
+            "a node of the name that has a label",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); #q: t = core.add(w, 1); yield t", "v = core.abs(x); t = core.neg(v); yield t", ""),
+            &["v -> t.x", "w -> #q.a"],
+            &[(14, &["v -> #t.x", "w -> #q.a"])],
+        ),
+        (
+            "a line of the name that only gives a new name",
+            "t",
+            with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "t = x; yield t", ""),
+            &["w -> t"],
+            &[(9, &["w -> #t"])],
+        ),
+        (
+            "an output of the function that has the name too",
+            "y",
+            with_two_arms(
+                "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    m = core.abs(x)\n    n = match c {",
+                "k = m; y = core.neg(k); yield y",
+                "j = m; y = core.add(j, x); yield y",
+                "    y = m\n",
+            ),
+            &["j -> y.a", "k -> y"],
+            &[(10, &["j -> y.a", "k -> y"]), (15, &["j -> #y.a", "k -> y"])],
+        ),
+    ] {
+        for (line, after) in labels {
+            for (id, params) in commands_that_label(*line, name) {
+                let found = routes_after(&program, before, id, params);
+                if found != (Vec::new(), wire_lines(after), Vec::new()) {
+                    wrong.push(format!("{case}, {id} of @{line}: {found:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec 11: `wire w -> t.a` matches a wire in each arm, so the entry designates neither (`LC5006`) and follows the label of neither node.
+/// After the label, the name `t` designates the other node alone, so the entry designates the wire of that node.
+#[test]
+fn an_entry_of_two_wires_follows_the_label_of_neither_node() {
+    let program = with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "w = core.neg(x); t = core.add(w, 2); yield t", "");
+    let mut wrong = Vec::new();
+    for line in [9, 14] {
+        for (id, params) in commands_that_label(line, "t") {
+            let (before, wires, after) = routes_after(&program, &["w -> t.a"], id, params);
+            if !matches!(before.as_slice(), [one] if one.contains("LC5006")) || wires != wire_lines(&["w -> t.a"]) || !after.is_empty() {
+                wrong.push(format!("{id} of @{line}: {before:?}, {wires:?}, {after:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Each arm has a node `t`, which `layout` cannot name without a label. The entry of a wire into one of them follows the label that a
+/// command gives that node, so that `wire.route` finds the entry to replace and `layout.arrange` the entry to remove (commands.md 6.7).
+/// A batch gives the labels before its commands run. The entry of the other node stays.
+#[test]
+fn the_route_into_a_node_that_shares_its_name_follows_the_label_of_a_command() {
+    let alone = with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "t = core.neg(x); yield t", "");
+    let both = with_two_arms(ONE_MATCH, "w = core.abs(x); t = core.add(w, 1); yield t", "w = core.neg(x); t = core.neg(w); yield t", "");
+    let place = |node: &str, at: [i32; 2]| json!({ "id": "node.place", "params": { "file": "f.lcf", "node": node, "at": at } });
+    let route = |wire: &str| json!({ "id": "wire.route", "params": { "file": "f.lcf", "wire": wire, "via": [[160, 40]] } });
+    let arrange = |wire: &str| json!({ "id": "layout.arrange", "params": { "file": "f.lcf", "wires": [wire] } });
+    let mut wrong = Vec::new();
+    for (case, program, before, commands, after) in [
+        ("a wire is dragged", &alone, &["w -> t.a"][..], vec![route("w -> @9.a")], &["w -> #t via (160, 40)"][..]),
+        ("a wire of the other node is dragged", &alone, &["w -> t.a"], vec![route("x -> @13.x")], &["w -> t.a", "x -> #t via (160, 40)"]),
+        (
+            "of two wires with an entry, one is dragged",
+            &both,
+            &["w -> t.a", "w -> t.x"],
+            vec![route("w -> @9.a")],
+            &["w -> #t via (160, 40)", "w -> t.x via (312, 424)"],
+        ),
+        ("a wire is arranged", &both, &["w -> t.a", "w -> t.x"], vec![arrange("w -> @9.a")], &["w -> t.x via (312, 424)"]),
+        (
+            "both nodes are placed",
+            &both,
+            &["w -> t.a", "w -> t.x"],
+            vec![place("@9", [40, 40]), place("@14", [80, 80])],
+            &["w -> #t.a", "w -> #t2.x"],
+        ),
+        (
+            "one node is placed, and the wire of the other is dragged",
+            &both,
+            &["w -> t.a", "w -> t.x"],
+            vec![place("@9", [40, 40]), route("w -> @14.x")],
+            &["w -> #t.a", "w -> #t2 via (160, 40)"],
+        ),
+    ] {
+        let batch = ("commands.batch", json!({ "commands": commands }));
+        // A command that is alone runs outside a batch too, but for `layout.arrange`, which gives no label itself.
+        let own = commands.first().filter(|one| commands.len() == 1 && one["id"] != "layout.arrange");
+        let own = own.map(|one| ("wire.route", one["params"].clone()));
+        for (id, params) in own.into_iter().chain([batch]) {
+            let found = routes_after(program, before, id, params);
+            if found != (Vec::new(), wire_lines(after), Vec::new()) {
+                wrong.push(format!("{case}, {id}: {found:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The wires of `file` with `text` in its place, as the window would draw them: what `edit` asks the session.
 fn wires_of(session: &mut Session, file: &str, text: &str) -> Vec<labcraft_edit::WireDrawn> {
     use labcraft_edit::Judge;

@@ -791,6 +791,22 @@ fn a_new_label_names_the_node_in_layout() {
     );
 }
 
+/// Spec 11: each arm has a node `y`, and only that of the second reads `j` and has an input `a`, so `wire j -> y.a` ends there. The label
+/// of the node of the first arm leaves that entry, and the label of the other node takes it.
+#[test]
+fn a_new_label_takes_no_route_of_another_node_of_the_name() {
+    let program = |first: &str, second: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    m = core.abs(x)\n    n = match c {{\n        true => {{\n            k = m\n            \
+             {first}y = core.neg(k)\n            yield y\n        }}\n        false => {{\n            j = m\n            \
+             {second}y = core.add(j, x)\n            yield y\n        }}\n    }}\n    y = m\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let before = program("", "", "    wire j -> y.a via (8, 8)\n    wire k -> y via (16, 16)\n");
+    gives(&before, label(15, "q"), &program("", "#q: ", "    wire j -> #q.a via (8, 8)\n    wire k -> y via (16, 16)\n"));
+    gives(&before, label(10, "q"), &program("#q: ", "", "    wire j -> y.a via (8, 8)\n    wire k -> y via (16, 16)\n"));
+}
+
 #[test]
 fn set_label_refuses_a_line_without_a_node_or_a_label_taken() {
     assert_eq!(refused(TWO, label(1, "#a1"), "edit.unknown").parameter, Some("line"));
