@@ -86,7 +86,7 @@ const DIALOGS: [Dialog; 6] = [
     ("the card of a planned entry", planned, "See M5 on the web", Some("Close")),
 ];
 
-/// Ctrl+Z and Ctrl+W behind each dialog leave the text and the tab of the function; once it is closed, both work.
+/// Ctrl+Z and Ctrl+W behind each dialog leave the text and the tab of the function; once the dialog is closed, both work.
 #[test]
 fn the_keys_of_the_window_run_no_command_behind_a_dialog() {
     let mut reached = Vec::new();
