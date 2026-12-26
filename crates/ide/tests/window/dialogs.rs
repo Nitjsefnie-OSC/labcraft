@@ -154,6 +154,49 @@ fn the_palette_opens_over_a_dialog_and_leaves_the_keys_to_the_window() {
     assert!(palette_open(&harness));
 }
 
+/// Shift+F5 (`Abort`) ends a run while the question of an agent is in front, and F5 (`Run`) starts no run. The test presses F5
+/// behind the question once the run has ended: during a run, the window refuses a second run, whether a question is open or not.
+#[test]
+#[expect(clippy::disallowed_methods, reason = "a native test, never built for WASM, where the clock traps")]
+fn shift_f5_aborts_a_run_behind_a_question() {
+    let running = |harness: &Harness<'_, State>| {
+        harness.state().host.session.borrow_mut().execute("run.status", &json!({})).is_ok_and(|status| status["status"] == "running")
+    };
+    let mut harness = harness(fake_on(&[("/p/live.lcf", LIVE)], Arc::new(Real(std::time::Instant::now()))));
+    let host = &harness.state().host;
+    host.send("view.show_function", json!({ "function": "live" })).take().unwrap().unwrap();
+    host.send("view.set_view", json!({ "function": "live", "view": "panel" })).take().unwrap().unwrap();
+    steps(&mut harness, 6);
+    harness.key_press(Key::F5);
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        steps(&mut harness, 1);
+        if running(&harness) {
+            break;
+        }
+    }
+    question(&mut harness);
+    steps(&mut harness, 4);
+    assert!(says(&harness, "Claude Code asks: Start Run"), "the question is open");
+    assert!(running(&harness), "the run goes on behind the question");
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    assert_eq!(ended(&mut harness).as_deref(), Some("aborted"), "Shift+F5 behind the question");
+    // The window reads the end of the run in these frames, and could start another run after them.
+    steps(&mut harness, 4);
+    assert!(says(&harness, "Claude Code asks: Start Run"), "the question is still open");
+    harness.key_press(Key::F5);
+    steps(&mut harness, 4);
+    assert_eq!(sent(&harness, "run.start"), 1, "F5 behind the question starts no run");
+    // Once the question is closed, the same key starts a run: only the question stopped F5.
+    harness.state_mut().ide.set_agent_questions(Vec::new());
+    steps(&mut harness, 3);
+    harness.key_press(Key::F5);
+    steps(&mut harness, 4);
+    assert_eq!(sent(&harness, "run.start"), 2, "F5 once the question is closed");
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::F5);
+    assert_eq!(ended(&mut harness).as_deref(), Some("aborted"), "Shift+F5 once the question is closed");
+}
+
 /// A question comes up over a wire by clicks: in the next frame the canvas has the keyboard still, and Backspace and Delete
 /// touch neither the bend nor the wire (notation 2.7).
 #[test]
