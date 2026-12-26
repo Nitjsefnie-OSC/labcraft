@@ -2226,12 +2226,17 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   of a colour: `in_front`, `take_key` and `clicked_elsewhere`; the palette of `kit-shell` asks it for its keys, and
   `panel` for the list of a `dropdown`. The fields of the inspector, of `Project` and of a type each keep a
   `kit_shell::behind::Behind`: it tells the keyboard lost to a dialog, which ends no edit, from the keyboard that a
-  widget in front took, as the search of the palette does, and gives it back with the selection, once the window has
-  the focus. The size of a block is a number field of egui, which drops its text when it is drawn without the
-  keyboard: another one is drawn in its place meanwhile. A text left as its edit found it takes the value that the
-  field shows now (`Behind::take_value`), so that a field that was only opened never writes over the edit of an agent.
-  The field of a name closes when what it names is gone. The texts of the inspector are kept for each function,
-  terminal, node and element: one goes away with its field when an agent selects something else behind the dialog.
+  widget in front took, as the search of the palette does. Once the dialog is closed and the window has the focus, it
+  gives the keyboard back with the selection, unless a widget of another layer has it, as the search of a list opened in
+  front of the dialog (`behind::taken`): the edit then ends. The size of a block is a number field of egui, which drops
+  its text when it is drawn without the keyboard: another one is drawn in its place meanwhile. A view `Block` that two
+  passes in a row do not draw drops its sizes and the colour of its picker (`BlockPane::drop_unseen`), so that they
+  hold no agent up (12.5). A text left as its edit found it takes the value that the field shows now
+  (`Behind::take_value`), so that a field that was only opened never writes over the edit of an agent. The field of a
+  name closes when what it names is gone. The texts of the inspector are kept for each function, terminal, node and
+  element: one goes away with its field when an agent selects something else behind the dialog. The ids of the fields of
+  a node are made of a number (`panels::Inspected`), not of its name: an edit of the user that renames the node, or gives
+  it a label, leaves the keyboard and the text of its next field where they are.
 - **The context menus** (notation 2.6) are data before they are drawn (`editor/menu.rs`). `Canvas::under_a_right_click` says
   what the click is on, in the order in which a click takes things (`Target`); `Canvas::open_menu` selects it; `Around`
   builds the groups of its menu from the drawing, each `Item` an `Entry`, what it does, and why it is greyed. The canvas
@@ -2504,8 +2509,8 @@ As `editor` takes the shapes of `diagram` and gives intents (12.6), `panel` take
   and the field of a name open over its element. The field of a `numeric` or a `text_box` that has the focus while the panel is operated
   is likewise a text field of egui over its widget, with the id of its element, so that its caret, its selection and its
   keys are those of every text field of the window (#614); its widget draws the rest of it, and the whole of it at rest.
-  When a dialog takes the focus, this field and that of a name go on without it, and get it back once the dialog is closed
-  (`behind.rs`, the rule of `kit_shell::behind`, 12.7). The selection is the session's (`view.select` with `elements`). The list of a `dropdown` is drawn on a layer
+  When a dialog takes the focus, this field and that of a name go on without it, and get it back once the dialog is closed,
+  unless a list in front of them has it (`behind.rs`, the rule of `kit_shell::behind`, 12.7). The selection is the session's (`view.select` with `elements`). The list of a `dropdown` is drawn on a layer
   of egui above the panel, so that it shows over the elements under it and past the edge of the panel.
 - **Accessibility**: each element allocates its own response, with a stable id from its name and the role of its kind
   (D-03), as the nodes of the canvas do.

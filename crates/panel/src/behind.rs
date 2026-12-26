@@ -1,7 +1,8 @@
 //! A text field of the panel behind a dialog (ide.md 2, "Dialogs"): the rule of `kit_shell::behind`, which `panel` does not
 //! depend on (architecture 13.1). A dialog that takes the keyboard from the field ends no edit: the field keeps its text, and
 //! has the keyboard again once the dialog is closed, its cursor and its selection as they were. A widget in front that takes
-//! the keyboard, as the search of the command palette does, ends the edit.
+//! the keyboard ends the edit: the search of the command palette at once, that of a list opened in front of the dialog once the
+//! dialog is closed.
 
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;

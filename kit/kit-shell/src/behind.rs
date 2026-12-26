@@ -1,7 +1,7 @@
 //! A text field behind a dialog (ide.md 2, "Dialogs"). A dialog can come up by itself, and egui takes the keyboard from every
 //! field behind it: that ends no edit. The field keeps its text, and has the keyboard again once the dialog is closed, its
-//! cursor and its selection as they were. A widget in front that takes the keyboard, as the search of the command palette
-//! does, ends the edit as a click elsewhere does.
+//! cursor and its selection as they were. A widget in front that takes the keyboard ends the edit as a click elsewhere does: the
+//! search of the command palette at once, that of a list opened in front of the dialog once the dialog is closed.
 
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};

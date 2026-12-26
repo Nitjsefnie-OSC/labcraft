@@ -173,13 +173,16 @@ floating one included; one that was hidden stands behind the others, and an area
   writes nothing and sends nothing: a field in place of the canvas ([diagram-editing.md](diagram-editing.md) 2.6), a
   control of the view `Panel` during a run, the name of an element there, a field of the `Inspector`, of `Project` or
   of a type, and a size of a block. The field keeps its text, and once the dialog is closed it has the keyboard again,
-  its cursor and its selection as they were: what ends its edit with no dialog then ends it. Out of the canvas, a text
-  left as it was takes the value that an agent writes meanwhile, one that the user changed stays, and a field goes
-  away with what it names or describes. Meanwhile, `Save`, with the palette in front, enters the fields that it always
-  enters. A click that opens a dialog is a click elsewhere, and writes the field first. A structure held as the tool
-  ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but Tab to a button of the dialog gives it up; Enter
-  places it once the dialog is closed. A field of a dialog has the keys of a text field, Ctrl+Z included. A detached
-  window of the system (section 9) keeps its keys.
+  its cursor and its selection as they were: what ends its edit with no dialog then ends it. Out of the canvas, a list
+  opened in front of the dialog, and in use when the dialog is closed, keeps the keyboard, and the edit of the field
+  ends as on a click elsewhere. There too, a text left as it was takes the value that an agent writes meanwhile, one
+  that the user changed stays, and a field goes away with what it names or describes. A size typed or a colour picked
+  for the block goes away with its view: it is dropped, not written, once another view or another function is shown in
+  its place; a click of the user that shows one is a click elsewhere, and writes it first. Meanwhile, `Save`, with the
+  palette in front, enters the fields that it always enters. A click that opens a dialog is a click elsewhere too, and
+  writes the field first. A structure held as the tool ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but
+  Tab to a button of the dialog gives it up; Enter places it once the dialog is closed. A field of a dialog has the keys
+  of a text field, Ctrl+Z included. A detached window of the system (section 9) keeps its keys.
   *(planned)* The content of a dialog scrolls, and its buttons stay at the bottom, always in view (the piece is in
   `kit-shell`).
 
