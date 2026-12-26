@@ -1010,6 +1010,38 @@ fn escape_as_a_field_out_of_the_canvas_takes_the_keyboard_keeps_its_text() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The field of a name of the panel is open without the keyboard once its view is shown again: Escape closes it, as it does with the
+/// keyboard, and no agent waits for it any more.
+#[test]
+fn escape_closes_a_name_of_the_panel_whose_view_is_shown_again() {
+    let panelled = json!({ "function": "panelled" });
+    let goes = [
+        (("view.show_function", json!({ "function": "main" })), ("view.show_function", panelled)),
+        (
+            ("view.set_view", json!({ "function": "panelled", "view": "diagram" })),
+            ("view.set_view", json!({ "function": "panelled", "view": "panel", "split": "diagram" })),
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for ((away, hides), (back, shows)) in goes {
+        let mut harness = naming_x();
+        typed(&mut harness, "volts");
+        for (command, params, shown) in [(away, &hides, false), (back, &shows, true)] {
+            harness.state().host.session.borrow_mut().execute(command, params).unwrap();
+            steps(&mut harness, 6);
+            assert_eq!(holds(&harness, "volts"), shown, "CONTROL, {away}: whether the field is on the screen");
+        }
+        let keyed = harness.query_all_by_role(Role::TextInput).any(|node| node.is_focused());
+        assert!(!keyed && gesture(&harness).is_some(), "CONTROL, {away}: the field is open, and has no keyboard");
+        press(&mut harness, &[Key::Escape]);
+        let (held, lock, sent) = (holds(&harness, "volts"), gesture(&harness), sent(&harness, "panel.rename"));
+        if held || lock.is_some() || sent != 0 {
+            wrong.push(format!("{away}: held: {held}, the gesture: {lock:?}, sent {sent} times"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What closing the window to install an update stops (ide.md 2): a text typed and not written, in whichever field it is, and
 /// nothing for a field left as it was.
 #[test]
