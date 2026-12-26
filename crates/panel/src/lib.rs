@@ -19,6 +19,7 @@
 )]
 #![forbid(unsafe_code)]
 
+mod behind;
 mod edit;
 pub mod list;
 mod paint;
@@ -30,6 +31,8 @@ use egui::{Color32, Event, EventFilter, Id, Key, Rect, Sense, Ui, Vec2, vec2};
 use labcraft_diagram::style;
 use labcraft_types::panel::{Role, Widget};
 use serde_json::Value;
+
+use behind::Behind;
 
 pub use edit::{Dragged, Grip};
 pub use widgets::{Look, display_list};
@@ -160,27 +163,20 @@ struct Typed {
     element: String,
     text: String,
     shown: String,
+    behind: Behind,
 }
 
 impl Typed {
     /// The field of `element`, entered: the value shown, all of it selected.
-    fn entered(ui: &Ui, id: Id, element: &Element, shown: &str) -> Self {
-        select_all(ui, id, shown);
-        Typed { element: element.name.clone(), text: shown.to_owned(), shown: shown.to_owned() }
+    fn entered(ui: &Ui, id: Id, element: &Element, shown: &str, mut behind: Behind) -> Self {
+        behind.select_all(ui, id, shown);
+        Typed { element: element.name.clone(), text: shown.to_owned(), shown: shown.to_owned(), behind }
     }
 
     /// What is typed, when it is not the value shown.
     fn changed(&self) -> Option<&str> {
         (self.text != self.shown).then_some(self.text.as_str())
     }
-}
-
-/// Selects all of `text` in the text field `id`, for the next time it is shown.
-pub(crate) fn select_all(ui: &Ui, id: Id, text: &str) {
-    let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-    let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()));
-    state.cursor.set_char_range(Some(all));
-    state.store(ui.ctx(), id);
 }
 
 /// The list of a `dropdown`, open: the variant lit in it, the first one shown, what the wheel scrolled short of a row, and
@@ -225,10 +221,14 @@ impl Panel {
         // The panel is drawn under the text fields, which egui draws as they are shown.
         let painter = ui.painter_at(ground);
         let drawn = painter.add(egui::Shape::Noop);
-        // A value typed is entered when the focus has left it (ide.md 3), before another control takes what is typed; it
-        // is forgotten when its element is gone.
+        // A value typed is entered when the focus has left it (ide.md 3), before another control takes what is typed, but not
+        // when a dialog took the focus (ide.md 2); it is forgotten when its element is gone.
         let focus = ui.memory(|memory| memory.focused());
-        if let Some(typed) = self.typed.take_if(|typed| focus != Some(element_id(ui.scope_id(), &typed.element)))
+        let left = |typed: &mut Typed| {
+            let id = element_id(ui.scope_id(), &typed.element);
+            focus != Some(id) && !(typed.behind.shut_out(ui, id) && elements.iter().any(|element| element.name == typed.element))
+        };
+        if let Some(typed) = self.typed.take_if(left)
             && let Some(element) = elements.iter().find(|element| element.name == typed.element).filter(|_| operable)
             && let Some(text) = typed.changed()
         {
@@ -242,8 +242,9 @@ impl Panel {
             let rect = Rect::from_min_size(origin + element.corner(), place_size(element));
             let id = element_id(ui.scope_id(), &element.name);
             let operated = operable && element.operable();
-            // A field that has the focus is a text field, with the id of its element (architecture 13.4).
-            let typing = operated && texts && focus == Some(id) && matches!(element.widget(), Some(Widget::Numeric | Widget::TextBox));
+            // A field that has the focus, or that a dialog shut out, is a text field, with the id of its element (architecture 13.4).
+            let edited = focus == Some(id) || self.typed.as_ref().is_some_and(|typed| typed.element == element.name);
+            let typing = operated && texts && edited && matches!(element.widget(), Some(Widget::Numeric | Widget::TextBox));
             let response = if typing {
                 self.field(ui, rect, element, theme, &mut intents)
             } else {
@@ -531,7 +532,10 @@ impl Panel {
         let shown = value::to_correct(element);
         let mut typed = match self.typed.take() {
             Some(typed) if typed.element == element.name && (typed.changed().is_some() || typed.shown == shown) => typed,
-            _ => Typed::entered(ui, id, element, &shown),
+            before => {
+                let behind = before.filter(|typed| typed.element == element.name).map(|typed| typed.behind).unwrap_or_default();
+                Typed::entered(ui, id, element, &shown, behind)
+            }
         };
         let escape = typed.changed().is_some();
         let area = widgets::typing_area(element);
@@ -548,7 +552,7 @@ impl Panel {
             .return_key(None)
             // The arrows stay in the field; Escape leaves it only when nothing is typed, as in egui.
             .event_filter(EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: false, escape });
-        let response = ui.put(at, edit);
+        let (response, _) = typed.behind.put(ui, at, edit);
         // What this frame typed counts: a key that comes with it finds the field changed.
         let unchanged = typed.changed().is_none();
         if response.has_focus() {
@@ -558,14 +562,14 @@ impl Panel {
                         if let Some(text) = typed.changed() {
                             intents.extend(entered(element, text));
                         }
-                        typed = Typed::entered(ui, id, element, &shown);
+                        typed = Typed::entered(ui, id, element, &shown, typed.behind);
                     }
-                    Key::Escape => typed = Typed::entered(ui, id, element, &shown),
+                    Key::Escape => typed = Typed::entered(ui, id, element, &shown, typed.behind),
                     Key::ArrowUp | Key::ArrowDown if unchanged && element.widget() == Some(Widget::Numeric) => {
                         if let Some(moved) = value::step_shown(element, key == Key::ArrowUp) {
                             intents.push(element.intent(Act::Set(moved)));
                         }
-                        typed = Typed::entered(ui, id, element, &shown);
+                        typed = Typed::entered(ui, id, element, &shown, typed.behind);
                     }
                     _ => {}
                 }

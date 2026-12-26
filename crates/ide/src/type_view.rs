@@ -9,7 +9,9 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use egui::{Key, Modifiers, RichText};
+use kit_shell::behind::Behind;
 use labcraft_edit::{Form, FormKind};
+use labcraft_editor::sources::in_front;
 use labcraft_types::Limits;
 use serde_json::{Value, json};
 
@@ -86,13 +88,14 @@ struct Typed {
     focused: bool,
     /// `Save` enters it at the next frame that shows it.
     entered: bool,
+    behind: Behind,
 }
 
 impl Typed {
     /// `member` renamed, its name in the field; none for the name of a new member.
     fn of(member: Option<String>) -> Option<Typed> {
         let text = member.clone().unwrap_or_default();
-        Some(Typed { member, text, focused: false, entered: false })
+        Some(Typed { member, text, focused: false, entered: false, behind: Behind::default() })
     }
 }
 
@@ -127,8 +130,8 @@ pub(crate) struct TypeView {
     /// The keys are the form's: a line was clicked, and nothing else since.
     focused: bool,
     typed: Option<Typed>,
-    /// The documentation typed, while its field has the keyboard.
-    doc: Option<String>,
+    /// The documentation typed, while its field has the keyboard, or a dialog shuts it out.
+    doc: Option<(String, Behind)>,
     /// The member whose uses are listed, and where the list opens.
     listed: Option<(String, egui::Pos2)>,
     /// The member whose grip is dragged.
@@ -244,7 +247,7 @@ impl TypeView {
     pub fn typing(&self) -> bool {
         let written = |doc: &str| self.form.as_ref().is_some_and(|form| form.as_ref().is_ok_and(|form| form.doc == doc.trim_end()));
         self.typed.as_ref().is_some_and(|typed| typed.text.trim() != typed.member.as_deref().unwrap_or_default())
-            || self.doc.as_deref().is_some_and(|doc| !written(doc))
+            || self.doc.as_ref().is_some_and(|(doc, _)| !written(doc))
     }
 
     /// The field of a name is about to be entered, or a command sent has no answer yet.
@@ -342,8 +345,8 @@ impl TypeView {
         }
         // A field of the window that has the keyboard (the list of types, the palette) takes its keys, and so does a dialog in
         // front of the form.
-        let behind = !ui.memory(|memory| memory.allows_interaction(ui.layer_id()));
-        if self.focused && !behind && !self.fixed() && self.typed.is_none() && self.doc.is_none() && !ui.ctx().text_edit_focused() {
+        let front = in_front(ui.ctx(), ui.layer_id());
+        if self.focused && front && !self.fixed() && self.typed.is_none() && self.doc.is_none() && !ui.ctx().text_edit_focused() {
             self.keys(ui, host);
         }
         self.uses_list(ui.ctx(), &mut wanted);
@@ -368,16 +371,18 @@ impl TypeView {
             }
             return;
         }
-        let mut doc = self.doc.clone().unwrap_or_else(|| form.doc.clone());
+        let (mut doc, mut behind) = self.doc.clone().unwrap_or_else(|| (form.doc.clone(), Behind::default()));
         let label = format!("Documentation of {}", form.name);
-        let field = ui.add(egui::TextEdit::multiline(&mut doc).desired_rows(1).desired_width(f32::INFINITY).hint_text("Documentation"));
+        let output = egui::TextEdit::multiline(&mut doc).desired_rows(1).desired_width(f32::INFINITY).hint_text("Documentation").show(ui);
+        let field = &output.response.response;
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
-        if field.has_focus() {
-            self.doc = Some(doc);
-        } else if let Some(typed) = self.doc.take()
+        behind.follow(ui, &output);
+        if field.has_focus() || behind.is_shut_out() {
+            self.doc = Some((doc, behind));
+        } else if let Some((typed, _)) = self.doc.take()
             && typed.trim_end() != form.doc
         {
-            // Written when the field gives the keyboard back.
+            // Written when the field gives the keyboard back, and not when a dialog takes it.
             self.send(host, "type.set_doc", json!({ "doc": typed }), Sent::Other);
         }
     }
@@ -601,23 +606,22 @@ impl TypeView {
     /// `Project` do: the name typed, or to close it after Escape or with nothing typed.
     fn name_field(&mut self, ui: &mut egui::Ui, label: &str) -> Option<(egui::Response, Option<Line>)> {
         let typed = self.typed.as_mut()?;
-        let mut output = egui::TextEdit::singleline(&mut typed.text).desired_width(140.0).hint_text(label).show(ui);
+        let output = egui::TextEdit::singleline(&mut typed.text).desired_width(140.0).hint_text(label).show(ui);
         let field = output.response.response.clone();
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::TextInput, true, label));
         if !typed.focused {
             // It opens with its name selected, so that what is typed replaces it.
-            let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(typed.text.chars().count()));
-            output.state.cursor.set_char_range(Some(all));
-            output.state.store(ui.ctx(), field.id);
+            typed.behind.select_all(ui, field.id, &typed.text);
             field.request_focus();
             typed.focused = true;
             return Some((field, None));
         }
+        let left = typed.behind.follow(ui, &output);
         let entered = std::mem::take(&mut typed.entered);
         if entered {
             field.surrender_focus();
         }
-        let left = entered || field.lost_focus();
+        let left = entered || left;
         // The Enter that gives the name is the field's: the list of types that it opens does not take it too.
         if left {
             ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Enter));
