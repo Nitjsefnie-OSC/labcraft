@@ -882,7 +882,7 @@ fn stack_pills(
             let start = end - width_of;
             // The distance from the edge to the near side of the pill.
             let mut near = match (own, outside) {
-                (Some((.., far)), _) => far + style::grid() / 2,
+                (Some((.., far)), _) => far - style::grid(),
                 (None, Outside::Tag(_)) => 2 * style::grid(),
                 (None, _) => first,
             };
