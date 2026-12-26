@@ -480,9 +480,306 @@ fn overlap(a: Area, b: Area) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
 
+/// The pill of a wire as a drawing has it: its box, its text, and its place in the order of the shapes, by group and by shape.
+struct PillDrawn {
+    area: Area,
+    text: String,
+    at: (usize, usize),
+}
+
+/// The pills that the wires of `drawing` draw, in the order of its shapes.
+fn pills_drawn(drawing: &crate::Drawing) -> Vec<PillDrawn> {
+    let mut found = Vec::new();
+    for (index, group) in drawing.groups.iter().enumerate().filter(|(_, group)| group.wire.is_some()) {
+        for (place, pair) in group.shapes.windows(2).enumerate() {
+            let (Shape::Rect { x, y, width, height, paint, .. }, Shape::Text { runs, .. }) = (&pair[0], &pair[1]) else { continue };
+            if paint.fill_token() == Some("pill.fill") {
+                let text = runs.iter().map(|run| run.text.as_str()).collect();
+                found.push(PillDrawn { area: (*x, *y, *width, *height), text, at: (index, place) });
+            }
+        }
+    }
+    found
+}
+
+/// The wires drawn over `pill`: those that cross it and come after it in the order of the shapes.
+fn wires_over(drawing: &crate::Drawing, pill: &PillDrawn) -> Vec<String> {
+    let mut found = Vec::new();
+    for (index, group) in drawing.groups.iter().enumerate() {
+        for (place, shape) in group.shapes.iter().enumerate().filter(|&(place, _)| (index, place) > pill.at) {
+            let Shape::Wire { points, .. } = shape else { continue };
+            let crosses = |pair: &[(i64, i64)]| {
+                let (a, b) = (pair[0], pair[1]);
+                overlap(pill.area, (a.0.min(b.0), a.1.min(b.1), (a.0 - b.0).abs(), (a.1 - b.1).abs()))
+            };
+            if points.windows(2).any(crosses) {
+                found.push(format!("the wire {points:?} of the shape {:?} is over the pill {:?} of {:?}", (index, place), pill.area, pill.at));
+            }
+        }
+    }
+    found
+}
+
+/// What `pill` covers or lies under: each box, shape and text of `drawing` that meets it, but its own, the wires, and a frame that holds it.
+fn under_or_over(drawing: &crate::Drawing, pill: &PillDrawn) -> Vec<String> {
+    let (left, top, width, height) = pill.area;
+    let mut found = Vec::new();
+    for (index, group) in drawing.groups.iter().enumerate() {
+        for (place, shape) in group.shapes.iter().enumerate() {
+            let own = index == pill.at.0 && (pill.at.1..=pill.at.1 + 1).contains(&place);
+            if own || matches!(shape, Shape::Wire { .. }) {
+                continue;
+            }
+            let (x0, y0, x1, y1) = crate::extent(shape);
+            let holds = x0 < left && y0 < top && left + width < x1 && top + height < y1;
+            if !holds && overlap(pill.area, (x0, y0, x1 - x0, y1 - y0)) {
+                found.push(format!("{:?} at {:?} meets {shape:?}", pill.text, pill.area));
+            }
+        }
+    }
+    found
+}
+
+/// Of `pills`, those on the last stretch of the wires that end at `at`, on the side `side` of a block or of a structure, the nearest first: on
+/// the left and the right side at the height of the terminal, above and below a block with their right end half a pill past it (3.2).
+fn before<'p>(pills: &'p [PillDrawn], (x, y): (i64, i64), side: &str) -> Vec<&'p PillDrawn> {
+    let far = |pill: &PillDrawn| {
+        let (left, top, width, height) = pill.area;
+        let (level, plumb) = (top + height / 2 == y, left + width == x + height / 2);
+        match side {
+            "top" => (plumb && top < y).then_some(y - top),
+            "bottom" => (plumb && top > y).then_some(top - y),
+            "right" => (level && left > x).then_some(left - x),
+            _ => (level && left < x).then_some(x - left),
+        }
+    };
+    let mut found: Vec<(i64, &PillDrawn)> = pills.iter().filter_map(|pill| Some((far(pill)?, pill))).collect();
+    found.sort_by_key(|&(far, _)| far);
+    found.into_iter().map(|(_, pill)| pill).collect()
+}
+
+/// The drawing of `main` with this signature and this body, every node in standard view when `side` says so, else the inputs of `same`, `v`,
+/// and of `pair`, `a` and `b`, on that side of their blocks.
+fn drawn_on(side: &str, signature: &str, body: &str) -> crate::Drawing {
+    let ints = |name: &str, inputs: &str, given: &str, lines: &str| {
+        let terminals = if matches!(side, "left" | "standard") { String::new() } else { format!("\nterminals {{\n{lines}}}\n") };
+        format!("labcraft 1\n\nfn {name}({inputs}) -> (w: [i32]) {{\n    w = {given}\n}}\n{terminals}")
+    };
+    let mut files = files_of(signature, body).to_vec();
+    files.push(("same.lcf", ints("same", "v: [i32]", "v", &format!("    {side} 2 v\n"))));
+    files.push(("pair.lcf", ints("pair", "a: [i32], b: [i32]", "a", &format!("    {side} 2 a\n    {side} 3 b\n"))));
+    let files: Vec<(&str, &str)> = files.iter().map(|(shown, text)| (*shown, text.as_str())).collect();
+    super::drawing_seen(&files, &[], &ViewState { standard_everywhere: side == "standard", ..ViewState::default() })
+}
+
+/// The signature of `main`, its body, the input that several wires reach, and the pills expected at each of its points, from its height down:
+/// the start of the text of each, the nearest to the input first.
+type Rows = Vec<(&'static str, String, &'static str, Vec<(i64, Vec<&'static str>)>)>;
+
+const INTS: &str = "(s: Limits, t: Limits, j: i32, k: i16, l: i16) -> (y: [i32])";
+
+/// The programs where several wires with a pill end on one input: the bounds of a range, which enter at two points, and the elements of an
+/// array written in a call or in a clause, which enter at one. No bound converts by itself, the two meet in one type (spec 3.4): the
+/// conversion of a bound is that of a second name, `n = k`.
+fn several_on_one_input() -> Rows {
+    let end = crate::style::compact_pitch();
+    let walked = |lines: &str, bounds: &str| format!("{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n");
+    let array = |elements: &str| format!("    y = same([{elements}])\n");
+    let named = "(s: Limits, k: i16, l: i16) -> (m: i32, n: i32, y: [i32])";
+    let lines = "    m = l\n    n = k\n";
+    vec![
+        (INTS, walked("", "s.n..s.last_index"), "y.i", vec![(0, vec![".n"]), (end, vec![".last"])]),
+        (INTS, walked("", "s.last_index..s.n"), "y.i", vec![(0, vec![".last"]), (end, vec![".n"])]),
+        (INTS, walked("", "s.n..t.n"), "y.i", vec![(0, vec![".n"]), (end, vec![".n"])]),
+        (INTS, walked("", "s.n..s.n"), "y.i", vec![(0, vec![".n"]), (end, vec![".n"])]),
+        (named, walked(lines, "n..m"), "y.i", vec![(0, vec!["\u{2192}"]), (end, vec!["\u{2192}"])]),
+        (named, walked(lines, "s.n..m"), "y.i", vec![(0, vec![".n"]), (end, vec!["\u{2192}"])]),
+        (named, walked(lines, "n..s.n"), "y.i", vec![(0, vec!["\u{2192}"]), (end, vec![".n"])]),
+        (INTS, array("s.n, s.last_index"), "y.v", vec![(0, vec![".n", ".last"])]),
+        (INTS, array("s.n, s.n"), "y.v", vec![(0, vec![".n", ".n"])]),
+        (INTS, array("s.last_index, t.n"), "y.v", vec![(0, vec![".last", ".n"])]),
+        (INTS, array("t.n, s.n, t.last_index"), "y.v", vec![(0, vec![".n", ".n", ".last"])]),
+        (INTS, array("j, k, l"), "y.v", vec![(0, vec!["\u{2192}", "\u{2192}"])]),
+        (INTS, array("s.n, k"), "y.v", vec![(0, vec![".n", "\u{2192}"])]),
+        (INTS, array("j, k, s.n"), "y.v", vec![(0, vec!["\u{2192}", ".n"])]),
+        (INTS, "    y = for x in [s.n, s.last_index] {\n        collect x\n    }\n".to_owned(), "y.x", vec![(0, vec![".n", ".last"])]),
+    ]
+}
+
+/// Where the input `to` can be: on each side of the block of a call, or in standard view on the left, where a structure has its inputs.
+fn sides_of(to: &str) -> &'static [&'static str] {
+    if to == "y.v" { &["left", "standard", "top", "bottom", "right"] } else { &["left", "standard"] }
+}
+
+/// Notation 3.2 and 3.3: of the pills of several wires into one input, the first in the text stands nearest it, and each other one steps
+/// outward past the one before, on every side of a block, so that each reads whole: none covers another one, a terminal, a constant (the box
+/// of the array), the box of a range or a block. The frame holds them all, and the drawing is the same each time.
+#[test]
+fn two_pills_on_one_input_do_not_overlap() {
+    let mut wrong = Vec::new();
+    for (signature, body, to, points) in several_on_one_input() {
+        for &side in sides_of(to) {
+            let drawing = drawn_on(side, signature, &body);
+            let pills = pills_drawn(&drawing);
+            let input = drawing.ports.iter().find(|port| port.input && port.name == to).unwrap_or_else(|| panic!("no {to}\n{body}"));
+            for (down, expected) in &points {
+                let found: Vec<&str> = before(&pills, (input.x, input.y + down), side).iter().map(|pill| pill.text.as_str()).collect();
+                if found.len() != expected.len() || !found.iter().zip(expected).all(|(found, start)| found.starts_with(start)) {
+                    wrong.push(format!("{side}: {found:?}, expected {expected:?}\n{body}"));
+                }
+            }
+            let (left, top, across, tall) = drawing.bodies[0].frame;
+            for pill in &pills {
+                let (x, y, width, height) = pill.area;
+                if !(left < x && x + width < left + across && top < y && y + height < top + tall) {
+                    wrong.push(format!("{side}: {:?} at {:?} is out of the frame\n{body}", pill.text, pill.area));
+                }
+                wrong.extend(under_or_over(&drawing, pill).into_iter().map(|met| format!("{side}: {met}\n{body}")));
+            }
+            if (0..4).any(|_| drawn_on(side, signature, &body) != drawing) {
+                wrong.push(format!("{side}: drawn in two ways\n{body}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Notation 3.2: the pills of several wires into one input step outward past what stands on the input beside it, a constant or pills of its
+/// own, and what stands on that input past them; a label is clear of them.
+#[test]
+fn two_pills_on_one_input_are_clear_of_those_of_the_next_input() {
+    let both = |first: &str, second: &str| format!("    #both: y = pair({first}, {second})\n");
+    let mut wrong = Vec::new();
+    for (signature, body, count) in [
+        (INTS, both("[s.n, s.last_index]", "[t.last_index, t.n]"), 4),
+        (INTS, both("[s.n, s.last_index]", "[1, 2]"), 2),
+        (INTS, both("[1, 2]", "[s.n, s.last_index]"), 2),
+        (INTS, "    y = for i in s.n..s.last_index, j in t.last_index..t.n {\n        collect i\n    }\n".to_owned(), 4),
+        (
+            "(s: Limits) -> (z: i32, y: [i32])",
+            "    z, y = for i in s.n..s.last_index, carry c = 1 {\n        next c = c\n        collect i\n    }\n".to_owned(),
+            2,
+        ),
+    ] {
+        for &side in sides_of(if body.contains("pair") { "y.v" } else { "y.i" }) {
+            let drawing = drawn_on(side, signature, &body);
+            let pills = pills_drawn(&drawing);
+            if pills.len() != count {
+                wrong.push(format!("{side}: {} pills, expected {count}\n{body}", pills.len()));
+            }
+            for pill in &pills {
+                wrong.extend(under_or_over(&drawing, pill).into_iter().map(|met| format!("{side}: {met}\n{body}")));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Notation 2.7 and 3.3: past the pill nearest the input, the wire has the family of what it shows; between two pills, it is the one that
+/// enters the pill nearer the input, the wire of the struct before a field, by which one sees that this pill too reads the struct. No wire is
+/// over the pill of another one, whether they carry one value or several.
+#[test]
+fn the_wire_between_two_pills_is_the_one_that_enters_the_inner_pill() {
+    let mut wrong = Vec::new();
+    for (signature, body, to, points) in several_on_one_input() {
+        for &side in sides_of(to) {
+            let drawing = drawn_on(side, signature, &body);
+            let pills = pills_drawn(&drawing);
+            wrong.extend(pills.iter().flat_map(|pill| wires_over(&drawing, pill)).map(|over| format!("{side}: {over}\n{body}")));
+            let input = drawing.ports.iter().find(|port| port.input && port.name == to).unwrap();
+            for (down, _) in &points {
+                let end = (input.x, input.y + down);
+                // Where the last stretch leaves a pill, on the side of the input, and where it enters it.
+                let edges = |pill: &PillDrawn| {
+                    let (left, top, width, height) = pill.area;
+                    match side {
+                        "top" => ((end.0, top + height), (end.0, top)),
+                        "bottom" => ((end.0, top), (end.0, top + height)),
+                        "right" => ((left, end.1), (left + width, end.1)),
+                        _ => ((left + width, end.1), (left, end.1)),
+                    }
+                };
+                let row = before(&pills, end, side);
+                for (place, pill) in row.iter().enumerate() {
+                    let field = pill.text.starts_with('.');
+                    let toward = place.checked_sub(1).map_or(end, |inner| edges(row[inner]).1);
+                    // From this pill to the next one inward: the wire of that one; from the nearest, a number.
+                    let (group, base) = match place.checked_sub(1).map(|inner| row[inner]) {
+                        Some(inner) => (inner.at.0, if inner.text.starts_with('.') { Base::Struct } else { Base::Number }),
+                        None => (pill.at.0, Base::Number),
+                    };
+                    let from = edges(pill).0;
+                    let middle = ((from.0 + toward.0) / 2, (from.1 + toward.1) / 2);
+                    let expected = Some((group, crate::size::wire_style(Family { base, dimensions: 0 }, crate::frame_fill(0))));
+                    if wire_at(&drawing, middle) != expected {
+                        wrong.push(format!(
+                            "{side}: {:?}, expected {expected:?} at {middle:?}, inward of {}\n{body}",
+                            wire_at(&drawing, middle),
+                            pill.text
+                        ));
+                    }
+                    // Outward of the last one, its own wire enters it.
+                    let entered = edges(pill).1;
+                    let outward = (entered.0 + (entered.0 - from.0).signum(), entered.1 + (entered.1 - from.1).signum());
+                    let last = place + 1 == row.len();
+                    let own = crate::size::wire_style(
+                        Family { base: if field { Base::Struct } else { Base::Number }, dimensions: 0 },
+                        crate::frame_fill(0),
+                    );
+                    if last && !wires_at(&drawing, outward).contains(&(pill.at.0, own)) {
+                        wrong.push(format!("{side}: the wire of {} does not enter it\n{body}", pill.text));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The wires that pass at `point`, by their group and their style, in the order of the shapes.
+fn wires_at(drawing: &crate::Drawing, (x, y): (i64, i64)) -> Vec<(usize, crate::WireStyle)> {
+    let passes = |pair: &[(i64, i64)]| {
+        let (a, b) = (pair[0], pair[1]);
+        (a.0.min(b.0)..=a.0.max(b.0)).contains(&x) && (a.1.min(b.1)..=a.1.max(b.1)).contains(&y)
+    };
+    let of_group = |(index, group): (usize, &crate::Group)| {
+        let wires = group.shapes.iter().filter_map(|shape| match shape {
+            Shape::Wire { points, style } if points.windows(2).any(passes) => Some((index, *style)),
+            _ => None,
+        });
+        wires.collect::<Vec<_>>()
+    };
+    drawing.groups.iter().enumerate().flat_map(of_group).collect()
+}
+
+/// The wire that one sees at `point`: the last one drawn there.
+fn wire_at(drawing: &crate::Drawing, point: (i64, i64)) -> Option<(usize, crate::WireStyle)> {
+    wires_at(drawing, point).last().copied()
+}
+
+/// Notation 4.2: the tooltip of a terminal that several converted values reach gives the conversion of each, in the order of the text, before
+/// the right edge of a structure and at an input, every time.
+#[test]
+fn a_tooltip_gives_each_conversion_into_its_terminal() {
+    let signature = "(v: f64[V], x: f64[mV], z: f64[kV], on: bool) -> (y: [f64[V]])";
+    let given = "    y = match on {\n        true => yield [v, x, z]\n        false => yield []\n    }\n";
+    let hold = "labcraft 1\n\nfn hold(vs: [f64[V]]) -> (w: [f64[V]]) {\n    w = vs\n}\n";
+    let expected = "converted: f64[mV]\u{2192}f64[V]\nconverted: f64[kV]\u{2192}f64[V]";
+    for (body, terminal) in [(given, "y: "), ("    y = hold([v, x, z])\n", "vs: ")] {
+        for _ in 0..8 {
+            let mut files = files_of(signature, body).to_vec();
+            files.push(("hold.lcf", hold.to_owned()));
+            let drawing = drawing_with(&files.iter().map(|(shown, text)| (*shown, text.as_str())).collect::<Vec<_>>());
+            let converted: Vec<&str> = drawing.hints.iter().map(|hint| hint.text.as_str()).filter(|text| text.contains("converted")).collect();
+            assert!(matches!(converted[..], [one] if one.starts_with(terminal) && one.ends_with(&format!("\n{expected}"))), "{converted:?}\n{body}");
+        }
+    }
+}
+
 /// Notation 2.1, 2.7 and 3.3: a pill before the right edge of a structure stands in room of its own, inside the frame, clear of the blocks,
 /// of the names of the terminals and of the other pills, also where its wire comes straight from the left edge and where two fields go into
-/// one terminal; past the pill of one field, a stub of its family goes up to the terminal.
+/// one terminal; past the pill nearest the terminal, a stub of the family of its field goes up to it, and past another one, the wire of the
+/// struct goes on to the next pill, whether the two fields are of one value or of two.
 #[test]
 fn a_pill_before_the_right_edge_covers_nothing() {
     let chosen = |first: &str, second: &str| format!("    y = match on {{\n        true => yield {first}\n        false => yield {second}\n    }}\n");
@@ -493,6 +790,7 @@ fn a_pill_before_the_right_edge_covers_nothing() {
     let nested = "    y = loop {\n        w = match on {\n            true => yield s.inner.low\n            false => yield 0.0\n        }\n        \
                   last w\n        until s.on\n    }\n";
     let mut wrong = Vec::new();
+    let two = "(s: Limits, t: Limits, on: bool) -> (y: [f64])";
     for (signature, body, count, stub) in [
         (limits, chosen("s.inner.low", "0.0"), 1, true),
         ("(s: Limits, on: bool) -> (y: f64, z: f64)", beside_a_block.to_owned(), 1, true),
@@ -500,7 +798,9 @@ fn a_pill_before_the_right_edge_covers_nothing() {
         (limits, nested.to_owned(), 2, true),
         ("(s: Limits, v: f64[V], on: bool) -> (y: f64[V])", chosen("v", "s.mv"), 1, true),
         ("(x: f64[mV], v: f64[V], on: bool) -> (y: f64[V])", chosen("v", "x"), 1, false),
-        ("(s: Limits, on: bool) -> (y: [f64])", chosen("[s.low, s.inner.high]", "[]"), 2, false),
+        (two, chosen("[s.low, s.inner.high]", "[]"), 2, true),
+        (two, chosen("[s.low, t.low]", "[]"), 2, true),
+        (two, chosen("[s.low, t.low, s.inner.high]", "[]"), 3, true),
     ] {
         let files = files_of(signature, &body);
         let drawing = drawing_with(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
@@ -512,35 +812,45 @@ fn a_pill_before_the_right_edge_covers_nothing() {
             })
             .collect();
         let mut found: Vec<Area> = Vec::new();
-        for group in &drawing.groups {
-            let Some(wire) = group.wire.as_ref().filter(|wire| wire.body > 0) else { continue };
-            for shape in &group.shapes {
-                let Shape::Rect { x, y, width, height, paint, .. } = shape else { continue };
-                if paint.fill_token() != Some("pill.fill") {
-                    continue;
+        let drawn = pills_drawn(&drawing);
+        let inside = |pill: &&PillDrawn| drawing.groups[pill.at.0].wire.as_ref().is_some_and(|wire| wire.body > 0);
+        for pill in drawn.iter().filter(inside) {
+            let group = &drawing.groups[pill.at.0];
+            let (area, middle) = (pill.area, pill.area.1 + pill.area.3 / 2);
+            let of = group.wire.as_ref().unwrap().body;
+            let (left, top, across, down) = drawing.bodies[of].frame;
+            if !(left < area.0 && area.0 + area.2 < left + across && top < area.1 && area.1 + area.3 < top + down) {
+                wrong.push(format!("{area:?} is out of its frame\n{body}"));
+            }
+            let blocks = drawing.placed.iter().filter(|placed| placed.body == of);
+            let blocks = blocks.map(|placed| (placed.x, placed.y, placed.width, placed.height));
+            for other in blocks.chain(names.iter().copied()).chain(found.iter().copied()) {
+                if overlap(area, other) {
+                    wrong.push(format!("{area:?} covers {other:?}\n{body}"));
                 }
-                let (pill, middle) = ((*x, *y, *width, *height), y + height / 2);
-                let (left, top, across, down) = drawing.bodies[wire.body].frame;
-                let inside = left < pill.0 && pill.0 + pill.2 < left + across && top < pill.1 && pill.1 + pill.3 < top + down;
-                if !inside {
-                    wrong.push(format!("{pill:?} is out of its frame\n{body}"));
-                }
-                let blocks = drawing.placed.iter().filter(|placed| placed.body == wire.body);
-                let blocks = blocks.map(|placed| (placed.x, placed.y, placed.width, placed.height));
-                for other in blocks.chain(names.iter().copied()).chain(found.iter().copied()) {
-                    if overlap(pill, other) {
-                        wrong.push(format!("{pill:?} covers {other:?}\n{body}"));
-                    }
-                }
-                found.push(pill);
-                let terminal = drawing.ports.iter().find(|port| port.frame && port.input && (port.x, port.y) == (left + across, middle));
-                let reaches = |shape: &Shape| {
-                    matches!((shape, terminal), (Shape::Wire { points, style }, Some(terminal))
-                        if points.first() == Some(&(pill.0 + pill.2, middle)) && points.last() == Some(&(terminal.x, terminal.y)) && *style == terminal.style)
-                };
-                if terminal.is_none() || (stub && !group.shapes.iter().any(reaches)) {
-                    wrong.push(format!("{pill:?} has no stub up to its terminal\n{body}"));
-                }
+            }
+            found.push(area);
+            wrong.extend(wires_over(&drawing, pill).into_iter().map(|over| format!("{over}\n{body}")));
+            let terminal = drawing.ports.iter().find(|port| port.frame && port.input && (port.x, port.y) == (left + across, middle));
+            let Some(terminal) = terminal else {
+                wrong.push(format!("{area:?} is before no terminal\n{body}"));
+                continue;
+            };
+            // Where its wire goes on to: the next pill on its row toward the terminal, else the terminal, which a value of its family reaches,
+            // an element of it for an array.
+            let row = drawn.iter().filter(|other| other.area.1 == area.1 && drawing.groups[other.at.0].wire.as_ref().unwrap().body == of);
+            let next = row.filter(|other| other.area.0 > area.0).map(|other| other.area.0 + other.area.2).min();
+            let core = terminal.style.ground;
+            let (base, end) = next.map_or((Base::Number, terminal.x), |next| (Base::Struct, next));
+            let styles = [crate::size::wire_style(Family { base, dimensions: 0 }, core), terminal.style];
+            let goes_on = |group: &crate::Group| {
+                group.shapes.iter().any(|shape| {
+                    matches!(shape, Shape::Wire { points, style } if points.first() == Some(&(area.0 + area.2, middle))
+                        && points.last() == Some(&(end, middle)) && styles.contains(style))
+                })
+            };
+            if stub && !drawing.groups.iter().any(goes_on) {
+                wrong.push(format!("no wire goes from {area:?} on to {end}\n{body}"));
             }
         }
         if found.len() != count {

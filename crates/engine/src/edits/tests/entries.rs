@@ -483,3 +483,28 @@ fn a_carry_keeps_a_type_that_its_initial_value_does_not_give() {
     ok(&mut session, "structure.set_carry_type", json!({ "file": "h.lcf", "structure": "y", "carry": "n" }));
     assert_eq!(text(&memory, "/p/h.lcf"), body("100.0").replace("carry n: f64 = 100.0", "carry n = 100.0"));
 }
+
+/// Commands.md 9.2 and spec 11: `y.i.1` names the end of a range where a command wires or sets an input. The entry of the wire of each bound ends
+/// at `y.i`, or at `y` when its value reaches `y` by one wire, and no command writes one that ends at `y.i.1`: `wire.route` and
+/// `layout.arrange` know no wire of that name.
+#[test]
+fn no_entry_ends_at_a_bound_of_a_range() {
+    let body = "labcraft 1\n\nuse core\n\nfn h(m: i32, n: i32) -> (y: [i32]) {\n    a = core.abs(m)\n    b = core.abs(n)\n    y = for i in a..b {\n        collect i\n    }\n}\n";
+    let (first, end) = ("wire a -> y.i via (200, 40) (208, 40)", "wire b -> y.i via (200, 120) (208, 120)");
+    let now = keeps(body, &[first, end], "wire.connect", json!({ "from": "n", "to": "y.i.1", "replace": true }), &[first]);
+    assert!(now.contains("for i in a..n {"), "{now}");
+    let (mut session, memory) = session();
+    let start = with(body, &[first]);
+    memory.put("/p/h.lcf", start.as_str());
+    ok(&mut session, "wire.route", json!({ "file": "h.lcf", "wire": "b -> y.i", "via": [[200, 120], [208, 120]] }));
+    let routed = with(body, &[first, "wire b -> y via (200, 120) (208, 120)"]);
+    assert_eq!(text(&memory, "/p/h.lcf"), routed);
+    for (command, params) in [
+        ("wire.route", json!({ "file": "h.lcf", "wire": "b -> y.i.1", "via": [[200, 128], [208, 128]] })),
+        ("layout.arrange", json!({ "file": "h.lcf", "wires": ["b -> y.i.1"] })),
+    ] {
+        let error = refused(&mut session, &Author::User, command, params);
+        assert_eq!(error.code, "edit.unknown", "{command}: {}", error.to_json());
+    }
+    assert_eq!(text(&memory, "/p/h.lcf"), routed);
+}

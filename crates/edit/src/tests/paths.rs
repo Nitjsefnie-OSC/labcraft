@@ -7,10 +7,10 @@
 use std::borrow::Cow;
 
 use labcraft_check::{Content, LibrarySource, Origin, SourceFile, check};
-use labcraft_types::{Bound, Diagnostic, Interner, Limits, Severity};
+use labcraft_types::{Bound, Diagnostic, Interner, Limits, Severity, WireName};
 
 use super::{FILE, Nothing, Table, text};
-use crate::{Callable, EditError, Edited, FieldList, FieldShape, Files, Judge, Kind, Lookup, Op, apply};
+use crate::{Callable, EditError, Edited, FieldList, FieldShape, Files, Judge, Kind, Lookup, Named, Op, apply, selectable};
 
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
@@ -337,4 +337,134 @@ fn a_field_to_a_collect_is_refused() {
 fn a_field_to_an_output_of_the_function_is_refused() {
     let to_output = "use core\n\nfn f(step: Step) -> (top: f64[V]) {\n    top = ?\n}\n";
     refused(to_output, &connect("step.high", "output top", false), "params.invalid");
+}
+
+/// The judge of the ranges below: `s` and `t` are each an `Ends`.
+fn of_ends() -> Stepped {
+    Stepped {
+        types: vec![("Ends.lct".to_owned(), "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n".to_owned())],
+        fields: |name| matches!(name, "s" | "t").then(|| listed(&[("n", "i32"), ("k", "i32")], true)),
+    }
+}
+
+/// A `for` over the range `bounds`, after `lines`, with the entries `routes` of `layout`.
+fn ranged(lines: &str, bounds: &str, routes: &str) -> String {
+    let layout = if routes.is_empty() { String::new() } else { format!("\nlayout {{\n{routes}}}\n") };
+    format!("fn f(s: Ends, t: Ends, x: i32) -> (y: [i32]) {{\n{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n}}\n{layout}")
+}
+
+/// Runs each command on its text, and tells all those that do not give what the row says: the text after, or the code of the refusal.
+#[track_caller]
+fn check_ranges(rows: Vec<(String, Op, Result<String, &str>)>) {
+    let mut wrong = Vec::new();
+    for (before, op, expected) in rows {
+        let found = run_with(&of_ends(), &before, &op).map(|edited| edited.texts.get(FILE).cloned().unwrap_or_default()).map_err(|error| error.code);
+        let expected = expected.map(|after| text(&after));
+        if found != expected {
+            wrong.push(format!("{op:?} on\n{before}found {found:?}, expected {expected:?}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// Commands.md 9.2: `y.i` and `y.i.0` name the start of a range and `y.i.1` its end, a place read as the file reads it (spec 5.2). A wire to
+/// one leaves the other as it is written, and takes the place of what it holds only with `replace` (6.7).
+#[test]
+fn a_wire_to_a_bound_of_a_range_leaves_the_other_one() {
+    let plain = |bounds: &str| ranged("", bounds, "");
+    let lines = "    a = s.n\n    b = s.k\n";
+    let mut rows = vec![
+        (ranged(lines, "a..b", ""), connect("s.n", "y.i.1", true), Ok(ranged(lines, "a..s.n", ""))),
+        (ranged(lines, "a..b", ""), connect("s.k", "y.i", true), Ok(ranged(lines, "s.k..b", ""))),
+        (plain("s.n..s.k"), connect("s.n", "y.i.1", true), Ok(plain("s.n..s.n"))),
+        (plain("s.n..s.k"), connect("t.n", "y.i.01", true), Ok(plain("s.n..t.n"))),
+        (plain("0..s.n"), connect("s.k", "y.i.1", true), Ok(plain("0..s.k"))),
+        (plain("s.n..?"), connect("s.k", "y.i.1", false), Ok(plain("s.n..s.k"))),
+        (plain("?..s.n"), connect("s.k", "y.i.0", false), Ok(plain("s.k..s.n"))),
+    ];
+    for start in ["y.i", "y.i.0"] {
+        rows.push((plain("s.n..s.k"), connect("s.k", start, true), Ok(plain("s.k..s.k"))));
+        rows.push((plain("s.n..9"), connect("x", start, true), Ok(plain("x..9"))));
+    }
+    for bound in ["y.i", "y.i.0", "y.i.1"] {
+        rows.push((plain("s.n..s.k"), connect("x", bound, false), Err("wire.occupied")));
+    }
+    check_ranges(rows);
+}
+
+/// Commands.md 9.11 and 6.7: another field of the same value keeps the entry of the wire, which ends at `y.i` for each bound (spec 11); a
+/// wire of another value, or a path in the place of a second name, takes it away.
+#[test]
+fn a_bound_of_a_range_keeps_or_loses_its_route_as_any_input_does() {
+    let of = |value: &str| format!("    wire {value} -> y.i via (40, 80)\n");
+    let lines = "    b = s.k\n";
+    check_ranges(vec![
+        (ranged("", "x..s.k", &of("s")), connect("s.n", "y.i.1", true), Ok(ranged("", "x..s.n", &of("s")))),
+        (ranged("", "s.k..x", &of("s")), connect("s.n", "y.i.0", true), Ok(ranged("", "s.n..x", &of("s")))),
+        (ranged("", "x..s.k", &of("s")), connect("t.n", "y.i.1", true), Ok(ranged("", "x..t.n", ""))),
+        (ranged(lines, "x..b", &of("b")), connect("s.n", "y.i.1", true), Ok(ranged(lines, "x..s.n", ""))),
+        // The entry of the other bound stays.
+        (ranged("", "x..s.k", &of("x")), connect("t.n", "y.i.1", true), Ok(ranged("", "x..t.n", &of("x")))),
+    ]);
+}
+
+/// Commands.md 9.2: a range has two bounds, and nothing else of a loop has a place: a third one, or a place on an array walked, on a carry or
+/// on what the loop does not have, is `edit.unknown`, as the place of a value that a node does not have; what is no number is `params.invalid`.
+#[test]
+fn a_place_that_is_no_bound_is_refused() {
+    let looped = "fn f(s: Ends, xs: [i32]) -> (z: i32, y: [i32]) {\n    z, y = for i in 0..3, v in xs, carry c = 1 {\n        next c = c\n        collect v\n    }\n}\n";
+    let rows = [
+        ("z.i.2", "edit.unknown"),
+        ("z.i.10", "edit.unknown"),
+        ("z.v.0", "edit.unknown"),
+        ("z.v.1", "edit.unknown"),
+        ("z.c.0", "edit.unknown"),
+        ("z.c.1", "edit.unknown"),
+        ("z.w.1", "edit.unknown"),
+        ("z.i.end", "params.invalid"),
+        ("z.i.-1", "params.invalid"),
+    ];
+    check_ranges(rows.map(|(to, code)| (looped.to_owned(), connect("s.n", to, true), Err(code))).to_vec());
+}
+
+/// Commands.md 6.7, 9.2: the end of a range takes a constant and loses it as an input does. It is no value to add or to remove, and a wire is
+/// named as its entry of `layout`, `x -> y.i`, whichever bound it reaches: `x -> y.i.1` names none, never that of the start.
+#[test]
+fn the_end_of_a_range_in_the_other_commands() {
+    let plain = |bounds: &str| ranged("", bounds, "");
+    let (file, end) = (FILE.to_owned(), "y.i.1".to_owned());
+    let set = |replace: bool| Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: "y.i.1".to_owned(),
+        arm: None,
+        value: "7".to_owned(),
+        replace,
+        accept_mismatch: false,
+    };
+    let of = "    wire x -> y.i via (40, 80)\n";
+    let cut = |wire: &str| Op::WireDisconnect { file: FILE.to_owned(), wire: wire.to_owned(), arm: None, at: None };
+    check_ranges(vec![
+        (ranged("", "s.n..x", of), set(true), Ok(plain("s.n..7"))),
+        (plain("s.n..x"), set(false), Err("wire.occupied")),
+        (plain("2..9"), Op::InputClearConstant { file: file.clone(), to: end.clone(), arm: None }, Ok(plain("2..?"))),
+        (plain("2..x"), Op::InputClearConstant { file: file.clone(), to: end.clone(), arm: None }, Err("params.invalid")),
+        (plain("2..x"), Op::InputSetElement { file: file.clone(), to: end.clone(), element: Some("stop".to_owned()) }, Err("params.invalid")),
+        (plain("2..x"), Op::InputAddValue { file: file.clone(), to: end.clone(), count: 1 }, Err("params.invalid")),
+        (plain("2..x"), Op::InputRemoveValue { file, to: end }, Err("params.invalid")),
+        (plain("2..x"), cut("x -> y.i"), Ok(plain("2..?"))),
+        (plain("2..x"), cut("x -> y.i.1"), Err("edit.unknown")),
+        (plain("x..2"), cut("x -> y.i.1"), Err("edit.unknown")),
+    ]);
+    let error = run_with(&of_ends(), &plain("2..x"), &cut("x -> y.i.1")).expect_err("no wire has that name");
+    assert!(error.message.contains("`x -> y.i`"), "{error:?}");
+    // Nor does `view.select` take it.
+    let source = text(&plain("2..x"));
+    let mut files = Files::new();
+    files.insert(FILE, &source);
+    let select = |wire: &str| {
+        let wires = [WireName::new(wire.to_owned())];
+        selectable(&files, FILE, &Named { wires: &wires, ..Named::default() }, &of_ends(), &Limits::default()).map_err(|error| error.code)
+    };
+    assert_eq!(select("x -> y.i"), Ok(vec![WireName::new("x -> y.i".to_owned())]));
+    assert_eq!(select("x -> y.i.1"), Err("edit.unknown"));
 }

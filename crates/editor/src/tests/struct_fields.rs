@@ -317,3 +317,109 @@ fn a_click_on_the_pill_before_the_right_edge_selects_its_wire() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Its fields are the bounds of the ranges and the elements of the arrays below.
+const ENDS: &str = "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n";
+
+/// The text of a pill, then what a click on it gives: the start of the wire of its list, its end and the field chosen, or what the click says;
+/// and whether the hint offers to change the field.
+type ClickedPill = (String, Result<(String, String, String), String>, bool);
+
+/// A click on each pill of the wires of `main`, from the right one to the left one: `s` and `t` are each an `Ends`.
+fn clicks_on_the_pills(body: &str) -> Vec<ClickedPill> {
+    let same = "labcraft 1\n\nfn same(v: [i32]) -> (w: [i32]) {\n    w = v\n}\n";
+    let main = format!("labcraft 1\n\nfn main(s: Ends, t: Ends, x: i32) -> (y: [i32]) {{\n{body}}}\n");
+    let files = [("main.lcf", main.as_str()), ("Ends.lct", ENDS), ("same.lcf", same)];
+    let (checked, _) = checked_of(&files);
+    assert!(checked.report.diagnostics().is_empty(), "{main}{:?}", checked.report.diagnostics());
+    let drawing = drawing_of(&files, &ViewState { fields: true, ..ViewState::default() });
+    let mut pills: Vec<(i64, String, Pos2)> = Vec::new();
+    for group in drawing.groups.iter().filter(|group| group.wire.is_some()) {
+        for pair in group.shapes.windows(2) {
+            if let (labcraft_diagram::Shape::Rect { x, y, width, height, paint, .. }, labcraft_diagram::Shape::Text { runs, .. }) =
+                (&pair[0], &pair[1])
+                && paint.fill_token() == Some("pill.fill")
+            {
+                let centre = Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0;
+                pills.push((-(x + width), runs.iter().map(|run| run.text.as_str()).collect(), centre));
+            }
+        }
+    }
+    pills.sort_by_key(|(far, ..)| *far);
+    pills
+        .into_iter()
+        .map(|(_, text, at)| {
+            let (ctx, mut canvas) = canvas_of(&drawing);
+            let shown = Shown { gesture_hints: true, ..on_wire() };
+            frame_shown(&ctx, &mut canvas, 0.5, vec![egui::Event::PointerMoved(at)], &shown);
+            let hinted = canvas.hint().is_some_and(|hint| hint.contains("change the field"));
+            let given = match tap(&ctx, &mut canvas, at, 1.0).as_slice() {
+                [Intent::Say(said)] => Err(said.clone()),
+                [Intent::ListFields { offers, wire, current }] => match &**wire {
+                    Intent::Wire { from, to, .. } if **wire == wiring_of(from, to, true) && offers.iter().all(FieldFit::fits) => {
+                        Ok((from.clone(), to.clone(), current.clone()))
+                    }
+                    other => Err(format!("{other:?}, {offers:?}")),
+                },
+                other => Err(format!("{other:?}")),
+            };
+            (text, given, hinted)
+        })
+        .collect()
+}
+
+/// A body of `main` and its pills, from the right one to the left one, each by the field it shows, then the start and the end of the wire that its
+/// list writes.
+type PillsOf<'a> = (&'a str, &'a [(&'a str, &'a str, &'a str)]);
+
+/// Clicks on the pills of each program, and tells all those that do not give what the row says.
+#[track_caller]
+fn check_the_pills(rows: &[PillsOf<'_>]) {
+    let mut wrong = Vec::new();
+    for (body, expected) in rows {
+        let expected: Vec<ClickedPill> =
+            expected.iter().map(|&(field, from, to)| (format!(".{field}"), Ok((from.to_owned(), to.to_owned(), field.to_owned())), true)).collect();
+        // Several times: which pill an input keeps must not come from the order of a map.
+        for _ in 0..4 {
+            let found = clicks_on_the_pills(body);
+            if found != expected {
+                wrong.push(format!("{body}found {found:?}, expected {expected:?}\n"));
+                break;
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {} rows:\n{}", wrong.len(), rows.len(), wrong.join("\n"));
+}
+
+/// Notation 2.7 and 3.3, commands.md 9.2: each bound of a range has its own pill, and a click on it opens the list of the fields of its own
+/// value, its own field chosen, for a wire that replaces this bound: `y.i` is the start, `y.i.1` the end, wired beside a constant too.
+#[test]
+fn a_click_on_the_pill_of_a_bound_replaces_that_bound() {
+    let walked = |lines: &str, bounds: &str| format!("{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n");
+    let named = walked("    a = s.n\n    b = s.k\n", "a..b");
+    let two = walked("    a = s.n\n    b = t.k\n", "a..b");
+    check_the_pills(&[
+        (&named, &[("n", "s", "y.i"), ("k", "s", "y.i.1")]),
+        (&two, &[("n", "s", "y.i"), ("k", "t", "y.i.1")]),
+        (&walked("", "s.n..s.k"), &[("n", "s", "y.i"), ("k", "s", "y.i.1")]),
+        (&walked("", "s.n..s.n"), &[("n", "s", "y.i"), ("n", "s", "y.i.1")]),
+        (&walked("", "t.k..s.n"), &[("k", "t", "y.i"), ("n", "s", "y.i.1")]),
+        (&walked("", "0..s.n"), &[("n", "s", "y.i.1")]),
+        (&walked("", "x..s.n"), &[("n", "s", "y.i.1")]),
+        (&walked("", "s.n..9"), &[("n", "s", "y.i")]),
+        (&walked("", "s.n..x"), &[("n", "s", "y.i")]),
+        // The elements of an array on its own line are inputs of its node, each with a name.
+        ("    y = [s.n, t.k]\n", &[("n", "s", "y.0"), ("k", "t", "y.1")]),
+    ]);
+}
+
+/// Notation 2.7: no command names an element of an array written where it is read, in a call or in a clause, so the pill of one opens no list and
+/// its hint offers none: a wire there would replace the whole array. The click says why.
+#[test]
+fn a_click_on_the_pill_of_an_element_written_in_a_call_opens_no_list() {
+    let why = "This field is in an array written in place: change it in the view `Text`";
+    for body in ["    y = same([s.n, s.k])\n", "    y = same([s.n, t.k])\n", "    y = for i in [s.n, t.k] {\n        collect i\n    }\n"] {
+        let expected: Vec<ClickedPill> = [".n", ".k"].map(|text| (text.to_owned(), Err(why.to_owned()), false)).to_vec();
+        assert_eq!(clicks_on_the_pills(body), expected, "{body}");
+    }
+}
