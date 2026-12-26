@@ -32,7 +32,7 @@ use labcraft_diagram::style;
 use labcraft_types::panel::{Role, Widget};
 use serde_json::Value;
 
-use behind::Behind;
+use behind::{Behind, in_front};
 
 pub use edit::{Dragged, Grip};
 pub use widgets::{Look, display_list};
@@ -262,12 +262,12 @@ impl Panel {
             self.held = None;
         }
         // A list closes when its element is gone, or when the focus goes anywhere but its field or its rows (Tab); a press on
-        // a row, which egui may take the focus from the field for, keeps it open.
+        // a row, which egui may take the focus from the field for, keeps it open, and so does a dialog in front (ide.md 2).
         if let Some(open) = &self.open {
             let field = element_id(ui.scope_id(), &open.element);
             let gone = !elements.iter().any(|element| element.name == open.element);
             let mine = |id: Id| id == field || (0..open.first + widgets::ROWS).any(|row| id == field.with("list").with(row));
-            if gone || focus.is_some_and(|focus| !mine(focus)) {
+            if gone || (in_front(ui) && focus.is_some_and(|focus| !mine(focus))) {
                 self.open = None;
             }
         }
@@ -318,8 +318,8 @@ impl Panel {
 
     /// The list of the open `dropdown`, under its field and over the rest of the panel, on a layer of its own, or over its
     /// field where the window has more room there: a click on a variant sends it and gives the focus back to the field, the
-    /// pointer over one lights it, the wheel scrolls it, and a press anywhere else closes it, as does a field that moves (what
-    /// holds the panel scrolled).
+    /// pointer over one lights it, the wheel scrolls it, and a press anywhere else but on a dialog closes it, as does a field that
+    /// moves (what holds the panel scrolled).
     fn list(&mut self, ui: &Ui, origin: egui::Pos2, element: &Element, (theme, texts): (Theme, bool), intents: &mut Vec<Intent>) {
         let Some(open) = self.open.as_mut() else { return };
         let corner = origin + element.corner();
@@ -371,7 +371,7 @@ impl Panel {
             return;
         }
         let pressed = ui.input(|input| input.pointer.any_pressed().then(|| input.pointer.interact_pos()).flatten());
-        if pressed.is_some_and(|at| !list.contains(at) && !field.contains(at)) {
+        if in_front(ui) && pressed.is_some_and(|at| !list.contains(at) && !field.contains(at)) {
             self.open = None;
         }
     }

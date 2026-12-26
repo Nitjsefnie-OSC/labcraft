@@ -6,6 +6,7 @@
 use craft_keymap::CommandRef;
 use egui::RichText;
 use kit_shell::status::Segment;
+use labcraft_editor::sources::in_front;
 use labcraft_engine::settings::{AI_POLICIES, forget_policy, kept_policy};
 use serde_json::{Map, Value, json};
 
@@ -103,7 +104,9 @@ impl Pill {
             Out::Command(command) => command.id == agents::DISCONNECT,
             Out::Forget(_) => false,
         });
-        if done || ctx.input(|input| input.key_pressed(egui::Key::Escape)) || (area.response.clicked_elsewhere() && !on_the_pill) {
+        let left = ctx.input(|input| input.key_pressed(egui::Key::Escape)) || (area.response.clicked_elsewhere() && !on_the_pill);
+        // Behind a dialog, its keys and its clicks are the dialog's (ide.md 2).
+        if done || (left && in_front(ctx, area.response.layer_id)) {
             self.open = None;
         }
         out
