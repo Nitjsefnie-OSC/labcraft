@@ -5476,6 +5476,8 @@ mod constants;
 mod constructions;
 #[path = "window/descriptions.rs"]
 mod descriptions;
+#[path = "window/dialogs.rs"]
+mod dialogs;
 #[path = "window/fields.rs"]
 mod fields;
 #[path = "window/in_its_box.rs"]
