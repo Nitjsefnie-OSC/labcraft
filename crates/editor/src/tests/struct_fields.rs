@@ -258,3 +258,62 @@ fn a_click_on_the_pill_of_a_carry_opens_its_fields_beside_a_notch_that_shows_its
         (signature, body("c"), "u.b", "low", Ok("n")),
     ]);
 }
+
+/// Notation 2.7: `yield`, `collect`, `last` and `until` take no field by a gesture, so the pill before one of them, by a path or by a second
+/// name, opens no list: a click on the pill selects the wire under it, as beside the pill, and a double-click opens nothing.
+#[test]
+fn a_click_on_the_pill_before_the_right_edge_selects_its_wire() {
+    let gate = "labcraft 1\n\ntype Gate = struct { low: f64[V], on: bool }\n";
+    let arm = |inside: &str, read: &str| {
+        format!("    y = match on {{\n        true => {{\n{inside}            yield {read}\n        }}\n        false => yield 0 V\n    }}\n")
+    };
+    let looped = |last: &str, until: &str| format!("    r = loop {{\n        last {last}\n        until {until}\n    }}\n    y = r\n");
+    let each = "    r = for i in 0..3 {\n        collect s.low\n    }\n    y = r\n".to_owned();
+    let mut wrong = Vec::new();
+    for (ty, body, expected) in [
+        ("f64[V]", arm("", "s.low"), "s -> y"),
+        ("f64[V]", arm("            m = s.low\n", "m"), "m -> y"),
+        ("f64[V]", looped("s.low", "on"), "s -> r"),
+        ("f64[V]", looped("volts", "s.on"), "s -> r.until"),
+        ("[f64[V]]", each, "s -> r"),
+    ] {
+        let main = format!("labcraft 1\n\nfn main(s: Gate, on: bool, volts: f64[V]) -> (y: {ty}) {{\n{body}}}\n");
+        let files = [("main.lcf", main.as_str()), ("Gate.lct", gate)];
+        let (checked, _) = checked_of(&files);
+        assert!(checked.report.diagnostics().is_empty(), "{main}{:?}", checked.report.diagnostics());
+        let drawing = drawing_of(&files, &ViewState { fields: true, ..ViewState::default() });
+        let inside = drawing.groups.iter().filter(|group| group.wire.as_ref().is_some_and(|wire| wire.body > 0));
+        let pills: Vec<Pos2> = inside
+            .flat_map(|group| &group.shapes)
+            .filter_map(|shape| match shape {
+                labcraft_diagram::Shape::Rect { x, y, width, height, paint, .. } if paint.fill_token() == Some("pill.fill") => {
+                    Some(Pos2::new((x + width / 2) as f32, (y + height / 2) as f32) / 100.0)
+                }
+                _ => None,
+            })
+            .collect();
+        let [pill] = pills[..] else {
+            wrong.push(format!("{} pills\n{body}", pills.len()));
+            continue;
+        };
+        if drawing.ports.iter().any(|port| port.pill.is_some() || !port.field.is_empty()) {
+            wrong.push(format!("an input holds the pill\n{body}"));
+        }
+        let (ctx, mut canvas) = canvas_of(&drawing);
+        let selected: Vec<Vec<String>> = tap(&ctx, &mut canvas, pill, 1.0)
+            .iter()
+            .map(|intent| match intent {
+                Intent::Select(selection) => selection.wires.iter().map(|name| name.wire.clone()).collect(),
+                other => vec![format!("{other:?}")],
+            })
+            .collect();
+        if selected != [[expected]] {
+            wrong.push(format!("a click selects {selected:?}, expected {expected}\n{body}"));
+        }
+        let twice = double_click(&ctx, &mut canvas, pill, 3.0);
+        if canvas.field.is_some() || twice.iter().any(|intent| !matches!(intent, Intent::Select(_))) {
+            wrong.push(format!("a double-click gives {twice:?}\n{body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

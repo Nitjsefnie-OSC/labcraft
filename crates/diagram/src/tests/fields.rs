@@ -323,29 +323,252 @@ fn the_pill_before_an_input_of_a_structure_covers_no_block() {
     }
 }
 
-/// No pill where a line says nothing of the value: a second name alone, of an error too, and an order wire, which carries no value.
-/// `yield`, `last`, `collect` and `until` show none yet, whoever reads the field, and the wire of `m` to them is that of a number.
+/// `main` where the terminal `end` on the right edge of a structure takes `read`, after the line `outside` before the structure and the line
+/// `inside` of its body: its signature and its body. `converted`: beside a value in V, so that `read` converts to V there.
+fn given_by(end: &str, converted: bool, outside: &str, inside: &str, read: &str) -> (String, String) {
+    let line = |spaces: usize, text: &str| if text.is_empty() { String::new() } else { format!("{:spaces$}{text}\n", "") };
+    let first = line(8, inside);
+    let (scalar, other) = if converted { ("f64[V]", "v") } else { ("f64", "0.0") };
+    // Alone in its loop, a `collect` or a `last` keeps the type of its value: in an array, the first element decides.
+    let (element, taken) = if converted { ("[f64[V]]", format!("[v, {read}]")) } else { ("f64", read.to_owned()) };
+    let (ty, body) = match end {
+        "yield" => {
+            let first = line(12, inside);
+            let arms = format!("        true => yield {other}\n        false => {{\n{first}            yield {read}\n        }}\n");
+            (scalar.to_owned(), format!("    y = match on {{\n{arms}    }}\n"))
+        }
+        "collect" => (format!("[{element}]"), format!("    y = for i in 0..3 {{\n{first}        collect {taken}\n    }}\n")),
+        "last" => (element.to_owned(), format!("    y = loop {{\n{first}        last {taken}\n        until on\n    }}\n")),
+        _ => ("f64[V]".to_owned(), format!("    y = loop {{\n{first}        last v\n        until {read}\n    }}\n")),
+    };
+    (format!("(s: Limits, x: f64[mV], v: f64[V], on: bool) -> (y: {ty})"), format!("{}{body}", line(4, outside)))
+}
+
+/// Notation 3.3 and 4.2: the pill of a field, of a conversion or of both stands before the terminal that receives the value, also when that
+/// terminal is on the right edge of a structure, a `yield`, a `collect`, a `last` or an `until`, by the path or by a second name given in the
+/// body. A second name given outside has its field before the edge that it enters, and the conversion of the reader stays inside.
+#[test]
+fn what_a_structure_gives_shows_its_field_and_its_conversion() {
+    let volts = "\u{2192}V (f64[mV]\u{2192}f64[V])";
+    let mut wrong = Vec::new();
+    for (end, read, field, converted) in [
+        ("yield", "s.low", ".low", false),
+        ("yield", "s.inner.low", ".inner.low", false),
+        ("yield", "x", "", true),
+        ("yield", "s.mv", ".mv", true),
+        ("collect", "s.low", ".low", false),
+        ("collect", "x", "", true),
+        ("collect", "s.mv", ".mv", true),
+        ("last", "s.low", ".low", false),
+        ("last", "x", "", true),
+        ("last", "s.mv", ".mv", true),
+        ("until", "s.on", ".on", false),
+    ] {
+        let terminal = if end == "until" { "until" } else { "y" };
+        let conversion = if converted { volts } else { "" };
+        let together: Vec<&str> = [field, conversion].into_iter().filter(|part| !part.is_empty()).collect();
+        let before_the_terminal = vec![format!("{terminal} {}", together.join(" "))];
+        let mut before_the_edge: Vec<String> = Vec::new();
+        before_the_edge.extend(converted.then(|| format!("{terminal} {volts}")));
+        before_the_edge.extend((!field.is_empty()).then(|| format!("y.{read} {field}")));
+        let named = format!("m = {read}");
+        for (outside, inside, taken, expected) in
+            [("", "", read, &before_the_terminal), ("", named.as_str(), "m", &before_the_terminal), (named.as_str(), "", "m", &before_the_edge)]
+        {
+            let (signature, body) = given_by(end, converted, outside, inside, taken);
+            let found = pills(&signature, &body);
+            if found != *expected {
+                wrong.push(format!("{found:?}, expected {expected:?}\n{body}"));
+            }
+        }
+    }
+    // The next value of a carry, which ends on the right edge too.
+    let carry = |outside: &str, inside: &str, read: &str| {
+        format!("{outside}    y = loop carry c = v {{\n{inside}        over = core.gt(c, v)\n        next c = {read}\n        until over\n    }}\n")
+    };
+    for (body, expected) in [
+        (carry("", "", "s.mv"), vec![format!("next c .mv {volts}")]),
+        (carry("", "        m = s.mv\n", "m"), vec![format!("next c .mv {volts}")]),
+        (carry("    m = s.mv\n", "", "m"), vec![format!("next c {volts}"), "y.s.mv .mv".to_owned()]),
+    ] {
+        let found = pills("(s: Limits, v: f64[V]) -> (y: f64[V])", &body);
+        if found != expected {
+            wrong.push(format!("{found:?}, expected {expected:?}\n{body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Notation 4.2: an output of the function that a node gives converted (spec 3.3), read again: the wire of each reader starts at the node,
+/// whose value is not converted yet, and shows one conversion, from the type that the node gives to the one that the reader takes; none
+/// when the two are one type. A structure that gives the output is such a node.
+#[test]
+fn an_output_that_a_node_gives_converted_shows_it_to_each_reader() {
+    let to_volts = |end: &str| format!("{end} \u{2192}V (f64[mV]\u{2192}f64[V])");
+    let wider = |end: &str, from: &str, to: &str| format!("{end} \u{2192} ({from}\u{2192}{to})");
+    let given = "    n = core.abs(x)\n";
+    let rows: [(&str, String, Vec<String>); 12] = [
+        ("(x: f64[mV]) -> (n: f64[V], y: f64[V])", format!("{given}    y = core.abs(n)\n"), vec![to_volts("n"), to_volts("y.x")]),
+        ("(x: f64[mV]) -> (n: f64[V], y: f64[V])", format!("{given}    k = n\n    y = core.abs(k)\n"), vec![to_volts("n"), to_volts("y.x")]),
+        ("(x: f64[mV]) -> (n: f64[V], y: f64[V])", format!("{given}    y = n\n"), vec![to_volts("n"), to_volts("y")]),
+        ("(x: i16) -> (n: i32, y: f64)", format!("{given}    y = plain(n)\n"), vec![wider("n", "i16", "i32"), wider("y.v", "i16", "f64")]),
+        ("(x: f64[mV]) -> (n: f64[V], y: f64[mV])", format!("{given}    y = millivolts(n)\n"), vec![to_volts("n")]),
+        ("(x: f64[mV], v: f64[V]) -> (n: f64[V], y: [f64[V]])", format!("{given}    y = [v, n]\n"), vec![to_volts("n"), to_volts("y.1")]),
+        // Into a structure: what a `for` walks, the first value of a carry, a selector, which is the notch of its value too, and what an
+        // arm reads, across the edge.
+        (
+            "(x: i16) -> (n: i32, y: [i32])",
+            format!("{given}    y = for i in 0..n {{\n        collect i\n    }}\n"),
+            vec![wider("n", "i16", "i32"), wider("y.i", "i16", "i32")],
+        ),
+        (
+            "(x: f64[mV]) -> (n: f64[V], y: f64[V])",
+            format!("{given}    y = loop carry c = n {{\n        next c = c\n        until true\n    }}\n"),
+            vec![to_volts("n"), to_volts("y.c")],
+        ),
+        (
+            "(x: i16) -> (n: i32, y: f64)",
+            format!(
+                "{given}    y = match n {{\n        0 => yield 0.0\n        _ => {{\n            t = plain(n)\n            yield t\n        }}\n    }}\n"
+            ),
+            vec![wider("n", "i16", "i32"), wider("t.v", "i32", "f64"), wider("y.n", "i16", "i32")],
+        ),
+        (
+            "(x: f64[mV], v: f64[V], on: bool) -> (n: f64[V], y: f64[V])",
+            format!("{given}    y = match on {{\n        true => yield v\n        false => yield n\n    }}\n"),
+            vec![to_volts("n"), to_volts("y.n")],
+        ),
+        (
+            "(x: f64[mV], z: f64[mV], on: bool) -> (n: f64[V], y: f64[V])",
+            "    n = match on {\n        true => yield x\n        false => yield z\n    }\n    y = core.abs(n)\n".to_owned(),
+            vec![to_volts("n"), to_volts("y.x")],
+        ),
+        ("(x: f64[V]) -> (n: f64[V], y: f64[V])", format!("{given}    y = core.abs(n)\n"), Vec::new()),
+    ];
+    let mut wrong = Vec::new();
+    for (signature, body, expected) in rows {
+        let found = pills(signature, &body);
+        if found != expected {
+            wrong.push(format!("{found:?}, expected {expected:?}\n{body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Notation 2.7, "A field of a struct": before the pill, the wire to a `yield` is that of the struct, whoever reads the field; past it, that
+/// of the field. No input of a node takes that field: a click on the pill opens no list.
+#[test]
+fn the_wire_to_the_right_edge_is_that_of_the_struct_up_to_the_pill() {
+    for (inside, read) in [("", "s.low"), ("m = s.low", "m")] {
+        let (signature, body) = given_by("yield", false, "", inside, read);
+        let files = files_of(&signature, &body);
+        let (checked, names) = checked(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
+        let graph = graph(&checked, &names, "main.lcf");
+        let of = |base: Base| Some(Family { base, dimensions: 0 });
+        let given = graph.bodies.iter().skip(1).flat_map(|body| &body.wires).find(|wire| matches!(wire.to, End::Right(_)));
+        assert_eq!(given.map(|wire| wire.family), of(Base::Struct), "{body}");
+        let fields: Vec<_> = graph.pills.values().filter_map(|pill| pill.field.clone()).collect();
+        assert_eq!(fields, [crate::graph::PillField { path: "low".to_owned(), family: of(Base::Number), reader: None }], "{body}");
+    }
+}
+
+/// A box of a drawing: its corner, its width and its height.
+type Area = (i64, i64, i64, i64);
+
+/// Whether two boxes have a point inside both.
+fn overlap(a: Area, b: Area) -> bool {
+    a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
+}
+
+/// Notation 2.1, 2.7 and 3.3: a pill before the right edge of a structure stands in room of its own, inside the frame, clear of the blocks,
+/// of the names of the terminals and of the other pills, also where its wire comes straight from the left edge and where two fields go into
+/// one terminal; past the pill of one field, a stub of its family goes up to the terminal.
+#[test]
+fn a_pill_before_the_right_edge_covers_nothing() {
+    let chosen = |first: &str, second: &str| format!("    y = match on {{\n        true => yield {first}\n        false => yield {second}\n    }}\n");
+    let limits = "(s: Limits, on: bool) -> (y: f64)";
+    let beside_a_block = "    y, z = match on {\n        true => {\n            t = core.abs(1.0)\n            yield (s.inner.low, t)\n        }\n        \
+                          false => yield (0.0, 0.0)\n    }\n";
+    let looped = "    y, z = loop {\n        t = core.abs(1.0)\n        last t\n        last s.inner.low\n        until s.on\n    }\n";
+    let nested = "    y = loop {\n        w = match on {\n            true => yield s.inner.low\n            false => yield 0.0\n        }\n        \
+                  last w\n        until s.on\n    }\n";
+    let mut wrong = Vec::new();
+    for (signature, body, count, stub) in [
+        (limits, chosen("s.inner.low", "0.0"), 1, true),
+        ("(s: Limits, on: bool) -> (y: f64, z: f64)", beside_a_block.to_owned(), 1, true),
+        ("(s: Limits) -> (y: f64, z: f64)", looped.to_owned(), 2, true),
+        (limits, nested.to_owned(), 2, true),
+        ("(s: Limits, v: f64[V], on: bool) -> (y: f64[V])", chosen("v", "s.mv"), 1, true),
+        ("(x: f64[mV], v: f64[V], on: bool) -> (y: f64[V])", chosen("v", "x"), 1, false),
+        ("(s: Limits, on: bool) -> (y: [f64])", chosen("[s.low, s.inner.high]", "[]"), 2, false),
+    ] {
+        let files = files_of(signature, &body);
+        let drawing = drawing_with(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
+        let names = drawing.groups.iter().filter(|group| group.terminals.is_some()).flat_map(|group| &group.shapes);
+        let names: Vec<Area> = names
+            .filter_map(|shape| match shape {
+                Shape::Text { x, y, size, width, .. } => Some((*x, *y - i64::from(*size), *width, i64::from(*size))),
+                _ => None,
+            })
+            .collect();
+        let mut found: Vec<Area> = Vec::new();
+        for group in &drawing.groups {
+            let Some(wire) = group.wire.as_ref().filter(|wire| wire.body > 0) else { continue };
+            for shape in &group.shapes {
+                let Shape::Rect { x, y, width, height, paint, .. } = shape else { continue };
+                if paint.fill_token() != Some("pill.fill") {
+                    continue;
+                }
+                let (pill, middle) = ((*x, *y, *width, *height), y + height / 2);
+                let (left, top, across, down) = drawing.bodies[wire.body].frame;
+                let inside = left < pill.0 && pill.0 + pill.2 < left + across && top < pill.1 && pill.1 + pill.3 < top + down;
+                if !inside {
+                    wrong.push(format!("{pill:?} is out of its frame\n{body}"));
+                }
+                let blocks = drawing.placed.iter().filter(|placed| placed.body == wire.body);
+                let blocks = blocks.map(|placed| (placed.x, placed.y, placed.width, placed.height));
+                for other in blocks.chain(names.iter().copied()).chain(found.iter().copied()) {
+                    if overlap(pill, other) {
+                        wrong.push(format!("{pill:?} covers {other:?}\n{body}"));
+                    }
+                }
+                found.push(pill);
+                let terminal = drawing.ports.iter().find(|port| port.frame && port.input && (port.x, port.y) == (left + across, middle));
+                let reaches = |shape: &Shape| {
+                    matches!((shape, terminal), (Shape::Wire { points, style }, Some(terminal))
+                        if points.first() == Some(&(pill.0 + pill.2, middle)) && points.last() == Some(&(terminal.x, terminal.y)) && *style == terminal.style)
+                };
+                if terminal.is_none() || (stub && !group.shapes.iter().any(reaches)) {
+                    wrong.push(format!("{pill:?} has no stub up to its terminal\n{body}"));
+                }
+            }
+        }
+        if found.len() != count {
+            wrong.push(format!("{} pills, expected {count}\n{body}", found.len()));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// No pill where a line says nothing of the value: a second name alone, of an error too, into a node, an output or the right edge of a
+/// structure, and an order wire, which carries no value.
 #[test]
 fn what_shows_no_pill() {
-    let limits = "(s: Limits, on: bool) -> (y: f64)";
     let in_an_arm = |lines: &str| format!("    y = match on {{\n        true => {{\n{lines}        }}\n        false => yield 0.0\n    }}\n");
+    let one = "(x: f64, on: bool) -> (y: f64)";
     for (signature, body) in [
         ("(x: f64) -> (y: f64)", "    m = x\n    y = core.abs(m)\n".to_owned()),
         ("(e: error) -> (err: error)", "    e1 = e\n    err = e1\n".to_owned()),
         ("(s: Limits, x: f64) -> (y: f64)", "    m = s.low\n    y = core.abs(x, after: m)\n".to_owned()),
-        (limits, in_an_arm("            yield s.low\n")),
-        (limits, in_an_arm("            m = s.low\n            yield m\n")),
-        (limits, "    y = loop {\n        m = s.low\n        last m\n        until on\n    }\n".to_owned()),
-        ("(s: Limits, xs: [f64]) -> (y: [f64])", "    y = for x in xs {\n        m = s.low\n        collect m\n    }\n".to_owned()),
-        ("(s: Limits, x: f64) -> (y: f64)", "    y = loop {\n        m = s.on\n        last x\n        until m\n    }\n".to_owned()),
+        (one, in_an_arm("            yield x\n")),
+        (one, in_an_arm("            m = x\n            yield m\n")),
+        (one, "    m = x\n".to_owned() + &in_an_arm("            yield m\n")),
+        (one, "    y = loop {\n        m = x\n        last m\n        until on\n    }\n".to_owned()),
+        (one, "    y = loop {\n        m = on\n        last x\n        until m\n    }\n".to_owned()),
+        ("(xs: [f64]) -> (y: [f64])", "    y = for x in xs {\n        m = x\n        collect m\n    }\n".to_owned()),
     ] {
         assert_eq!(pills(signature, &body), Vec::<String>::new(), "{body}");
     }
-    let files = files_of(limits, &in_an_arm("            m = s.low\n            yield m\n"));
-    let (checked, names) = checked(&files.each_ref().map(|(shown, text)| (*shown, text.as_str())));
-    let graph = graph(&checked, &names, "main.lcf");
-    let given = graph.bodies.iter().skip(1).flat_map(|body| &body.wires).find(|wire| matches!(wire.to, End::Right(_)));
-    assert_eq!(given.map(|wire| wire.family), Some(Family { base: Base::Number, dimensions: 0 }));
 }
 
 /// A chain of second names, as long as the file, is followed one link at a time: its last name has the pill of its first line.
