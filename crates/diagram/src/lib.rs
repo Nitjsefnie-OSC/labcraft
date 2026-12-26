@@ -2338,7 +2338,7 @@ pub(crate) fn right_pills(graph: &Graph<'_>, body: usize) -> BTreeMap<usize, i64
     into.into_values()
         .flat_map(|pills| {
             let starts = size::beside(&mut Vec::new(), 0, near, pills.iter().map(|&(_, size)| size), labcraft_graph::BlockSide::Left);
-            pills.into_iter().zip(starts).map(|((wire, _), start)| (wire, -start))
+            pills.into_iter().rev().zip(starts).map(|((wire, _), start)| (wire, -start))
         })
         .collect()
 }
