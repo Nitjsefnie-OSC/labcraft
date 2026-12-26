@@ -80,9 +80,13 @@ fn main(step: Step, volts: f64[V]) -> (under: bool, twice: f64[V]) {
 }
 ";
 
-/// [`PLACED_AND_LOOP`] with a node that no wire reaches, `k`, whose constants stand on its inputs.
+/// [`PLACED_AND_LOOP`] with a node that no wire reaches, `k`, whose constants stand on its inputs. `s` stands 24 further
+/// left, at 176: `p`, which reads `s`, then keeps its automatic place. With `s` at 200, `p` goes right, into the room that
+/// `k` is dragged into, and gives way to `k` at the drop.
 fn with_a_lone_node() -> String {
-    PLACED_AND_LOOP.replace("    p = core.mul(s, 2.0)\n", "    p = core.mul(s, 2.0)\n    k = core.mul(2.0, 3.0)\n")
+    PLACED_AND_LOOP
+        .replace("    p = core.mul(s, 2.0)\n", "    p = core.mul(s, 2.0)\n    k = core.mul(2.0, 3.0)\n")
+        .replace("node s at (200, 80)", "node s at (176, 80)")
 }
 
 pub(super) fn node(drawing: &Drawing, name: &str) -> usize {
@@ -101,6 +105,12 @@ fn dropped(text: &str, drawing: &Drawing, name: &str, by: (i64, i64)) -> String 
         None => text.push_str(&format!("\nlayout {{\n{entry}\n}}\n")),
     }
     text
+}
+
+/// The text with `names` placed where it draws them: a free node goes right of what it reads (notation 2.1), so a drag to
+/// the right moves no other node only when what reads the node dragged is fixed.
+fn fixing(text: &str, names: &[&str]) -> String {
+    names.iter().fold(text.to_owned(), |text, name| dropped(&text, &drawing_of(&text), name, (0, 0)))
 }
 
 /// The wires of a group and its junctions: what the preview draws of it.
@@ -184,21 +194,29 @@ pub(super) fn holds(text: &str, name: &str, by: (i64, i64)) -> Vec<String> {
 #[test]
 fn the_wires_of_a_node_dragged_are_those_of_the_drop() {
     // In a frame where the file places no node: the first one it places.
-    for by in [(0, -40), (16, 0), (24, 64), (-16, 0)] {
+    for by in [(0, -40), (-16, 0)] {
         holds(CHAIN, "s", by);
     }
     holds(CHAIN, "p", (0, -40));
-    holds(CHAIN, "q", (16, 0));
     holds(CHAIN, "z", (0, 96));
+    // A node dragged to the right, the nodes that read it fixed.
+    for by in [(16, 0), (24, 64)] {
+        holds(&fixing(CHAIN, &["p", "q"]), "s", by);
+    }
+    holds(&fixing(CHAIN, &["y"]), "q", (16, 0));
     // In a frame where the file places a node already, in the body of a loop, and a loop dragged with its body.
-    for by in [(0, 40), (0, -40), (16, 0), (24, 64), (0, -96)] {
+    for by in [(0, 40), (0, -40), (0, -96)] {
         holds(PLACED_AND_LOOP, "p", by);
+    }
+    for by in [(16, 0), (24, 64)] {
+        holds(&fixing(PLACED_AND_LOOP, &["y"]), "p", by);
     }
     holds(PLACED_AND_LOOP, "u", (0, 40));
     holds(PLACED_AND_LOOP, "u", (-16, 0));
     holds(PLACED_AND_LOOP, "t", (0, 40));
     // In an arm of a match.
-    for by in [(16, 0), (0, -16), (-48, 16)] {
+    holds(&fixing(ARM, &["r"]), "s", (16, 0));
+    for by in [(0, -16), (-48, 16)] {
         holds(ARM, "s", by);
     }
     holds(ARM, "r", (0, -16));
@@ -220,7 +238,8 @@ fn the_wires_of_a_node_dragged_in_an_arm_that_grew_to_the_left_are_those_of_the_
 /// (`cargo xtask figures`).
 #[test]
 fn a_wire_that_touches_no_node_dragged_takes_the_route_of_the_drop() {
-    for (text, name, by) in [(CHAIN, "p", (16, 0)), (CHAIN, "z", (-16, 0)), (PLACED_AND_LOOP, "t", (0, 96))] {
+    let fixed = fixing(CHAIN, &["y"]);
+    for (text, name, by) in [(fixed.as_str(), "p", (16, 0)), (CHAIN, "z", (-16, 0)), (PLACED_AND_LOOP, "t", (0, 96))] {
         assert!(!holds(text, name, by).is_empty(), "{name} by {by:?}: the drop changes no other wire");
     }
 }
