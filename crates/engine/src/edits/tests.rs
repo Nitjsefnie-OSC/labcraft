@@ -4077,6 +4077,47 @@ fn a_constant_that_leaves_a_function_made_of_nodes_has_no_entry_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Spec 11: `wire e -> e` ends at the output `e`, to which the second output of `array.get` goes, though a node of an arm is named `e` too:
+/// "A name that is both a node and an output designates the one that the value goes to". It is no entry of that node, so a command given
+/// the node, or the `match` that holds it, leaves the entry in the file and takes it nowhere else (commands.md 6.7, 9.6, 9.8).
+#[test]
+fn the_route_to_an_output_stays_when_a_command_takes_a_node_of_its_name() {
+    let mut wrong = Vec::new();
+    for (second_name, route) in [("", "e -> e via (304, 416)"), ("    w = e\n", "w -> e via (304, 416)")] {
+        for (id, params) in [
+            ("function.extract", json!({ "file": "h.lcf", "nodes": ["e"], "name": "made" })),
+            ("function.extract", json!({ "file": "h.lcf", "nodes": ["y"], "name": "made" })),
+            ("fragment.copy", json!({ "file": "h.lcf", "nodes": ["e"] })),
+            ("structure.surround", json!({ "file": "h.lcf", "nodes": ["e"], "kind": "match", "selector": "c" })),
+            ("layout.arrange", json!({ "file": "h.lcf", "nodes": ["e"] })),
+        ] {
+            let (mut session, memory) = session();
+            let said = |session: &mut Session, file: &str| -> Vec<String> {
+                let report = ok(session, "library.check", json!({}));
+                let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] == file);
+                found.map(|found| format!("{}: {}", found["code"], found["message"])).collect()
+            };
+            memory.put(
+                "/p/h.lcf",
+                format!(
+                    "labcraft 1\n\nuse array\nuse core\n\nfn h(xs: [f64], c: bool) -> (y: f64, e: error) {{\n    v, e = array.get(xs, 0)\n\
+                     {second_name}    y = match c {{\n        true => {{\n            e = core.abs(v)\n            yield e\n        }}\n        \
+                     false => yield v\n    }}\n}}\n\nlayout {{\n    wire {route}\n}}\n"
+                ),
+            );
+            let before = said(&mut session, "h.lcf");
+            let result = ok(&mut session, id, params.clone());
+            let after = [said(&mut session, "h.lcf"), said(&mut session, "made.lcf")];
+            let (file, made, copied) = (text(&memory, "/p/h.lcf"), text(&memory, "/p/made.lcf"), result["text"].as_str().unwrap_or_default());
+            let wires = |text: &str| -> Vec<String> { text.lines().filter_map(|line| line.strip_prefix("    wire ")).map(str::to_owned).collect() };
+            if !before.is_empty() || wires(&file) != [route] || !wires(&made).is_empty() || !wires(copied).is_empty() {
+                wrong.push(format!("{id} {params}, `{route}`: before {before:?}, after {after:?}\n{file}\n{made}{copied}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
