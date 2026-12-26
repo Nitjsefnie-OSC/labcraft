@@ -1476,6 +1476,56 @@ fn a_structure_surrounds_its_nodes_where_they_are() {
     assert!(float.message.contains("`f64`"), "{}", float.message);
 }
 
+/// Moving a node into an arm (`node.reframe`) and into a new function (`function.extract`) leaves each node the value that it reads: the input
+/// `v`, or `err`, that has the name of an output (spec R-2), and the notifier that an `events` outside waits on (6.5).
+#[test]
+fn a_node_that_changes_its_frame_leaves_each_node_the_value_that_it_reads() {
+    let own = "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (v: f64, y: f64) {\n    v = core.add(v, 1)\n    y = match ok {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield x\n    }\n}\n";
+    let beside = "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (v: f64, w: f64, y: f64) {\n    v = core.abs(x)\n    w = core.add(v, 1)\n    y = match ok {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield x\n    }\n}\n";
+    let notify = "use notifier\n\nfn h() -> () {\n    quit = notifier.new(initial: false)\n    _ = loop {\n        stop = events {\n            quit(q) => yield q\n            timeout 1 s => yield false\n        }\n        until stop\n    }\n}\n";
+    let both = notify.replace("    _ = loop {", "    e = notifier.send(quit, true)\n    _ = loop {");
+    let mut wrong = Vec::new();
+    for (case, before, id, params, written, codes) in [
+        (
+            "own",
+            own,
+            "node.reframe",
+            json!({ "file": "h.lcf", "nodes": ["v"], "inside": "y", "arm": "true" }),
+            "sum = core.add(v, 1)",
+            &["LC2101"][..],
+        ),
+        (
+            "beside",
+            beside,
+            "node.reframe",
+            json!({ "file": "h.lcf", "nodes": ["v", "w"], "inside": "y", "arm": "true" }),
+            "sum = core.add(v, 1)",
+            &["LC2101", "LC2101"],
+        ),
+        ("notify", notify, "function.extract", json!({ "file": "h.lcf", "nodes": ["quit"], "name": "made" }), "quit = made()", &[]),
+        ("both", both.as_str(), "function.extract", json!({ "file": "h.lcf", "nodes": ["quit"], "name": "made" }), "quit = made()", &[]),
+    ] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", format!("labcraft 1\n\n{before}"));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{case}: {report}");
+        let given = session.execute(id, &params).map_err(|error| error.to_json().to_string());
+        let after = text(&memory, "/p/h.lcf");
+        let report = ok(&mut session, "library.check", json!({}));
+        let found: Vec<String> = report["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|found| found["severity"] == "error")
+            .map(|found| found["code"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        if !after.contains(written) || found != codes {
+            wrong.push(format!("=== {case}: {id}, errors {found:?}\n{given:?}\n{after}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A wire out of a loop takes the value out as a carry of its type, which the check gives, or as a `last` (commands.md
 /// 6.7, `through`); a part of a structure is one step, undone at once.
 #[test]
