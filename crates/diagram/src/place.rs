@@ -948,7 +948,7 @@ fn pills_before(graph: &Graph<'_>, node: &Node<'_>, structure: &crate::graph::St
     }
     let range = graph.range_of(node, index);
     let taken = match range {
-        Some(terminal) => crate::edge_reach(terminal, Some(true)),
+        Some(_) => style::terminal() / 2,
         None => outside_constant(graph, node, structure, index).map_or(style::terminal() / 2, |constant| constant.reach()),
     };
     let (at_the_height, below) = pills.split_at(if range.is_some() { 1 } else { pills.len() });
