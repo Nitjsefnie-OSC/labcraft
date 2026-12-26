@@ -824,6 +824,46 @@ fn a_layout_entry_can_name_a_constant() {
     assert_stays("labcraft 1\n\nfn f() -> () {\n    #l: k = 1\n}\n\nlayout {\n    node #l at (1, 2)\n}\n");
 }
 
+/// Only a line of the body of the function binds an output (R-2). In an arm, a `for` or a `loop`, a line that has the name of an output binds
+/// a value of that body (R-3): its array or its constant is a node, which an entry names by its label, or by the name of the line without one,
+/// and a text or an array of constants keeps its size (spec 11). Canonical form reads no type, so each line can stand in each body.
+#[test]
+fn a_layout_entry_can_name_a_node_of_an_inner_body_that_has_the_name_of_an_output() {
+    let bodies = [
+        ("an arm", "match c {\n        true => {\n            NODE\n            yield y\n        }\n        false => yield w\n    }"),
+        ("a `for`", "for i in w {\n        NODE\n        collect y\n    }"),
+        ("a `loop`", "loop {\n        NODE\n        last y\n        until c\n    }"),
+        (
+            "a `loop` in an arm",
+            "match c {\n        true => {\n            k = loop {\n                NODE\n                last y\n                until c\n            \
+             }\n            yield k\n        }\n        false => yield w\n    }",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (place, body) in bodies {
+        for (line, entries) in [
+            ("#y: y = [m, 1.0]", "    node #y at (16, 24)\n    wire m -> #y.0 via (8, 88)\n"),
+            ("#y: y = 1.0", "    node #y at (16, 24)\n"),
+            ("#y: y = \"text\"", "    node #y at (16, 24)\n"),
+            ("#y: y = \"text\"", "    node #y at (16, 24) size (96, 48)\n"),
+            ("y = \"text\"", "    node y at (16, 24) size (96, 48)\n"),
+            ("#y: y = [1.0, 2.0]", "    node #y at (16, 24) size (96, 48)\n"),
+            ("y = [1.0, 2.0]", "    node y at (16, 24) size (96, 48)\n"),
+        ] {
+            let text = format!(
+                "labcraft 1\n\nuse core\n\nfn f(x: f64, w: [f64], c: bool) -> (y: [f64]) {{\n    m = core.abs(x)\n    n = {}\n    y = n\n}}\n\n\
+                 layout {{\n{entries}}}\n",
+                body.replace("NODE", line)
+            );
+            let result = formatted(&text);
+            if result.text != text || !result.codes.is_empty() {
+                wrong.push(format!("`{line}` in {place}: {:?}\n{}", result.codes, result.text));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 #[test]
 fn a_constant_on_a_terminal_designates_no_node() {
     // R-4: an output, a carry and nothing at all are not nodes, whatever their value and their label.
