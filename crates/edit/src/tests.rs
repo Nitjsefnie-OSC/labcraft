@@ -2264,6 +2264,26 @@ fn a_junction_follows_its_trunk() {
     assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(after.as_str()));
 }
 
+/// The same when the node that the branch reaches shares its name with one of another arm: its entry designates the one wire that
+/// matches it (spec 11), which the drawing names by the line of the node. The trunk, straight at 40, runs at 56 once `w` is placed.
+#[test]
+fn a_junction_of_a_branch_to_a_shared_name_follows_its_trunk() {
+    let program = |entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    y = match c {{\n        true => {{\n            w = core.abs(x)\n            \
+             t = core.add(w, 1)\n            u = core.mul(t, w)\n            yield u\n        }}\n        false => {{\n            \
+             t = core.abs(x)\n            yield t\n        }}\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let branch = drawn("w -> @9.a", &[(100, 40), (140, 40), (140, 120), (200, 120)]);
+    let trunk = |height: i64| drawn("w -> u.b", &[(100, height), (200, height)]);
+    let judge = Drawn { by_text: vec![("node w at (100, 56)", vec![trunk(56), branch.clone()]), ("fn f", vec![trunk(40), branch])] };
+    let place = Op::NodePlace { file: FILE.to_owned(), node: "w".to_owned(), at: Point { x: 100, y: 56 } };
+    let edited = run_judged(&judge, &program("    wire w -> t.a via (140, 40)\n"), place).unwrap();
+    let after = text(&program("    node w at (100, 56)\n    wire w -> t.a via (140, 56)\n"));
+    assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(after.as_str()));
+}
+
 /// An open branch's junction follows its trunk too (notation 2.4, 2.5): the first point of an open wire that lies on a wire
 /// of its value keeps its distance from the start of that segment, as a wire that ends on an input does.
 #[test]
