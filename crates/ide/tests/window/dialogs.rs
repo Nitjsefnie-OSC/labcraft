@@ -1,6 +1,7 @@
 //! The keys of the window while a dialog is open in it (ide.md 2, "Dialogs"): they run no command, but those that open the
 //! command palette over the dialog and the one that aborts the run; the dialog keeps its own keys. A list open behind a dialog
-//! takes no key either. Each text expected is written by hand from the command that the key runs (commands.md 6.7, 9.6).
+//! takes no key either, a field in place writes nothing, and a structure held as the tool is not placed. Each text expected is
+//! written by hand from the command that the key runs (commands.md 6.7, 9.6 to 9.8).
 
 use labcraft_ide::agents::{Asks, Question};
 use labcraft_ide::areas::Area;
@@ -86,6 +87,15 @@ const DIALOGS: [Dialog; 6] = [
     ("the card of a planned entry", planned, "See M5 on the web", Some("Close")),
 ];
 
+/// Closes the dialog in front by its button `close`, else by Escape.
+fn close_by(harness: &mut Harness<'_, State>, close: Option<&str>) {
+    match close {
+        Some(button) => harness.get_by_label(button).click(),
+        None => harness.key_press(Key::Escape),
+    }
+    steps(harness, 4);
+}
+
 /// Ctrl+Z and Ctrl+W behind each dialog leave the text and the tab of the function; once the dialog is closed, both work.
 #[test]
 fn the_keys_of_the_window_run_no_command_behind_a_dialog() {
@@ -104,11 +114,7 @@ fn the_keys_of_the_window_run_no_command_behind_a_dialog() {
             continue;
         }
         assert!(says(&harness, shows), "{dialog}: still open");
-        match close {
-            Some(button) => harness.get_by_label(button).click(),
-            None => harness.key_press(Key::Escape),
-        }
-        steps(&mut harness, 4);
+        close_by(&mut harness, close);
         assert!(!says(&harness, shows), "{dialog}: closed");
         ctrl(&mut harness, Key::Z);
         assert_eq!(text_of(&harness, "/p/main.lcf"), MAIN, "{dialog}: Ctrl+Z once it is closed");
@@ -429,6 +435,21 @@ fn sources_with_a_text() -> Harness<'static, State> {
     harness
 }
 
+/// The field of the source `stop` of an arm, on the canvas.
+fn source_of_an_arm() -> Harness<'static, State> {
+    let mut harness = arms::on(&arms::with_arm("stop => yield 0.0"), Prefs::default());
+    let (tab, _) = arms::tabs(&harness);
+    constants::double_click(&mut harness, tab);
+    harness
+}
+
+/// The sources under [`source_of_an_arm`], `gain` chosen with Down: one Enter puts `gain` in the field, the next writes the field.
+fn sources_of_an_arm() -> Harness<'static, State> {
+    let mut harness = source_of_an_arm();
+    press(&mut harness, &[Key::ArrowDown]);
+    harness
+}
+
 const NAMES: &str = "labcraft 1\n\nfn main(x: bool) -> (n: i32) {\n    r = wait_for(halt)\n    n = r\n}\n\npanel {\n    control halt: button\n    control pause: button\n    indicator lamp: led\n}\n";
 const WAIT_FOR: &str = "labcraft 1\n\nuse ui\n\nfn wait_for(stop: element bool) -> (n: i32) {\n    halt = ui.get(stop)\n    n = 0\n}\n";
 
@@ -456,8 +477,7 @@ struct List {
 }
 
 /// The lists that take Enter, the arrows and Escape out of the input. Of the rows of a list, only the row chosen writes `written`;
-/// in "the sources, a text typed", no row is chosen, and the text typed writes `written`. The list under the field of an arm on the
-/// canvas closes with its field behind a question: `enter_behind_a_question_puts_no_source_in_the_field_of_an_arm` tests that list.
+/// in "the sources, a text typed", no row is chosen, and the text typed writes `written`.
 fn lists() -> Vec<List> {
     let list = |name: &'static str, open: fn() -> Harness<'static, State>, shows: &'static str, written: String| List {
         name,
@@ -476,6 +496,11 @@ fn lists() -> Vec<List> {
         list("the values of a structure", values_of_a_match, "ok: bool", matched()),
         List { enters: 2, ..list("the sources, a row chosen", sources_with_a_row, "go", surrounded(&buttons(), "events", "go", "")) },
         list("the sources, a text typed", sources_with_a_text, "timeout 2 s", surrounded(&buttons(), "events", "timeout 2 s", "")),
+        List {
+            file: arms::path(),
+            enters: 2,
+            ..list("the sources under the field of an arm", sources_of_an_arm, "gain", arms::with_arm("gain => yield 0.0"))
+        },
         list("the elements", elements, "pause  button, bool", NAMES.replace("wait_for(halt)", "wait_for(pause)")),
     ]
 }
@@ -579,18 +604,14 @@ fn left_and_right_behind_a_question_leave_the_structure_chosen() {
     }
 }
 
-/// The field of the source of an arm, on the canvas, closes by itself behind a question: the field loses the keyboard in the frame
-/// after the question comes, and is then entered with the text that the field holds, here the text that the field opened with, which
-/// writes nothing. Enter in that same frame does not put the row chosen in the field, whose new text would be written.
+/// Enter in the frame after a question comes, in which the field of the source of an arm loses the keyboard, does not put the row
+/// chosen in the field, which stays open with its own text.
 #[test]
 fn enter_behind_a_question_puts_no_source_in_the_field_of_an_arm() {
     let before = arms::with_arm("stop => yield 0.0");
     for asked in [false, true] {
-        let mut harness = arms::on(&before, Prefs::default());
-        let (tab, _) = arms::tabs(&harness);
-        constants::double_click(&mut harness, tab);
+        let mut harness = sources_of_an_arm();
         assert!(field_holds(&harness, "stop"), "the field is open on its source");
-        press(&mut harness, &[Key::ArrowDown]);
         if asked {
             question(&mut harness);
             steps(&mut harness, 1);
@@ -598,6 +619,7 @@ fn enter_behind_a_question_puts_no_source_in_the_field_of_an_arm() {
         press(&mut harness, &[Key::Enter]);
         if asked {
             assert!(says(&harness, ASKED), "the question is open");
+            assert!(field_holds(&harness, "stop"), "the field is open still, with its own text");
         } else {
             assert!(field_holds(&harness, "gain"), "with no question, Enter puts the row chosen in the field");
         }
@@ -634,4 +656,432 @@ fn the_palette_in_front_of_a_list_gets_its_keys() {
     assert!(!palette_open(&harness) && shows(&harness, "core.abs"), "the palette closed, and the list is open");
     press(&mut harness, &[Key::Enter]);
     assert_eq!(body_of(&text_of(&harness, "/p/main.lcf")), inserted());
+}
+
+/// Whether a field, of one line or several, holds `text`.
+fn holds(harness: &Harness<'_, State>, text: &str) -> bool {
+    use egui::accesskit::Role;
+    harness.query_all_by(|node| matches!(node.role(), Role::TextInput | Role::MultilineTextInput)).any(|node| node.value().as_deref() == Some(text))
+}
+
+/// Whether a button has the keyboard.
+fn on_a_button(harness: &Harness<'_, State>) -> bool {
+    harness.query_all_by_role(egui::accesskit::Role::Button).any(|node| node.is_focused())
+}
+
+/// The field of the constant `2.0` of [`in_its_box::SPLIT`], at the zoom `percent`.
+fn constant_at(percent: &str) -> Harness<'static, State> {
+    let mut harness = in_its_box::on("light", percent);
+    let number = in_its_box::box_of(&harness, "y.b");
+    constants::double_click(&mut harness, number.center());
+    harness
+}
+
+/// The field of the constant `2.0` in its box, `value` typed in it and not entered.
+fn typed_in_its_box(value: &str) -> Harness<'static, State> {
+    let mut harness = constant_at("100 %");
+    typed(&mut harness, value);
+    assert!(holds(&harness, value), "the field is open, and holds what is typed");
+    assert_eq!(split(&harness), in_its_box::SPLIT, "nothing is written before the dialog");
+    harness
+}
+
+/// The file of [`typed_in_its_box`].
+fn split(harness: &Harness<'_, State>) -> String {
+    text_of(harness, in_its_box::path())
+}
+
+/// [`in_its_box::SPLIT`] once its constant is `value`.
+fn split_with(value: &str) -> String {
+    in_its_box::SPLIT.replace("2.0", value)
+}
+
+/// The field of a text of several lines, which Ctrl+Enter writes.
+fn text_of_several_lines() -> Harness<'static, State> {
+    let mut harness = in_its_box::shown(in_its_box::LINES, "light", "100 %");
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let (x, y, width, height) = drawing.placed.iter().find(|node| node.name == "greeting").and_then(|node| node.constant).unwrap();
+    let to_screen = screen_of(&harness, "p", "p, string.split");
+    constants::double_click(&mut harness, to_screen(egui::pos2((x + width / 2) as f32, (y + height / 2) as f32) / 100.0));
+    harness
+}
+
+/// The field that F2 opens on the node `a` of [`MAIN`], for its name.
+fn name_of_a_node() -> Harness<'static, State> {
+    let mut harness = window(&[]);
+    let (on_a, _) = canvas_element(&harness, "a, core.mul");
+    click_at(&mut harness, on_a, Modifiers::NONE);
+    press(&mut harness, &[Key::F2]);
+    harness
+}
+
+fn template() -> Harness<'static, State> {
+    let mut harness = in_its_box::shown(in_its_box::FORMAT, "light", "100 %");
+    let template = in_its_box::box_in(&harness, "t", "t, string.format", "t.template");
+    constants::double_click(&mut harness, template.center());
+    harness
+}
+
+/// The field of the name of the function that "Make a function…" makes of the node `a` of [`MAIN`].
+fn name_of_a_new_function() -> Harness<'static, State> {
+    let mut harness = window(&[]);
+    harness.state().host.send("view.select", json!({ "function": "main", "nodes": ["a"] })).take().unwrap().unwrap();
+    steps(&mut harness, 3);
+    harness.state_mut().ide.ask("ide.extract_function");
+    steps(&mut harness, 3);
+    harness
+}
+
+/// A field in place of the canvas.
+struct InPlace {
+    /// Its name in the messages.
+    name: &'static str,
+    /// The window with the field open.
+    open: fn() -> Harness<'static, State>,
+    file: &'static str,
+    typed: &'static str,
+    /// The text of `file` once the field is written.
+    written: String,
+    /// What is held with the Enter that writes the field.
+    held: Modifiers,
+}
+
+/// A field of each kind of text edit: in the box of a constant or over the canvas, of one line or several, with a list or without.
+fn fields_in_place() -> Vec<InPlace> {
+    let main = "/p/main.lcf";
+    let field = |name: &'static str, open: fn() -> Harness<'static, State>, typed: &'static str, written: String| InPlace {
+        name,
+        open,
+        file: main,
+        typed,
+        written,
+        held: Modifiers::NONE,
+    };
+    let renamed = MAIN.replace("a = core.mul", "volts = core.mul").replace("core.add(a,", "core.add(volts,");
+    let one_line = in_its_box::LINES.replace("\"ab\\nthe longest line\\ncd\\nd\\ne\\nf\\ng\\nh\\ni\\nj\\nk\\nl\"", "\"xyz\"");
+    vec![
+        field("a constant in its box", || constant_at("100 %"), "3.1", split_with("3.1")),
+        field("a constant over the canvas", || constant_at("50 %"), "3.1", split_with("3.1")),
+        InPlace { held: Modifiers::COMMAND, ..field("a text of several lines", text_of_several_lines, "xyz", one_line) },
+        field("the name of a node", name_of_a_node, "volts", renamed),
+        field("a template", template, "{v} V", in_its_box::FORMAT.replace("{v} in volts", "{v} V")),
+        field("a new element", || constants::plus_of(constants::ARRAY), "4.5", constants::ARRAY.replace("3.0]", "3.0, 4.5]")),
+        InPlace { file: arms::path(), ..field("the source of an arm", source_of_an_arm, "gain", arms::with_arm("gain => yield 0.0")) },
+        field("the name of a new function", name_of_a_new_function, "doubled", MAIN.replace("core.mul(x, 2.0)", "doubled(x)")),
+    ]
+}
+
+/// A question comes up over a field in place whose text is typed and not entered: the file keeps its text, and the field its own,
+/// with no key pressed, then on the key that writes the field. Once the question is closed, the same key writes the field.
+#[test]
+fn no_field_in_place_writes_behind_a_question() {
+    let mut wrong = Vec::new();
+    for InPlace { name, open, file, typed: text, written, held } in fields_in_place() {
+        let mut harness = open();
+        let before = text_of(&harness, file);
+        typed(&mut harness, text);
+        assert!(holds(&harness, text), "CONTROL, {name}: the field is open, and holds what is typed");
+        assert_eq!(text_of(&harness, file), before, "CONTROL, {name}: nothing is written before the question");
+        question(&mut harness);
+        steps(&mut harness, 4);
+        assert!(says(&harness, ASKED), "CONTROL, {name}: the question is open");
+        let enter = |harness: &mut Harness<'_, State>| {
+            harness.key_press_modifiers(held, Key::Enter);
+            steps(harness, 4);
+        };
+        let kept = |harness: &Harness<'_, State>| (text_of(harness, file), holds(harness, text)) == (before.clone(), true);
+        if !kept(&harness) {
+            wrong.push(format!("{name}: written with no key"));
+            continue;
+        }
+        enter(&mut harness);
+        if !kept(&harness) {
+            wrong.push(format!("{name}: written by its key behind the question"));
+            continue;
+        }
+        close_question(&mut harness);
+        enter(&mut harness);
+        let after = text_of(&harness, file);
+        if body_of(&after) != body_of(&written) {
+            wrong.push(format!("{name}: its key once the question is closed: expected {written:?}, the file holds {after:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The field of the constant `2.0`, `3.0` typed in it and not entered, when the question of an agent comes; `keys` are pressed
+/// one frame later. The text of the file after that.
+fn typed_behind_a_question(keys: &[Key]) -> String {
+    let mut harness = typed_in_its_box("3.0");
+    question(&mut harness);
+    steps(&mut harness, 1);
+    for &key in keys {
+        harness.key_press(key);
+    }
+    steps(&mut harness, 5);
+    assert!(says(&harness, ASKED), "the question is open");
+    split(&harness)
+}
+
+/// No key pressed: the question alone writes nothing.
+#[test]
+fn a_question_over_a_field_writes_nothing_with_no_key() {
+    assert_eq!(typed_behind_a_question(&[]), in_its_box::SPLIT);
+}
+
+/// Enter in the frame after the question comes writes nothing.
+#[test]
+fn enter_behind_a_question_writes_nothing_from_a_field() {
+    assert_eq!(typed_behind_a_question(&[Key::Enter]), in_its_box::SPLIT);
+}
+
+/// From the frame after a question comes, neither Tab nor Escape, which this question does not take, writes the field or takes its
+/// text away. Tab goes along the widgets that could take the keyboard in the frame before, and egui draws the question disabled in
+/// its first frame, to measure it: one frame after, Tab goes to a widget behind the question, which cannot keep the keyboard; from
+/// two frames after on, to a button of the question. Two frames after, egui still says that the field lost the keyboard.
+#[test]
+fn tab_and_escape_behind_a_question_leave_a_field_as_it_was() {
+    for (key, frames, button) in [(Key::Tab, 1, false), (Key::Tab, 2, true), (Key::Tab, 4, true), (Key::Escape, 1, false), (Key::Escape, 4, false)] {
+        let case = format!("{key:?}, {frames} after");
+        let mut harness = typed_in_its_box("3.1");
+        question(&mut harness);
+        steps(&mut harness, frames);
+        press(&mut harness, &[key]);
+        steps(&mut harness, 4);
+        assert!(says(&harness, ASKED), "CONTROL, {case}: the question is open");
+        assert_eq!(split(&harness), in_its_box::SPLIT, "{case}");
+        assert!(holds(&harness, "3.1"), "{case}: the field holds what is typed");
+        assert_eq!(on_a_button(&harness), button, "{case}: whether a button of the question has the keyboard");
+        close_question(&mut harness);
+        press(&mut harness, &[Key::Enter]);
+        assert_eq!(split(&harness), split_with("3.1"), "{case}: Enter once the question is closed");
+    }
+}
+
+/// Tab in the frame after a question comes gives the keyboard to the first row of the list under the field of a source. That row is
+/// drawn after the field, and loses the keyboard as it is drawn, since it is behind the question too: it took nothing from the field,
+/// which writes nothing. With no question, the same Tab reaches the row and ends the edit, which writes the field.
+#[test]
+fn tab_to_a_row_behind_a_question_writes_nothing_from_its_field() {
+    for asked in [false, true] {
+        let mut harness = source_of_an_arm();
+        let before = text_of(&harness, arms::path());
+        typed(&mut harness, "gain");
+        if asked {
+            question(&mut harness);
+            steps(&mut harness, 1);
+        }
+        let event = egui::Event::Key { key: Key::Tab, physical_key: Some(Key::Tab), pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        harness.input_mut().events.push(event);
+        steps(&mut harness, 1);
+        let on_the_row = harness.query_all_by_label("gain").any(|node| node.is_focused());
+        assert_eq!(on_the_row, !asked, "CONTROL, a question in front: {asked}: whether the row has the keyboard");
+        steps(&mut harness, 4);
+        assert_eq!(says(&harness, ASKED), asked, "CONTROL: the question is open");
+        let expected = if asked { before } else { arms::with_arm("gain => yield 0.0") };
+        assert_eq!(body_of(&text_of(&harness, arms::path())), expected, "a question in front: {asked}");
+        assert!(!asked || holds(&harness, "gain"), "the field behind the question holds what is typed");
+    }
+}
+
+/// What ends the edit of a field in these tests.
+#[derive(Clone, Copy, Debug)]
+enum End {
+    Enter,
+    /// A click on the empty canvas.
+    Elsewhere,
+    /// `5` typed first, where the cursor was, then Enter.
+    TypedOn,
+}
+
+/// The file once `end` ends the edit of a field that holds `3.1`, its cursor before the `1`.
+fn ended_by(harness: &mut Harness<'_, State>, end: End) -> String {
+    match end {
+        End::Enter => press(harness, &[Key::Enter]),
+        End::Elsewhere => {
+            let corner = screen_of(harness, "p", "p, string.split")(egui::Pos2::ZERO);
+            click_at(harness, corner + egui::vec2(4.0, 4.0), Modifiers::NONE);
+        }
+        End::TypedOn => {
+            typed(harness, "5");
+            press(harness, &[Key::Enter]);
+        }
+    }
+    steps(harness, 4);
+    split(harness)
+}
+
+/// Each end of an edit, with what it writes.
+const ENDS: [(End, &str); 3] = [(End::Enter, "3.1"), (End::Elsewhere, "3.1"), (End::TypedOn, "3.51")];
+
+/// With no dialog, Enter and a click elsewhere write a field in place, and what is typed goes in at its cursor.
+#[test]
+fn enter_and_a_click_elsewhere_write_a_field() {
+    for (end, value) in ENDS {
+        let mut harness = typed_in_its_box("3.1");
+        press(&mut harness, &[Key::ArrowLeft]);
+        assert_eq!(ended_by(&mut harness, end), split_with(value), "{end:?}");
+    }
+}
+
+/// Each dialog that comes up with no press on the window, closed by its button, and the question of consent by Escape: closing the
+/// dialog writes nothing, then or some frames later, and the field has the keyboard again, its cursor where it was.
+#[test]
+fn a_field_goes_on_once_a_dialog_is_closed() {
+    let clicked = |dialog: &str| matches!(dialog, "Settings" | "the card of a planned entry");
+    let by_escape: Dialog = ("the question of consent, closed by Escape", consent, "claude wants to reach real hardware", None);
+    for (dialog, open, shows, close) in DIALOGS.into_iter().filter(|(dialog, ..)| !clicked(dialog)).chain([by_escape]) {
+        for (end, value) in ENDS {
+            let case = format!("{dialog}, {end:?}");
+            let mut harness = typed_in_its_box("3.1");
+            press(&mut harness, &[Key::ArrowLeft]);
+            open(&mut harness);
+            steps(&mut harness, 4);
+            assert!(says(&harness, shows), "CONTROL, {case}: the dialog is open");
+            close_by(&mut harness, close);
+            assert!(!says(&harness, shows), "CONTROL, {case}: the dialog is closed");
+            // `TypedOn` types right after the close.
+            if !matches!(end, End::TypedOn) {
+                steps(&mut harness, 6);
+            }
+            assert_eq!(split(&harness), in_its_box::SPLIT, "{case}: the dialog wrote the field");
+            assert!(holds(&harness, "3.1"), "{case}: the field holds what is typed");
+            assert_eq!(ended_by(&mut harness, end), split_with(value), "{case}: once the dialog is closed");
+        }
+    }
+}
+
+/// The command palette, opened over a field in place, takes the keyboard for its search, and that ends the edit: the field is
+/// written, and a command chosen there acts on the text written. A field refused then does not take the keyboard back from the
+/// search, and takes it once the palette is closed, all of its text selected.
+#[test]
+fn the_palette_over_a_field_writes_it() {
+    let mut harness = typed_in_its_box("3.1");
+    press(&mut harness, &[Key::F1]);
+    steps(&mut harness, 4);
+    assert!(palette_open(&harness));
+    assert_eq!(split(&harness), split_with("3.1"));
+    let mut harness = typed_in_its_box("3.0 +");
+    press(&mut harness, &[Key::F1]);
+    steps(&mut harness, 4);
+    assert_eq!(split(&harness), in_its_box::SPLIT, "`3.0 +` reads as no value");
+    assert!(holds(&harness, "3.0 +"), "the field refused stays open");
+    assert!(palette_field(&harness).is_focused(), "the search has the keyboard");
+    assert_eq!(sent(&harness, "input.set_constant"), 1, "the field is sent once");
+    press(&mut harness, &[Key::Escape]);
+    assert!(!palette_open(&harness));
+    typed(&mut harness, "3.1");
+    press(&mut harness, &[Key::Enter]);
+    assert_eq!(split(&harness), split_with("3.1"), "once the palette is closed");
+}
+
+/// `Save`, run from the palette over a question, enters the field as Enter does. It also enters a source clicked in the list of a
+/// field in the frame where the question comes.
+#[test]
+fn save_from_the_palette_over_a_question_writes_a_field() {
+    let mut harness = typed_in_its_box("3.1");
+    question(&mut harness);
+    steps(&mut harness, 4);
+    run_in_palette(&mut harness, "ide.save {}");
+    assert!(says(&harness, ASKED), "the question is still open");
+    assert_eq!(split(&harness), split_with("3.1"));
+
+    let mut harness = source_of_an_arm();
+    let row = harness
+        .query_all_by(|node| node.role() == egui::accesskit::Role::Button && node.label().is_some_and(|label| label == "gain"))
+        .map(|node| node.rect().center())
+        .next()
+        .expect("the row `gain` under the field");
+    let before = text_of(&harness, arms::path());
+    question(&mut harness);
+    let button = |pressed| egui::Event::PointerButton { pos: row, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    harness.input_mut().events.extend([egui::Event::PointerMoved(row), button(true), button(false)]);
+    steps(&mut harness, 4);
+    assert!(says(&harness, ASKED) && holds(&harness, "gain"), "the question is open, and the field holds the source clicked");
+    assert_eq!(text_of(&harness, arms::path()), before, "nothing is written before `Save`");
+    run_in_palette(&mut harness, "ide.save {}");
+    assert_eq!(body_of(&text_of(&harness, arms::path())), arms::with_arm("gain => yield 0.0"));
+}
+
+/// A window on [`structures::H`], the pointer on its empty canvas.
+fn on_the_empty_canvas() -> Harness<'static, State> {
+    let mut harness = structures::on_h();
+    let at = structures::unit(&harness, structures::EMPTY);
+    click_at(&mut harness, at, Modifiers::NONE);
+    harness
+}
+
+/// Space, then Enter on the first structure of the list: a `match` held as the tool of the canvas.
+fn holding_a_match() -> Harness<'static, State> {
+    let mut harness = on_the_empty_canvas();
+    press(&mut harness, &[Key::Space, Key::Enter]);
+    harness
+}
+
+/// Whether the `match` is held as the tool, and nothing is written.
+fn holds_the_match(harness: &Harness<'_, State>) -> bool {
+    let before = format!("{}{}", structures::H, structures::LAYOUT);
+    says(harness, "match: click the first corner") && text_of(harness, structures::path()) == before
+}
+
+/// Enter places the structure held at the pointer, at its default size: an empty `match` (commands.md 9.6).
+fn enter_places_the_match(harness: &mut Harness<'_, State>) {
+    press(harness, &[Key::Enter]);
+    steps(harness, 3);
+    let line = "    #match_node: _ = match ? {\n        _ => {\n        }\n    }\n";
+    assert_eq!(structures::without(harness, line), structures::H);
+}
+
+/// A `match` held as the tool of the canvas when the question of an agent comes: Enter behind the question places no structure,
+/// and the tool stays held. With no question, and once the question is closed, Enter places it.
+#[test]
+fn enter_behind_a_question_places_no_structure_held_as_the_tool() {
+    let mut harness = holding_a_match();
+    assert!(holds_the_match(&harness), "CONTROL: the tool is held");
+    enter_places_the_match(&mut harness);
+    for frames in [1, 4] {
+        let mut harness = holding_a_match();
+        question(&mut harness);
+        steps(&mut harness, frames);
+        press(&mut harness, &[Key::Enter]);
+        assert!(says(&harness, ASKED), "CONTROL, {frames} after: the question is open");
+        assert!(holds_the_match(&harness), "{frames} after: Enter behind the question");
+        close_question(&mut harness);
+        enter_places_the_match(&mut harness);
+    }
+}
+
+/// The canvas that holds a structure leaves the keyboard to the question: Tab goes to a button of the question.
+#[test]
+fn tab_behind_a_question_reaches_its_buttons_from_a_structure_held() {
+    let mut harness = holding_a_match();
+    question(&mut harness);
+    steps(&mut harness, 4);
+    assert!(says(&harness, ASKED) && holds_the_match(&harness), "CONTROL: the question is open, and the tool is held");
+    press(&mut harness, &[Key::Tab]);
+    assert!(on_a_button(&harness));
+}
+
+/// A structure chosen in a list in front of a question: the canvas behind the question asks for the keyboard in the next frame,
+/// and Enter in that frame places nothing.
+#[test]
+fn a_structure_chosen_in_front_of_a_question_is_not_placed_behind_it() {
+    let mut harness = on_the_empty_canvas();
+    question(&mut harness);
+    steps(&mut harness, 4);
+    harness.state_mut().ide.ask("ide.quick_insert");
+    steps(&mut harness, 4);
+    assert!(says(&harness, ASKED) && shows(&harness, "match"), "CONTROL: the list is open, and the question");
+    // One frame each: the list takes the first Enter, and the canvas would take the second.
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            let event = egui::Event::Key { key: Key::Enter, physical_key: Some(Key::Enter), pressed, repeat: false, modifiers: Modifiers::NONE };
+            harness.input_mut().events.push(event);
+        }
+        steps(&mut harness, 1);
+    }
+    steps(&mut harness, 4);
+    assert!(holds_the_match(&harness));
+    close_question(&mut harness);
+    enter_places_the_match(&mut harness);
 }
