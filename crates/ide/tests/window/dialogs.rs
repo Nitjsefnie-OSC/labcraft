@@ -1,6 +1,6 @@
-//! The keys of the window while a dialog is open in it (ide.md 2, "Dialogs"): they run no command, the dialog keeps its own,
-//! and the command palette still opens over it. Each text expected is written by hand from the command that the key runs
-//! (commands.md 6.7).
+//! The keys of the window while a dialog is open in it (ide.md 2, "Dialogs"): they run no command, but those that open the
+//! command palette over the dialog and the one that aborts the run; the dialog keeps its own keys. Each text expected is
+//! written by hand from the command that the key runs (commands.md 6.7).
 
 use labcraft_ide::agents::{Asks, Question};
 use labcraft_ide::areas::Area;

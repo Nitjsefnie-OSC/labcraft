@@ -1236,8 +1236,9 @@ impl Ide {
             let at = at.map(|at| [at.x, at.y]);
             CommandRef::with_params(keys::PASTE, json!({ "function": function, "text": text, "menu": true, "at": at }))
         });
-        // A dialog in front takes the keys of the window (ide.md 2, "Dialogs"), but the key that opens the command palette over
-        // the dialog. The palette in front gives the window its keys back.
+        // A dialog in front takes the keys of the window (ide.md 2, "Dialogs"), but the keys of the command palette, which opens
+        // over the dialog, and the key of `Abort`: a question comes up by itself, and the run may drive a real instrument. The
+        // palette in front gives the window its keys back.
         let dialog = ctx.memory(|memory| memory.top_modal_layer()).is_some_and(|layer| layer != Palette::layer());
         // A wire by clicks takes Backspace for its last bend; Delete gives it up first, then empties its terminal as the
         // command does (notation 2.7; decision of the owner, 2026-12-17).
@@ -1253,7 +1254,7 @@ impl Ide {
                 ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Delete));
             }
         }
-        let accept = |command: &CommandRef| !dialog || command.id == keys::PALETTE;
+        let accept = |command: &CommandRef| !dialog || matches!(command.id.as_str(), keys::PALETTE | keys::STOP);
         let hits = ctx.input_mut(|input| self.dispatcher.dispatch(input, &self.keymap, &Active { panel, contexts: &[], typing }, &accept));
         // Ctrl+V brings the text of the clipboard with it.
         let commands = hits.into_iter().map(|hit| match hit.pasted {
