@@ -1,0 +1,125 @@
+# OSC: the drawings of a base and of a head compared, and large files timed, on one runner.
+name: OSC drawings and times of 969
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the head'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of the base'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build both
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/after"
+        git fetch -q https://github.com/corail-labs/labcraft '${{ inputs.base_ref }}'
+        git checkout -q '${{ inputs.base_ref }}'
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/before"
+        git checkout -q '${{ inputs.target_ref }}'
+    - name: Draw
+      shell: bash
+      run: |
+        set -uo pipefail
+        cat > "$RUNNER_TEMP/make.py" <<'PY'
+        import os, sys
+        root, big = sys.argv[1:]
+        types = {
+            "Limits.lct": "type Limits = struct { low: f64, on: bool }\n",
+            "Ends.lct": "type Ends = struct { k: i32, n: i32, last_index: i32 }\n",
+            "same.lcf": "fn same(v: [i32]) -> (w: [i32]) {\n    w = v\n}\n",
+        }
+        def program(where, name, signature, lines):
+            os.makedirs(f"{where}/{name}")
+            for file, text in types.items():
+                open(f"{where}/{name}/{file}", "w").write("labcraft 1\n\n" + text)
+            body = "".join(f"    {line}\n" for line in lines)
+            open(f"{where}/{name}/main.lcf", "w").write(f"labcraft 1\n\nuse core\n\nfn main{signature} {{\n{body}}}\n")
+        arm = lambda value: ["y = match on {", "    true => yield " + value, "    false => yield 0.0", "}"]
+        program(root, "yield_field", "(s: Limits, on: bool) -> (y: f64)", arm("s.low"))
+        program(root, "yield_second_name", "(s: Limits, on: bool) -> (y: f64)", ["y = match on {", "    true => {", "        m = s.low", "        yield m", "    }", "    false => yield 0.0", "}"])
+        program(root, "yield_conversion", "(v: f64[V], x: f64[mV], on: bool) -> (y: f64[V])", ["y = match on {", "    true => yield v", "    false => yield x", "}"])
+        program(root, "collect_until", "(s: Limits, xs: [f64]) -> (y: [f64])", ["y = for x in xs {", "    collect s.low", "    until s.on", "}"])
+        program(root, "output_read", "(x: f64[mV]) -> (n: f64[V], y: f64[V])", ["n = core.abs(x)", "y = core.abs(n)"])
+        loop = lambda over: [f"y = for i in {over} {{", "    collect i", "}"]
+        program(root, "range", "(s: Ends) -> (y: [i32])", loop("s.n..s.last_index"))
+        program(root, "range_names", "(s: Ends) -> (y: [i32])", ["a = s.n", "b = s.k"] + loop("a..b"))
+        program(root, "range_same", "(s: Ends) -> (y: [i32])", loop("s.n..s.n"))
+        program(root, "array", "(s: Ends) -> (y: [i32])", ["y = same([s.n, s.last_index])"])
+        program(root, "array_three", "(s: Ends, t: Ends) -> (y: [i32])", ["y = same([s.n, t.last_index, s.k])"])
+        program(root, "yield_array", "(s: Limits, on: bool, z: [f64]) -> (y: [f64])", ["y = match on {", "    true => yield [s.low, s.low]", "    false => yield z", "}"])
+        fields = ["s.n", "s.k", "s.last_index"]
+        for n in (1000, 10000):
+            program(big, f"array_{n}", "(s: Ends) -> (y: [i32])", ["y = same([" + ", ".join(fields[k % 3] for k in range(n)) + "])"])
+            program(big, f"array_plain_{n}", "(s: i32) -> (y: [i32])", ["y = same([" + ", ".join(["s"] * n) + "])"])
+        program(big, "yield_array_10000", "(s: Limits, on: bool, z: [f64]) -> (y: [f64])", ["y = match on {", "    true => yield [" + ", ".join(["s.low"] * 10000) + "]", "    false => yield z", "}"])
+        ranges = [f"r{k:04} = for i in s.n..s.last_index {{\n        collect i\n    }}" for k in range(1500)]
+        program(big, "ranges_1500", "(s: Ends) -> (y: [i32])", ranges + ["y = same(r0000)"])
+        program(big, "arms_1500", "(s: Limits, a: i32) -> (y: f64)", ["y = match a {"] + [f"    {k} => yield s.low" for k in range(1500)] + ["    _ => yield 0.0", "}"])
+        program(big, "output_read_1500", "(x: f64[mV]) -> (n: f64[V], y: f64[V])", ["n = core.abs(x)", "t0000 = core.abs(n)"] + [f"t{k:04} = core.add(n, t{k - 1:04})" for k in range(1, 1500)] + ["y = core.abs(t1499)"])
+        PY
+        python3 "$RUNNER_TEMP/make.py" "$RUNNER_TEMP/small" "$RUNNER_TEMP/big"
+        mkdir -p "$RUNNER_TEMP/out"
+        for name in $(ls "$RUNNER_TEMP/small"); do
+          "$RUNNER_TEMP/after" check "$RUNNER_TEMP/small/$name" > "$RUNNER_TEMP/log" 2>&1 || { echo "CHECK FAILS $name"; cat "$RUNNER_TEMP/log"; }
+          for side in before after; do
+            "$RUNNER_TEMP/$side" diagram --svg --theme light --out "$RUNNER_TEMP/out/$side/small/$name" "$RUNNER_TEMP/small/$name" > /dev/null || echo "DIAGRAM FAILS $side $name"
+          done
+        done
+        for side in before after; do
+          for root in examples libs docs/rfc; do
+            "$RUNNER_TEMP/$side" diagram --svg --out "$RUNNER_TEMP/out/$side/$root" "$root" > "$RUNNER_TEMP/log" 2>&1 || { echo "DIAGRAM FAILS $side $root"; tail -3 "$RUNNER_TEMP/log"; }
+          done
+        done
+        for root in examples libs docs/rfc; do
+          echo "DRAWN $root: $(find "$RUNNER_TEMP/out/after/$root" -name '*.svg' | wc -l)"
+          diff -rq "$RUNNER_TEMP/out/before/$root" "$RUNNER_TEMP/out/after/$root" && echo "SAME $root"
+        done
+        for name in $(ls "$RUNNER_TEMP/big"); do
+          "$RUNNER_TEMP/after" check "$RUNNER_TEMP/big/$name" > "$RUNNER_TEMP/log" 2>&1 || { echo "CHECK FAILS $name"; head -c 400 "$RUNNER_TEMP/log"; }
+          for turn in 1 2 3; do
+            for side in before after; do
+              python3 - "$RUNNER_TEMP/$side" "$RUNNER_TEMP/big/$name" "$RUNNER_TEMP/bigout/$side/$name" "$name $side $turn" <<'PY'
+        import resource, subprocess, sys, time
+        cli, program, out, label = sys.argv[1:]
+        start = time.monotonic()
+        try:
+            run = subprocess.run([cli, "diagram", "--svg", "--out", out, program], capture_output=True, text=True, timeout=240)
+            code, said = run.returncode, (run.stdout + run.stderr).replace("\n", " ")[:160]
+        except subprocess.TimeoutExpired:
+            code, said = "timeout", ""
+        peak = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // 1024
+        print(f"TIME {label}: {time.monotonic() - start:.2f} s, {peak} MiB, exit {code}, {said}")
+        PY
+            done
+          done
+        done
+    - uses: actions/upload-artifact@v4
+      with:
+        name: drawings
+        path: ${{ runner.temp }}/out
