@@ -223,7 +223,7 @@ fn labels_read(statement: &Statement) -> Vec<(Name, NodeInput)> {
 
 /// Which `wire` entries end at an output of the function that has the name of a node too. The wires of the outputs are found once, for
 /// the first entry that needs them, and what a node reads once, for the first entry that asks about that node. What is found for a pair of
-/// names, or for a name and a node, is kept, so that many entries stay near linear.
+/// names, or for a name and a node, is kept, so that many entries stay near linear. [`Namesakes`] walks its nodes apart.
 pub(crate) struct OutputWires<'e> {
     edit: &'e Edit,
     judge: &'e dyn Judge,
@@ -352,7 +352,7 @@ impl<'e> OutputWires<'e> {
         }
     }
 
-    /// Takes `cost`, that of a whole list before it is read, from the budget. False when less is left, and then nothing is.
+    /// Takes `cost`, that of a whole list before it is read, from the budget. When less is left, gives false and leaves 0.
     fn spend(&self, cost: usize) -> bool {
         let left = self.work.get().checked_sub(cost);
         self.work.set(left.unwrap_or_default());
