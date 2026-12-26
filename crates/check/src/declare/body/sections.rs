@@ -69,8 +69,7 @@ pub(in crate::declare) fn only_this_pass(code: Code) -> bool {
 }
 
 /// Judges the sections of one function, or of an `extern`, which has no diagram. `sources`: where the value of each open
-/// wire starts, as pass 5 knows it. `resolved` learns which `wire` entries match no wire or several, or
-/// start at a terminal.
+/// wire starts, as pass 5 knows it. `resolved` learns which `wire` entries name no wire, or several.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn judge_sections<'a>(
     pass: &mut Pass<'a>,
@@ -543,6 +542,12 @@ impl<'a> Sections<'_, 'a> {
         Some(Designated::Open(from, signed_coordinate(at.x, self.names())?, signed_coordinate(at.y, self.names())?))
     }
 
+    /// A `wire` entry that names no wire, or several: said, and kept for the drawing.
+    fn refuse_wire_entry(&mut self, code: Code, message: String, item: &LayoutItem) {
+        self.say(code, message, item.id, Vec::new());
+        self.resolved.refuse_wire(item.id);
+    }
+
     /// What a `wire` entry designates, and the wire that a wire at a place counts as for an entry that does not number it.
     fn wire_entry(
         &mut self,
@@ -557,13 +562,12 @@ impl<'a> Sections<'_, 'a> {
             let terminal = self.entry_text(terminal);
             let message =
                 format!("`wire {start}.{terminal} -> …` names no wire: a wire starts at the name of the value it carries, without a terminal (11)");
-            self.say(Code::Lc5004, message, item.id, Vec::new());
-            self.resolved.refuse_wire(item.id);
+            self.refuse_wire_entry(Code::Lc5004, message, item);
             return None;
         }
         let Some(starts) = wires.starts.get(&(from.node.name, from.node.is_label)) else {
             let message = format!("`wire {start} -> {end}` names no wire: `{start}` is no value and no label of this function (11)");
-            self.say(Code::Lc5004, message, item.id, Vec::new());
+            self.refuse_wire_entry(Code::Lc5004, message, item);
             return None;
         };
         let Some(ends) = wires.ends.get(&(to.node.name, to.node.is_label)) else {
@@ -571,7 +575,7 @@ impl<'a> Sections<'_, 'a> {
                 Some(what) => format!("`wire {start} -> {end}` names no wire: `{end}` is {what} of the function, where no wire ends (11)"),
                 None => format!("`wire {start} -> {end}` names no wire: `{end}` names no node and no output of this function (11)"),
             };
-            self.say(Code::Lc5004, message, item.id, Vec::new());
+            self.refuse_wire_entry(Code::Lc5004, message, item);
             return None;
         };
         if wires.overflow {
@@ -630,7 +634,7 @@ impl<'a> Sections<'_, 'a> {
                 Some(Entry::Name(_)) | None => format!("`wire {start} -> {end}.{input}` names no wire: `{end}` has no input `{input}` (11)"),
                 Some(_) => format!("`wire {start} -> {end}.{input}` names no wire: `{end}` has no input at that place, which counts from 0 (11)"),
             };
-            self.say(Code::Lc5004, message, item.id, Vec::new());
+            self.refuse_wire_entry(Code::Lc5004, message, item);
             return None;
         }
         let end = format!("{end}.{}", self.entry_text(input));
@@ -649,8 +653,7 @@ impl<'a> Sections<'_, 'a> {
             }
             (0, _) => {
                 let message = format!("`wire {start} -> {end}` names no wire: `{start}` does not go to `{end}` (11)");
-                self.say(Code::Lc5006, message, item.id, Vec::new());
-                self.resolved.refuse_wire(item.id);
+                self.refuse_wire_entry(Code::Lc5006, message, item);
                 None
             }
             (count, sample) => {
@@ -665,8 +668,7 @@ impl<'a> Sections<'_, 'a> {
                 // Only when the names tell every wire apart: otherwise naming the input would not settle it.
                 let hint = if inputs.len() == count { format!(": name the input, {}", inputs.join(" or ")) } else { String::new() };
                 let message = format!("`wire {start} -> {end}` is ambiguous: {count} wires join them{hint} (11)");
-                self.say(Code::Lc5006, message, item.id, Vec::new());
-                self.resolved.refuse_wire(item.id);
+                self.refuse_wire_entry(Code::Lc5006, message, item);
                 None
             }
         }

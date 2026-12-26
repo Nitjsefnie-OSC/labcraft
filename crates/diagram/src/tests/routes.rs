@@ -156,7 +156,7 @@ fn an_entry_follows_its_wire_when_two_nodes_and_an_output_have_the_name_of_its_r
 /// each node; two named inputs of one `t`; a value that one `t` reads by its second name `v`; a label that a `t` waits for in its own
 /// body and another in a body inside; an array and the output `t`, neither of which has a name for its input. No wire matches
 /// `s -> t.s`, which has `LC5006` too: what goes to `next s` has no name (spec 11). Nor `w.a -> t.a`, since a wire starts at a value,
-/// without a terminal (`LC5004`).
+/// without a terminal (`LC5004`), nor `w -> t.w`, since a selector has no name.
 #[test]
 fn an_entry_that_no_wire_or_several_match_routes_none() {
     let reads = "w = core.abs(x)\nt = core.add(w, 1)\nyield t";
@@ -177,6 +177,7 @@ fn an_entry_that_no_wire_or_several_match_routes_none() {
         ("f64", [waits, neg], "#go -> t", "LC5006"),
         ("f64", ["t = for v in xs, carry s = x {\n    next s = core.add(s, v)\n}\nyield t", neg], "s -> t.s", "LC5006"),
         ("f64", [reads, neg], "w.a -> t.a", "LC5004"),
+        ("f64", ["w = core.not(c)\nt = match w {\n    true => yield x\n    false => yield 0.0\n}\nyield t", neg], "w -> t.w", "LC5004"),
     ];
     let with_output = "labcraft 1\n\nuse core\n\nfn main(x: f64, c: bool) -> (y: [f64], t: f64) {\n    y = match c {\n        true => {\n            \
                        t = [x, x]\n            yield t\n        }\n        false => {\n            t = core.neg(x)\n            u = [t, t]\n            \
