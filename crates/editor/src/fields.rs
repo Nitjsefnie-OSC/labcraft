@@ -80,8 +80,11 @@ pub(crate) struct Field {
     /// A row of that list wrote its name: the field takes the keyboard back, its cursor after the text.
     refocus: bool,
     /// A dialog came in front of the field, and no widget in front had the keyboard then: only `Save` writes the field until
-    /// it is in front again, when it takes the keyboard back, its cursor where it was.
+    /// it is in front again, when it takes the keyboard back, with its `range`.
     shut_out: bool,
+    /// The cursor and the selection of the field when it last had the keyboard: egui drops the selection of a text edit that
+    /// has no keyboard.
+    range: Option<egui::text::CCursorRange>,
     /// A text shown without its quotes, which the field writes back (#778).
     pub(crate) quotes: bool,
     /// The box of the constant that the field edits in place, when it has one (#778).
@@ -103,6 +106,7 @@ impl Field {
             offers: None,
             refocus: false,
             shut_out: false,
+            range: None,
             quotes: false,
             boxed: None,
         }
@@ -1034,7 +1038,8 @@ enum Did {
 /// The text edit of `field`, of one line or several, `styled`, and what it did: the text written when it lost the
 /// keyboard, or Escape. The first time, it takes the keyboard, all of its text selected (decision of the owner,
 /// 2026-11-17); after a source chosen, the cursor at its end, for `(x)`. It takes no keyboard from a dialog, and the
-/// keyboard lost to a dialog ends no edit; the command palette, whose search takes the keyboard, ends the edit.
+/// keyboard lost to a dialog ends no edit: once the dialog is closed, the cursor and the selection are as they were. The
+/// command palette, whose search takes the keyboard, ends the edit.
 fn text_edit(
     ui: &mut egui::Ui,
     field: &mut Field,
@@ -1055,18 +1060,22 @@ fn text_edit(
     };
     let output = styled(edit.interactive(!field.pending)).show(ui);
     let response = output.response;
+    // egui gives this range only in a frame where the field has the keyboard; in another, that of `output.state` has lost the
+    // selection.
+    field.range = output.cursor_range.or(field.range);
     if front && (!field.focused || field.refocus || field.shut_out) {
         // With its filter at once: the arrows that choose a row, pressed on the next frame, must not move the focus onto
         // the rows, which the text edit locks only from the frame after.
         ui.memory_mut(|memory| memory.request_focus_with_filter(response.id, sources::ARROWS));
-        if !field.focused || field.refocus {
-            let mut state = output.state;
-            let end = egui::text::CCursor::new(field.text.chars().count());
-            let range =
-                if field.refocus { egui::text::CCursorRange::one(end) } else { egui::text::CCursorRange::two(egui::text::CCursor::new(0), end) };
-            state.cursor.set_char_range(Some(range));
-            state.store(ui.ctx(), response.id);
+        let end = egui::text::CCursor::new(field.text.chars().count());
+        if field.refocus {
+            field.range = Some(egui::text::CCursorRange::one(end));
+        } else if !field.focused {
+            field.range = Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), end));
         }
+        let mut state = output.state;
+        state.cursor.set_char_range(field.range);
+        state.store(ui.ctx(), response.id);
         field.focused = true;
         field.refocus = false;
         field.shut_out = false;
