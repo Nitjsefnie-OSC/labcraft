@@ -1043,6 +1043,12 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
         }
     };
     match chosen.as_slice() {
+        // A place names a bound of a range only where a wire or a constant goes in: the wire of each bound is named as its entry of `layout`.
+        [] if matches!(&part, Part::Variadic(param, _) if is_range(edit, &statement, param)) => {
+            let named = to.rsplit_once('.').map_or(to.as_str(), |(bound, _)| bound);
+            let why = format!("no wire is named `{wire}`: the wire of each bound of a range is named by the range, `{from} -> {named}`");
+            Err(EditError::new("edit.unknown", why).of("wire"))
+        }
         [] => Err(no_wire()),
         [(reader, input)] => Ok(Found::Reader { name, label, reader: reader.clone(), input: input.clone(), node: statement_node(&statement) }),
         // The `yield` of several arms: named by `arm` (9.2).
@@ -1250,6 +1256,14 @@ fn clause_name(edit: &Edit, clause: &labcraft_graph::Clause) -> String {
         labcraft_graph::ClauseKind::In(clause) => edit.text(clause.name).to_owned(),
         labcraft_graph::ClauseKind::Carry(carry) => edit.text(carry.name).to_owned(),
     }
+}
+
+/// Whether `clause` names a range that the `for` of `statement` walks.
+fn is_range(edit: &Edit, statement: &Statement, clause: &str) -> bool {
+    let StatementKind::Binding { value: Rhs::For(each), .. } = &statement.kind else { return false };
+    each.clauses
+        .iter()
+        .any(|found| matches!(&found.kind, labcraft_graph::ClauseKind::In(walked) if walked.end.is_some()) && clause_name(edit, found) == clause)
 }
 
 fn is_output(edit: &Edit, function: &Function, name: &str) -> bool {
@@ -1641,16 +1655,32 @@ pub(crate) fn resolve_end(
                 }
                 _ => {}
             }
-            let Part::Name(input) = part else { return Err(unknown("of that name", Vec::new())) };
-            each.clauses
+            let (input, place) = match part {
+                Part::Name(input) => (input, None),
+                Part::Variadic(input, place) => (input, Some(*place)),
+                _ => return Err(unknown("of that name", Vec::new())),
+            };
+            let (index, clause) = each
+                .clauses
                 .iter()
                 .enumerate()
-                .find_map(|(index, clause)| match &clause.kind {
-                    labcraft_graph::ClauseKind::In(clause) if edit.text(clause.name) == input => Some(End::Slot(loc.clone(), Slot::Source(index))),
-                    labcraft_graph::ClauseKind::Carry(carry) if edit.text(carry.name) == input => Some(End::Slot(loc.clone(), Slot::Init(index))),
-                    _ => None,
-                })
-                .ok_or_else(|| unknown("of that name", Vec::new()))
+                .find(|(_, clause)| clause_name(edit, clause) == *input)
+                .ok_or_else(|| unknown("of that name", Vec::new()))?;
+            let slot = match (&clause.kind, place) {
+                (labcraft_graph::ClauseKind::Carry(_), None) => Slot::Init(index),
+                (labcraft_graph::ClauseKind::In(_), None) => Slot::Source(index),
+                // The bounds of a range, by their places (9.2).
+                (labcraft_graph::ClauseKind::In(clause), Some(place)) if clause.end.is_some() => match place {
+                    0 => Slot::Source(index),
+                    1 => Slot::End(index),
+                    _ => {
+                        let bounds = (0..2).map(|place| format!("{}.{input}.{place}", node_name.shown())).collect();
+                        return Err(unknown("of that place: a range has a start, at 0, and an end, at 1", bounds));
+                    }
+                },
+                (_, Some(_)) => return Err(unknown("of that place: in a `for`, only the bounds of a range have one", Vec::new())),
+            };
+            Ok(End::Slot(loc.clone(), slot))
         }
         StatementKind::Binding { value: Rhs::Loop(repeat), .. } => {
             // `n.until` names it too: `until` is a keyword, so no carry bears that name.

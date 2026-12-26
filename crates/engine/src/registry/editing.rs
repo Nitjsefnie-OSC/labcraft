@@ -436,12 +436,12 @@ pub(super) fn catalog() -> Vec<Command> {
             "wire.connect",
             "Connect wire",
             "Wire a value to an input, or to an output of the function",
-            "Wires `from` (a value, `node.output`, or a label for an order wire) to `to` (`node`, `node.input`, `r.0`, `msg.parts.2`, `node.after`, or `output x`). An input that is wired or holds a constant is `wire.occupied` unless `replace`; a value of a type the input does not take is `wire.type_mismatch` unless `accept_mismatch`, which writes it and gives `LC3001`. A wire that closes a cycle is `wire.cycle`; a value the input cannot see is `wire.out_of_scope`. A value wired to an output of the function takes the name of the output, and `renamed` says so. A wire of a type with a unit (`f64[V]`) to `x` of a `core.unitless` that gives no unit writes that unit too (`[V]`); a unit already written stays. `to` names a `yield` by the output of its structure, with `arm`, the patterns of its arm; a `collect` by the output of its loop, an `until` by the loop, and `next x` by `n.next.x`. A wire from inside an arm to outside adds an output to the structure: that arm yields it, the other arms a hole, and `names.output` gives it. A wire from inside a loop to outside needs `through`: each loop it leaves takes the value out as a `last`, a `collect` or a carry of its last value.",
+            "Wires `from` (a value, `node.output`, or a label for an order wire) to `to` (`node`, `node.input`, `r.0`, `msg.parts.2`, `y.i.1` for the end of the range that `i` of `y` walks, `node.after`, or `output x`). An input that is wired or holds a constant is `wire.occupied` unless `replace`; a value of a type the input does not take is `wire.type_mismatch` unless `accept_mismatch`, which writes it and gives `LC3001`. A wire that closes a cycle is `wire.cycle`; a value the input cannot see is `wire.out_of_scope`. A value wired to an output of the function takes the name of the output, and `renamed` says so. A wire of a type with a unit (`f64[V]`) to `x` of a `core.unitless` that gives no unit writes that unit too (`[V]`); a unit already written stays. `to` names a `yield` by the output of its structure, with `arm`, the patterns of its arm; a `collect` by the output of its loop, an `until` by the loop, and `next x` by `n.next.x`. A wire from inside an arm to outside adds an output to the structure: that arm yields it, the other arms a hole, and `names.output` gives it. A wire from inside a loop to outside needs `through`: each loop it leaves takes the value out as a `last`, a `collect` or a carry of its last value.",
             object(
                 &[
                     ("file", string(FILE)),
                     ("from", string("Where the wire starts: `reading`, `dmm.err`, `#beep`.")),
-                    ("to", string("Where it ends: `verdict`, `sq.b`, `r.0`, `msg.parts.2`, `t.after`, `output voltage`.")),
+                    ("to", string("Where it ends: `verdict`, `sq.b`, `r.0`, `msg.parts.2`, `y.i.1`, `t.after`, `output voltage`.")),
                     ("arm", string("The arm of a `yield`, by its patterns: `true`, `_`, `1, 3..=5`.")),
                     ("replace", boolean("Replace what the input holds.", false)),
                     ("accept_mismatch", boolean("Write a wire of the wrong type anyway.", false)),
@@ -841,7 +841,7 @@ pub(super) fn catalog() -> Vec<Command> {
             object(
                 &[
                     ("file", string(FILE)),
-                    ("to", string("The input: `sq.b`, `msg.parts.2`.")),
+                    ("to", string("The input: `sq.b`, `msg.parts.2`, `y.i.1`.")),
                     ("arm", string("The arm of a `yield`, by its patterns: `true`, `_`, `1, 3..=5`.")),
                     ("value", string("The constant, as a file writes it: `240 V`.")),
                     ("replace", boolean("Replace what the input holds.", false)),

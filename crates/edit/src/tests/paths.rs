@@ -450,6 +450,8 @@ fn the_end_of_a_range_in_the_other_commands() {
         (plain("2..x"), Op::InputClearConstant { file: file.clone(), to: end.clone(), arm: None }, Err("params.invalid")),
         (plain("2..x"), Op::InputSetElement { file: file.clone(), to: end.clone(), element: Some("stop".to_owned()) }, Err("params.invalid")),
         (plain("2..x"), Op::InputAddValue { file: file.clone(), to: end.clone(), count: 1 }, Err("params.invalid")),
+        // A range is no variadic parameter either.
+        (plain("2..x"), Op::InputAddValue { file: file.clone(), to: "y.i".to_owned(), count: 1 }, Err("params.invalid")),
         (plain("2..x"), Op::InputRemoveValue { file, to: end }, Err("params.invalid")),
         (plain("2..x"), cut("x -> y.i"), Ok(plain("2..?"))),
         (plain("2..x"), cut("x -> y.i.1"), Err("edit.unknown")),
