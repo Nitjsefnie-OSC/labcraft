@@ -1003,6 +1003,26 @@ fn save_from_the_palette_over_a_question_writes_a_field() {
     assert_eq!(body_of(&text_of(&harness, arms::path())), arms::with_arm("gain => yield 0.0"));
 }
 
+/// A field that a command opens while a question is up stands in front of the question, as a list does, though the canvas is
+/// behind: the field takes the keyboard, and Enter writes it.
+#[test]
+fn a_field_opened_in_front_of_a_question_takes_the_keyboard() {
+    let mut harness = window(&[]);
+    let (on_a, _) = canvas_element(&harness, "a, core.mul");
+    click_at(&mut harness, on_a, Modifiers::NONE);
+    question(&mut harness);
+    steps(&mut harness, 4);
+    harness.state_mut().ide.ask("ide.rename");
+    steps(&mut harness, 4);
+    typed(&mut harness, "volts");
+    assert!(says(&harness, ASKED) && holds(&harness, "volts"), "the question is open, and the field holds what is typed");
+    press(&mut harness, &[Key::Enter]);
+    assert_eq!(
+        body_of(&text_of(&harness, "/p/main.lcf")),
+        MAIN.replace("a = core.mul", "volts = core.mul").replace("core.add(a,", "core.add(volts,")
+    );
+}
+
 /// A window on [`structures::H`], the pointer on its empty canvas.
 fn on_the_empty_canvas() -> Harness<'static, State> {
     let mut harness = structures::on_h();
