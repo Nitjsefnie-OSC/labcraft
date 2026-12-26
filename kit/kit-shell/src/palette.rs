@@ -210,7 +210,7 @@ impl Palette {
         if !self.open {
             return None;
         }
-        // Opened again while a dialog is in front of it, it comes in front, from the next frames on.
+        // Opened again while a dialog is in front of it, it comes in front, from the next frame on.
         if self.focus {
             ctx.move_to_top(Palette::layer());
         }
@@ -235,10 +235,8 @@ impl Palette {
         let field = ui.add(
             egui::TextEdit::singleline(&mut self.query).hint_text("Search a command, or type an id and a JSON object").desired_width(f32::INFINITY),
         );
-        if self.focus {
+        if std::mem::take(&mut self.focus) {
             field.request_focus();
-            // A dialog still in front takes the keyboard away again.
-            self.focus = !in_front(ui);
         }
         if field.changed() {
             self.selected = 0;
