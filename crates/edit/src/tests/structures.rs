@@ -2311,6 +2311,75 @@ fn extracted(judge: &dyn Judge, before: &str, nodes: &[&str], name: &str, new_fi
     crate::extract(&files, FILE, &nodes, name, new_file, judge, &Limits::default()).unwrap_or_else(|error| panic!("{error:?}"))
 }
 
+/// [`Typed`], with `twice`, whose two parameters both have the name `p`: a signature under repair.
+struct WithTwice(Typed);
+
+impl Judge for WithTwice {
+    fn callable(&self, file: &str, call: &str) -> Lookup {
+        if call != "twice" {
+            return self.0.callable(file, call);
+        }
+        let mut found = self.0.callable(file, "g");
+        if let Lookup::Found(callable) = &mut found {
+            callable.inputs.iter_mut().for_each(|input| input.name = "p".to_owned());
+        }
+        found
+    }
+    fn errors(&self, file: &str, text: &str) -> Vec<Diagnostic> {
+        self.0.errors(file, text)
+    }
+    fn value_type(&self, file: &str, text: &str, line: u32, name: &str) -> ValueType {
+        self.0.value_type(file, text, line, name)
+    }
+}
+
+/// Spec 11 and commands.md 9.8: the entry of a value from outside goes to the new function when it names one wire there. A parameter is one
+/// input, whether the call gives it by its name, by its position or, in a call under repair, by both, and so are the values of a variadic
+/// parameter, the places of a variant and those of an array, for an entry that numbers none.
+#[test]
+fn an_entry_reads_the_inputs_of_a_node_of_a_new_function() {
+    let judge = WithTwice(typed(&[("ok", TypeKind::Bool), ("x", TypeKind::Other), ("y", TypeKind::Other)]));
+    let selector = "match ok {\n                true => yield x\n                false => yield 1.0\n            }";
+    let mut wrong = Vec::new();
+    // What gives `d`, the entries that go to the new function, and those that name no wire there, or several.
+    for (node, kept, gone) in [
+        ("core.add(x, a: x)", &["x -> d"][..], &[][..]),
+        ("core.add(x, x)", &[], &["x -> d"]),
+        ("core.add(x, x)", &["x -> d.a", "x -> d.b"], &["x -> d", "x -> d.c"]),
+        ("core.add(x, b: x)", &["x -> d.a", "x -> d.b"], &["x -> d"]),
+        ("core.add(x, c: x)", &["x -> d.a", "x -> d.c"], &["x -> d"]),
+        // `core.abs` has no second parameter, and no entry names what its second argument fills.
+        ("core.abs(x, x)", &["x -> d.x"], &["x -> d"]),
+        ("lib.unknown(x, c: x)", &["x -> d.c"], &["x -> d", "x -> d.0", "x -> d.a"]),
+        ("twice(x, x)", &["x -> d"], &[]),
+        ("string.concat(\"\", x, x)", &["x -> d"], &[]),
+        ("string.concat(\"\", x, x)", &["x -> d", "x -> d.parts.0", "x -> d.parts.1"], &["x -> d.first", "x -> d.parts.2"]),
+        // The parameter alone names its values; beside `x -> d`, that entry would be a second one of their wire (`LC5007`).
+        ("string.concat(\"\", x, x)", &["x -> d.parts"], &[]),
+        ("string.concat(\"\", x, parts: x)", &["x -> d", "x -> d.parts.0"], &["x -> d.parts.1"]),
+        ("Point { x: x, y: x }", &["x -> d.x", "x -> d.y"], &["x -> d", "x -> d.0"]),
+        ("Reading.Value(x, x)", &["x -> d", "x -> d.0", "x -> d.1"], &["x -> d.2", "x -> d.value"]),
+        ("[x, x]", &["x -> d", "x -> d.0", "x -> d.1"], &["x -> d.2"]),
+        ("core.abs(x, after: x)", &["x -> d.after", "x -> d.x"], &["x -> d"]),
+        (selector, &["ok -> d", "ok -> d.0", "x -> d.x"], &["ok -> d.1"]),
+    ] {
+        let mut entries: Vec<&str> = kept.iter().chain(gone).copied().collect();
+        // The order of the entries of a file (spec 5.2): by the value, then by the end.
+        entries.sort_unstable();
+        let layout: String = entries.iter().map(|entry| format!("    wire {entry} via (8, 8)\n")).collect();
+        let before = format!(
+            "use core\n\nfn f(x: f64, ok: bool) -> (y: f64) {{\n    y = match ok {{\n        true => {{\n            d = {node}\n            yield d\n        }}\n        false => yield 0.0\n    }}\n}}\n\nlayout {{\n{layout}}}\n"
+        );
+        let edited = extracted(&judge, &before, &["y"], "made", "made.lcf");
+        let made = edited.texts.get("made.lcf").map(String::as_str).unwrap_or_default();
+        let found: Vec<&str> = made.lines().filter_map(|line| line.strip_prefix("    wire ")?.strip_suffix(" via (8, 8)")).collect();
+        if found != kept {
+            wrong.push((node, entries, found.into_iter().map(str::to_owned).collect::<Vec<_>>()));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 /// Commands.md 9.8: the call takes the name of the node extracted, which `d = x` has too, and so its label; it has one entry
 /// (`LC5007`), and the wire into the node loses its route.
 #[test]

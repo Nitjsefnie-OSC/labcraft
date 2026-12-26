@@ -1235,14 +1235,45 @@ pub(crate) fn input_name(edit: &Edit, judge: &dyn Judge, statement: &Statement, 
     }
 }
 
+/// What an argument of a call fills, where `P` tells a parameter.
+#[derive(Clone, Copy)]
+pub(crate) enum Filled<P> {
+    /// A value of a variant or of a struct, by its place.
+    Place(usize),
+    Parameter(P),
+    /// A value of a variadic parameter, by its place in it.
+    Value(P, usize),
+}
+
+impl<P> Filled<P> {
+    /// What the argument fills, with the parameter that `of` gives in place of this one; none when `of` gives none.
+    pub fn with<Q>(self, of: impl FnOnce(P) -> Option<Q>) -> Option<Filled<Q>> {
+        match self {
+            Filled::Place(place) => Some(Filled::Place(place)),
+            Filled::Parameter(param) => of(param).map(Filled::Parameter),
+            Filled::Value(param, place) => of(param).map(|param| Filled::Value(param, place)),
+        }
+    }
+}
+
+/// What the positional argument of rank `position` fills, with the rank of the parameter among the inputs of the callee, which can be past the
+/// last one. `variadic_at` is the rank of the variadic parameter.
+pub(crate) fn filled_by(kind: Kind, variadic_at: Option<usize>, position: usize) -> Filled<usize> {
+    match (kind, variadic_at) {
+        (Kind::Variant | Kind::Struct, _) => Filled::Place(position),
+        (Kind::Function, Some(at)) if position >= at => Filled::Value(at, position - at),
+        (Kind::Function, _) => Filled::Parameter(position),
+    }
+}
+
 /// The input that the positional argument of rank `position` fills, as [`input_name`] names it. `variadic_at` is the rank of the variadic
 /// parameter among `inputs`.
-pub(crate) fn input_at(kind: Kind, inputs: &[Input], variadic_at: Option<usize>, position: usize) -> Option<String> {
-    match (kind, variadic_at) {
-        (Kind::Variant | Kind::Struct, _) => Some(position.to_string()),
-        (Kind::Function, Some(at)) if position >= at => inputs.get(at).map(|input| format!("{}.{}", input.name, position - at)),
-        (Kind::Function, _) => inputs.get(position).map(|input| input.name.clone()),
-    }
+fn input_at(kind: Kind, inputs: &[Input], variadic_at: Option<usize>, position: usize) -> Option<String> {
+    Some(match filled_by(kind, variadic_at, position).with(|at| inputs.get(at))? {
+        Filled::Place(place) => place.to_string(),
+        Filled::Parameter(input) => input.name.clone(),
+        Filled::Value(input, place) => format!("{}.{place}", input.name),
+    })
 }
 
 fn clause_name(edit: &Edit, clause: &labcraft_graph::Clause) -> String {

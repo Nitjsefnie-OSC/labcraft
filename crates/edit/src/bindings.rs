@@ -18,8 +18,8 @@ use crate::fragment::read_names;
 use crate::model::{Edit, Inputs};
 use crate::places::{Slot, args, operand, slots};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
-use crate::wire::{edit_node_text, input_at, input_name, names_in};
-use crate::{Input, Judge, Kind};
+use crate::wire::{Filled, edit_node_text, filled_by, input_name, names_in};
+use crate::{Callable, Input, Judge, Kind};
 
 /// The work allowed to [`Namesakes`] for one reading of the entries, by place of the file and at least `MIN_WORK`: nodes inside one another, or
 /// many names of one wire, would ask for the square of a file built for it. Two walks of nodes that are not nested take at most half.
@@ -287,14 +287,38 @@ pub(crate) struct OutputWires<'e> {
 struct Callee {
     kind: Kind,
     inputs: Inputs,
+    /// Each of `inputs`, in their order.
+    parameters: Vec<Parameter>,
+}
+
+impl Callee {
+    fn of(edit: &Edit, callable: Callable) -> Callee {
+        let inputs = Inputs::of(callable.inputs);
+        let parameter = |(at, input): (usize, &Input)| match edit.names.find(&input.name) {
+            Some(name) => Parameter::Named(name),
+            // In a signature under repair, two parameters of one name are one input.
+            None => Parameter::Unwritten(inputs.places.get(&input.name).copied().unwrap_or(at)),
+        };
+        let parameters = inputs.list.iter().enumerate().map(parameter).collect();
+        Callee { kind: callable.kind, inputs, parameters }
+    }
+}
+
+/// A parameter of a callee, the same whether an argument fills it by its name or by its position. It does not hold its text, which many
+/// arguments would hold again.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Parameter {
+    Named(Name),
+    /// A parameter whose name the file does not hold, so that no argument and no entry can name it, by its rank in the signature.
+    Unwritten(usize),
 }
 
 /// An argument of a call.
 struct Argument {
     /// Whether it reads no value, whatever value has its name (R-1, R-5).
     no_value: bool,
-    /// The input that it fills, as an entry writes it: `b`, `0`, `parts.2`. None for an `after:`, and when only an unknown callee tells.
-    input: Option<String>,
+    /// The input that it fills. None for an `after:`, and when only an unknown callee tells.
+    input: Option<Filled<Parameter>>,
 }
 
 struct Found {
@@ -516,7 +540,7 @@ impl<'e> OutputWires<'e> {
         let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { return Rc::from([]) };
         let ask = |text: &String| {
             let callable = self.judge.resolved(&self.edit.path, text)?;
-            Some(Rc::new(Callee { kind: callable.kind, inputs: Inputs::of(callable.inputs) }))
+            Some(Rc::new(Callee::of(self.edit, callable)))
         };
         let callee = self.callees.borrow_mut().entry(edit_node_text(self.edit, call)).or_insert_with_key(ask).clone();
         let non_values = callee.as_ref().map(|callee| args_among(self.edit, call, &callee.inputs, Input::takes_no_value)).unwrap_or_default();
@@ -524,10 +548,11 @@ impl<'e> OutputWires<'e> {
         let mut position = 0;
         let argument = |(index, arg): (usize, &Arg)| {
             let input = match arg {
-                Arg::Value { name: Some(name), .. } => Some(self.edit.text(*name).to_owned()),
+                Arg::Value { name: Some(name), .. } => Some(Filled::Parameter(Parameter::Named(*name))),
                 Arg::Value { name: None, .. } => {
                     position += 1;
-                    callee.as_ref().and_then(|callee| input_at(callee.kind, &callee.inputs.list, variadic_at, position - 1))
+                    let rank = position - 1;
+                    callee.as_ref().and_then(|callee| filled_by(callee.kind, variadic_at, rank).with(|at| callee.parameters.get(at).copied()))
                 }
                 Arg::After { .. } => None,
             };
@@ -640,7 +665,7 @@ struct Reached {
 #[derive(Default)]
 struct NamedInputs {
     /// By what an entry writes after the node.
-    by_text: HashMap<String, Matches>,
+    by_terminal: HashMap<Terminal, Matches>,
     /// By the wire that crosses the edge of a structure there: each of its names names that input.
     crossed: HashMap<usize, Matches>,
 }
@@ -804,15 +829,12 @@ impl<'n> Namesakes<'_, '_, 'n> {
     fn all_inputs(&self, ends: &[(usize, usize)]) -> Matches {
         let mut found = Matches::default();
         for &(wire, at) in ends {
-            let input = |read: &WireRead<'_>| match (self.without_a_name(at, read.input), read.input) {
+            let input = |read: &WireRead<'_>| match (self.without_a_name(at, read.input), self.filled(at, read.input)) {
                 (Some(unnamed), _) => (Some(unnamed), None),
-                (None, NodeInput::Slot(Slot::Arg(_))) => match self.written(at, read.input) {
-                    Some(text) => (None, Some(text.rsplit_once('.').map_or_else(|| text.clone(), |(param, _)| param.to_owned()))),
-                    None => (Some(read.input), None),
-                },
-                (None, input) => (Some(input), None),
+                (None, Some(Filled::Parameter(param) | Filled::Value(param, _))) => (None, Some(param)),
+                (None, _) => (Some(read.input), None),
             };
-            let inputs: HashSet<(Option<NodeInput>, Option<String>)> = self.values(wire, at).map(input).collect();
+            let inputs: HashSet<(Option<NodeInput>, Option<Parameter>)> = self.values(wire, at).map(input).collect();
             found.add(inputs.len(), at, wire);
         }
         found
@@ -822,10 +844,7 @@ impl<'n> Namesakes<'_, '_, 'n> {
     fn without_a_name(&self, at: usize, input: NodeInput) -> Option<NodeInput> {
         match input {
             NodeInput::Nameless | NodeInput::Unnamed(_) | NodeInput::Slot(Slot::Value | Slot::Element(_)) => Some(input.unplaced()),
-            NodeInput::Slot(Slot::Arg(_)) => {
-                let numbered = self.written(at, input).is_some_and(|text| Terminal::place_of(&text).is_some());
-                numbered.then_some(NodeInput::Slot(Slot::Arg(0)))
-            }
+            NodeInput::Slot(Slot::Arg(_)) => matches!(self.filled(at, input), Some(Filled::Place(_))).then_some(NodeInput::Slot(Slot::Arg(0))),
             NodeInput::Slot(_) | NodeInput::After | NodeInput::Source(_) | NodeInput::Next(_) | NodeInput::Edge => None,
         }
     }
@@ -833,8 +852,7 @@ impl<'n> Namesakes<'_, '_, 'n> {
     /// None past the budget.
     fn at_input(&self, reached: &Reached, terminal: Terminal) -> Option<Matches> {
         let inputs = reached.inputs.get_or_init(|| self.named_inputs(&reached.ends));
-        let names = &self.outputs.edit.names;
-        let mut found = inputs.by_text.get(&terminal.text(names)).copied().unwrap_or_default();
+        let mut found = inputs.by_terminal.get(&terminal).copied().unwrap_or_default();
         if let Some(wires) = terminal.name().and_then(|name| self.outputs.found().named.get(&name)) {
             // Through the shorter list, as in `OutputWires::ends_at`, and once for each entry.
             if !self.outputs.spend(wires.len().min(inputs.crossed.len())) {
@@ -853,17 +871,17 @@ impl<'n> Namesakes<'_, '_, 'n> {
     fn named_inputs(&self, ends: &[(usize, usize)]) -> NamedInputs {
         let mut found = NamedInputs::default();
         for &(wire, at) in ends {
-            let mut texts: HashSet<String> = HashSet::new();
+            let mut terminals: HashSet<Terminal> = HashSet::new();
             let mut crosses = false;
             for read in self.values(wire, at) {
                 crosses |= read.input == NodeInput::Edge;
-                let Some(text) = self.written(at, read.input) else { continue };
+                let Some(terminal) = self.written(at, read.input) else { continue };
                 // The parameter alone names a value of a variadic one too.
-                texts.extend(text.rsplit_once('.').map(|(param, _)| param.to_owned()));
-                texts.insert(text);
+                terminals.extend(terminal.param().map(Terminal::Name));
+                terminals.insert(terminal);
             }
-            for text in texts {
-                found.by_text.entry(text).or_default().add(1, at, wire);
+            for terminal in terminals {
+                found.by_terminal.entry(terminal).or_default().add(1, at, wire);
             }
             if crosses {
                 found.crossed.entry(wire).or_default().add(1, at, wire);
@@ -872,15 +890,36 @@ impl<'n> Namesakes<'_, '_, 'n> {
         found
     }
 
-    /// The input `input` of the node `at`, as an entry writes it after the node.
-    fn written(&self, at: usize, input: NodeInput) -> Option<String> {
+    /// What the input `input` of the node `at` is among those of its callee; none when `input` is not that of an argument.
+    fn filled(&self, at: usize, input: NodeInput) -> Option<Filled<Parameter>> {
         let line = self.lines.get(at).copied().flatten()?;
         match input {
-            NodeInput::Slot(Slot::Arg(index)) => self.outputs.arguments(line).get(index)?.input.clone(),
-            NodeInput::Slot(slot) => input_name(self.outputs.edit, self.outputs.judge, line, slot),
-            NodeInput::After => Some("after".to_owned()),
-            NodeInput::Source(name) | NodeInput::Next(name) => Some(self.outputs.edit.text(name).to_owned()),
-            NodeInput::Unnamed(None) => Some("0".to_owned()),
+            NodeInput::Slot(Slot::Arg(index)) => self.outputs.arguments(line).get(index)?.input,
+            _ => None,
+        }
+    }
+
+    /// The input `input` of the node `at`, as an entry writes it after the node. None also for an input whose name the file does not hold: no
+    /// entry names it.
+    fn written(&self, at: usize, input: NodeInput) -> Option<Terminal> {
+        let names = &self.outputs.edit.names;
+        // As `Terminal::place_of` holds a place past a `u32`.
+        let numbered = |place: usize| u32::try_from(place).unwrap_or(u32::MAX);
+        match input {
+            NodeInput::Slot(Slot::Arg(_)) => match self.filled(at, input)? {
+                Filled::Place(place) => Some(Terminal::Place(numbered(place))),
+                Filled::Parameter(Parameter::Named(name)) => Some(Terminal::Name(name)),
+                Filled::Value(Parameter::Named(param), place) => Some(Terminal::Value { param, place: numbered(place) }),
+                Filled::Parameter(Parameter::Unwritten(_)) | Filled::Value(Parameter::Unwritten(_), _) => None,
+            },
+            NodeInput::Slot(slot) => {
+                let line = self.lines.get(at).copied().flatten()?;
+                let text = input_name(self.outputs.edit, self.outputs.judge, line, slot)?;
+                Terminal::place_of(&text).map(Terminal::Place).or_else(|| names.find(&text).map(Terminal::Name))
+            }
+            NodeInput::After => names.find("after").map(Terminal::Name),
+            NodeInput::Source(name) | NodeInput::Next(name) => Some(Terminal::Name(name)),
+            NodeInput::Unnamed(None) => Some(Terminal::Place(0)),
             NodeInput::Nameless | NodeInput::Unnamed(Some(_)) | NodeInput::Edge => None,
         }
     }
