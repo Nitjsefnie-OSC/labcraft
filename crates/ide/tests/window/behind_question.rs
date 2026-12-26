@@ -110,13 +110,14 @@ fn an_element_of_the_panel_is_not_renamed() {
     assert_not_written(harness, "volts", &[("/p/panelled.lcf", Some(PANELLED))]);
 }
 
-/// The view `Panel` of a tab while a run of [`LIVE`] goes on, with a control `gain` beside. The operator window, a window of the
-/// system of its own, has its own keyboard.
+/// The view `Panel` of a tab while a run of [`LIVE`] goes on, with `control` beside, in a project that has the type `Mode`. The
+/// operator window, a window of the system of its own, has its own keyboard.
 #[expect(clippy::disallowed_methods, reason = "a native test, never built for WASM, where the clock traps")]
-fn running() -> Harness<'static, State> {
+fn running_with(control: &str) -> Harness<'static, State> {
     let stop = "    control stop: button\n";
-    let text = LIVE.replace(stop, &format!("    control gain: numeric(default: 1.0)\n{stop}"));
-    let mut harness = harness(fake_on(&[("/p/live.lcf", &text)], Arc::new(Real(std::time::Instant::now()))));
+    let text = LIVE.replace(stop, &format!("    control {control}\n{stop}"));
+    let mode = "labcraft 1\n\ntype Mode = enum { Slow, Fast }\n";
+    let mut harness = harness(fake_on(&[("/p/live.lcf", &text), ("/p/Mode.lct", mode)], Arc::new(Real(std::time::Instant::now()))));
     let host = &harness.state().host;
     host.send("view.show_function", json!({ "function": "live" })).take().unwrap().unwrap();
     host.send("view.set_view", json!({ "function": "live", "view": "panel" })).take().unwrap().unwrap();
@@ -133,6 +134,11 @@ fn running() -> Harness<'static, State> {
     }
     assert!(counts, "CONTROL: the panel shows the values of the run");
     harness
+}
+
+/// [`running_with`] a `numeric`, `gain`.
+fn running() -> Harness<'static, State> {
+    running_with("gain: numeric(default: 1.0)")
 }
 
 /// [`running`], `5` typed in `gain` and not entered.
@@ -304,7 +310,8 @@ fn the_arrows_behind_a_question_choose_no_row_of_the_palette() {
     question_comes(&mut harness, &[]);
     press(&mut harness, &[Key::ArrowDown]);
     close_question(&mut harness);
-    assert!(palette_open(&harness), "CONTROL: the palette is open");
+    // Not `palette_open`, which knows the search by its placeholder: only an empty field has one.
+    assert!(holds(&harness, "view.toggle_area"), "CONTROL: the palette is open, with what was typed");
     press(&mut harness, &[Key::Enter]);
     assert!(folded(&harness).is_empty(), "Down behind the question chose another row");
     assert!(with_role(&harness, "Back", Role::Button).is_some(), "the form of the first row");
@@ -336,12 +343,9 @@ fn the_palette_over_a_question_runs_its_row() {
     assert_eq!(text_of(&harness, "/p/main.lcf"), MAIN.replace("core.add(a, 1.0)", "core.add(a, 2.0)"));
 }
 
-/// The list of types that an insertion waits for: a click elsewhere, with no question, inserts the node without its type
-/// (notation 2.6).
-#[test]
-fn the_answer_to_a_question_inserts_no_node_that_waits_for_its_type() {
+/// The list of types that the insertion of a `notifier.new` waits for, `f64` typed in it, and what it covers.
+fn waiting_for_a_type() -> (Harness<'static, State>, egui::Rect) {
     let mut harness = harness(fake());
-    let files: Files<'_> = &[("/p/main.lcf", Some(MAIN))];
     steps(&mut harness, 4);
     locked::quick(&mut harness, "notifier.new");
     harness.key_press(Key::Enter);
@@ -349,12 +353,38 @@ fn the_answer_to_a_question_inserts_no_node_that_waits_for_its_type() {
     typed(&mut harness, "f64");
     let title = harness.query_all_by_label_contains("The type of notifier.new").next().expect("CONTROL: the list of types is open").rect();
     assert!(holds(&harness, "f64"), "CONTROL: the field of the list holds what is typed");
+    // The list is 260 wide, and its rows at most 280 high under its title and its field: more than it takes.
+    (harness, egui::Rect::from_min_size(title.min - egui::vec2(20.0, 20.0), egui::vec2(320.0, 420.0)))
+}
+
+/// A click elsewhere, with no question, inserts the node without its type (notation 2.6).
+#[test]
+fn the_answer_to_a_question_inserts_no_node_that_waits_for_its_type() {
+    let (mut harness, list) = waiting_for_a_type();
+    let files: Files<'_> = &[("/p/main.lcf", Some(MAIN))];
     question_comes(&mut harness, files);
     assert_files(&harness, files, "CONTROL: nothing is written before the click");
-    // The list is 260 wide, and its rows at most 280 high under its title and its field: more than it takes.
-    let list = egui::Rect::from_min_size(title.min - egui::vec2(20.0, 20.0), egui::vec2(320.0, 420.0));
     answer(&mut harness, list);
     assert_files(&harness, files, "DEFECT: the click that answers the question inserted the node");
+    assert!(holds(&harness, "f64") && says(&harness, "The type of notifier.new"), "the list is open, with what was typed");
+}
+
+/// The palette opened over what covers `covered`, and a click on a row of it, which folds the left area.
+fn click_in_the_palette(harness: &mut Harness<'static, State>, covered: egui::Rect) {
+    press(harness, &[Key::F1]);
+    typed(harness, "view.toggle_area");
+    let row = menu_row(harness, "Left area").expect("CONTROL: the row of the left area, under the top bar");
+    assert!(!covered.contains(row), "CONTROL: the row is clear of what is open behind the palette");
+    click_at(harness, row, Modifiers::NONE);
+    assert_eq!(folded(harness), [labcraft_ide::areas::Area::Left], "CONTROL: the click ran the row");
+}
+
+/// The palette is in front as a dialog is: a click in it is not a click elsewhere for the list of types.
+#[test]
+fn a_click_in_the_palette_inserts_no_node_that_waits_for_its_type() {
+    let (mut harness, list) = waiting_for_a_type();
+    click_in_the_palette(&mut harness, list);
+    assert_files(&harness, &[("/p/main.lcf", Some(MAIN))], "the click in the palette inserted the node");
     assert!(holds(&harness, "f64") && says(&harness, "The type of notifier.new"), "the list is open, with what was typed");
 }
 
@@ -396,6 +426,14 @@ fn the_answer_to_a_question_writes_no_colour() {
     done_writes_the_colour(harness);
 }
 
+/// Nor is it one for the picker.
+#[test]
+fn a_click_in_the_palette_writes_no_colour() {
+    let (mut harness, picker) = picking_a_colour();
+    click_in_the_palette(&mut harness, picker);
+    done_writes_the_colour(harness);
+}
+
 /// Escape behind the question, which this question does not take, is not the picker's.
 #[test]
 fn escape_behind_a_question_leaves_the_picker_open() {
@@ -405,6 +443,77 @@ fn escape_behind_a_question_leaves_the_picker_open() {
     assert!(says(&harness, ASKED), "CONTROL: the question is open after Escape");
     close_question(&mut harness);
     done_writes_the_colour(harness);
+}
+
+/// The list of the `dropdown` `mode` is open.
+fn mode_open(harness: &Harness<'_, State>) -> bool {
+    use egui_kittest::kittest::NodeT as _;
+    harness.query_all_by_label("mode").any(|node| node.accesskit_node().data().is_expanded() == Some(true))
+}
+
+/// What is open out of the canvas and writes nothing when it closes: the uses of a member of a type, the menu of the agents, the
+/// list of a `dropdown` during a run. Neither a click behind the question, nor Escape, nor Tab, which goes to a button of the
+/// question, closes it; once the question is closed, a click elsewhere does.
+#[test]
+fn a_list_out_of_the_canvas_stays_open_behind_a_question() {
+    type Open = (&'static str, fn() -> Harness<'static, State>, fn(&Harness<'_, State>) -> bool);
+    let lists: [Open; 3] = [
+        (
+            "the uses of a member",
+            || {
+                let mut harness = type_shown();
+                harness.get_by_label_contains("Used of low").click();
+                steps(&mut harness, 3);
+                harness
+            },
+            |harness| says(harness, "The uses of low"),
+        ),
+        (
+            "the menu of the agents",
+            || {
+                let mut harness = harness(fake());
+                harness.get_by_label("No agent").click();
+                steps(&mut harness, 3);
+                harness
+            },
+            |harness| says(harness, "AI settings"),
+        ),
+        (
+            "the list of a dropdown",
+            || {
+                let mut harness = running_with("mode: dropdown(default: Mode.Slow)");
+                let mode = element_rect(&harness, "mode");
+                click(&mut harness, mode.center());
+                harness
+            },
+            mode_open,
+        ),
+    ];
+    // On the bar at the bottom of the window, which the question covers, and where no list is.
+    let elsewhere = |harness: &mut Harness<'static, State>| click_at(harness, egui::pos2(640.0, 795.0), Modifiers::NONE);
+    let mut wrong = Vec::new();
+    for (name, open, is_open) in lists {
+        for key in [None, Some(Key::Escape), Some(Key::Tab)] {
+            let mut harness = open();
+            assert!(is_open(&harness), "CONTROL, {name}: open");
+            question(&mut harness);
+            steps(&mut harness, 4);
+            match key {
+                Some(key) => press(&mut harness, &[key]),
+                None => elsewhere(&mut harness),
+            }
+            assert!(says(&harness, ASKED), "CONTROL, {name}: the question is open");
+            if !is_open(&harness) {
+                wrong.push(format!("{name}: closed by {key:?}, none for a click"));
+                continue;
+            }
+            close_question(&mut harness);
+            assert!(is_open(&harness), "{name}: open once the question is closed");
+            elsewhere(&mut harness);
+            assert!(!is_open(&harness), "{name}: a click elsewhere closes it");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The files that a field writes, each with its text; none for a file that is not there.
@@ -677,6 +786,37 @@ fn a_field_out_of_the_canvas_goes_on_once_a_question_is_closed() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The question goes away while another window has the focus, as when the user answers its agent in a terminal: the field waits for
+/// the focus of the window with its text and its selection, and nothing is written meanwhile.
+#[test]
+fn a_field_out_of_the_canvas_waits_for_the_focus_of_the_window() {
+    let mut wrong = Vec::new();
+    for field in outside() {
+        let mut harness = field.with_text();
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+        steps(&mut harness, 2);
+        let files = field.files(&harness);
+        question(&mut harness);
+        steps(&mut harness, 4);
+        assert!(says(&harness, ASKED), "CONTROL, {}: the question is open", field.name);
+        harness.input_mut().focused = false;
+        steps(&mut harness, 2);
+        close_question(&mut harness);
+        steps(&mut harness, 3);
+        if field.files(&harness) != files || sent(&harness, field.command) != 0 {
+            wrong.push(format!("{}: written with no key", field.name));
+            continue;
+        }
+        harness.input_mut().focused = true;
+        steps(&mut harness, 3);
+        typed(&mut harness, field.over);
+        (field.end)(&mut harness);
+        steps(&mut harness, 4);
+        wrong.extend(field.wrong(&harness, &field.typed_over()));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A field just opened has all of its text selected, or none: what is typed once a question is closed replaces it.
 #[test]
 fn a_field_out_of_the_canvas_just_opened_is_typed_over_once_a_question_is_closed() {
@@ -794,6 +934,23 @@ fn a_name_refused_under_the_palette_leaves_it_the_keyboard() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The command palette over the name of a new type ends it, as Enter does, and the field of the definition opens under the
+/// palette: it leaves the search the keyboard, and has it once the palette is closed.
+#[test]
+fn a_definition_opened_under_the_palette_leaves_it_the_keyboard() {
+    let mut harness = new_in_project("New type");
+    typed(&mut harness, "Plan");
+    press(&mut harness, &[Key::F1]);
+    steps(&mut harness, 4);
+    assert!(says(&harness, "type Plan ="), "CONTROL: the definition is open");
+    assert!(palette_field(&harness).is_focused(), "the search has the keyboard");
+    press(&mut harness, &[Key::Escape]);
+    typed(&mut harness, "i8");
+    ctrl_enter(&mut harness);
+    steps(&mut harness, 4);
+    assert_eq!(file(&harness, "/p/Plan.lct").as_deref(), Some("labcraft 1\n\ntype Plan = i8\n"));
 }
 
 /// The command palette over a field takes the keyboard for its search, which writes the field, as a click elsewhere does; the
