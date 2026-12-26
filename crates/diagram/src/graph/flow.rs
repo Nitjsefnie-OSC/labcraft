@@ -704,7 +704,7 @@ impl<'a> Builder<'a> {
         for (read, name) in reads {
             if let Some(Start { from, family, way, .. }) = self.source(graph, flow, body, read, counts, max_terminals)? {
                 let by_output = self.reads_an_output(flow, read);
-                let way = self.way(&way, &name, read);
+                let way = self.way(&way, &name, read).filter(|_| !matches!(to, End::Right(_)));
                 push(graph, body, Wire { from, to, family, name, read: Some(read), way, by_output });
             }
         }
