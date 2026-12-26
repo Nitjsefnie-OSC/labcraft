@@ -4011,6 +4011,48 @@ fn a_function_made_of_nodes_drops_the_size_of_an_array_that_a_wire_reaches() {
     assert!(made.contains("[one, 2.0]") && made.contains("node k at (") && !made.contains("size"), "{made}");
 }
 
+/// The inputs of a new function are "in the order of the text where the nodes first read" them (commands.md 9.8): `ok`, then `x`, which a
+/// line of the arm reads, then `k`, which the `yield` after that line reads, or a line after the `match`.
+#[test]
+fn the_inputs_of_a_function_made_of_nodes_are_in_the_order_of_the_text() {
+    let yielded = "    y, z = match ok {\n        true => {\n            a = core.abs(x)\n            yield (a, k)\n        }\n        false => yield (0.0, 0.0)\n    }\n";
+    let after = "    y = match ok {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield 0.0\n    }\n    z = core.neg(k)\n";
+    let mut wrong = Vec::new();
+    for (case, lines, nodes) in [("read by a `yield`", yielded, &["y"][..]), ("read after the structure", after, &["y", "z"])] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", format!("labcraft 1\n\nuse core\n\nfn h(ok: bool, k: f64, x: f64) -> (y: f64, z: f64) {{\n{lines}}}\n"));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{case}: {report}");
+        ok(&mut session, "function.extract", json!({ "file": "h.lcf", "nodes": nodes, "name": "made" }));
+        let (caller, made) = (text(&memory, "/p/h.lcf"), text(&memory, "/p/made.lcf"));
+        if !caller.contains("    y, z = made(ok, x, k)\n") || !made.contains("fn made(ok: bool, x: f64, k: f64) -> (y: f64, z: f64) {\n") {
+            wrong.push(format!("=== {case}\n{caller}\n{made}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A name that is both an input and an output reads the input (spec R-2), so a copy of the node that reads `v` and of the line that binds
+/// the output `v` reads a value from outside: that input "is left out, or gets a hole" (commands.md 6.7, 9.1). The text of a copy has no
+/// input, so a `v` left there would read the line.
+#[test]
+fn a_copy_takes_out_the_input_that_has_the_name_of_an_output_copied_too() {
+    let mut wrong = Vec::new();
+    for (reads, taken_out) in [("core.neg(v)", "core.neg()"), ("core.mul(v, 2.0)", "core.mul(?, 2.0)")] {
+        let lines = |a: &str| format!("    a = {a}\n    b = core.abs(1.0)\n    v = core.add(b, 1)\n}}\n");
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", format!("labcraft 1\n\nuse core\n\nfn h(v: f64) -> (v: f64) {{\n{}", lines(reads)));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{reads}: {report}");
+        let result = ok(&mut session, "fragment.copy", json!({ "file": "h.lcf", "nodes": ["a", "b", "v"] }));
+        let copied = result["text"].as_str().unwrap_or_default();
+        if !copied.starts_with(&format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}", lines(taken_out))) {
+            wrong.push(format!("=== {reads}\n{copied}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
