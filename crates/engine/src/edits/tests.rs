@@ -2156,8 +2156,8 @@ fn a_name_that_the_nodes_hide_is_an_input_where_it_is_read_outside_what_hides_it
 }
 
 /// Commands.md 9.8, "The error chain": only what reads the error that enters reads `err`, not what reads a value that has its name in an arm
-/// (R-3), and the line `err = e2` comes only when a node reads the error that leaves, not a notifier of a loop that has its name. `renamed`
-/// lists what took another name.
+/// (R-3), and the line `err = e2` comes only when a node reads the error that leaves, not a notifier of a loop that has its name. An `after:`
+/// reads an error too, the one that enters or the one that leaves, alone or beside another node. `renamed` lists what took another name.
 #[test]
 fn the_errors_of_a_function_made_of_nodes_leave_the_values_of_their_names() {
     let in_an_arm = |a: &str, done: &str| {
@@ -2189,6 +2189,36 @@ fn the_errors_of_a_function_made_of_nodes_leave_the_values_of_their_names() {
             "made(err: error = none) -> (err: error)",
             format!("    #first: err = time.wait(1 ms, err: err)\n{waits}"),
             json!([{ "file": "made.lcf", "from": "e2", "to": "err" }, { "file": "made.lcf", "from": "e1", "to": "err" }]),
+        ),
+        (
+            "use core\nuse time",
+            "h(e: error, x: f64) -> (done: error, y: f64)",
+            "    done = time.wait(1 ms, err: e)\n    y = core.abs(x, after: e)\n".to_owned(),
+            json!(["done", "y"]),
+            "    y, done = made(x, err: e)\n".to_owned(),
+            "made(x: f64, err: error = none) -> (y: f64, err: error)",
+            "    err = time.wait(1 ms, err: err)\n    y = core.abs(x, after: err)\n".to_owned(),
+            json!([{ "file": "made.lcf", "from": "done", "to": "err" }, { "file": "made.lcf", "from": "e", "to": "err" }]),
+        ),
+        (
+            "use core\nuse time",
+            "h(e: error, x: f64) -> (err: error, y: f64)",
+            "    err = time.wait(1 ms, err: e)\n    y = core.abs(x, after: err)\n    z = time.wait(2 ms, err: err)\n".to_owned(),
+            json!(["err", "y", "z"]),
+            "    y, err = made(x, err: e)\n".to_owned(),
+            "made(x: f64, err: error = none) -> (y: f64, err: error)",
+            "    err2 = time.wait(1 ms, err: err)\n    y = core.abs(x, after: err2)\n    z = time.wait(2 ms, err: err2)\n    err = err2\n".to_owned(),
+            json!([{ "file": "made.lcf", "from": "err", "to": "err2" }, { "file": "made.lcf", "from": "e", "to": "err" }]),
+        ),
+        (
+            "use core\nuse time",
+            "h(e: error, x: f64) -> (err: error, y: f64)",
+            "    err = time.wait(1 ms, err: e)\n    y = core.abs(x, after: err)\n".to_owned(),
+            json!(["err", "y"]),
+            "    y, err = made(x, err: e)\n".to_owned(),
+            "made(x: f64, err: error = none) -> (y: f64, err: error)",
+            "    err2 = time.wait(1 ms, err: err)\n    y = core.abs(x, after: err2)\n    err = err2\n".to_owned(),
+            json!([{ "file": "made.lcf", "from": "err", "to": "err2" }, { "file": "made.lcf", "from": "e", "to": "err" }]),
         ),
     ] {
         let (mut session, memory) = session();

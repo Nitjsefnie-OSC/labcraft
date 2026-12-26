@@ -2416,8 +2416,33 @@ fn the_routes_of_many_arms_go_to_a_new_function() {
     assert_eq!((routes(FILE), routes("take.lcf")), (0, 2 * arms));
 }
 
+/// Many lines `a = v` give one wire as many names, and each element of `d` reads that wire (spec 11). The reads of a wire are paid from the
+/// budget of the entries for each name, before they are walked: a few names leave enough for `z -> d.0`, which names no wire and goes, and
+/// many leave nothing, so that the entry stays. The entry of each other name goes to the new function both times.
+#[test]
+fn the_names_of_one_wire_are_paid_from_the_budget_of_the_entries() {
+    let judge = Drawn(typed(&[("v", TypeKind::Other)]));
+    let routes_of = |names: usize| {
+        let lines: String = (0..names).map(|at| format!("    a{at:04} = v\n")).collect();
+        let wires: String = (0..names).map(|at| format!("    wire a{at:04} -> d.{at} via (8, 8)\n")).collect();
+        let array = vec!["v"; names].join(", ");
+        let before = format!(
+            "use core\n\nfn f(v: f64) -> (y: f64) {{\n{lines}    d = [{array}]\n    y = core.abs(v)\n    z = core.abs(v)\n}}\n\nlayout {{\n    \
+             node d at (200, 80)\n    node z at (40, 80)\n{wires}    wire z -> d.0 via (8, 8)\n}}\n"
+        );
+        let mut nodes: Vec<String> = (0..names).map(|at| format!("a{at:04}")).collect();
+        nodes.extend(["d".to_owned(), "z".to_owned()]);
+        let nodes: Vec<&str> = nodes.iter().map(String::as_str).collect();
+        let edited = extracted(&judge, &before, &nodes, "take", "take.lcf");
+        let made = edited.texts.get("take.lcf").map(String::as_str).unwrap_or_default();
+        let count = |start: &str| made.lines().filter(|line| line.starts_with(start)).count();
+        (count("    wire a"), count("    wire z"))
+    };
+    assert_eq!([routes_of(8), routes_of(800)], [(8, 0), (800, 1)]);
+}
+
 /// The value `x` crosses each of many loops, one in the other, to the calls of the innermost: past the budget of the entries, each route
-/// inside the outermost loop still goes to the new function.
+/// inside the outermost loop still goes to the new function. This test guards against a timeout, and asserts no bound on the cost.
 #[test]
 fn the_routes_across_deep_loops_go_to_a_new_function() {
     let (loops, calls) = (200, 500);
