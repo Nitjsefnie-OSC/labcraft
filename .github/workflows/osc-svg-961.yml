@@ -70,10 +70,16 @@ jobs:
         }
         LCF
         cargo build --locked -p labcraft-cli
-        ./target/debug/labcraft-cli check "$RUNNER_TEMP/p"
-        ./target/debug/labcraft-cli diagram --svg --theme light --out "$RUNNER_TEMP/out" "$RUNNER_TEMP/p" two
-        cat "$RUNNER_TEMP/out/two.svg"
+        # The program of the issue; the same with its point between the two nodes; and its reader renamed, which `main` routes already.
+        mkdir -p "$RUNNER_TEMP/q/issue" "$RUNNER_TEMP/q/between" "$RUNNER_TEMP/q/renamed"
+        cp "$RUNNER_TEMP/p/two.lcf" "$RUNNER_TEMP/q/issue/two.lcf"
+        sed 's/via (160, 24)/via (80, 24)/' "$RUNNER_TEMP/p/two.lcf" > "$RUNNER_TEMP/q/between/two.lcf"
+        sed -e 's/t = core.add(w, 1)/d = core.add(w, 1)/' -e '/core.add/{n;s/yield t/yield d/}' -e 's/w -> t.a/w -> d.a/' "$RUNNER_TEMP/p/two.lcf" > "$RUNNER_TEMP/q/renamed/two.lcf"
+        for name in issue between renamed; do
+          ./target/debug/labcraft-cli check "$RUNNER_TEMP/q/$name"
+          ./target/debug/labcraft-cli diagram --svg --theme light --out "$RUNNER_TEMP/out/$name" "$RUNNER_TEMP/q/$name" two
+        done
     - uses: actions/upload-artifact@v4
       with:
         name: ${{ matrix.side }}
-        path: ${{ runner.temp }}/out/two.svg
+        path: ${{ runner.temp }}/out
