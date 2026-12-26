@@ -785,7 +785,8 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
 /// Takes out of `items` the entries that have no wire in the function of `clip` as it is written. A copy asks only of the unsure ones, whose
 /// wire can have lost its reader or its start there. In a new function, whose outputs are other ones, another entry can lose its wire too, or
 /// a value can go to the output that has the name of its node; an unsure entry stays only when it names one wire (`LC5006`), and of two
-/// entries of one wire (`LC5007`) one goes. An entry past the budget of [`Namesakes`] stays.
+/// entries of one wire (`LC5007`) one goes. A sure entry that names several wires, or none, stays when a wire of its value reaches the node,
+/// and no other entry goes because of it. An entry past the budget of [`Namesakes`] stays.
 pub(crate) fn settle_routes(clip: &Edit, judge: &dyn Judge, items: &mut Vec<Kept>, becomes: Becomes) -> Result<(), EditError> {
     let is_asked = |kept: &&Kept| (kept.unsure || becomes == Becomes::Function) && matches!(kept.item.kind, LayoutKind::Wire { .. });
     let asked: HashSet<Id> = items.iter().filter(is_asked).filter_map(|kept| kept.node).collect();
@@ -813,16 +814,19 @@ pub(crate) fn settle_routes(clip: &Edit, judge: &dyn Judge, items: &mut Vec<Kept
                 continue;
             }
             let Some(found) = left.designated(from, to, loc) else { continue };
-            let is_its_own = || !kept.renamed || outputs.wire_read(from.node.name, &loc.body) == Some(found.wire);
+            let is_its_own = |wire: usize| !kept.renamed || outputs.wire_read(from.node.name, &loc.body) == Some(wire);
             let fits = if outputs.takes(from, to, Some(loc)) {
                 // The terminal of the output has no name, like the end of a `yield`: when the wire reaches such an end of the node too, the
                 // entry could mean either.
                 loc.body.is_empty() && found.unnamed == 0
             } else {
-                // A line `err = err2` gives the wire of `err2` the name of the input `err` too: the one wire that matches can be that one, and
-                // the route would go to it.
-                let is_one = !unsure || (found.count == 1 && is_its_own());
-                is_one && found.reaches && named.insert((*id, found.wire, found.input))
+                found.reaches
+                    && match found.wire {
+                        // A line `err = err2` gives the wire of `err2` the name of the input `err` too: the one wire that matches can be that
+                        // one, and the route would go to it.
+                        Some(wire) => (!unsure || is_its_own(wire)) && named.insert((*id, wire, found.input)),
+                        None => !unsure,
+                    }
             };
             if !fits {
                 gone.insert(kept.item.id);

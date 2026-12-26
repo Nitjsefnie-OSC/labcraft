@@ -649,9 +649,10 @@ struct NamedInputs {
 pub(crate) struct Designated {
     /// The entry designates a wire when it matches one, and none when it matches none or several (`LC5004`, `LC5006`).
     pub count: usize,
-    /// The last wire that matches, as [`OutputWires::wire_read`] gives it, and the input that the entry has to name beside it: two entries
-    /// that have both the same designate one wire (`LC5007`).
-    pub wire: usize,
+    /// The wire that the entry designates, as [`OutputWires::wire_read`] gives it; none when `count` is not 1.
+    pub wire: Option<usize>,
+    /// The input that the entry has to name beside its wire: two entries that have the same `wire` and the same `input` designate one wire
+    /// (`LC5007`).
     pub input: Option<Terminal>,
     /// How many inputs without a name the wires of its start reach, whatever input it names.
     pub unnamed: usize,
@@ -722,7 +723,9 @@ impl<'n> Namesakes<'_, '_, 'n> {
         };
         // The name of the only input adds nothing.
         let input = to.terminal.filter(|terminal| all.count > 1 || terminal.name().is_none());
-        Some(Designated { count: matched.count, wire: matched.wire, input, unnamed: unnamed.count, reaches: !reached.ends.is_empty() })
+        // Of several wires, the last one depends on the order of a set, and `Matches` names a wire even when none matches.
+        let wire = (matched.count == 1).then_some(matched.wire);
+        Some(Designated { count: matched.count, wire, input, unnamed: unnamed.count, reaches: !reached.ends.is_empty() })
     }
 
     /// [`Namesakes::starting_at`], found once for each name.
