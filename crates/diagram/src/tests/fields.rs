@@ -256,7 +256,8 @@ fn a_second_name_that_enters_a_structure_shows_its_way_before_the_edge() {
 }
 
 /// The edge of the loop takes `s.low`, a number, as on its notch inside: before it, the wire of the struct up to the pill, then the stub
-/// of the field. The pill has room of its own beside the block that stands before the loop.
+/// of the field. The pill has room of its own beside the block that stands before the loop. The wire is of all `s`, so the notch of the
+/// field has no `Port::group`.
 #[test]
 fn the_wire_of_a_second_name_is_that_of_the_struct_up_to_the_pill_before_the_edge() {
     let body = "    a = core.abs(1.0)\n    m = s.inner.low\n    y = loop carry c = a {\n        t = core.add(c, m)\n        next c = t\n        \
@@ -277,6 +278,10 @@ fn the_wire_of_a_second_name_is_that_of_the_struct_up_to_the_pill_before_the_edg
     assert!(shapes().any(|shape| ends(shape, (edge.x, edge.y), Base::Number)), "past the pill");
     let hints = drawing.hints.iter().filter(|hint| hint.text == "s.inner.low: f64").count();
     assert_eq!(hints, 2, "the terminal and the notch");
+    let notch = drawing.ports.iter().find(|port| port.notch && port.caption == "s.inner.low").expect("the notch");
+    let value = drawing.ports.iter().find(|port| !port.input && port.name == "s").expect("the input `s` of the function");
+    assert!(value.group.is_some(), "`s` has the group of its wire");
+    assert_eq!(notch.group, None, "the notch of a field has none");
 }
 
 /// Notation 2.2: a pill stands before the structure that its wire enters, in room of its own, clear of the block before it: at a carry and at a
