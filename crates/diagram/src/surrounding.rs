@@ -10,8 +10,7 @@ use labcraft_format::fresh;
 use crate::Family;
 use crate::graph::StructureKind;
 use crate::place::{TerminalLabel, body_header, body_top, label_zone};
-use crate::ports::value_of;
-use crate::reframing::{Bound, Source, Spot, lifted, reads};
+use crate::reframing::{Bound, Source, Spot, lifted, line_reads, reads};
 use crate::route::channel_width;
 use crate::routing::{Anchor, Routing, Standing};
 use crate::shape::{Drawing, Placed, Shape};
@@ -275,11 +274,7 @@ impl Crossing {
         });
         // The line of a second name (`k = x`) reads a value too, with no port: `x` leaves a structure around its node, or enters one
         // around the structure that holds the line.
-        let lines = drawing.bodies.iter().enumerate().flat_map(|(line, found)| found.undrawn_names.values().map(move |(shown, _)| (line, shown)));
-        let by_lines = lines.filter_map(|(line, shown)| {
-            let name = value_of(shown);
-            Some((bound.resolve(drawing, line, name)?, name, Spot { body: line, node: None }))
-        });
+        let by_lines = line_reads(drawing, &bound).into_iter().map(|line| (line.source, line.value, Spot { body: line.body, node: None }));
         let (mut entering, mut leaving) = (BTreeSet::new(), BTreeSet::new());
         for (source, name, to) in by_ports.chain(by_lines) {
             let from = match source {

@@ -3,7 +3,7 @@
 //! spec R-3, R-6 and R-17; the programs are those of the cases of `crates/edit` for `node.reframe` (the sheet of the
 //! owner, 2026-11-25: A, B, C, D), and a few more for the refusals.
 
-use super::drawing_of;
+use super::{LIMITS, drawing_of, drawing_with};
 use crate::{Drawing, Reframing, reframing};
 
 /// The node named `name`, by its index in [`Drawing::placed`].
@@ -493,4 +493,238 @@ fn main(x: f64, xs: [f64], on: bool) -> (y: f64) {
             "{main}\n{verdict:?}"
         );
     }
+}
+
+/// The drawing of the function of the signature `signature` and the lines `lines`.
+fn drawing_of_lines(signature: &str, lines: &str) -> Drawing {
+    let main = format!("labcraft 1\n\nuse core\nuse time\n\nfn main{signature} {{\n{lines}}}\n");
+    drawing_with(&[("main.lcf", main.as_str()), ("Limits.lct", LIMITS)])
+}
+
+/// What the canvas says of the nodes `nodes` (`a q`) dragged into the frame `into`, a structure and its arm (`y true`) or empty for the body of
+/// the function, in the function of the signature `signature` and the lines `lines`.
+fn dragged(signature: &str, lines: &str, nodes: &str, into: &str) -> &'static str {
+    let drawing = drawing_of_lines(signature, lines);
+    let nodes: Vec<usize> = nodes.split(' ').map(|name| node(&drawing, name)).collect();
+    let body = into.split_once(' ').map_or(0, |(structure, arm)| body_of(&drawing, structure, arm));
+    code(&reframing(&drawing, &nodes, body))
+}
+
+/// A `match` of the body of the function, whose arm `true` holds `lines`, its `yield` last.
+fn matched(name: &str, lines: &str) -> String {
+    format!("    {name} = match on {{\n        true => {{\n{lines}        }}\n        false => yield x\n    }}\n")
+}
+
+const ONE: &str = "(x: f64, on: bool, step: Limits) -> (y: f64)";
+const TWO: &str = "(x: f64, on: bool, xs: [f64]) -> (y: f64, z: f64)";
+/// An arm of an arm: the line `k = x` stands in the outer one, and `b`, which reads that line, in the inner one.
+const NESTED: &str = "            k = x
+            w = match on {
+                true => {
+                    b = core.abs(k)
+                    yield b
+                }
+                false => yield x
+            }
+            yield w
+";
+/// `q` reads `a` through the line `k = a`, and all three stand in the body of the function.
+const THROUGH_A_LINE: &str = "    a = core.abs(x)\n    k = a\n    q = core.neg(k)\n";
+
+/// Commands.md 6.7 and spec 6.2: a move that makes a structure read what the structure gives closes a cycle, also where the way from the one
+/// to the other goes through a line that names a wire (`k = a`) or a field (`m = s.low`). The line stays in its body when the nodes move, and
+/// the structure around the line gives the name to what stands outside.
+#[test]
+fn a_node_does_not_go_where_a_line_takes_part_in_a_cycle() {
+    let read_in_a_loop = "    y = for i in xs {\n        k = a\n        t = core.add(i, k)\n        last t\n    }\n";
+    let rows = [
+        // Out of the arm of the line: the `match` gives `k` to `b`, and reads `b`.
+        (ONE, matched("y", "            k = x\n            b = core.abs(k)\n            yield b\n"), "b", ""),
+        (ONE, matched("y", NESTED), "b", ""),
+        (
+            ONE,
+            matched("y", "            a = core.neg(x)\n            k = a\n            j = k\n            b = core.abs(j)\n            yield b\n"),
+            "b",
+            "",
+        ),
+        (
+            ONE,
+            matched("y", "            s = core.select(on, step, step)\n            m = s.low\n            b = core.abs(m)\n            yield b\n"),
+            "b",
+            "",
+        ),
+        // The line reads `b`, which reads what the arm gives.
+        (
+            ONE,
+            matched("y", "            a = core.neg(x)\n            b = core.abs(a)\n            k = b\n            yield k\n"),
+            "b",
+            "",
+        ),
+        // Into an arm: the `match` reads `q`, and gives `a` to the line that `q` reads.
+        (ONE, format!("{THROUGH_A_LINE}{}", matched("y", "            t = core.abs(q)\n            yield t\n")), "a", "y true"),
+        (
+            ONE,
+            format!("{THROUGH_A_LINE}    r = core.abs(q)\n{}", matched("y", "            t = core.neg(x)\n            yield t\n")),
+            "a r",
+            "y true",
+        ),
+        (
+            ONE,
+            format!("{THROUGH_A_LINE}{}", matched("y", "            t = core.neg(x)\n            yield t\n")),
+            "a q",
+            "y true",
+        ),
+        (
+            ONE,
+            format!(
+                "    a = core.abs(x)\n    k = a\n    j = k\n    q = core.neg(j)\n{}",
+                matched("y", "            t = core.abs(q)\n            yield t\n")
+            ),
+            "a",
+            "y true",
+        ),
+        (
+            ONE,
+            format!(
+                "    s = core.select(on, step, step)\n    m = s.low\n    q = core.neg(m)\n{}",
+                matched("y", "            t = core.abs(q)\n            yield t\n")
+            ),
+            "s",
+            "y true",
+        ),
+        // The line binds an output of the function, which is read back (R-2).
+        (
+            "(x: f64, on: bool) -> (n: f64, y: f64)",
+            format!("    a = core.abs(x)\n    n = a\n    q = core.neg(n)\n{}", matched("y", "            t = core.abs(q)\n            yield t\n")),
+            "a",
+            "y true",
+        ),
+        // The line stands in a structure, which reads `a` by that line alone.
+        (
+            TWO,
+            format!(
+                "    a = core.abs(x)\n{}{}",
+                matched("y", "            k = a\n            yield k\n"),
+                matched("z", "            t = core.abs(y)\n            yield t\n")
+            ),
+            "a",
+            "z true",
+        ),
+        (
+            TWO,
+            format!("    a = core.abs(x)\n{read_in_a_loop}{}", matched("z", "            u = core.abs(y)\n            yield u\n")),
+            "a",
+            "z true",
+        ),
+        // Into another arm of the structure that holds the line: that structure would read what it gives.
+        (
+            ONE,
+            "    y = match on {\n        true => {\n            k = x\n            b = core.abs(k)\n            yield k\n        }\n        false => {\n            t = core.neg(x)\n            yield t\n        }\n    }\n"
+                .to_owned(),
+            "b",
+            "y false",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (signature, lines, nodes, into) in &rows {
+        let said = dragged(signature, lines, nodes, into);
+        if said != "wire.cycle" {
+            wrong.push(format!("{lines}`{nodes}` into `{into}`: {said}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 6.7: a frame takes the nodes where no structure would read what it gives. A line that nothing reads, one of another arm, one
+/// that an inner value hides from the reader (R-3), and one that binds an output with the name of an input, whose readers read the input
+/// (R-2), take part in no cycle.
+#[test]
+fn a_node_goes_where_a_line_takes_part_in_no_cycle() {
+    let gives_t = matched("y", "            t = core.neg(x)\n            yield t\n");
+    let reads_q = matched("y", "            t = core.abs(q)\n            yield t\n");
+    let rows = [
+        // The arm yields neither `b` nor what `b` makes.
+        (ONE, matched("y", "            k = x\n            b = core.abs(k)\n            yield x\n"), "b", ""),
+        // The arm that takes `b` holds the line.
+        (ONE, matched("y", NESTED), "b", "y true"),
+        // What the line reads leaves the arm: the `match` reads that value, and gives it nothing.
+        (
+            ONE,
+            matched("y", "            a = core.neg(x)\n            k = a\n            b = core.abs(k)\n            yield b\n"),
+            "a",
+            "",
+        ),
+        // Nothing reads the line.
+        (ONE, format!("    a = core.abs(x)\n    k = a\n    q = core.neg(x)\n{reads_q}"), "a", "y true"),
+        // `b` reads the `k` of the function; the one of the other arm is another value.
+        (
+            ONE,
+            "    k = x\n    y = match on {\n        true => {\n            b = core.abs(k)\n            yield b\n        }\n        false => {\n            k = step.low\n            yield k\n        }\n    }\n"
+                .to_owned(),
+            "b",
+            "",
+        ),
+        // `q` reads the `k` of its arm, which hides the line.
+        (
+            ONE,
+            format!(
+                "    a = core.abs(x)\n    k = a\n{}{}",
+                matched("q", "            k = core.neg(x)\n            t = core.abs(k)\n            yield t\n"),
+                matched("y", "            u = core.abs(q)\n            yield u\n")
+            ),
+            "a",
+            "y true",
+        ),
+        // The reader of a line of the function goes into an arm.
+        (TWO, format!("    k = x\n    b = core.abs(k)\n{gives_t}    z = core.neg(b)\n"), "b", "y true"),
+        (ONE, format!("{THROUGH_A_LINE}{reads_q}"), "q", "y true"),
+        (
+            "(x: f64, on: bool) -> (y: f64, n: f64)",
+            format!("    a = core.abs(x)\n{gives_t}    n = a\n"),
+            "a",
+            "y true",
+        ),
+        // `late` reads the input `err`, and `err = e1` binds the output.
+        (
+            "(on: bool, err: error = none) -> (late: error, err: error)",
+            "    e1 = time.wait(1 s, err: err)\n    late = match on {\n        true => {\n            e2 = time.wait(1 s, err: err)\n            yield e2\n        }\n        false => yield err\n    }\n    err = e1\n"
+                .to_owned(),
+            "e1",
+            "late true",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (signature, lines, nodes, into) in &rows {
+        let said = dragged(signature, lines, nodes, into);
+        if said != "takes" {
+            wrong.push(format!("{lines}`{nodes}` into `{into}`: {said}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// `a` goes into the arm of `y`. 20,000 lines name `a`, `q` reads each of these names, and a chain of 20,000 names goes from `q` to `c`: `y` reads
+/// `c`, which closes a cycle at the far end of the chain, or `x`. A search for each line that names `a` would walk the whole chain each time. No
+/// bound on the cost is asserted. The lines and the inputs are put into the drawing by hand, so that `check` and the layout do not take the time.
+#[test]
+fn a_node_that_many_lines_name_goes_into_an_arm_or_closes_a_cycle_far_away() {
+    let many = 20_000;
+    let said = ["x", "c"].map(|read| {
+        let arm = matched("y", &format!("            t = core.abs({read})\n            yield t\n"));
+        let mut drawing = drawing_of_lines(ONE, &format!("{THROUGH_A_LINE}    c = q\n{arm}"));
+        let input = drawing.ports.iter().position(|port| port.input && port.name == "q.x").unwrap();
+        let lines = &mut drawing.bodies[0].undrawn_names;
+        lines.insert("c".to_owned(), ("c0".to_owned(), None));
+        for at in 0..many {
+            let next = if at + 1 < many { format!("c{}", at + 1) } else { "q".to_owned() };
+            lines.insert(format!("c{at}"), (next, None));
+            lines.insert(format!("k{at}"), ("a".to_owned(), None));
+        }
+        for at in 0..many {
+            let port = crate::Port { value: format!("k{at}"), ..drawing.ports[input].clone() };
+            drawing.ports.push(port);
+        }
+        code(&reframing(&drawing, &[node(&drawing, "a")], body_of(&drawing, "y", "true")))
+    });
+    assert_eq!(said, ["takes", "wire.cycle"]);
 }
