@@ -1368,7 +1368,7 @@ fn past_the_budget_the_route_of_a_node_that_has_the_name_of_a_node_moved_goes() 
     }
 }
 
-/// Commands.md 9.1 and architecture 12.7: `v` leaves the outer `t`, as in the test on the inputs above, and each of its names `aI` has an entry to
+/// Commands.md 9.1 and architecture 12.7: `v` leaves the outer `t`, as in the test on the inputs below, and each of its names `aI` has an entry to
 /// the inner `t`. The entries read before the budget ends name their input, `t.aI`, the others stay as written, and none goes.
 #[test]
 fn past_the_budget_a_route_that_would_name_its_input_stays_as_written() {
