@@ -317,6 +317,8 @@ impl<'d> Move<'d> {
         changed.iter().any(|&node| {
             let (mut seen, mut pending) = (HashSet::new(), vec![Point::Node(node)]);
             while let Some(point) = pending.pop() {
+                #[cfg(test)]
+                crate::ports::POINTS_VISITED.with(|count| count.set(count.get() + 1));
                 for &source in known.entry(point).or_insert_with(|| sources(point)).iter() {
                     if source == Point::Node(node) {
                         return true;

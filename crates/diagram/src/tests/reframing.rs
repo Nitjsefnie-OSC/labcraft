@@ -889,6 +889,16 @@ fn an_order_wire_counts_in_a_cycle_as_a_value_does() {
             "",
             "wire.cycle",
         ),
+        // `w` waits for `a` from another arm of `y`: `y` does not read what it gives to `z`, the order wire leaves its arm.
+        (
+            format!(
+                "    a = core.abs(x)\n{}    z = core.neg(a)\n",
+                "    y = match on {\n        true => yield x\n        false => {\n            w = core.neg(x, after: a)\n            yield w\n        }\n    }\n"
+            ),
+            "a",
+            "y true",
+            "wire.out_of_scope",
+        ),
         // The node on line 11, then on line 12, would hide from `s` the node `k`, or the line `k` (R-3).
         (hidden("    k = core.neg(x)\n"), "@11", "y false", "wire.out_of_scope"),
         (hidden("    a = core.neg(x)\n    k = a\n"), "@12", "y false", "wire.out_of_scope"),
@@ -1079,4 +1089,30 @@ fn one_more_read_in_a_deep_body_asks_for_no_further_walk() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Many nodes that read the end of one chain, dragged out of an arm together, ask what each node or line of the chain reads once, not once for each
+/// node dragged.
+#[test]
+fn nodes_dragged_together_visit_what_they_read_once() {
+    let length = 200;
+    for by_line in [false, true] {
+        let link = |at: usize| {
+            let before = if at == 0 { "a".to_owned() } else { format!("c{}", at - 1) };
+            if by_line { format!("    c{at} = {before}\n") } else { format!("    c{at} = core.abs({before})\n") }
+        };
+        let chain: String = (0..length).map(link).collect();
+        let visited = [1, 100].map(|many| {
+            let nodes: String = (0..many).map(|at| format!("            m{at} = core.neg(c{})\n", length - 1)).collect();
+            let arm = matched("y", &format!("{nodes}            yield x\n"));
+            let drawing = drawing_of_lines(ONE, &format!("    a = core.abs(x)\n{chain}{arm}"));
+            let dragged: Vec<usize> = (0..many).map(|at| node(&drawing, &format!("m{at}"))).collect();
+            let count = || crate::ports::POINTS_VISITED.with(std::cell::Cell::get);
+            let before = count();
+            assert_eq!(code(&reframing(&drawing, &dragged, 0)), "takes");
+            count() - before
+        });
+        // The nodes, the chain and `a`.
+        assert_eq!(visited, [1 + length + 1, 100 + length + 1], "by a line: {by_line}");
+    }
 }

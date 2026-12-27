@@ -1114,6 +1114,8 @@ pub(crate) fn around(drawing: &Drawing, body: usize) -> Option<usize> {
 thread_local! {
     /// How many times the thread of a test went from a body to the one around, which is what a walk of nested bodies costs.
     pub(crate) static BODIES_LEFT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// How many points the searches for a cycle of a drag visited in that thread (`crate::reframing`).
+    pub(crate) static POINTS_VISITED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Whether a wire from `made_by`, deeper than `reader`, closes a cycle once the structures around `made_by` give its value
