@@ -41,23 +41,22 @@ pub(crate) fn readers(edit: &Edit, judge: &dyn Judge, function: &Function, value
     let element = LazyCell::new(|| value.bound == Bound::Input && function.signature.params.iter().any(|param| param.element && param.name == name));
     let apart = |input: &Input| input.takes_no_value() && !(input.element && *element);
     let names_an_element = LazyCell::new(|| !*element && crate::panel::exists(edit, edit.text(name)).is_ok());
+    let sight = scope::Sight::of(function, value);
     let mut found = Vec::new();
     for loc in scope::all(function) {
         if skip.iter().any(|skipped| inside(&loc, skipped)) {
             continue;
         }
         let Some(statement) = scope::statement(function, &loc) else { continue };
-        let read = slots_apart(edit, judge, statement, &loc, apart, |read, seen_in| read == name && scope::sees(function, value, seen_in));
+        let read = slots_apart(edit, judge, statement, &loc, apart, |read, seen_in| read == name && sight.sees(seen_in));
         found.extend(read.into_iter().map(|(slot, _)| Reader::Slot(loc.clone(), slot)));
-        if scope::sees(function, value, &loc.body) && after_reads(statement, name, false) {
+        if after_reads(statement, name, false) && sight.sees(&loc.body) {
             found.push(Reader::After(loc.clone()));
         }
         // The source of an arm is read in the frame of its `events`, which no operand holds.
-        if scope::sees(function, value, &loc.body) {
-            for (arm, _) in sources(statement).into_iter().filter(|(_, source)| *source == name) {
-                if !*names_an_element {
-                    found.push(Reader::Source(loc.clone(), arm));
-                }
+        for (arm, _) in sources(statement).into_iter().filter(|(_, source)| *source == name && sight.sees(&loc.body)) {
+            if !*names_an_element {
+                found.push(Reader::Source(loc.clone(), arm));
             }
         }
     }
