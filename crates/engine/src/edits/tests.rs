@@ -5456,8 +5456,11 @@ fn a_route_by_a_second_name_goes_when_the_line_that_gives_the_output_is_surround
     // `w` is a second name of the output.
     let of_the_output =
         beside_a_node.replace("    w = m\n    q = core.neg(w)\n", "").replace("    y = m\n", "    y = m\n    w = y\n    q = core.neg(w)\n");
+    // The structure gives the output under the name `y`, which reads the input (R-2), no value of the line surrounded.
+    let by_its_name = beside_a_node.replace("wire w -> y", "wire y -> y").replace("x: f64) ->", "x: f64, y: f64) ->");
     let mut wrong = Vec::new();
     for (case, program, stays) in [
+        ("the name of the output, which an input has too", by_its_name, true),
         ("a node `y` in an arm", beside_a_node, false),
         ("no such node", beside_a_second_name_of_an_output("a"), false),
         ("a node `y` that reads the value by the name", read_by_the_node, true),
@@ -5469,11 +5472,12 @@ fn a_route_by_a_second_name_goes_when_the_line_that_gives_the_output_is_surround
         let nodes = [at_line(&program, "y = m")];
         ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "nodes": nodes, "kind": "match", "selector": "c" }));
         let after = text(&memory, "/p/h.lcf");
-        if !canonical || !before.is_empty() || after.contains("    wire w -> y via (304, 416)\n") != stays {
+        let route = program.lines().find(|line| line.starts_with("    wire ")).unwrap_or_default();
+        if !canonical || !before.is_empty() || after.lines().any(|line| line == route) != stays {
             wrong.push(format!("=== {case}: canonical {canonical}, before {before:?}\n{after}"));
         }
     }
-    assert!(wrong.is_empty(), "{} of 4 rows\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} of 5 rows\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// A constant that stays outside enters the new function by a wire, so the array that names it has no size there (spec 11).

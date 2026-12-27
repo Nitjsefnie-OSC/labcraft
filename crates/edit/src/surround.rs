@@ -209,9 +209,11 @@ impl<'a, 'o, 'e> Ends<'a, 'o, 'e> {
                 let of_several = self.inside.nodes.len() + self.outside.nodes.len() > 1;
                 let giver_goes = outputs.given_by(to.node.name).is_some_and(|(line, _)| (before.in_selection)(line));
                 match (inside.next(), inside.next()) {
-                    // At the output, whose line is surrounded: the structure gives the output, and the name can be one of what the line read.
+                    // At the output, whose line is surrounded: the structure gives the output under its name, and another name can be one of what
+                    // the line read.
                     (None, _)
                         if giver_goes
+                            && from.node.name != to.node.name
                             && self.outside.ends(outputs, from, to).next().is_none()
                             && left.get_or_insert_with(|| outputs.once_gone(before.in_selection)).names(from, to) == Some(false) =>
                     {
