@@ -1800,6 +1800,22 @@ fn a_node_that_goes_takes_only_the_entry_that_names_its_input() {
     assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
 }
 
+/// Spec 11: `wire k -> y.1` ends at the array of the arm, which reads the value at place 1, and `wire m -> y.0` at the array of the output, which
+/// reads it at place 0. The array of the arm surrounded or extracted, the first wire crosses the edge and its route goes (commands.md 9.6 and
+/// 9.8), and that of the second stays.
+#[test]
+fn an_array_that_goes_takes_the_entry_of_its_own_element() {
+    let judge = Drawn(typed(&[("k", TypeKind::Other), ("y", TypeKind::Other)]));
+    let before = "use core\n\nfn f(x: f64, c: bool) -> (y: [f64], z: f64) {\n    m = core.abs(x)\n    n = match c {\n        true => {\n            k = m\n            y = [1.0, k]\n            yield 1.0\n        }\n        false => yield 2.0\n    }\n    y = [m, 2.0]\n    z = n\n}\n\nlayout {\n    wire k -> y.1 via (16, 16)\n    wire m -> y.0 via (200, 40)\n}\n";
+    let surrounded =
+        run_with(&judge, before, with_selector(surround(StructureKind::Match, &["@10"]), "?")).unwrap_or_else(|error| panic!("{error:?}"));
+    for edited in [surrounded, extracted(&judge, before, &["@10"], "take", "take.lcf")] {
+        let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+        let routes: Vec<&str> = after.lines().filter(|line| line.starts_with("    wire ")).collect();
+        assert_eq!(routes, ["    wire m -> y.0 via (200, 40)"], "{after}");
+    }
+}
+
 /// Commands.md 9.6 and spec 11: `wire y -> y` goes from the node `y` to the output that it gives, and `wire m -> y` beside `y = m` to that output
 /// too. The line that gives the output surrounded, that wire crosses the edge, and the route goes. The route between `m` and an array, a node
 /// in the structure (spec 5.1), stays with both, and names the array by its name there.

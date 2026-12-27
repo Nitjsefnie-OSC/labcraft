@@ -989,6 +989,13 @@ fn commands_that_label(line: u32, name: &str) -> [(&'static str, Value); 4] {
 /// The lines of a function up to the `match` that gives its output.
 const ONE_MATCH: &str = "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {\n    y = match c {";
 
+/// What [`with_two_arms`] takes, but for the first arm, beside an output `y` whose array reads `m` at place 0.
+const ARRAY_OF_AN_OUTPUT: (&str, &str, &str) = (
+    "use core\n\nfn f(x: f64, c: bool) -> (y: [f64], z: f64) {\n    m = core.abs(x)\n    n = match c {",
+    "v = core.neg(x); yield v",
+    "    y = [m, 2.0]\n    z = n\n",
+);
+
 /// Spec 11: a `wire` entry designates the one wire that matches it, whichever of the nodes of the name that wire ends at. A label given
 /// to a node takes the entries of the wires of that node and no others, whichever command gives the label, and a clean file stays clean.
 /// Each row gives a function where several lines have one name, the entries before, and the entries after a label on the node of each line.
@@ -1186,6 +1193,39 @@ fn a_label_takes_the_routes_of_the_wires_of_its_node_alone() {
             ),
             &["m -> y"],
             &[(10, &["m -> y"]), (14, &["m -> y"])],
+        ),
+        (
+            "an array of an output that reads the value at another place, by its other name",
+            "y",
+            with_two_arms(ARRAY_OF_AN_OUTPUT.0, "k = m; y = [1.0, k]; yield 1.0", ARRAY_OF_AN_OUTPUT.1, ARRAY_OF_AN_OUTPUT.2),
+            &["k -> y.1"],
+            &[(10, &["k -> #y.1"])],
+        ),
+        (
+            "an array of an output that reads the value at one of two places, by its other name",
+            "y",
+            with_two_arms(ARRAY_OF_AN_OUTPUT.0, "k = m; y = [1.0, k]; yield 1.0", ARRAY_OF_AN_OUTPUT.1, ARRAY_OF_AN_OUTPUT.2),
+            &["k -> y.0", "k -> y.1"],
+            &[(10, &["k -> y.0", "k -> #y.1"])],
+        ),
+        (
+            "an array of an output that reads the value at another place, by the same name",
+            "y",
+            with_two_arms(ARRAY_OF_AN_OUTPUT.0, "y = [1.0, m]; yield 1.0", ARRAY_OF_AN_OUTPUT.1, ARRAY_OF_AN_OUTPUT.2),
+            &["m -> y.0", "m -> y.1"],
+            &[(9, &["m -> y.0", "m -> #y.1"])],
+        ),
+        (
+            "an array of an output that holds the value in an array, at another place",
+            "y",
+            with_two_arms(
+                "use core\n\nfn f(x: f64, c: bool) -> (y: [[f64]], z: f64) {\n    m = core.abs(x)\n    n = match c {",
+                "y = [[1.0], [2.0, m]]; yield 1.0",
+                ARRAY_OF_AN_OUTPUT.1,
+                "    y = [[1.0, m], [2.0]]\n    z = n\n",
+            ),
+            &["m -> y.0", "m -> y.1"],
+            &[(9, &["m -> y.0", "m -> #y.1"])],
         ),
     ] {
         for (line, after) in labels {
