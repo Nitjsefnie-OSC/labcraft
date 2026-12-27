@@ -530,8 +530,9 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
 /// The wires that the trunk of a junction is looked for among: those of one value in one body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Net<'a> {
-    /// The body, and the point where the wires start. The wires of one value all leave one end there, by whatever names they are read, and the
-    /// wires of two values leave two, also when both have one name: an input and an output (R-2), or a value that hides another (R-3).
+    /// The body, and the point where the wires start: one end in the body that binds the value, by whatever names it is read, and inside a
+    /// structure one notch for each name read. The wires of two values start at two, also when both have one name: an input and an output
+    /// (R-2), or a value that hides another (R-3).
     From(usize, (i64, i64)),
     /// The body and the name of the value, where no wire tells the start: for an open wire, and for an entry that names no wire drawn.
     Named(usize, &'a str),

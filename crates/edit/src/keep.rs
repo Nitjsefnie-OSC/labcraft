@@ -9,6 +9,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
+use labcraft_format::canonical_orders;
 use labcraft_graph::{Attached, Function, Id, LayoutItem, LayoutKind, Rhs, Statement, StatementKind, Terminal, TerminalRef};
 use labcraft_types::{Limits, Name};
 
@@ -19,14 +20,14 @@ use crate::model::Edit;
 use crate::places::{Slot, operand};
 use crate::refs::{NodeName, entry_of};
 use crate::route::{Texts, follow, parts, texts_of};
-use crate::scope::{self, BodyPath, Loc, Step};
+use crate::scope::{self, BodyPath, Bound, Loc, Step};
 use crate::{EditError, Judge, Renamed, WireDrawn};
 
 /// An entry that names more wires than this, the places of one value in an array, is left as it is *(proposed)*: each would
 /// take an entry of its own.
 pub(crate) const MOST_NAMED: usize = 64;
 
-/// The points that one command copies at most *(proposed)*, when an entry becomes one for each of the places that it names, as many as the
+/// The points that one command copies at most, when an entry becomes one for each of the places that it names, as many as the
 /// drawing gives to such places. An entry that would copy more stays whole.
 const MOST_COPIED: usize = 100_000;
 
@@ -94,6 +95,8 @@ struct Inputs {
     list: Vec<Input>,
     /// The wire that reaches each of `list`, none for one whose start names no value.
     wires: Vec<Option<usize>>,
+    /// The value that each of `wires` starts at.
+    origins: Vec<Option<Origin>>,
     /// The places in `list` of those that an entry names by each input that it can write: a value of a variadic parameter by
     /// its place in it, and by the parameter alone. The edge of a structure is in `crossing`.
     written: HashMap<Input, Vec<usize>>,
@@ -153,7 +156,15 @@ struct Names<'a> {
     named: HashMap<Name, BTreeSet<usize>>,
     /// The names of each wire, in the order of the values.
     names: HashMap<usize, Vec<Name>>,
+    /// The wire of each output that has the name of an input too: a read of that name gives the input (R-2).
+    outputs: HashMap<Name, usize>,
+    /// The value that each wire starts at.
+    origins: HashMap<usize, Origin>,
 }
+
+/// A value, the same before a command and after it: the id of its input or of its line, the body of the line whose head binds it, and its rank
+/// among the values bound there.
+type Origin = (Id, Option<usize>, usize);
 
 impl<'a> Names<'a> {
     fn of(edit: &'a Edit, function: &Function) -> Names<'a> {
@@ -161,12 +172,35 @@ impl<'a> Names<'a> {
         let wires = bindings.wires(function);
         let mut named: HashMap<Name, BTreeSet<usize>> = HashMap::new();
         let mut names: HashMap<usize, Vec<Name>> = HashMap::new();
+        let mut outputs = HashMap::new();
+        let mut origins = HashMap::new();
+        // The inputs come first among the values.
+        let mut params = function.signature.params.iter().filter(|param| !param.element);
+        let inputs: HashSet<Name> = params.clone().map(|param| param.name).collect();
+        let mut rank = 0;
+        let mut head: Option<(&Loc, usize)> = None;
         for (id, value) in bindings.values.iter().enumerate() {
+            let line = |loc: &Loc| scope::statement(function, loc).map(|statement| statement.id);
+            let origin = match &value.bound {
+                Bound::Input => params.next().map(|param| (param.id, None, 0)),
+                Bound::Line(loc, target) => line(loc).map(|line| (line, None, *target)),
+                Bound::Head(loc, sub) => {
+                    rank = if head == Some((loc, *sub)) { rank + 1 } else { 0 };
+                    head = Some((loc, *sub));
+                    line(loc).map(|line| (line, Some(*sub), rank))
+                }
+            };
             let Some(&wire) = wires.get(&id) else { continue };
             named.entry(value.name).or_default().insert(wire);
             names.entry(wire).or_default().push(value.name);
+            if matches!(&value.bound, Bound::Line(loc, _) if loc.body.is_empty()) && inputs.contains(&value.name) {
+                outputs.insert(value.name, wire);
+            }
+            if bindings.second_name_of(function, value).is_none() {
+                origins.extend(origin.map(|origin| (wire, origin)));
+            }
         }
-        Names { edit, bindings, wires, named, names }
+        Names { edit, bindings, wires, named, names, outputs, origins }
     }
 
     /// The wire that `name` reads in the body `frame` (R-2, R-3).
@@ -180,14 +214,29 @@ impl<'a> Names<'a> {
     }
 }
 
-/// The bodies of a function as the drawing numbers them ([`WireDrawn::body`]): each before those inside it, in the order of the lines.
-fn bodies(function: &Function) -> Vec<BodyPath> {
-    let mut found = vec![BodyPath::new()];
-    for loc in scope::all(function) {
-        let count = scope::statement(function, &loc).map_or(0, |statement| scope::subs(statement).len());
-        found.extend((0..count).map(|sub| loc.sub(sub)));
+/// The bodies of a function as the drawing numbers them ([`WireDrawn::body`]): each before those inside it, in the canonical order of the lines
+/// (spec 5.2). The text has its lines in that order; `function`, as a command leaves it, can have them in another.
+fn bodies(edit: &Edit, function: &Function) -> Vec<BodyPath> {
+    let orders = canonical_orders(&function.body, &function.signature, &edit.names);
+    let mut found = Vec::new();
+    let mut pending = vec![(BodyPath::new(), &function.body, orders.of_function())];
+    while let Some((path, body, order)) = pending.pop() {
+        let lines = match order {
+            Some(Ok(order)) => order.to_vec(),
+            _ => (0..body.statements.len()).collect(),
+        };
+        let mut inner = Vec::new();
+        for index in lines {
+            let Some(statement) = body.statements.get(index) else { continue };
+            let StatementKind::Binding { value, .. } = &statement.kind else { continue };
+            for (sub, (body, _)) in scope::subs(statement).into_iter().enumerate() {
+                let owner = value.arms().get(sub).map_or(statement.id, |arm| arm.id);
+                inner.push((Loc { body: path.clone(), index }.sub(sub), body, orders.of(owner)));
+            }
+        }
+        found.push(path);
+        pending.extend(inner.into_iter().rev());
     }
-    found.sort_unstable();
     found
 }
 
@@ -258,7 +307,7 @@ impl<'a> Reached<'a> {
     /// `asked`: the nodes asked about.
     fn new(edit: &'a Edit, judge: &dyn Judge, function: &Function, index: &'a Index, drawn: &'a [WireDrawn], asked: &HashSet<&Loc>) -> Reached<'a> {
         let names = Names::of(edit, function);
-        let bodies = bodies(function);
+        let bodies = bodies(edit, function);
         let crossings = reads::crossings(edit, judge, function, (&names.bindings, &names.wires), asked);
         let mut headers: HashMap<&Loc, Header> = HashMap::new();
         let mut nodes: HashMap<&Loc, HashMap<Start, Vec<Input>>> = HashMap::new();
@@ -277,7 +326,10 @@ impl<'a> Reached<'a> {
             let body = bodies.get(wire.body);
             let header = headers.entry(loc).or_insert_with(|| Header::of(function, loc));
             let reached = header.input(edit, value, input, body == Some(&loc.body));
-            let read = body.and_then(|body| names.read(value, body)).map_or(Start::Text(value), Start::Wire);
+            // From a node to the output of its name.
+            let to_its_output = input.is_none() && !node.is_label && node.text == value && body.is_some_and(Vec::is_empty);
+            let output = || names.outputs.get(&edit.names.find(value).filter(|_| to_its_output)?).copied();
+            let read = output().or_else(|| names.read(value, body?)).map_or(Start::Text(value), Start::Wire);
             let crossing = || crossings.get(loc)?.get(input?);
             let starts: Vec<Start> = match crossing().filter(|_| reached == Input::Crossing) {
                 Some(wires) => wires.iter().map(|wire| Start::Wire(*wire)).collect(),
@@ -317,7 +369,7 @@ impl<'a> Reached<'a> {
             starts.extend(Some(Start::Text(value)).filter(|start| node.contains_key(start)));
         }
         starts.sort_unstable();
-        let made = |(_, starts): &(&Loc, Vec<Start>)| Rc::new(node.map_or_else(Inputs::default, |node| Inputs::of(node, starts)));
+        let made = |(_, starts): &(&Loc, Vec<Start>)| Rc::new(node.map_or_else(Inputs::default, |node| Inputs::of(node, starts, &self.names)));
         Rc::clone(self.known.entry((loc, starts)).or_insert_with_key(made))
     }
 }
@@ -329,7 +381,7 @@ fn places(inputs: &[Input], fits: impl Fn(&Input) -> bool) -> Vec<usize> {
 
 impl Inputs {
     /// Those that the wires `starts` reach, among the wires of a node.
-    fn of(node: &HashMap<Start, Vec<Input>>, starts: &[Start]) -> Inputs {
+    fn of(node: &HashMap<Start, Vec<Input>>, starts: &[Start], names: &Names) -> Inputs {
         // Of several wires of one name, an entry never names the places of one as one: a few tell that. Many names can each share a wire of
         // many places.
         let most = if starts.len() > 1 { MOST_NAMED + 1 } else { usize::MAX };
@@ -341,6 +393,7 @@ impl Inputs {
             };
             for input in node.get(start).into_iter().flatten().take(most) {
                 found.add(wire, input);
+                found.origins.push(wire.and_then(|wire| names.origins.get(&wire).copied()));
             }
         }
         let all: Vec<usize> = (0..found.list.len()).collect();
@@ -450,11 +503,15 @@ impl Ends<'_> {
         }
     }
 
-    /// Where the wire that reached `was` is, among those that its value reaches now; `new`, those that it did not reach before.
-    fn follow(&self, was: &Input, new: &[&Input], names: &Names) -> Now {
-        match *self.now.find(was, names) {
-            [one] => return Now::At(one, false),
-            [] => {}
+    /// Where the wire that reached `was`, and started at `origin`, is among those that its value reaches now; `new`, those that it did not reach
+    /// before.
+    fn follow(&self, was: &Input, origin: Option<Origin>, new: &[&Input], names: &Names) -> Now {
+        let found = self.now.find(was, names);
+        // Several values of one name can cross the edge of a structure (R-2, R-3): the wire is the one of the same value.
+        let mut own = found.iter().filter(|at| origin.is_some() && self.now.origins.get(**at) == Some(&origin));
+        match (own.next(), own.next(), &*found) {
+            (Some(&one), None, _) | (_, _, &[one]) => return Now::At(one, false),
+            (_, _, []) => {}
             _ => return Now::Gone,
         }
         // The selector serves as the notch of its value, one wire outside for both (spec 11), and so does the duration of a
@@ -483,8 +540,8 @@ impl Ends<'_> {
             return None;
         }
         let (mut wires, mut moved) = (Vec::new(), false);
-        for was in entry.named.iter().filter_map(|&at| reached.get(at)) {
-            match self.follow(was, new, names) {
+        for (at, was) in entry.named.iter().filter_map(|&at| Some((at, reached.get(at)?))) {
+            match self.follow(was, self.reached.origins.get(at).copied().flatten(), new, names) {
                 Now::At(at, other) => {
                     wires.push(at);
                     moved |= other;
