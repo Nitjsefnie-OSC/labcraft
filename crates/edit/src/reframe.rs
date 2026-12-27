@@ -14,7 +14,7 @@ use labcraft_types::Name;
 
 use crate::bindings::{Bindings, Namesakes, OutputWires, elements};
 use crate::delete::{inside, sources};
-use crate::fragment::{Index, entry_index, index, loop_only, named_by};
+use crate::fragment::{Index, entry_index, index, loop_only, named_by, once};
 use crate::frame::{Within, target};
 use crate::layout::{Labelled, designate, designation, drawn_at, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
@@ -559,7 +559,8 @@ impl Values {
 }
 
 /// Each place of the function that reads a value by one of the names `near`, and each node that waits for a label, with the node of
-/// that label, when one of the two is among `moved`.
+/// that label, when one of the two is among `moved`. A name that one place has many times is one read, since what renames it there renames
+/// the whole place.
 fn reads_of(
     edit: &Edit,
     judge: &dyn Judge,
@@ -576,19 +577,21 @@ fn reads_of(
     for (loc, read) in value_places(edit, judge, function, |name, _| near.contains(&name)) {
         let Some(statement) = scope::statement(function, &loc) else { continue };
         let id = statement.id;
-        let mut add = |place: Place, names: Vec<Name>, seen_in: &[Step]| {
+        let mut add = |place: Place, mut names: Vec<Name>, seen_in: &[Step]| {
             let arm = seen_in.get(loc.body.len()).map(|step| step.sub);
+            once(&mut names);
             let wanted = names.into_iter().filter(|name| near.contains(name));
             reads.extend(wanted.filter_map(|name| Some(Read { id, place, arm, name, value: values.read(name, seen_in)? })));
         };
         for (slot, seen_in) in &read {
             add(Place::Slot(*slot), names_read(operand(statement, *slot)), seen_in);
         }
+        let mut waited_for = Vec::new();
         for arg in args(statement).into_iter().flatten() {
             let Arg::After { refs, .. } = arg else { continue };
             for reference in refs {
                 match reference {
-                    OrderRef::Value(value) => add(Place::After, names_read(Some(value)), &loc.body),
+                    OrderRef::Value(value) => waited_for.extend(names_read(Some(value))),
                     OrderRef::Label(label) => {
                         let waited = labels.get(&label.name).filter(|waited| moved.contains(&id) || moved.contains(*waited));
                         waits.extend(waited.map(|waited| (id, *waited)));
@@ -596,6 +599,7 @@ fn reads_of(
                 }
             }
         }
+        add(Place::After, waited_for, &loc.body);
         let notifiers = sources(statement).into_iter().map(|(_, name)| name).filter(|name| !elements.contains(name));
         add(Place::Source, notifiers.collect(), &loc.body);
     }

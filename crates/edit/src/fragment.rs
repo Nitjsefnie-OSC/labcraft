@@ -1006,7 +1006,7 @@ pub(crate) fn take_out_all(edit: &mut Edit, judge: &dyn Judge, values: Vec<Name>
 }
 
 /// Each once, in the order first met.
-fn once<T: Copy + Eq + Hash>(found: &mut Vec<T>) {
+pub(crate) fn once<T: Copy + Eq + Hash>(found: &mut Vec<T>) {
     let mut seen = HashSet::new();
     found.retain(|one| seen.insert(*one));
 }
