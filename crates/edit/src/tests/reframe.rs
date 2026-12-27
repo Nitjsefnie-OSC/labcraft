@@ -982,3 +982,320 @@ panel {
 ",
     );
 }
+
+/// Each case: the function before, the command, and the function after, whole.
+#[track_caller]
+fn each_gives(cases: Vec<(&str, String, Op, String)>) {
+    let mut wrong = Vec::new();
+    for (case, before, op, after) in cases {
+        match run(&text(&before), op) {
+            Ok(edited) if edited.texts.get(FILE) == Some(&text(&after)) => {}
+            Ok(edited) => wrong.push(format!("{case}:\n{}", edited.texts.get(FILE).map(String::as_str).unwrap_or_default())),
+            Err(error) => wrong.push(format!("{case}: {error:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 6.7 and spec R-3: a value that leaves a structure takes a suffix inside, "its readers there following", and each other place
+/// reads what it read. A line hides the input, or the value of a body around, that has its name only from the places of its own frame: moved
+/// beside a place that reads the other value, the line leaves that place its value, whether the place is an argument, an `after:` or the
+/// source of an arm (6.5), and the places that read the line follow it out of a `match` or out of a loop.
+#[test]
+fn a_value_moved_beside_a_place_that_reads_another_one_of_its_name_leaves_that_place_its_value() {
+    let of_v = |z: &str| {
+        format!(
+            "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {{\n    y = match ok {{\n        true => {{\n            v = core.abs(x)\n            a = core.add(v, 1)\n            yield a\n        }}\n        false => yield x\n    }}\n{z}}}\n"
+        )
+    };
+    let left = |z: &str| {
+        format!(
+            "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {{\n{z}    y = match ok {{\n        true => {{\n            a = core.add(v2_2, 1)\n            yield a\n        }}\n        false => yield x\n    }}\n}}\n"
+        )
+    };
+    let arm_of_b = |given: &str, lines: &str, yielded: &str, other: &str| {
+        format!(
+            "    z{given} = match ok {{\n        true => {{\n{lines}            yield {yielded}\n        }}\n        false => yield {other}\n    }}\n"
+        )
+    };
+    let of_tock = |lines: &str| format!("use notifier\n\nfn h(tock: notifier<f64>, x: f64, ok: bool) -> (y: f64, z: f64) {{\n{lines}}}\n");
+    let into_z = |nodes: &[&str]| reframe(nodes, Some("z"), Some("true"));
+    each_gives(vec![
+        (
+            "an argument",
+            of_v(&arm_of_b("", "            b = core.add(v, 2)\n", "b", "x")),
+            into_z(&["v"]),
+            left(&arm_of_b(", v2_2", "            b = core.add(v, 2)\n            v2 = core.abs(x)\n", "(b, v2)", "(x, ?)")),
+        ),
+        (
+            "an order wire",
+            of_v(&arm_of_b("", "            b = core.add(x, 2, after: v)\n", "b", "x")),
+            into_z(&["v"]),
+            left(&arm_of_b(", v2_2", "            b = core.add(x, 2, after: v)\n            v2 = core.abs(x)\n", "(b, v2)", "(x, ?)")),
+        ),
+        (
+            "the source of an arm",
+            of_tock(
+                "    y = loop {\n        tock = notifier.new(initial: 9.5)\n        got = events {\n            tock(value) => yield value\n        }\n        last got\n        until true\n    }\n    z = match ok {\n        true => yield x\n        false => yield 1.0\n    }\n",
+            ),
+            into_z(&["tock"]),
+            of_tock(
+                "    z, tock2_2 = match ok {\n        true => {\n            tock2 = notifier.new(initial: 9.5)\n            yield (x, tock2)\n        }\n        false => yield (1.0, ?)\n    }\n    y = loop {\n        got = events {\n            tock2_2(value) => yield value\n        }\n        last got\n        until true\n    }\n",
+            ),
+        ),
+        (
+            "an argument in a loop",
+            of_v("    z = loop {\n        b = core.add(v, 2)\n        last b\n        until true\n    }\n"),
+            with_through(reframe(&["v"], Some("z"), None), &[("v", Through::All(Passage::Last))]),
+            left("    z, v2_2 = loop {\n        b = core.add(v, 2)\n        v2 = core.abs(x)\n        last b\n        last v2\n        until true\n    }\n"),
+        ),
+        (
+            // The outer `y`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn h`, then it.
+            "a value that gives an output",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    y = core.abs(x)\n    z = match ok {\n        true => {\n            y = core.add(x, 1)\n            t = match ok {\n                true => {\n                    b = core.add(y, 2)\n                    yield b\n                }\n                false => yield y\n            }\n            yield t\n        }\n        false => yield x\n    }\n}\n".to_owned(),
+            reframe(&["@6"], Some("t"), Some("true")),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    z, y = match ok {\n        true => {\n            y = core.add(x, 1)\n            t, abs2 = match ok {\n                true => {\n                    abs = core.abs(x)\n                    b = core.add(y, 2)\n                    yield (b, abs)\n                }\n                false => yield (y, ?)\n            }\n            yield (t, abs2)\n        }\n        false => yield (x, ?)\n    }\n}\n".to_owned(),
+        ),
+        (
+            "an order wire between two nodes moved",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    w = core.add(x, 2, after: a)\n    y = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n    z = core.add(a, w)\n}\n".to_owned(),
+            reframe(&["a", "w"], Some("y"), Some("true")),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    y, a, w = match ok {\n        true => {\n            a2 = core.abs(x)\n            w2 = core.add(x, 2, after: a2)\n            yield (x, a2, w2)\n        }\n        false => yield (0.0, ?, ?)\n    }\n    z = core.add(a, w)\n}\n".to_owned(),
+        ),
+    ]);
+}
+
+/// Spec 11 and R-3: the line `v`, which the node `w` takes out of its arm, is renamed inside, and the entries of `layout` that name that line
+/// follow: its place, the wire to the node `s`, and the wire into the structure `t` with the input that the line names there. The entry from
+/// the input `v` stays.
+#[test]
+fn the_entries_of_a_value_renamed_inside_follow_it_and_those_of_the_input_of_its_name_stay() {
+    let program = |arm: &str, output: &str, given: &str, w: &str, entries: &str| {
+        format!(
+            "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {{\n    y{output} = match ok {{\n        true => {{\n{arm}        }}\n        false => yield {given}\n    }}\n{w}    z = core.abs(v)\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let t = |v: &str| format!("            t = match ok {{\n                true => yield {v}\n                false => yield x\n            }}\n");
+    let w = "    w = core.add(v2_2, 1)\n";
+    each_gives(vec![
+        (
+            "a node",
+            program(
+                "            v = core.abs(x)\n            s = core.add(v, 2)\n            w = core.add(v, 1)\n            yield s\n",
+                "",
+                "x",
+                "",
+                "    node v at (40, 80)\n    wire v -> s.a via (24, 40)\n    wire v -> w.a via (24, 96)\n    wire v -> z via (24, 160)\n",
+            ),
+            reframe(&["w"], None, None),
+            program(
+                "            v2 = core.abs(x)\n            s = core.add(v2, 2)\n            yield (s, v2)\n",
+                ", v2_2",
+                "(x, ?)",
+                w,
+                "    node v2 at (40, 80)\n    wire v -> z via (24, 160)\n    wire v2 -> s.a via (24, 40)\n",
+            ),
+        ),
+        (
+            "a structure",
+            program(
+                &format!("            v = core.abs(x)\n{}            w = core.add(v, 1)\n            yield t\n", t("v")),
+                "",
+                "x",
+                "",
+                "    wire v -> t.v via (24, 40)\n    wire v -> z via (24, 160)\n",
+            ),
+            reframe(&["w"], None, None),
+            program(
+                &format!("            v2 = core.abs(x)\n{}            yield (t, v2)\n", t("v2")),
+                ", v2_2",
+                "(x, ?)",
+                w,
+                "    wire v -> z via (24, 160)\n    wire v2 -> t.v2 via (24, 40)\n",
+            ),
+        ),
+    ]);
+}
+
+/// Spec R-3 and commands.md 6.7: nothing outside reads the line `v`, so the line keeps its name, and would hide the input `v` from `b` in the
+/// new frame. The move is refused whether `b` reads the input as an argument or waits for the input.
+#[test]
+fn a_node_moved_where_it_hides_a_value_from_an_argument_or_an_order_wire_is_refused() {
+    let mut wrong = Vec::new();
+    for call in ["core.add(v, 2)", "core.add(x, 2, after: v)"] {
+        let before = format!(
+            "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {{\n    y = match ok {{\n        true => {{\n            v = core.abs(x)\n            yield x\n        }}\n        false => yield x\n    }}\n    z = match ok {{\n        true => {{\n            b = {call}\n            yield b\n        }}\n        false => yield x\n    }}\n}}\n"
+        );
+        match run(&text(&before), reframe(&["v"], Some("z"), Some("true"))) {
+            Err(error) if error.code == "wire.out_of_scope" && error.message.contains("hide `v`") => {}
+            other => wrong.push(format!("{call}: {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 6.7: "a move that would make a structure read its own output" is `wire.cycle`. The name in an `after:` is an input of its line,
+/// and of each structure that holds the line (spec 5.2): in an arm of the `match` that gives `on`, or deeper in that arm, the node `n` would
+/// make that `match` wait for itself.
+#[test]
+fn a_node_that_waits_for_an_output_of_a_structure_does_not_move_into_that_structure() {
+    let mut wrong = Vec::new();
+    for (inside, arm) in [
+        ("y", "true => yield (x, ok)"),
+        (
+            "t",
+            "true => {\n            t = match ok {\n                true => yield x\n                false => yield w\n            }\n            yield (t, ok)\n        }",
+        ),
+    ] {
+        let before = format!(
+            "use core\n\nfn h(x: f64, w: f64, ok: bool) -> (y: f64) {{\n    y, on = match ok {{\n        {arm}\n        false => yield (w, ok)\n    }}\n    n = core.abs(x, after: on)\n}}\n"
+        );
+        match run(&text(&before), reframe(&["n"], Some(inside), Some("true"))) {
+            Err(error) if error.code == "wire.cycle" => {}
+            other => wrong.push(format!("{inside}: {other:?}")),
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec R-17: an order wire enters a structure as another wire does. The node `n` moves beside the line that makes the value for which `n`
+/// waits, or into a structure that does not make that value.
+#[test]
+fn a_node_that_waits_moves_where_it_sees_the_value_that_it_waits_for() {
+    let nested = |lines: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n    y = match ok {{\n        true => {{\n            a = core.abs(x)\n{lines}            yield t\n        }}\n        false => yield x\n    }}\n}}\n"
+        )
+    };
+    let apart = |n: &str, arm: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {{\n    a = core.abs(x)\n{n}    y = match ok {{\n        true => {arm}\n        false => yield 0.0\n    }}\n    z = core.abs(a)\n}}\n"
+        )
+    };
+    let n = "n = core.add(x, 1, after: a)\n";
+    each_gives(vec![
+        (
+            "beside",
+            nested(&format!(
+                "            t = match ok {{\n                true => {{\n                    {n}                    yield n\n                }}\n                false => yield x\n            }}\n"
+            )),
+            reframe(&["n"], Some("y"), Some("true")),
+            nested(&format!(
+                "            {n}            t = match ok {{\n                true => yield n\n                false => yield x\n            }}\n"
+            )),
+        ),
+        (
+            "into another structure",
+            apart(&format!("    {n}"), "yield x"),
+            reframe(&["n"], Some("y"), Some("true")),
+            apart("", &format!("{{\n            {n}            yield x\n        }}")),
+        ),
+    ]);
+}
+
+/// Commands.md 6.7 and spec 11: the nodes `w` and `t` of the first arm go to the body of the function. The route into the node `t` of the
+/// other arm stays as written, whether the two values have one name or not, and whether that `t` has a label or not; the route between the
+/// two nodes goes as far as `w`, 8 each way, and a route from outside to one of them goes. A node moved whose name another node has takes a
+/// label.
+#[test]
+fn a_node_moved_leaves_the_route_of_another_node_of_its_name() {
+    let before = |w: &str, second: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    y = match c {{\n        true => {{\n            {w}w = core.abs(x)\n            t = core.add(w, 1)\n            yield t\n        }}\n        false => {{\n{second}            yield t\n        }}\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let after = |w: &str, second: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    {w}w = core.abs(x)\n    #t: t = core.add(w, 1)\n    y = match c {{\n        true => yield t\n        false => {{\n{second}            yield t\n        }}\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let second = |value: &str, label: &str| format!("            {value} = core.abs(x)\n            {label}t = core.abs({value})\n");
+    // The nodes of the first arm, by their lines: `labcraft 1`, a blank line, `use core`, a blank line, `fn f`, the `match`, its arm, then the two nodes.
+    let out = |at: Option<Point>| match at {
+        Some(at) => with_at(reframe(&["@8", "@9"], None, None), at),
+        None => reframe(&["@8", "@9"], None, None),
+    };
+    let far = Some(Point { x: 400, y: 400 });
+    let stays = |value: &str, end: &str| format!("    wire {value} -> {end}.x via (24, 40)\n");
+    each_gives(vec![
+        (
+            "a value of another name",
+            before("", &second("u", ""), &stays("u", "t")),
+            out(far),
+            after("", &second("u", ""), &format!("    node w at (400, 400)\n{}", stays("u", "t"))),
+        ),
+        (
+            "a value of the same name",
+            before("", &second("w", ""), &stays("w", "t")),
+            out(far),
+            after("#w: ", &second("w", ""), &format!("    node #w at (400, 400)\n{}", stays("w", "t"))),
+        ),
+        (
+            "a label on the node that stays",
+            before("", &second("w", "#k: "), &stays("w", "#k")),
+            out(far),
+            after("#w: ", &second("w", "#k: "), &format!("    node #w at (400, 400)\n{}", stays("w", "#k"))),
+        ),
+        (
+            "beside the route between the nodes moved",
+            before("#w: ", &second("w", ""), &format!("    node #w at (40, 80)\n    wire w -> t.a via (104, 96)\n{}", stays("w", "t"))),
+            out(Some(Point { x: 48, y: 88 })),
+            after("#w: ", &second("w", ""), &format!("    node #w at (48, 88)\n    wire w -> #t.a via (112, 104)\n{}", stays("w", "t"))),
+        ),
+        (
+            "without a place, beside a route to a node moved",
+            before("", &second("u", ""), &format!("{}    wire x -> w via (8, 8)\n", stays("u", "t"))),
+            out(None),
+            after("", &second("u", ""), &stays("u", "t")),
+        ),
+    ]);
+}
+
+/// Spec 11: an entry starts at the value that its node reads, not at another value of that name (R-3), and ends at the node or at the output
+/// of the function to which that value goes, not at another node of that name. A route goes with the wire: a second name of a value moved
+/// (`b = a`) is on the wire that leaves the arm, and a value that no node reads in a structure any more does not enter that structure.
+#[test]
+fn a_route_goes_with_its_own_wire_when_a_node_is_moved() {
+    let held = |z: &str, entries: &str, y: &str| {
+        format!(
+            "use core\n\nfn h(v: f64, x: f64, ok: bool) -> (w: f64, y: f64, z: f64) {{\n    w = core.add(v, 2)\n    y = match ok {{\n        true => {y}\n        false => yield x\n    }}\n    z = match ok {{\n        true => {{\n            b = core.abs(x)\n{z}            yield b\n        }}\n        false => yield x\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let v_and_a = "            v = core.abs(x)\n            a = core.add(v, 1)\n";
+    let output = |w: &str, y: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (w: f64, y: f64, z: f64) {{\n    a = core.abs(x)\n    w = match ok {{\n        true => {{\n            b = core.abs(x)\n{w}            yield b\n        }}\n        false => yield x\n    }}\n    y = match ok {{\n        true => {y}\n        false => yield x\n    }}\n    z = core.add(a, 2)\n}}\n\nlayout {{\n    wire a -> z.a via (24, 40)\n    wire z -> z via (24, 160)\n}}\n"
+        )
+    };
+    each_gives(vec![
+        (
+            "from an input that has the name of a value moved",
+            held(
+                "",
+                "    node v at (40, 80)\n    wire v -> a.a via (104, 96)\n    wire v -> w.a via (24, 160)\n",
+                &format!("{{\n{v_and_a}            yield x\n        }}"),
+            ),
+            with_at(reframe(&["v", "a"], Some("z"), Some("true")), Point { x: 48, y: 88 }),
+            held(v_and_a, "    node v at (48, 88)\n    wire v -> a.a via (112, 104)\n    wire v -> w.a via (24, 160)\n", "yield x"),
+        ),
+        (
+            // The inner `z`, by its line: eleven lines after the one of `a`, the sixth.
+            "to a node, and to an output, that have the name of a node moved",
+            output("", "{\n            v = core.abs(x)\n            z = core.add(v, 1)\n            yield x\n        }"),
+            reframe(&["v", "@17"], Some("w"), Some("true")),
+            output("            v = core.abs(x)\n            #z: z = core.add(v, 1)\n", "yield x"),
+        ),
+        (
+            "by a second name of a value moved",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    b = a\n    y = match ok {\n        true => yield x\n        false => yield x\n    }\n    z = core.abs(b)\n}\n\nlayout {\n    wire b -> z.x via (24, 40)\n}\n".to_owned(),
+            reframe(&["a"], Some("y"), Some("true")),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    y, a = match ok {\n        true => {\n            a2 = core.abs(x)\n            yield (x, a2)\n        }\n        false => yield (x, ?)\n    }\n    b = a\n    z = core.abs(b)\n}\n".to_owned(),
+        ),
+        (
+            "into a structure that the last reader leaves",
+            "use core\n\nfn h(k: f64, x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            n = core.abs(k)\n            yield x\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire k -> y.k via (8, 8)\n    wire x -> y.x via (8, 24)\n}\n".to_owned(),
+            reframe(&["n"], None, None),
+            "use core\n\nfn h(k: f64, x: f64, ok: bool) -> (y: f64) {\n    n = core.abs(k)\n    y = match ok {\n        true => yield x\n        false => yield x\n    }\n}\n\nlayout {\n    wire x -> y.x via (8, 24)\n}\n".to_owned(),
+        ),
+    ]);
+}
