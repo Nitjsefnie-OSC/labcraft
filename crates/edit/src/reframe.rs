@@ -36,6 +36,17 @@ enum Key {
     Head(Id, usize, Name),
 }
 
+impl Key {
+    /// The body that binds the value, its statement found in `at`.
+    fn body(self, at: &HashMap<Id, Loc>) -> Option<BodyPath> {
+        match self {
+            Key::Input(_) => Some(Vec::new()),
+            Key::Line(id, _) => at.get(&id).map(|loc| loc.body.clone()),
+            Key::Head(id, sub, _) => at.get(&id).map(|loc| loc.sub(sub)),
+        }
+    }
+}
+
 /// Where a statement reads: a slot, its `after:`, or the source of an arm of an `events` (spec 6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
@@ -354,13 +365,13 @@ pub(crate) fn reframe(
                 && structures.contains(&(to.node.is_label, to.node.name))
                 && let Some(node) = entry.node.and_then(|node| places.get(&node))
             {
-                asked.push(Asked { id: item.id, ends: (*from, *to), node, inputs: entry.inputs_now(&levels_of) });
+                asked.push(Asked { id: item.id, ends: (*from, *to), start: entry.start, node, inputs: entry.inputs_now(&levels_of) });
             }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
         edit.file.layout = Some(layout);
     }
-    forget_lost(edit, judge, &asked)?;
+    forget_lost(edit, judge, &asked, &places)?;
 
     // The places: the first node on the grid of its new frame at `at`, the others as far as they were from it.
     let mut labelled = Labelled::default();
@@ -916,6 +927,8 @@ struct Asked<'p> {
     id: Id,
     /// The start and the end that the entry writes now.
     ends: (TerminalRef, TerminalRef),
+    /// [`Entry::start`]. None for an entry that starts at a label.
+    start: Option<Key>,
     /// Where the node of its wire is now.
     node: &'p Loc,
     /// [`Entry::inputs`], with the names of now.
@@ -925,10 +938,11 @@ struct Asked<'p> {
 /// Rewrites the entries of `layout` that no longer name the wire that they named before the move, and takes out those that cannot name it.
 /// Each of the entries `asked` designated one wire before the move, to its `node`.
 ///
-/// - An entry stays when it matches one wire, and that wire ends at the same node.
+/// - An entry stays when it matches one wire, and that wire starts at the same value and ends at the same node. Another value can have the name
+///   of the start (R-3, or a second name of a wire, spec 5.1), and enter the structure in its place.
 /// - An entry stops naming its wire when its value enters or leaves a structure that has the name of the node, or when a structure takes that
-///   name. The entry then takes the input that its wire had before the move, if with it the entry matches one wire to that node. One value given
-///   to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
+///   name. The entry then takes the input that its wire had before the move, if with it the entry matches one wire, from that value to that node.
+///   One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
 /// - An entry that no input helps goes (commands.md 9.1). Either no entry can name its wire, or the wire is gone: the last node that reads a
 ///   value inside has left the structure. The entry goes too when the value is also the selector, whose wire still joins the two.
 /// - The exception: an entry that matches several inputs of its node and no other node stays, and [`crate::keep`] judges it.
@@ -936,9 +950,9 @@ struct Asked<'p> {
 ///
 /// Only an entry whose end has the name of a structure around one of the frames is asked. No other node gains or loses a wire, or gains a name
 /// that an entry has.
-fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<(), EditError> {
-    let as_written: Vec<_> = asked.iter().map(|entry| (entry.ends, entry.node)).collect();
-    let now = matches_of(edit, judge, &as_written)?;
+fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked], places: &HashMap<Id, Loc>) -> Result<(), EditError> {
+    let as_written: Vec<_> = asked.iter().map(|entry| (entry.ends, entry)).collect();
+    let now = matches_of(edit, judge, &as_written, places)?;
     let lost: Vec<(&Asked, (usize, bool))> =
         asked.iter().zip(now).filter_map(|(entry, now)| Some((entry, now?))).filter(|(_, now)| *now != (1, true)).collect();
     // The file takes the names of the inputs before the entries are read again: an input is known by its name.
@@ -950,15 +964,15 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<()
         for input in &entry.inputs {
             inputs.extend(terminal_of(edit, judge, entry.node, *input)?);
         }
-        tried.extend(inputs.iter().map(|input| ((from, TerminalRef { terminal: Some(*input), ..to }), entry.node)));
+        tried.extend(inputs.iter().map(|input| ((from, TerminalRef { terminal: Some(*input), ..to }), *entry)));
         inputs_of.push(inputs);
     }
-    let mut found = matches_of(edit, judge, &tried)?.into_iter();
+    let mut found = matches_of(edit, judge, &tried, places)?.into_iter();
     let mut named: HashMap<Id, Vec<Option<String>>> = HashMap::new();
-    for ((entry, (count, ends_there)), inputs) in lost.into_iter().zip(inputs_of) {
+    for ((entry, (count, joins)), inputs) in lost.into_iter().zip(inputs_of) {
         let found: Vec<Option<(usize, bool)>> = found.by_ref().take(inputs.len()).collect();
         let fits: Vec<Terminal> = inputs.into_iter().zip(&found).filter(|(_, found)| **found == Some((1, true))).map(|(input, _)| input).collect();
-        let left_to_keep = fits.is_empty() && count > 1 && ends_there;
+        let left_to_keep = fits.is_empty() && count > 1 && joins;
         if left_to_keep || fits.len() > MOST_NAMED || found.contains(&None) {
             continue;
         }
@@ -970,9 +984,14 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<()
     Ok(())
 }
 
-/// How many wires each of these entries matches, by its start and its end, and whether it ends at the node beside them. None for an entry past
-/// the budget of [`Namesakes`].
-fn matches_of(edit: &Edit, judge: &dyn Judge, entries: &[((TerminalRef, TerminalRef), &Loc)]) -> Result<Vec<Option<(usize, bool)>>, EditError> {
+/// How many wires each of these entries matches, with the start and the end beside it, and whether it joins the value and the node that it
+/// joined before the move. Of an entry that matches several wires, only the node is judged. None for an entry past the budget of [`Namesakes`].
+fn matches_of(
+    edit: &Edit,
+    judge: &dyn Judge,
+    entries: &[((TerminalRef, TerminalRef), &Asked)],
+    places: &HashMap<Id, Loc>,
+) -> Result<Vec<Option<(usize, bool)>>, EditError> {
     if entries.is_empty() {
         return Ok(Vec::new());
     }
@@ -982,13 +1001,18 @@ fn matches_of(edit: &Edit, judge: &dyn Judge, entries: &[((TerminalRef, Terminal
     let outputs = OutputWires::of(edit, judge, function, items);
     let mut namesakes: HashMap<(bool, Name), Namesakes> = HashMap::new();
     let mut found = Vec::with_capacity(entries.len());
-    for ((from, to), node) in entries {
+    for ((from, to), entry) in entries {
         let end = (to.node.is_label, to.node.name);
         let nodes = nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
         let namesakes = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
         // In this order: once `end` spends the last of the budget, `designated` gives none.
-        let ends_there = namesakes.end(from, to) == Some(*node);
-        found.push(namesakes.designated(from, to).map(|found| (found.count, ends_there)));
+        let ends_there = namesakes.end(from, to) == Some(entry.node);
+        let designated = namesakes.designated(from, to);
+        let starts_there = match (entry.start, designated.as_ref().and_then(|found| found.wire)) {
+            (Some(start), Some(wire)) => start.body(places).and_then(|body| outputs.wire_read(from.node.name, &body)) == Some(wire),
+            _ => true,
+        };
+        found.push(designated.map(|found| (found.count, ends_there && starts_there)));
     }
     Ok(found)
 }
