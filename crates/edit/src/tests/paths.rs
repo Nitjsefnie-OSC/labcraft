@@ -382,9 +382,9 @@ fn cut(wire: &str) -> Op {
     Op::WireDisconnect { file: FILE.to_owned(), wire: wire.to_owned(), arm: None, at: None }
 }
 
-/// `input.set_constant` of 7 in the place of what `to` holds.
-fn seven(to: &str) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), arm: None, value: "7".to_owned(), replace: true, accept_mismatch: false }
+/// `input.set_constant` of 7.
+fn seven(to: &str, replace: bool) -> Op {
+    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), arm: None, value: "7".to_owned(), replace, accept_mismatch: false }
 }
 
 /// A `for` with a range `i`, an array walked `v` and a carry `c`.
@@ -489,11 +489,11 @@ fn a_number_after_source_is_a_place() {
     check_ranges(vec![
         (ranged_by_source("0..s.n"), connect("s.k", "y.source.1", true), Ok(ranged_by_source("0..s.k"))),
         (ranged_by_source("s.n..9"), connect("s.k", "y.source.0", true), Ok(ranged_by_source("s.k..9"))),
-        (ranged_by_source("2..x"), seven("y.source.1"), Ok(ranged_by_source("2..7"))),
-        (ranged_by_source("x..9"), seven("y.source.0"), Ok(ranged_by_source("7..9"))),
+        (ranged_by_source("2..x"), seven("y.source.1", true), Ok(ranged_by_source("2..7"))),
+        (ranged_by_source("x..9"), seven("y.source.0", true), Ok(ranged_by_source("7..9"))),
         (tallied("a, b"), connect("b", "n.source.0", true), Ok(tallied("b, b"))),
         (tallied("a, b"), connect("a", "n.source.2", false), Ok(tallied("a, b, a"))),
-        (tallied("a, b"), seven("n.source.1"), Ok(tallied("a, 7"))),
+        (tallied("a, b"), seven("n.source.1", true), Ok(tallied("a, 7"))),
     ]);
 }
 
@@ -515,7 +515,10 @@ fn a_name_after_source_is_a_notifier() {
 fn a_node_goes_into_the_wire_of_the_end_of_a_range() {
     let lines = "    a = s.n\n    b = s.k\n";
     let abs = "    abs = core.abs(x)\n";
+    // A loop without a name, which its line names: the sixth of the file.
+    let unnamed = |lines: &str, end: &str| format!("use core\n\nfn f(x: i32) -> () {{\n{lines}    _ = for i in 0..{end} {{}}\n}}\n");
     check_ranges(vec![
+        (unnamed("", "x"), abs_into("x -> @6.i"), Ok(unnamed(abs, "abs"))),
         (ranged("", "0..x", ""), abs_into("x -> y.i"), Ok(ranged_with_core(abs, "0..abs"))),
         (ranged(lines, "a..b", ""), abs_into("b -> y.i"), Ok(ranged_with_core(&format!("{lines}    abs = core.abs(b)\n"), "a..abs"))),
         (ranged("", "0..x", ""), abs_into("x -> y.i.1"), Ok(ranged_with_core(abs, "0..abs"))),
@@ -572,18 +575,10 @@ fn the_wires_of_one_value_to_both_bounds_of_a_range_are_not_listed_by_one_name()
 fn the_end_of_a_range_in_the_other_commands() {
     let plain = |bounds: &str| ranged("", bounds, "");
     let (file, end) = (FILE.to_owned(), "y.i.1".to_owned());
-    let set = |replace: bool| Op::InputSetConstant {
-        file: FILE.to_owned(),
-        to: "y.i.1".to_owned(),
-        arm: None,
-        value: "7".to_owned(),
-        replace,
-        accept_mismatch: false,
-    };
     let of = "    wire x -> y.i via (40, 80)\n";
     check_ranges(vec![
-        (ranged("", "s.n..x", of), set(true), Ok(plain("s.n..7"))),
-        (plain("s.n..x"), set(false), Err("wire.occupied")),
+        (ranged("", "s.n..x", of), seven("y.i.1", true), Ok(plain("s.n..7"))),
+        (plain("s.n..x"), seven("y.i.1", false), Err("wire.occupied")),
         (plain("2..9"), Op::InputClearConstant { file: file.clone(), to: end.clone(), arm: None }, Ok(plain("2..?"))),
         (plain("2..x"), Op::InputClearConstant { file: file.clone(), to: end.clone(), arm: None }, Err("params.invalid")),
         (plain("2..x"), Op::InputSetElement { file: file.clone(), to: end.clone(), element: Some("stop".to_owned()) }, Err("params.invalid")),

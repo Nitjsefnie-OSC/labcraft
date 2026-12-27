@@ -1,7 +1,7 @@
 //! What the selection of the window names (`view.select`): nodes, wires and terminals of the frame, and the elements of the panel, named as an editing
-//! command names them (commands.md 9.2). Nothing is changed: a wire is found as `wire.disconnect` finds it, by the same
-//! function, so that what can be selected and what can be unwired never differ. Only the name differs, for a bound of a range:
-//! its place (`b -> y.i.1`) names its wire for a command that changes the wire, and the selection names a wire as the drawing does (`b -> y.i`).
+//! command names them (commands.md 9.2). Nothing is changed: a wire is found as `wire.disconnect` finds it, but for the place
+//! of a bound of a range (`b -> y.i.1`): the selection names a wire as the drawing does, `b -> y.i`, so two wires that one value gives to one range
+//! cannot be selected.
 
 use labcraft_graph::Function;
 use labcraft_types::{Limits, WireName};

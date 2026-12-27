@@ -927,7 +927,7 @@ pub(crate) enum Found {
     NextBound { loc: Loc, carry: Name },
 }
 
-/// Finds the wire that a name names, changing nothing: what `wire.disconnect` takes out, or why it would refuse it.
+/// Finds the wire that a name names as the drawing names it, changing nothing: [`find_in_arm`] without an arm.
 pub(crate) fn find(edit: &Edit, judge: &dyn Judge, function: &Function, wire: &str) -> Result<Found, EditError> {
     find_in_arm(edit, judge, function, wire, None)
 }
