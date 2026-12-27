@@ -19,7 +19,7 @@ use labcraft_graph::{
 use labcraft_types::{Name, Report};
 
 use crate::add::{add_use, coordinate, in_range};
-use crate::bindings::{Bindings, Designated, Namesakes, OutputWires, elements, end_inside};
+use crate::bindings::{Bindings, Designated, InsideEnds, Namesakes, OutputWires, elements};
 use crate::delete::{label_readers, readers, sources, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
@@ -476,45 +476,6 @@ pub(crate) struct Clipped {
     pub drawn: bool,
 }
 
-/// For each wire that ends at a structure from inside ([`end_inside`]), the value that the wire carries. The key is the structure, the name
-/// read there, and the input that the entry of the wire names, which only a `next` has.
-type CarriedInside = HashMap<(Id, Name, Option<Name>), usize>;
-
-/// [`CarriedInside`] of `function`. Of the values of one name that reach one structure so, one that `inside` marks goes first.
-fn ends_inside(function: &Function, bindings: &Bindings, inside: &[bool]) -> CarriedInside {
-    let mut found = HashMap::new();
-    let mut names = Vec::new();
-    for loc in scope::all(function) {
-        let Some(statement) = scope::statement(function, &loc) else { continue };
-        for (slot, seen_in) in slots(statement, &loc) {
-            let Some((structure, _, next)) = end_inside(function, statement, &loc, slot) else { continue };
-            if let Some(read) = operand(statement, slot) {
-                read_names(read, false, &mut names);
-            }
-            for name in names.drain(..) {
-                let Some(value) = bindings.read(name, &seen_in) else { continue };
-                for input in [None, next] {
-                    let first = found.entry((structure, name, input)).or_insert(value);
-                    if inside.get(value).is_some_and(|inside| *inside) {
-                        *first = value;
-                    }
-                }
-            }
-        }
-    }
-    found
-}
-
-/// The value that the wire of the entry `from -> to` carries when it ends at the structure `line` from inside: the points of that wire are in
-/// the frame of the structure (spec 11). None for an entry that numbers its input: no such end has a number.
-fn carried_inside(ends: &CarriedInside, line: Id, from: &TerminalRef, to: &TerminalRef) -> Option<usize> {
-    let input = match to.terminal {
-        None => None,
-        Some(terminal) => Some(terminal.name()?),
-    };
-    ends.get(&(line, from.node.name, input)).copied().filter(|_| !from.node.is_label)
-}
-
 /// The value that each output of the function takes from the line of its name, which a reader of the name does not see when an input has it
 /// too (R-2). Of two lines that give one output, in a file under repair, the first counts, as in [`OutputWires`].
 fn given_to_outputs(function: &Function, bindings: &Bindings) -> HashMap<Name, usize> {
@@ -549,7 +510,7 @@ struct Carried<'a, 'o, 'e> {
     nodes_of: &'a Index,
     entries_of: &'a Index,
     outputs: &'o OutputWires<'e>,
-    inside_structures: CarriedInside,
+    inside_ends: InsideEnds,
     /// [`given_to_outputs`].
     to_outputs: HashMap<Name, usize>,
     /// [`second_names`].
@@ -588,7 +549,7 @@ impl Carried<'_, '_, '_> {
         // The value that the wire carries: at the end of a structure from inside, the one that is read there; to an output of the function,
         // the one that its line gives, or that the output takes by the name; else the one that the node sees (R-3).
         let inside_of = line.filter(|_| !matches!(ended, Some(EntryEnd::Output(_))));
-        let from_inside = inside_of.and_then(|line| carried_inside(&self.inside_structures, line.id, from, to));
+        let from_inside = inside_of.and_then(|line| self.inside_ends.end(line.id, from, to)).map(|end| end.value);
         let seen = || {
             let beside = match ended {
                 Some(EntryEnd::Output(node)) => node,
@@ -721,7 +682,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         nodes_of: &nodes_of,
         entries_of: &entries_of,
         outputs: &outputs,
-        inside_structures: if wired { ends_inside(function, &bindings, &inside) } else { HashMap::new() },
+        inside_ends: if wired { InsideEnds::of(function, &bindings, &bindings.wires(function), is_inside) } else { InsideEnds::default() },
         to_outputs: if wired { given_to_outputs(function, &bindings) } else { HashMap::new() },
         second_names: second_names(function, &outer),
         namesakes: HashMap::new(),
@@ -1272,7 +1233,7 @@ fn prepare(
     let entries = edit.file.layout.take().map(|layout| layout.items).unwrap_or_default();
     let outputs = OutputWires::of(edit, judge, &function, &entries);
     let bindings = LazyCell::new(|| Bindings::of(scope::values(&function)));
-    let ends = LazyCell::new(|| ends_inside(&function, &bindings, &[]));
+    let ends = LazyCell::new(|| InsideEnds::of(&function, &bindings, &bindings.wires(&function), |_| false));
     let mut left = Left::of(&outputs, &entries_of);
     for item in entries {
         let (loc, wire) = match &item.kind {
@@ -1305,7 +1266,7 @@ fn prepare(
                 continue;
             }
             let label = named_by(&nodes_of, &from.node).filter(|_| from.node.is_label);
-            let is_inside = || scope::statement(&function, loc).is_some_and(|line| carried_inside(&ends, line.id, &from, &to).is_some());
+            let is_inside = || scope::statement(&function, loc).is_some_and(|line| ends.end(line.id, &from, &to).is_some());
             outer = outer && label.is_none_or(|label| label.body.is_empty()) && !is_inside();
         }
         kept.push((item, outer));

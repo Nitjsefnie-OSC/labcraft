@@ -216,6 +216,94 @@ pub(crate) fn end_inside(function: &Function, statement: &Statement, loc: &Loc, 
     Some((holder.id, last.sub, next))
 }
 
+/// Where the wire of an entry ends at a structure from inside.
+#[derive(Clone, Copy)]
+pub(crate) struct InsideEnd {
+    /// The value that the entry names, by its index among those of the function.
+    pub value: usize,
+    /// Which body of the structure holds the wire.
+    pub sub: usize,
+    /// Whether the end reads the wire by the name that the entry gives it, not by another name of the wire ([`Bindings::wires`]).
+    pub by_its_name: bool,
+}
+
+/// A structure, the name where an entry starts, and the input that the entry names after the structure, which only a `next` has.
+type AtStructure = (Id, Name, Option<Name>);
+
+/// The wires that end at a structure from inside ([`end_inside`]), for the entries that name them: the points of such a wire are in the frame of
+/// the structure (spec 11).
+#[derive(Default)]
+pub(crate) struct InsideEnds {
+    /// At first for the names that the ends read, then for each other name asked about.
+    found: RefCell<HashMap<AtStructure, Option<InsideEnd>>>,
+    /// By the structure and the input, the wires that end there, each with the first of the bodies that hold it.
+    ends: HashMap<(Id, Option<Name>), HashMap<usize, usize>>,
+    /// The wires of each name, each with the value of that name that an entry names there: whether it goes after the others, and its index.
+    named: HashMap<Name, HashMap<usize, (bool, usize)>>,
+}
+
+impl InsideEnds {
+    /// `wires`: [`Bindings::wires`]. Of the values of one name that reach one structure so, one that `goes_first` takes counts, the last of
+    /// those whose name an end reads.
+    pub fn of(function: &Function, bindings: &Bindings, wires: &HashMap<usize, usize>, goes_first: impl Fn(usize) -> bool) -> InsideEnds {
+        let mut found: HashMap<AtStructure, Option<InsideEnd>> = HashMap::new();
+        let mut ends: HashMap<(Id, Option<Name>), HashMap<usize, usize>> = HashMap::new();
+        let mut names = Vec::new();
+        for loc in scope::all(function) {
+            let Some(statement) = scope::statement(function, &loc) else { continue };
+            for (slot, seen_in) in slots(statement, &loc) {
+                let Some((structure, sub, next)) = end_inside(function, statement, &loc, slot) else { continue };
+                if let Some(read) = operand(statement, slot) {
+                    read_names(read, false, &mut names);
+                }
+                for name in names.drain(..) {
+                    let Some(value) = bindings.read(name, &seen_in) else { continue };
+                    let end = InsideEnd { value, sub, by_its_name: true };
+                    for input in [None, next] {
+                        let known = found.entry((structure, name, input)).or_insert(Some(end));
+                        if goes_first(value) {
+                            *known = Some(end);
+                        }
+                        if let Some(wire) = wires.get(&value) {
+                            ends.entry((structure, input)).or_default().entry(*wire).or_insert(sub);
+                        }
+                    }
+                }
+            }
+        }
+        let mut named: HashMap<Name, HashMap<usize, (bool, usize)>> = HashMap::new();
+        for (id, value) in bindings.values.iter().enumerate() {
+            let Some(wire) = wires.get(&id) else { continue };
+            let rank = (!goes_first(id), id);
+            named.entry(value.name).or_default().entry(*wire).and_modify(|first| *first = rank.min(*first)).or_insert(rank);
+        }
+        InsideEnds { found: RefCell::new(found), ends, named }
+    }
+
+    /// Where the wire of the entry `from -> to` ends when it ends at `structure` from inside. None for an entry that numbers its input: no such
+    /// end has a number.
+    pub fn end(&self, structure: Id, from: &TerminalRef, to: &TerminalRef) -> Option<InsideEnd> {
+        let input = match to.terminal {
+            None => None,
+            Some(terminal) => Some(terminal.name()?),
+        };
+        if from.node.is_label {
+            return None;
+        }
+        let name = from.node.name;
+        *self.found.borrow_mut().entry((structure, name, input)).or_insert_with(|| self.by_the_wire(structure, name, input))
+    }
+
+    /// [`InsideEnds::end`] for a name that no end of the structure reads: another one of a wire that ends there.
+    fn by_the_wire(&self, structure: Id, name: Name, input: Option<Name>) -> Option<InsideEnd> {
+        let (ends, wires) = (self.ends.get(&(structure, input))?, self.named.get(&name)?);
+        // Through the shorter list, as in `OutputWires::ends_at`. The least of them counts, whatever the order of the two maps.
+        let end = |wire: &usize| Some((*wires.get(wire)?, *ends.get(wire)?));
+        let first = if ends.len() < wires.len() { ends.keys().filter_map(end).min() } else { wires.keys().filter_map(end).min() };
+        first.map(|((_, value), sub)| InsideEnd { value, sub, by_its_name: false })
+    }
+}
+
 /// How many places of the file [`names_read`] and [`labels_read`] pass in a statement: its targets, the values that it reads, the elements of
 /// an array each, and what its `after:` names. The source of an arm is left to [`OutputWires::pays_for`], which counts each body.
 fn places_in(statement: &Statement) -> usize {
