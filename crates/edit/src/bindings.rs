@@ -205,7 +205,7 @@ fn names_read(edit: &Edit, statement: &Statement, loc: &Loc) -> Vec<Read> {
 /// Where the wire that `slot` of the statement at `loc` reads ends, when it ends at a structure from inside (spec 11): the structure, which
 /// of its bodies holds the wire, and the carry of a `next`, by which an entry can name that end. None for a wire that ends at a node of its
 /// own body.
-pub(crate) fn end_inside(function: &Function, statement: &Statement, loc: &Loc, slot: Slot) -> Option<(Id, usize, Option<Name>)> {
+fn end_inside(function: &Function, statement: &Statement, loc: &Loc, slot: Slot) -> Option<(Id, usize, Option<Name>)> {
     let next = match &statement.kind {
         StatementKind::Binding { targets, .. } if slot == Slot::Value => targets.iter().find_map(|target| match target {
             Target::Next(_, carry) => Some(*carry),
@@ -251,8 +251,9 @@ pub(crate) struct InsideEnds {
 }
 
 impl InsideEnds {
-    /// `wires`: [`Bindings::wires`]. Of the values of one name that reach one structure so, one that `goes_first` takes counts, the last of
-    /// those whose name an end reads.
+    /// `wires`: [`Bindings::wires`]. Several values of one name can reach the ends of one structure, and an entry has one of them. For a name that
+    /// an end reads, that is the last value read there that `goes_first` takes, else the first one read. For another name of a wire, it is the first
+    /// value of the function that `goes_first` takes, else the first one.
     pub fn of(function: &Function, bindings: &Bindings, wires: &HashMap<usize, usize>, goes_first: impl Fn(usize) -> bool) -> InsideEnds {
         let mut found: HashMap<AtStructure, Option<InsideEnd>> = HashMap::new();
         let mut ends: HashMap<(Id, Option<Name>), HashMap<usize, usize>> = HashMap::new();
@@ -641,6 +642,13 @@ impl<'e> OutputWires<'e> {
     pub fn given_by(&self, output: Name) -> Option<(&Loc, bool)> {
         let found = self.outputs.contains(&output).then(|| self.found())?;
         found.given.get(&output).map(|given| (&given.line, given.array))
+    }
+
+    /// The value that the line of the output `output` gives it, by its index among those of the function. A reader of the name does not see that
+    /// value when an input has the name too (R-2).
+    pub fn value_given(&self, output: Name) -> Option<usize> {
+        let found = self.outputs.contains(&output).then(|| self.found())?;
+        found.given.get(&output).map(|given| given.value)
     }
 
     /// Whether the value `id`, by its index among those of the function, is on a wire that the output `output` takes.

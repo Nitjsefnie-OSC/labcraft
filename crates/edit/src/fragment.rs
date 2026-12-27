@@ -518,14 +518,6 @@ pub(crate) struct Clipped {
     pub drawn: bool,
 }
 
-/// The value that each output of the function takes from the line of its name, which a reader of the name does not see when an input has it
-/// too (R-2). Of two lines that give one output, in a file under repair, the first counts, as in [`OutputWires`].
-fn given_to_outputs(function: &Function, bindings: &Bindings) -> HashMap<Name, usize> {
-    let outputs: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
-    let is_given = |value: &Value| outputs.contains(&value.name) && matches!(&value.bound, Bound::Line(loc, _) if loc.body.is_empty());
-    bindings.values.iter().enumerate().rev().filter(|(_, value)| is_given(value)).map(|(id, value)| (value.name, id)).collect()
-}
-
 /// The names that the lines at `outer` give a wire a second time (`x = y`, spec 11): a call in their place gives a value of its own under each.
 /// They decide when the name is that of an input too: a reader of the name then sees the input, not the line (R-2). They are asked by name
 /// alone, for an entry that ends at a node, so one from a value of that name in another body goes as well.
@@ -553,8 +545,6 @@ struct Carried<'a, 'o, 'e> {
     entries_of: &'a Index,
     outputs: &'o OutputWires<'e>,
     inside_ends: InsideEnds,
-    /// [`given_to_outputs`].
-    to_outputs: HashMap<Name, usize>,
     /// [`second_names`].
     second_names: HashSet<Name>,
     namesakes: HashMap<Name, Namesakes<'o, 'e, 'a>>,
@@ -606,7 +596,7 @@ impl Carried<'_, '_, '_> {
                 _ if at_output => None,
                 _ => return self.bindings.read(name, &node?.body),
             };
-            let of_its_line = self.to_outputs.get(&name).copied();
+            let of_its_line = outputs.value_given(name);
             if name == to.node.name {
                 return of_its_line;
             }
@@ -627,10 +617,11 @@ impl Carried<'_, '_, '_> {
             None => by_name_alone,
         };
         let leaves = if at_output {
-            // The value that the body of the function reads by the name goes first. Else the entry stays while a value that stays names its wire.
+            // The value that the body of the function reads by the name is asked about first. Else the entry stays while a value that stays names
+            // its wire.
             let read = self.bindings.read(name, &[]).filter(|id| outputs.is_taken(*id, to.node.name));
-            let is_held = self.is_held;
-            let left = self.left.get_or_insert_with(|| outputs.once_gone(is_held));
+            let is_gone = self.is_held;
+            let left = self.left.get_or_insert_with(|| outputs.once_gone(is_gone));
             read.is_some_and(is_inside) || left.names(from, to).map_or(end.is_some() || by_name_alone, |is_named| !is_named)
         } else {
             made || end.is_some() || (self.second_names.contains(&name) && !from.node.is_label)
@@ -742,7 +733,6 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         entries_of: &entries_of,
         outputs: &outputs,
         inside_ends: if wired { InsideEnds::of(function, &bindings, &bindings.wires(function), is_inside) } else { InsideEnds::default() },
-        to_outputs: if wired { given_to_outputs(function, &bindings) } else { HashMap::new() },
         second_names: second_names(function, &outer),
         namesakes: HashMap::new(),
         is_held: &is_held,
@@ -1246,8 +1236,9 @@ fn prepare(
     crate::open::heads_alone(edit, judge, (taken, refused), left_open, edited, file)?;
 
     // A name of a line or a label already taken in the function gets a suffix, and its readers in the fragment follow
-    // (N-14); a suffix is free in the function and in the fragment, the names that its structures bind and those that it reads included. So does
-    // a line, which is a value, that bears a name that R-1 refuses in the function.
+    // (N-14); a suffix is free in the function and in the fragment, the names that its structures bind included. The suffix of a value is
+    // none of the names that the fragment reads either; that of a label can be, since no such name reads a label. A line, which is a value, that
+    // bears a name that R-1 refuses in the function gets a suffix too.
     let function = edit.body_function()?.clone();
     let mut names: Vec<(Name, bool)> =
         scope::values(&function).into_iter().filter(|value| matches!(value.bound, Bound::Line(..))).map(|value| (value.name, false)).collect();

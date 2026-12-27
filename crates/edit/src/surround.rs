@@ -209,8 +209,8 @@ impl<'a, 'o, 'e> Ends<'a, 'o, 'e> {
                 let of_several = self.inside.nodes.len() + self.outside.nodes.len() > 1;
                 let giver_goes = outputs.given_by(to.node.name).is_some_and(|(line, _)| (before.in_selection)(line));
                 match (inside.next(), inside.next()) {
-                    // At the output, whose line is surrounded: the structure gives the output under its name, and another name can be one of what
-                    // the line read.
+                    // At the output, whose line is surrounded: the structure gives the output under its name, and another name can be one of the
+                    // wire that the line read, which no longer goes to the output.
                     (None, _)
                         if giver_goes
                             && from.node.name != to.node.name
@@ -655,6 +655,8 @@ pub(crate) fn surround(
     // The layout: the nodes counted in the new frame, their sizes and the routes between them kept, with the names that the
     // values took inside, the routes that cross the edge gone. No entry changed since the nodes left their frame.
     let inner_names: HashMap<Name, Name> = outputs.iter().map(|output| (output.name, output.inner)).collect();
+    // Every value is marked, so of several values of one name read at the ends of a structure the last one counts, with its body: `check` finds
+    // such an entry ambiguous, and the nodes surrounded give no reason to prefer another.
     let inside_ends = if routed { InsideEnds::of(&function, &bindings, &wires, |_| true) } else { InsideEnds::default() };
     let before = Before {
         function: &function,
