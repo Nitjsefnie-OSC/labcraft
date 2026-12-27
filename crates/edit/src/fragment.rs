@@ -1125,8 +1125,12 @@ fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, 
                 }
             }
         }
-        // The sources of all the arms are read in the body that holds the `events` (spec 6.5).
-        rename_each_source(statement, |name| values.get(&name).copied().filter(|_| !declared.contains(&name) && sees_line(name, &loc.body)));
+        // The sources of all the arms are read in the body that holds the `events` (spec 6.5), so each name is asked about once.
+        let mut seen: HashMap<Name, bool> = HashMap::new();
+        rename_each_source(statement, |name| {
+            let to = values.get(&name).copied().filter(|_| !declared.contains(&name))?;
+            seen.entry(name).or_insert_with(|| sees_line(name, &loc.body)).then_some(to)
+        });
     }
     for output in &mut target.signature.outputs {
         output.name = values.get(&output.name).copied().unwrap_or(output.name);

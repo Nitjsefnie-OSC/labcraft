@@ -393,7 +393,7 @@ pub(crate) fn rename_sources(statement: &mut Statement, from: Name, to: Name) {
 }
 
 /// [`rename_sources`] of several names in one walk of the arms: `to` gives the new name of a source, none for one that keeps its name.
-pub(crate) fn rename_each_source(statement: &mut Statement, to: impl Fn(Name) -> Option<Name>) {
+pub(crate) fn rename_each_source(statement: &mut Statement, mut to: impl FnMut(Name) -> Option<Name>) {
     let StatementKind::Binding { value: Rhs::Events(events), .. } = &mut statement.kind else { return };
     for arm in &mut events.arms {
         if let Pattern::Source { source, .. } = &mut arm.pattern
