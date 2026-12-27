@@ -554,6 +554,36 @@ fn a_copy_and_a_paste_keep_the_routes_to_the_ends_of_a_structure() {
     gives(TWO, paste(&copied, 400, 200), &pasted);
 }
 
+/// Spec 11: `wire a -> m` names the wire of `a` inside the loop `m`, which collects `a` by a second name, so its points stay when a copy counts the
+/// loops from their corner, (40, 80). One wire has a second name for each loop, or one name is bound in each. This test guards against a timeout:
+/// a walk of the names of the wire, or of the values of the name, for each entry takes far longer. It asserts no bound on the cost.
+#[test]
+fn a_copy_of_many_loops_that_read_a_second_name_is_linear() {
+    let many = 20_000;
+    let each = |line: &dyn Fn(usize) -> String| (0..many).map(line).collect::<String>();
+    let second_names = each(&|at| format!("    b{at:05} = a\n"));
+    let collect = each(&|at| format!("    m{at:05} = for item in [1.0] {{\n        collect b{at:05}\n    }}\n"));
+    let bind = each(&|at| format!("    m{at:05} = for item in [1.0] {{\n        a = core.abs(item)\n        b = a\n        collect b\n    }}\n"));
+    let wires = each(&|at| format!("    wire a -> m{at:05} via (8, 8)\n"));
+    let loops = (0..many).map(|at| format!("m{at:05}"));
+    let mut wrong = Vec::new();
+    for (node, lines, others) in [
+        ("a", format!("    a = core.abs(1.0)\n{second_names}{collect}"), (0..many).map(|at| format!("b{at:05}")).collect::<Vec<_>>()),
+        ("k", format!("    k = core.abs(1.0)\n{bind}"), Vec::new()),
+    ] {
+        let program =
+            |name: &str, at: &str| format!("use core\n\nfn {name}() -> () {{\n{lines}}}\n\nlayout {{\n    node {node} at {at}\n{wires}}}\n");
+        let names: Vec<String> = std::iter::once(node.to_owned()).chain(others).chain(loops.clone()).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let copied = copy(&program("f", "(40, 80)"), &names).unwrap_or_else(|error| panic!("{error:?}"));
+        if copied != text(&program("clipboard", "(0, 0)")) {
+            let moved = copied.lines().filter(|line| line.starts_with("    wire ") && !line.ends_with(" via (8, 8)")).count();
+            wrong.push(format!("beside `{node}`, {moved} routes moved of {many}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
 #[test]
 fn a_line_of_a_loop_goes_with_its_loop() {
     // `next`, `collect` and `until` belong in a loop; a paste goes into the body of the function until step 5.
