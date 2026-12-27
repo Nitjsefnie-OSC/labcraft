@@ -182,8 +182,35 @@ pub(crate) fn read_names(operand: &Operand, bare: bool, found: &mut Vec<Name>) {
     }
 }
 
-/// What the statements read, and the labels that their `after:` wait for: two lists, each entry once, in the order of the text.
+/// What the statements read, and the labels that their `after:` wait for: two lists, each entry once, where it is first read.
 type Reads<R> = (Vec<(R, bool)>, Vec<Name>);
+
+/// The order in which [`reads_of`] lists what the statements read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Order {
+    /// That of the statements given, each with all its slots, what its arms yield included, before the next one.
+    Statements,
+    /// That of the text: what an arm yields comes after the lines of the arm, and the lines of a structure before those after it.
+    Text,
+}
+
+/// Where a statement reads a value: 0 and the index of an argument on its own line, or an arm, by its number from 1, and a part of it.
+type Part = (usize, usize);
+
+/// The parts of an arm, or of the body of a loop, in the order of the text: the pattern, the lines, the `yield`.
+const PATTERN: usize = 0;
+const LINES: usize = 1;
+const YIELD: usize = 2;
+
+/// The way to a part of the statement at `loc`, by the index of the statement and the part taken in each body. Ways compare in the order of
+/// the text.
+fn way(loc: &Loc, (body, part): Part) -> impl Iterator<Item = (usize, usize, usize)> {
+    let around = loc.body.iter().map(|step| (step.stmt, step.sub + 1, LINES));
+    around.chain(std::iter::once((loc.index, body, part)))
+}
+
+/// A read of a statement: where it stands in the text, what is read, and whether that is the source of an arm.
+type ReadAt<'l, R> = ((&'l Loc, Part), (R, bool));
 
 /// What the statements at `locs` read, with whether it is the source of an arm, and the labels that they wait for. A read is what `found`
 /// gives for a name and the body it is read in: a name of the operands at the slots that `places` gives of a statement, of its `after:`,
@@ -191,31 +218,39 @@ type Reads<R> = (Vec<(R, bool)>, Vec<Name>);
 fn reads_of<R: Copy + Eq + Hash>(
     function: &Function,
     locs: &[Loc],
+    order: Order,
     bare: bool,
     places: impl Fn(&Statement, &Loc) -> Vec<(Slot, BodyPath)>,
     notifiers: impl Fn(&Statement) -> Vec<(usize, Name)>,
     found: impl Fn(Name, &[Step]) -> Option<R>,
 ) -> Reads<R> {
-    let (mut values, mut labels) = (Vec::new(), Vec::new());
+    let mut read_at: Vec<ReadAt<R>> = Vec::new();
+    let mut labels = Vec::new();
     let mut names = Vec::new();
     for loc in locs {
         let Some(statement) = scope::statement(function, loc) else { continue };
-        let source = |name: Name| found(name, &loc.body).map(|read| (read, true));
+        let source = |(arm, name): (usize, Name)| found(name, &loc.body).map(|read| ((loc, (arm + 1, PATTERN)), (read, true)));
         let mut notifiers = notifiers(statement).into_iter().peekable();
         for (slot, seen_in) in places(statement, loc) {
             // The source of an arm stands before what that arm yields.
             if let Slot::Duration(arm) | Slot::Yield { arm, .. } = slot {
-                while let Some((_, name)) = notifiers.next_if(|(at, _)| *at <= arm) {
-                    values.extend(source(name));
+                while let Some(notifier) = notifiers.next_if(|(at, _)| *at <= arm) {
+                    read_at.extend(source(notifier));
                 }
             }
             if let Some(read) = operand(statement, slot) {
                 read_names(read, bare, &mut names);
             }
-            values.extend(names.drain(..).filter_map(|name| found(name, &seen_in)).map(|read| (read, false)));
+            let part = match slot {
+                Slot::Arg(index) => (0, index),
+                Slot::Duration(arm) => (arm + 1, PATTERN),
+                Slot::Yield { arm, .. } => (arm + 1, YIELD),
+                _ => (0, 0),
+            };
+            read_at.extend(names.drain(..).filter_map(|name| found(name, &seen_in)).map(|read| ((loc, part), (read, false))));
         }
-        values.extend(notifiers.filter_map(|(_, name)| source(name)));
-        for arg in args(statement).unwrap_or_default() {
+        read_at.extend(notifiers.filter_map(source));
+        for (index, arg) in args(statement).unwrap_or_default().iter().enumerate() {
             let Arg::After { refs, .. } = arg else { continue };
             for reference in refs {
                 match reference {
@@ -223,9 +258,13 @@ fn reads_of<R: Copy + Eq + Hash>(
                     OrderRef::Label(label) => labels.push(label.name),
                 }
             }
+            read_at.extend(names.drain(..).filter_map(|name| found(name, &loc.body)).map(|read| ((loc, (0, index)), (read, false))));
         }
-        values.extend(names.drain(..).filter_map(|name| found(name, &loc.body)).map(|read| (read, false)));
     }
+    if order == Order::Text {
+        read_at.sort_by(|((a, in_a), _), ((b, in_b), _)| way(a, *in_a).cmp(way(b, *in_b)));
+    }
+    let mut values: Vec<(R, bool)> = read_at.into_iter().map(|(_, read)| read).collect();
     once(&mut values);
     once(&mut labels);
     (values, labels)
@@ -238,12 +277,13 @@ pub(crate) fn values_read<R: Copy + Eq + Hash>(
     judge: &dyn Judge,
     function: &Function,
     locs: &[Loc],
+    order: Order,
     wanted: impl Fn(Name, &[Step]) -> Option<R>,
 ) -> Reads<R> {
     let named_elements = elements(edit, function);
     let places = |statement: &Statement, loc: &Loc| value_slots(edit, judge, statement, loc, |name, seen_in| wanted(name, seen_in).is_some());
     let notifiers = |statement: &Statement| sources(statement).into_iter().filter(|(_, name)| !named_elements.contains(name)).collect();
-    reads_of(function, locs, false, places, notifiers, &wanted)
+    reads_of(function, locs, order, false, places, notifiers, &wanted)
 }
 
 /// Whether the statement at `loc` is one of `nodes`, nodes of one frame in the order of the text, or inside one.
@@ -382,12 +422,11 @@ pub(crate) struct Clipped {
     /// The values of the function that the nodes come from, and for each whether the nodes bind it.
     pub bindings: Bindings,
     pub inside: Vec<bool>,
-    /// The names of the values that the nodes read and that are bound outside them, an input of the function included, each once, in
-    /// the order of the text where they are first read.
+    /// The names of the values that the nodes read and that are bound outside them, an input of the function included, each once.
     pub outside: Vec<Name>,
     /// These values by their index among `bindings`, with the notifiers that an arm of the nodes waits on (spec 6.5), which no operand
     /// holds, and the inputs of the function that a node selected reads and binds again as an output of their name (R-2): what enters a
-    /// function made of the nodes (commands.md 9.8).
+    /// function made of the nodes, in the order of the text where the nodes first read it (commands.md 9.8).
     pub entering: Vec<usize>,
     /// The labels outside that an `after:` of the nodes waits for.
     pub waited: Vec<Name>,
@@ -699,13 +738,16 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         |pick: fn(&Point) -> i64| at.iter().filter(|(loc, _, _)| loc.body.len() == frame).map(|(_, point, _)| pick(point)).min().unwrap_or(0);
     let origin = Point { x: corner(|point| point.x), y: corner(|point| point.y) };
 
-    // What the selection reads from outside, in the order of the text.
+    // What the selection reads from outside.
     let enters = |name: Name, seen_in: &[Step]| match bindings.read(name, seen_in) {
         Some(id) => (!is_inside(id)).then_some((name, Some(id))),
         // A body beside the reader alone binds the name, in a file under repair: no value enters, and a copy leaves the name out.
         None => bound_outside.contains(&name).then_some((name, None)),
     };
-    let (read, waited) = values_read(edit, judge, function, &held, enters);
+    // The inputs of a new function are in the order of the text (commands.md 9.8). A copy takes its values out in that of the statements: which
+    // one goes first tells whether an argument is left out or gets a hole.
+    let order = if moves { Order::Text } else { Order::Statements };
+    let (read, waited) = values_read(edit, judge, function, &held, order, enters);
     let waited: HashSet<Name> = waited.into_iter().collect();
     // Without the notifiers: a copy keeps the name of a source, which has no hole (spec 14.5). A name that a line of the copy binds there too
     // is taken out only when its readers read the input of the function that has the name of an output (R-2): the copy has no such input.
@@ -888,7 +930,7 @@ fn once<T: Copy + Eq + Hash>(found: &mut Vec<T>) {
 fn unbound(function: &Function) -> (Vec<Name>, Vec<Name>) {
     let at_top: HashSet<Name> = function.body.statements.iter().flat_map(scope::targets).collect();
     let labels: HashSet<Name> = scope::labels(function).into_iter().map(|(label, _)| label).collect();
-    let (read, waited) = reads_of(function, &scope::all(function), true, slots, |_| Vec::new(), |name, _| Some(name));
+    let (read, waited) = reads_of(function, &scope::all(function), Order::Statements, true, slots, |_| Vec::new(), |name, _| Some(name));
     let mut values: Vec<Name> = function.signature.params.iter().map(|param| param.name).collect();
     values.extend(read.into_iter().map(|(name, _)| name).filter(|name| !at_top.contains(name)));
     once(&mut values);

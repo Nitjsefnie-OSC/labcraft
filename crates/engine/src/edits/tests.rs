@@ -4537,6 +4537,69 @@ fn a_copy_takes_out_the_input_that_has_the_name_of_an_output_copied_too() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The inputs of a new function are "in the order of the text where the nodes first read" them (commands.md 9.8): what a `yield` gives after
+/// the lines of its arm, and the lines of a structure before those after it. Each row gives the inputs in the order in which its lines, read
+/// from the top and from the left, name them first.
+#[test]
+fn the_inputs_of_a_function_made_of_nodes_are_in_the_order_of_the_text() {
+    let yielded = "    y, z = match ok {\n        true => {\n            a = core.abs(x)\n            yield (a, k)\n        }\n        false => yield (0.0, 0.0)\n    }\n";
+    let after = "    y = match ok {\n        true => {\n            a = core.abs(x)\n            yield a\n        }\n        false => yield 0.0\n    }\n    z = core.neg(k)\n";
+    let in_an_arm = "    y, z = match ok {\n        true => {\n            a = match ok {\n                true => {\n                    b = core.abs(x)\n                    yield b\n                }\n                false => yield w\n            }\n            c = core.add(a, k)\n            yield (a, c)\n        }\n        false => yield (0.0, 0.0)\n    }\n";
+    let by_an_earlier_yield = "    y, z = match ok {\n        true => {\n            a = core.abs(x)\n            yield (a, w)\n        }\n        false => {\n            b = core.neg(k)\n            yield (b, x)\n        }\n    }\n";
+    let waits_first = "    y = core.add(after: k, a: x, b: 1.0)\n    z = core.neg(w)\n";
+    let on_a_notifier = "    y, z = events {\n        q(got) => {\n            a = core.add(got, x)\n            yield (a, k)\n        }\n    }\n";
+    let on_a_timeout = "    y, z = events {\n        q(got) => yield (got, 0.0)\n        timeout d => {\n            a = core.abs(x)\n            yield (a, k)\n        }\n    }\n";
+    let mut wrong = Vec::new();
+    for (case, lines, nodes, inputs) in [
+        ("read by a `yield`", yielded, &["y"][..], &["ok", "x", "k"][..]),
+        ("read after the structure", after, &["y", "z"], &["ok", "x", "k"]),
+        ("read after a structure in an arm", in_an_arm, &["y"], &["ok", "x", "w", "k"]),
+        ("read first by the `yield` of an earlier arm", by_an_earlier_yield, &["y"], &["ok", "x", "w", "k"]),
+        ("read first by an `after:`", waits_first, &["y", "z"], &["k", "x", "w"]),
+        ("the notifier of an arm", on_a_notifier, &["y"], &["q", "x", "k"]),
+        ("the duration of a `timeout`", on_a_timeout, &["y"], &["q", "d", "x", "k"]),
+    ] {
+        let (mut session, memory) = session();
+        let head = "fn h(d: duration, k: f64, ok: bool, q: notifier<f64>, w: f64, x: f64) -> (y: f64, z: f64) {";
+        memory.put("/p/h.lcf", format!("labcraft 1\n\nuse core\n\n{head}\n{lines}}}\n"));
+        let report = ok(&mut session, "library.check", json!({}));
+        assert_eq!(report["summary"]["errors"], 0, "{case}: {report}");
+        ok(&mut session, "function.extract", json!({ "file": "h.lcf", "nodes": nodes, "name": "made" }));
+        let (caller, made) = (text(&memory, "/p/h.lcf"), text(&memory, "/p/made.lcf"));
+        let type_of = |name: &str| match name {
+            "d" => "duration",
+            "ok" => "bool",
+            "q" => "notifier<f64>",
+            _ => "f64",
+        };
+        let typed: Vec<String> = inputs.iter().map(|name| format!("{name}: {}", type_of(name))).collect();
+        let call = format!("    y, z = made({})\n", inputs.join(", "));
+        if !caller.contains(&call) || !made.contains(&format!("fn made({}) -> (y: f64, z: f64) {{\n", typed.join(", "))) {
+            wrong.push(format!("=== {case}\n{caller}\n{made}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A copy takes out what it reads from outside one value after the other, and leaves out an argument that has none after it (commands.md 9.1).
+/// Of `core.add(x, k)`, it takes out `k` first, which the `yield` gives, so both arguments are left out. The order of the inputs of a new
+/// function (9.8) says nothing of a copy.
+#[test]
+fn a_copy_leaves_out_each_argument_that_a_yield_reads_too() {
+    let (mut session, memory) = session();
+    let lines = |ok: &str, a: &str, k: &str| {
+        format!(
+            "    y, z = match {ok} {{\n        true => {{\n            a = {a}\n            yield (a, {k})\n        }}\n        false => yield (0.0, 0.0)\n    }}\n"
+        )
+    };
+    let before = lines("ok", "core.add(x, k)", "k");
+    memory.put("/p/h.lcf", format!("labcraft 1\n\nuse core\n\nfn h(k: f64, ok: bool, x: f64) -> (y: f64, z: f64) {{\n{before}}}\n"));
+    let result = ok(&mut session, "fragment.copy", json!({ "file": "h.lcf", "nodes": ["y"] }));
+    let copied = result["text"].as_str().unwrap_or_default();
+    let expected = format!("labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{}}}\n", lines("?", "core.add()", "?"));
+    assert!(copied.starts_with(&expected), "{copied}");
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]

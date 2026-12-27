@@ -11,7 +11,7 @@ use labcraft_types::{Limits, Name};
 
 use crate::bindings::{Bindings, elements};
 use crate::delete::sources;
-use crate::fragment::{self, Becomes, Clipped, Kept};
+use crate::fragment::{self, Becomes, Clipped, Kept, Order};
 use crate::layout::{Labelled, Look, designate_new, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename_target, rename_where_read, taken_for_a_value};
@@ -81,8 +81,9 @@ pub fn extract(
     let is_inside = |id: usize| inside.get(id).is_some_and(|inside| *inside);
     let is_made = |id: usize| is_inside(id) && bindings.values.get(id).is_some_and(|value| value.seen_in.len() == frame.len());
     let others: Vec<Loc> = scope::all(&function).into_iter().filter(|loc| !fragment::holds(&outer, loc)).collect();
-    let (read_outside, _) =
-        fragment::values_read(&edit, judge, &function, &others, |name, seen_in| bindings.read(name, seen_in).filter(|id| is_made(*id)));
+    let (read_outside, _) = fragment::values_read(&edit, judge, &function, &others, Order::Statements, |name, seen_in| {
+        bindings.read(name, seen_in).filter(|id| is_made(*id))
+    });
     let read_outside: HashSet<usize> = read_outside.into_iter().map(|(id, _)| id).collect();
     let mut outputs: Vec<Crossing> = Vec::new();
     for (id, value) in bindings.values.iter().enumerate().filter(|(id, _)| is_made(*id)) {
@@ -110,7 +111,8 @@ pub fn extract(
     sign(&mut clip, name, &signature(&edit, name, &inputs, &outputs, false))?;
     if chain && let (Some(entering), Some(leaving)) = (inputs.last(), outputs.last()) {
         let reads_it = |name: Name, seen_in: &[Step]| bindings.read(name, seen_in).filter(|id| *id == leaving.id);
-        let is_read = !fragment::values_read(&edit, judge, &function, &held, reads_it).0.is_empty() || starts_open(&items, leaving.id);
+        let is_read =
+            !fragment::values_read(&edit, judge, &function, &held, Order::Statements, reads_it).0.is_empty() || starts_open(&items, leaving.id);
         let made = bindings.values.get(leaving.id).and_then(|value| made_by(&function, &outer, value));
         let made = made.ok_or_else(|| EditError::internal("the error that leaves went"))?;
         for (from, to) in rename_errors(&mut clip, judge, (entering, leaving), is_read, &made, &mut items)? {
