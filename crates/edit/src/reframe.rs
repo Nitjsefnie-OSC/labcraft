@@ -934,8 +934,8 @@ struct Asked<'p> {
 /// - An entry stops naming its wire when its value enters or leaves a structure that has the name of the node, or when a structure takes that
 ///   name. An entry without an input then takes the one that its wire had before the move, if with it the entry matches one wire, from that value
 ///   to that node. One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
-/// - The edge of a structure is one input with each name of its value. An entry to that edge takes the first name that tells its wire, also when
-///   it wrote another one.
+/// - The edge of a structure is one input with each name of its value. An entry to that edge that no longer tells its wire takes the first name
+///   that does, also when it wrote another one.
 /// - An entry that no input helps goes (commands.md 9.1). Either no entry can name its wire, or the wire is gone: the last node that reads a
 ///   value inside has left the structure. The entry goes too when the value is also the selector, whose wire still joins the two.
 /// - The exception: an entry that matches several inputs of its node stays when its value goes to no other node of that name, and
