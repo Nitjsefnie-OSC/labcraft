@@ -1301,6 +1301,34 @@ fn a_list_in_use_keeps_the_keyboard_from_a_field_in_place_once_a_question_is_clo
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The same with nothing typed in the field: it closes, writes nothing, and the list keeps the keyboard.
+#[test]
+fn a_field_in_place_left_as_it_was_closes_under_a_list_in_use_once_a_question_is_closed() {
+    let mut harness = constant_at("100 %");
+    assert!(list_in_front_of_a_question(&mut harness), "CONTROL: the list is open in front of the question");
+    close_question(&mut harness);
+    typed(&mut harness, "zz");
+    steps(&mut harness, 4);
+    let open = harness.state_mut().ide.shown_canvas("main").is_some_and(|(canvas, _)| canvas.field_open());
+    let found = (holds(&harness, "mulzz"), open, edits_sent(&harness));
+    assert_eq!(found, (true, false, 0), "whether the list holds what is typed, whether the field is open, how many times it is sent");
+}
+
+/// Enter and Escape close a field in place, and the canvas has the keyboard again: Ctrl+A selects every node.
+#[test]
+fn the_canvas_has_the_keyboard_again_once_a_field_in_place_closes() {
+    for (key, value) in [(Key::Enter, "3.1"), (Key::Escape, "2.0")] {
+        let mut harness = typed_in_its_box("3.1");
+        press(&mut harness, &[key]);
+        steps(&mut harness, 4);
+        assert_eq!(split(&harness), split_with(value), "CONTROL, {key:?}: the field is closed");
+        assert!(selection(&harness).nodes.len() < 2, "CONTROL, {key:?}: not every node is selected");
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        steps(&mut harness, 3);
+        assert_eq!(selection(&harness).nodes.len(), 2, "{key:?}");
+    }
+}
+
 /// Escape in the frame in which the question goes away, or in the next one, in which the field takes the keyboard back, closes the list in
 /// front, and not the field: its key still writes what was typed, once.
 #[test]
@@ -1357,4 +1385,33 @@ fn a_field_in_place_refused_under_a_list_in_use_leaves_it_the_keyboard() {
     typed(&mut harness, "3.1");
     press(&mut harness, &[Key::Enter]);
     assert_eq!(split(&harness), split_with("3.1"), "once the list is closed");
+}
+
+/// With no list, a field that a click on the canvas ends and whose command is refused takes the keyboard back from the canvas.
+#[test]
+fn a_field_in_place_refused_takes_the_keyboard_from_the_canvas() {
+    let mut harness = typed_in_its_box("3.0 +");
+    assert_eq!(ended_by(&mut harness, End::Elsewhere), in_its_box::SPLIT, "CONTROL: `3.0 +` reads as no value");
+    assert_eq!(sent(&harness, "input.set_constant"), 1, "CONTROL: the click sends the field");
+    typed(&mut harness, "3.1");
+    press(&mut harness, &[Key::Enter]);
+    assert_eq!(split(&harness), split_with("3.1"));
+}
+
+/// The field of a source has a list of its own under it: open still under a list in use, since its command is refused, it leaves that list
+/// the arrows, and Enter sends what it holds once the list is closed, and not a row chosen meanwhile.
+#[test]
+fn the_sources_of_a_field_refused_leave_the_arrows_to_a_list_in_use() {
+    let mut harness = source_of_an_arm();
+    typed(&mut harness, "gain(");
+    assert!(list_in_front_of_a_question(&mut harness), "CONTROL: the list is open in front of the question");
+    close_question(&mut harness);
+    steps(&mut harness, 4);
+    assert_eq!(sent(&harness, "structure.set_patterns"), 1, "the field is sent once");
+    assert!(holds(&harness, "gain("), "CONTROL: `gain(` reads as no arm, and the field stays open");
+    press(&mut harness, &[Key::ArrowDown, Key::Escape]);
+    assert!(!holds(&harness, "mul"), "CONTROL: the list is closed");
+    press(&mut harness, &[Key::Enter]);
+    steps(&mut harness, 4);
+    assert_eq!((holds(&harness, "gain("), sent(&harness, "structure.set_patterns")), (true, 2));
 }

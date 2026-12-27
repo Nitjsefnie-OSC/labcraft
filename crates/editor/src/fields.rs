@@ -2,7 +2,8 @@
 //! constant, on a dot of a default or on a hole, F2, "Label…" of the context menu, and the template of a `string.format`
 //! inserted. Enter, or a click elsewhere, writes what was typed (decision of the owner, 2026-11-17); Escape writes
 //! nothing. A command that refuses leaves the field open, its text kept, a red border and the message under it. Behind a
-//! dialog, the field keeps its text, which only `Save` writes (ide.md 2, "Dialogs").
+//! dialog, the field keeps its text, which only `Save` writes; a list in use once the dialog is closed keeps the keyboard, and
+//! the field is written (ide.md 2, "Dialogs").
 //!
 //! A text, a number, a duration and the template of a `string.format` are edited in their box itself (notation 2.7,
 //! "Editing in its box"; #778, #793): in its font, at the zoom of the canvas, a text without its quotes; the box grows to
@@ -80,8 +81,10 @@ pub(crate) struct Field {
     /// A row of that list wrote its name: the field takes the keyboard back, its cursor after the text.
     refocus: bool,
     /// A dialog came in front of the field, and no widget in front had the keyboard then: only `Save` writes the field until
-    /// it is in front again, when it takes the keyboard back, with its `range`.
+    /// it is in front again, when it takes the keyboard back, with its `range`, or is written if a list in use has the keyboard.
     shut_out: bool,
+    /// A list in use had the keyboard when the field was last drawn: it keeps it when the field closes.
+    under_a_list: bool,
     /// The cursor and the selection of the field when it last had the keyboard: egui drops the selection of a text edit that
     /// has no keyboard.
     range: Option<egui::text::CCursorRange>,
@@ -106,6 +109,7 @@ impl Field {
             offers: None,
             refocus: false,
             shut_out: false,
+            under_a_list: false,
             range: None,
             quotes: false,
             boxed: None,
@@ -512,10 +516,9 @@ impl Canvas {
         }
     }
 
-    /// The command of the field is done.
+    /// The command of the field is done: the canvas takes the keyboard back, but from a list in use.
     pub fn close_field(&mut self) {
-        self.refocus |= self.field.is_some();
-        self.field = None;
+        self.refocus |= self.field.take().is_some_and(|field| !field.under_a_list);
     }
 
     /// `Save` (ide.md 2): the field open is entered at the next frame that shows it, with what is typed by then, as Enter
@@ -938,8 +941,10 @@ impl Canvas {
         let origin = self.viewport.origin;
         let offset = frame.offset_of(field.placed);
         // A row of the list of sources chosen with the arrows: Enter writes its name, and the field keeps the keyboard. The
-        // field of a source has no box, so `over_the_canvas` draws the list.
+        // field of a source has no box, so `over_the_canvas` draws the list. Not the keys of another list in use.
+        let own = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(OVER_THE_CANVAS));
         if !field.pending
+            && !under_a_list(&frame.ctx, own)
             && let Some(offers) = &mut field.offers
             && offers.keys(&frame.ctx, OVER_THE_CANVAS, &mut field.text)
         {
@@ -1035,11 +1040,24 @@ enum Did {
     Cancelled,
 }
 
+/// The layer of the widget that has the keyboard.
+fn keyed_layer(ctx: &egui::Context) -> Option<egui::LayerId> {
+    let keyed = ctx.memory(|memory| memory.focused())?;
+    ctx.read_response(keyed).map(|widget| widget.layer_id)
+}
+
+/// Whether a list open over the window has the keyboard, and not the field of the layer `own`: a widget of another area, on a
+/// layer no lower. The canvas and the panels are lower: the field takes the keyboard from them.
+fn under_a_list(ctx: &egui::Context, own: egui::LayerId) -> bool {
+    keyed_layer(ctx).is_some_and(|layer| layer != own && layer.order >= own.order)
+}
+
 /// The text edit of `field`, of one line or several, `styled`, and what it did: the text written when it lost the
 /// keyboard, or Escape. The first time, it takes the keyboard, all of its text selected (decision of the owner,
 /// 2026-11-17); after a source chosen, the cursor at its end, for `(x)`. It takes no keyboard from a dialog, and the
-/// keyboard lost to a dialog ends no edit: once the dialog is closed, the cursor and the selection are as they were. The
-/// command palette, whose search takes the keyboard, ends the edit.
+/// keyboard lost to a dialog ends no edit: once the dialog is closed, the cursor and the selection are as they were. A list
+/// opened in front of the dialog, and in use then, keeps the keyboard, and ends the edit as a click elsewhere does; refused, the
+/// field has the keyboard once the list is closed. The command palette, whose search takes the keyboard, ends the edit.
 fn text_edit(
     ui: &mut egui::Ui,
     field: &mut Field,
@@ -1062,7 +1080,14 @@ fn text_edit(
     let response = output.response;
     // Not the range of `output.state`, which has lost the selection in a frame without the keyboard; `cursor_range` is `None` there.
     field.range = output.cursor_range.or(field.range);
-    if front && (!field.focused || field.refocus || field.shut_out) {
+    field.under_a_list = front && under_a_list(ui.ctx(), ui.layer_id());
+    let left_to_a_list = field.shut_out && field.under_a_list;
+    // A field just opened takes the keyboard whatever has it, as the list that opened it.
+    let opens = !field.focused && (field.error.is_none() || !field.under_a_list);
+    if left_to_a_list {
+        field.shut_out = false;
+        field.refocus = false;
+    } else if front && (opens || field.refocus || field.shut_out) {
         // With its filter at once: the arrows that choose a row, pressed on the next frame, must not move the focus onto
         // the rows, which the text edit locks only from the frame after.
         ui.memory_mut(|memory| memory.request_focus_with_filter(response.id, sources::ARROWS));
@@ -1081,8 +1106,7 @@ fn text_edit(
     } else if !front {
         // Tab in the frame after a dialog comes gives the keyboard to a widget behind the dialog, which loses it at once: that
         // widget took nothing from the field.
-        let taker = ui.memory(|memory| memory.focused()).and_then(|id| ui.ctx().read_response(id));
-        let taken = taker.is_some_and(|taker| sources::in_front(ui.ctx(), taker.layer_id));
+        let taken = keyed_layer(ui.ctx()).is_some_and(|layer| sources::in_front(ui.ctx(), layer));
         field.shut_out |= !taken;
     }
     let entered = std::mem::take(&mut field.entered);
@@ -1092,6 +1116,10 @@ fn text_edit(
         field.refocus = false;
     }
     let ended = entered || ctrl_enter;
+    if left_to_a_list && !field.pending {
+        // Enter and Escape in this frame are for the list.
+        return Did::Wrote { text: field.text.clone(), enter: ended };
+    }
     if (ended || (response.lost_focus() && !field.shut_out)) && !field.pending {
         if ui.input(|keys| keys.key_pressed(egui::Key::Escape)) {
             return Did::Cancelled;

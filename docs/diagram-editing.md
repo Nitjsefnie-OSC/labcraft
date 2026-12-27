@@ -440,8 +440,9 @@ project.
 **A field in place** writes on Enter, and on a click elsewhere: what was typed is never lost; Escape writes nothing.
 A dialog that comes up over the field, as the question of an agent does by itself, does not write it: behind the
 dialog, the field keeps its text, and once the dialog is closed, the field has the keyboard again, its cursor and its
-selection as they were. A click that opens a dialog, as on `Settings`, is a click elsewhere, and writes the field
-first. The command palette opened over the field writes it too.
+selection as they were, unless a list opened in front of the dialog is in use: the list keeps the keyboard, and the field
+is written. A click that opens a dialog, as on `Settings`, is a click elsewhere, and writes the field first. The command
+palette opened over the field writes it too.
 A command that refuses leaves the field open with its text, a border in `mark.invalid` and the message under it. Enter on a text unchanged writes nothing, but in a text that holds nothing yet (2.7). The field of a template shows it
 between its quotes, which the IDE writes back, a `"` typed escaped; a label is unique among the labels (R-17), and may
 bear the name of a value. While the command of a field is on its way, no other field opens.

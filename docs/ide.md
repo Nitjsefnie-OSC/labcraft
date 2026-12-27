@@ -175,14 +175,14 @@ floating one included; one that was hidden stands behind the others, and an area
   of a type, and a size of a block. The field keeps its text, and once the dialog is closed it has the keyboard again,
   its cursor and its selection as they were: what ends its edit with no dialog then ends it. Another window that
   takes the focus ends no edit of these fields either: a text half typed stays there, not written, and an edit of an agent
-  waits as it does while this window has the focus ([commands.md](commands.md) 9.1). Out of the canvas, a list
-  opened in front of the dialog, and in use when the dialog is closed, keeps the keyboard, and the edit of the field
-  ends as on a click elsewhere; the field of a name in `Project` or on the panel, when the name is then refused, and that
-  of the definition of a new type, which opens after its name, have the keyboard once the list is closed. Out of the
-  canvas too, a text left as it was takes the value that an agent writes meanwhile, one that the user changed stays, and
-  a field goes away with what it names or describes. A size typed or a colour picked for the block goes away with its
-  view: it is dropped, not written, once another view or another function is shown in its place; a click of the user
-  that shows one is a click elsewhere, and writes it first. Meanwhile, `Save`, with the palette in front, enters the
+  waits as it does while this window has the focus ([commands.md](commands.md) 9.1). A list opened in front of the
+  dialog, and in use when the dialog is closed, keeps the keyboard, and the edit of the field ends as on a click
+  elsewhere; a field in place of the canvas, or that of a name in `Project` or on the panel, when what it wrote is then
+  refused, and that of the definition of a new type, which opens after its name, have the keyboard once the list is
+  closed. Out of the canvas, a text left as it was takes the value that an agent writes meanwhile, one that the user
+  changed stays, and a field goes away with what it names or describes. A size typed or a colour picked for the block
+  goes away with its view: it is dropped, not written, once another view or another function is shown in its place; a
+  click of the user that shows one is a click elsewhere, and writes it first. Meanwhile, `Save`, with the palette in front, enters the
   fields that it always enters. A click that opens a dialog is a click elsewhere too, and writes the field first. A
   structure held as the tool ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but Tab to a button of the
   dialog gives it up; Enter places it once the dialog is closed. A field of a dialog has the keys of a text field,
