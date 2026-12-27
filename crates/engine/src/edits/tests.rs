@@ -4841,6 +4841,47 @@ fn the_route_to_an_output_by_a_name_that_goes_does_not_stay() {
     }
 }
 
+/// A function `f` whose loop gives the wire of `rec` the second name `q`. An arm holds the constant `q`, another value (R-3), and
+/// the lines `beside`. `first` and `last` are lines before the loop and after the arm. With the program, the constant as a command names it.
+fn beside_a_constant_of_a_second_name(first: &str, beside: &str, last: &str) -> (String, String) {
+    let program = format!(
+        "labcraft 1\n\nuse core\n\nfn f(c: bool, rec: f64) -> (y: f64, z: f64) {{\n{first}    l = loop carry s = 0.0 {{\n        q = rec\n        \
+         next s = core.add(q, s)\n        until true\n    }}\n    y = match c {{\n        true => {{\n            q = 1.5\n{beside}            yield q\n        \
+         }}\n        false => yield l\n    }}\n{last}}}\n"
+    );
+    let line = program.lines().position(|line| line == "            q = 1.5").map_or(0, |at| at + 1);
+    (program, format!("@{line}"))
+}
+
+/// Spec 11 and commands.md 9.8: `wire q -> d` names the wire from `rec` to the node `d`, by the name that the loop gives it. The constant `q` of the
+/// arm made a function, neither end of that wire goes, and its entry stays.
+#[test]
+fn the_route_to_a_node_stays_when_a_constant_that_has_the_name_of_its_start_is_extracted() {
+    let (program, constant) = beside_a_constant_of_a_second_name("    d = core.neg(rec)\n", "", "    z = core.abs(d)\n");
+    let found = routes_after(&program, &["q -> d"], "function.extract", json!({ "file": "f.lcf", "nodes": [constant], "name": "made" }));
+    assert_eq!(found, (Vec::new(), wire_lines(&["q -> d"]), Vec::new()));
+}
+
+/// Spec 11 and commands.md 9.6: `wire q -> z` names the wire from `rec` to the output `z`. The constant `q` of the arm put in a new `match`, neither
+/// end of that wire goes, and its entry stays. `check` then finds the hole of the other arm.
+#[test]
+fn the_route_to_an_output_stays_when_a_constant_that_has_the_name_of_its_start_is_surrounded() {
+    let (program, constant) = beside_a_constant_of_a_second_name("", "", "    z = rec\n");
+    let params = json!({ "file": "f.lcf", "nodes": [constant], "kind": "match", "selector": "c" });
+    let (before, wires, _) = routes_after(&program, &["q -> z"], "structure.surround", params);
+    assert_eq!((before, wires), (Vec::new(), wire_lines(&["q -> z"])));
+}
+
+/// Spec 11: of several wires, "an entry without a terminal designates the one that reaches an input without a name". `wire q -> z` matches the
+/// wire from `rec` to the output `z` and that from the constant `q` to the input `x` of the node `z`: it names the first. The constant made a
+/// function, the entry stays (commands.md 9.8).
+#[test]
+fn the_route_to_an_output_stays_beside_a_node_that_reads_another_value_of_the_name() {
+    let (program, constant) = beside_a_constant_of_a_second_name("", "            z = core.neg(q)\n", "    z = rec\n");
+    let found = routes_after(&program, &["q -> z"], "function.extract", json!({ "file": "f.lcf", "nodes": [constant], "name": "made" }));
+    assert_eq!(found, (Vec::new(), wire_lines(&["q -> z"]), Vec::new()));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
