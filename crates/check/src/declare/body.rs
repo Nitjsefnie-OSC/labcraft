@@ -974,7 +974,8 @@ impl<'p, 'w, 'a> Walker<'p, 'w, 'a> {
         } else if self.outputs.contains_key(&source.first) {
             "the element of an output, which the function writes".to_owned()
         } else if !self.live.contains_key(&source.first) {
-            // Asked of the signature: `values` says what the name means here, which a body can hide (R-3).
+            // Outputs are out above, so an item that `live` does not hold has the name of an input.
+            // A body changes `values`, not `live` (R-3).
             "the element of an input, read once as the call starts".to_owned()
         } else {
             return;

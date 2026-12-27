@@ -1215,7 +1215,7 @@ fn f(x: f64) -> (a: bool) {{
     assert!(!judged_events("", "a: bool", "a = events {\n    timeout 1.0 => yield true\n}").is_empty());
 }
 
-/// The input `a` of `judged_panel`, hidden by a line of the body of a loop that waits on its element.
+/// The input `a` of `judged_panel`, hidden by a line of the body of a loop that waits on the element of `a`.
 const HIDDEN_BY_A_LINE: &str =
     "y = for x in [1.0, 2.0] {\n    a = core.abs(x)\n    w = events {\n        a(v) => yield v\n    }\n    z = core.add(w, a)\n    last z\n}";
 
