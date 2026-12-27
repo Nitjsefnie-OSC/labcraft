@@ -46,7 +46,7 @@ pub(crate) enum Part {
     Name(String),
     /// An input without a name, by its place among those of its node, from 0.
     Index(usize),
-    /// A value of a variadic parameter, by its place in it, from 0.
+    /// A value of a variadic parameter, or a bound of a range, by its place in it, from 0.
     Variadic(String, usize),
     /// `n.next.x`.
     Next(String),
@@ -79,7 +79,8 @@ impl InputName {
         let part = match rest.as_slice() {
             [] => Part::Alone,
             ["next", name] => Part::Next((*name).to_owned()),
-            ["source", name] => Part::Source((*name).to_owned()),
+            // A name starts with a letter (spec 14.1): a number is a place, of a variable or of a parameter named `source`.
+            ["source", name] if number(name).is_none() => Part::Source((*name).to_owned()),
             [piece] => match number(piece) {
                 Some(index) => Part::Index(index),
                 None => Part::Name((*piece).to_owned()),
