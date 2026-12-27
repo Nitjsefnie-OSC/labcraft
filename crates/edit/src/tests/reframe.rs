@@ -1283,6 +1283,34 @@ fn a_node_moved_leaves_the_route_of_another_node_of_its_name() {
     ]);
 }
 
+/// Commands.md 6.7: past what the command may read of the entries (`OutputWires`), their names alone say which routes go. Each `aI` is a name of
+/// the wire of `v`, and each `wire aI -> d.I` needs a reading of all the elements of `d`: 800 names are past what is allowed, 8 are not. The
+/// entries of `d`, which has the name of no node moved, stay both times, and the route between `w` and the `t` moved goes as far as they do, 8
+/// across and 24 down. The one into the node `t` that stays, whose name a node moved has too, is known as its own with 8 names, and goes with 800.
+#[test]
+fn past_the_budget_the_route_of_a_node_that_has_the_name_of_a_node_moved_goes() {
+    let program = |names: usize, moved: &str, arm: &str, w: &str, last: &str| {
+        let lines: String = (0..names).map(|at| format!("    a{at:04} = v\n")).collect();
+        let wires: String = (0..names).map(|at| format!("    wire a{at:04} -> d.{at} via (8, 8)\n")).collect();
+        let array = vec!["v"; names].join(", ");
+        text(&format!(
+            "use core\n\nfn f(v: f64, x: f64, c: bool) -> (y: f64) {{\n{lines}    d = [{array}]\n{moved}    y = match c {{\n        true => {arm}\n        false => {{\n            u = core.abs(x)\n            t = core.abs(u)\n            yield t\n        }}\n    }}\n}}\n\nlayout {{\n    node w at {w}\n{wires}{last}}}\n"
+        ))
+    };
+    let stays = "    wire u -> t.x via (24, 40)\n";
+    let arm = "{\n            w = core.abs(x)\n            t = core.add(w, 1)\n            yield t\n        }";
+    let moved = "    w = core.abs(x)\n    #t: t = core.add(w, 1)\n";
+    let (between, shifted) = ("    wire w -> t.a via (104, 96)\n", "    wire w -> #t.a via (112, 120)\n");
+    for (names, kept) in [(8, stays), (800, "")] {
+        // The names start on line 6, then `d`, the `match` and its arm: `w` and `t` are on the fourth and the fifth line after the names.
+        let nodes = [format!("@{}", 9 + names), format!("@{}", 10 + names)];
+        let op = with_at(reframe(&nodes.each_ref().map(String::as_str), None, None), Point { x: 48, y: 104 });
+        let edited = run(&program(names, "", arm, "(40, 80)", &format!("{stays}{between}")), op).unwrap_or_else(|error| panic!("{error:?}"));
+        let after = program(names, moved, "yield t", "(48, 104)", &format!("{kept}{shifted}"));
+        assert!(edited.texts.get(FILE) == Some(&after), "{names} names: the last entries are not {kept:?} and {shifted:?}");
+    }
+}
+
 /// Spec 11: an entry starts at the value that its node reads, not at another value of that name (R-3), and ends at the node or at the output
 /// of the function to which that value goes, not at another node of that name. A route goes with the wire: a second name of a value moved
 /// (`b = a`) is on the wire that leaves the arm, and a value that no node reads in a structure any more does not enter that structure.
