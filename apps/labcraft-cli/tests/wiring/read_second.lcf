@@ -1,0 +1,25 @@
+labcraft 1
+
+use array
+use core
+
+/// Values read after another one, the second in an array and the end of a range, and nodes that wait by an `after:`: for a
+/// second name of what a `match` gives, for the label of that `match`, and, `v`, by reading a node that waits for it.
+fn read_second(x: i32, ok: bool) -> (v: i32, w: i32, y: i32) {
+    n = core.abs(x)
+    w = for i in x..n {
+        last x
+    }
+    #m: y, done = match ok {
+        true => {
+            a = core.neg(x)
+            b = array.sum([x, a])
+            yield (b, ok)
+        }
+        false => yield (x, ok)
+    }
+    p = done
+    q = core.abs(x, after: p)
+    r = core.abs(x, after: #m)
+    v = core.neg(q)
+}
