@@ -1,7 +1,8 @@
 //! A text field behind a dialog (ide.md 2, "Dialogs"). A dialog can come up by itself, and egui takes the keyboard from every
 //! field behind it: that ends no edit. The field keeps its text, and has the keyboard again once the dialog is closed, its
 //! cursor and its selection as they were. A widget in front that takes the keyboard ends the edit as a click elsewhere does: the
-//! search of the command palette at once, that of a list opened in front of the dialog once the dialog is closed.
+//! search of the command palette at once, that of a list opened in front of the dialog once the dialog is closed. Another window
+//! that has the focus ends no edit: [`Behind::goes_on`].
 
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::{TextEditOutput, TextEditState};
@@ -39,9 +40,10 @@ pub struct Behind {
 }
 
 impl Behind {
-    /// Whether a dialog shut the field out: its edit goes on without the keyboard.
-    pub fn is_shut_out(&self) -> bool {
-        self.shut_out
+    /// Whether the edit of the field `id` goes on, once [`Behind::follow`] is called: the field has the keyboard, or a dialog shut
+    /// it out. The memory of egui is asked, since `Response::has_focus` is false while another window has the focus.
+    pub fn goes_on(&self, ui: &egui::Ui, id: egui::Id) -> bool {
+        self.shut_out || ui.memory(|memory| memory.has_focus(id))
     }
 
     /// Selects all of `text` in the field `id`, for the next time it is drawn.
@@ -62,7 +64,7 @@ impl Behind {
         let field = &output.response.response;
         self.range = output.cursor_range.or(self.range);
         self.shut_out |= shut_out(ui, field.id);
-        // Not while another window has the focus: `Response::has_focus` is false there, and a field that goes by it would end.
+        // The field waits for the focus of its window to take the keyboard back.
         if self.shut_out && in_front(ui) && ui.input(|input| input.focused) {
             self.shut_out = false;
             if taken(ui) {

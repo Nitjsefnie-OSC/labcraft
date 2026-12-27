@@ -130,7 +130,7 @@ pub(crate) struct TypeView {
     /// The keys are the form's: a line was clicked, and nothing else since.
     focused: bool,
     typed: Option<Typed>,
-    /// The documentation typed, while its field has the keyboard, or a dialog shuts it out.
+    /// The documentation typed, while its edit goes on ([`Behind::goes_on`]).
     doc: Option<(String, Behind)>,
     /// The member whose uses are listed, and where the list opens.
     listed: Option<(String, egui::Pos2)>,
@@ -385,10 +385,10 @@ impl TypeView {
         field.widget_info(|| egui::WidgetInfo::labeled(egui::Role::MultilineTextInput, true, &label));
         behind.follow(ui, &output);
         behind.take_value(ui, field.id, &mut doc, &form.doc);
-        if field.has_focus() || behind.is_shut_out() {
+        if behind.goes_on(ui, field.id) {
             self.doc = Some((doc, behind));
         } else if self.doc.take().is_some() && doc.trim_end() != form.doc {
-            // Written when the field gives the keyboard back, and not when a dialog takes it.
+            // Written when the field gives the keyboard back, and not when a dialog or another window takes it.
             self.send(host, "type.set_doc", json!({ "doc": doc }), Sent::Other);
         }
     }

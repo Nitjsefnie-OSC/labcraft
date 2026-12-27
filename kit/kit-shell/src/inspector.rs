@@ -480,7 +480,7 @@ fn show_integers(ui: &mut egui::Ui, id: Id, room: Rect, (label, integers): (&str
     answer
 }
 
-/// The text being typed into a field, kept by egui while the field has the focus, or a dialog shuts it out.
+/// The text being typed into a field, kept by egui while its edit goes on ([`Behind::goes_on`]).
 #[derive(Clone)]
 struct Typed {
     text: String,
@@ -522,7 +522,7 @@ fn text_edit(
     let response = output.response.response;
     behind.take_value(ui, id, &mut text, value);
     let written = lines && response.has_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter) && input.modifiers.command);
-    if (response.has_focus() || behind.is_shut_out()) && !written {
+    if behind.goes_on(ui, id) && !written {
         if changed(&text) {
             typed(ui);
         }
