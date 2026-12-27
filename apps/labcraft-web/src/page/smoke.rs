@@ -4,7 +4,7 @@
 //! give the edit back, as keys that egui hands the window; sets a setting of the user and one of the project; shows the
 //! view `Panel` of an example, whose elements must come from the worker; runs
 //! `project.download` as the menu does, and posts the zip and the name the page would save it under to the server that
-//! served it, once the zip counts as saved and leaving the page asks nothing; and loads itself again
+//! served it, once the zip counts as saved and leaving the page asks nothing, but while a name is half typed; and loads itself again
 //! (`?smoke&reloaded`), where it reads the setting of the user from the session and reports. One step each frame.
 
 use std::sync::Arc;
@@ -25,6 +25,10 @@ use crate::supervisor::Supervisor;
 
 /// How long the smoke test waits for each step, in seconds.
 const PATIENCE: f64 = 90.0;
+
+/// How long the field of "Rename" takes to open, before the test types in it, and the longest it waits for the page to see the text, in seconds.
+const FIELD_OPENS: f64 = 1.0;
+const PATIENCE_TYPED: f64 = 10.0;
 
 /// The key of the store of the user that the test sets, and its value: not its default, so that it is seen to stay.
 pub const USER_KEY: (&str, bool) = ("editor.mark_fixed", false);
@@ -81,8 +85,21 @@ enum Step {
     /// Until the page kept the setting of the user in its storage, which the load after reads.
     Stored,
     Download,
-    /// The zip came and counts as saved: until leaving the page asks nothing, which the reload then shows.
+    /// The zip came and counts as saved: until leaving the page asks nothing.
     Saved,
+    /// "Rename" of the function shown was asked; then a letter typed in its field: until leaving the page asks.
+    Typed,
+    /// Escape pressed in the field: until leaving the page asks nothing, which the reload then shows.
+    GivenUp,
+}
+
+/// What the test presses at the next frame.
+#[derive(Clone, Copy)]
+enum Press {
+    /// With Ctrl (Cmd on a Mac).
+    Command(egui::Key),
+    Key(egui::Key),
+    Text(&'static str),
 }
 
 pub(super) struct Editing {
@@ -100,8 +117,10 @@ pub(super) struct Editing {
     redone: usize,
     /// The zip and the name the page saves it under.
     zip: Option<(Result<Vec<u8>, String>, String)>,
-    /// The key to press at the next frame: Z for undo, Y for redo, with Ctrl (Cmd on a Mac).
-    press: Option<egui::Key>,
+    /// What to press at the next frame: Z for undo and Y for redo, with Ctrl; a letter of a name, then Escape.
+    press: Option<Press>,
+    /// The letter of [`Step::Typed`] was typed.
+    typed: bool,
     /// The copy of the file before the last key.
     last: Vec<u8>,
     /// What goes to the server once the zip is saved.
@@ -148,6 +167,7 @@ impl Page {
                             redone: 0,
                             zip: None,
                             press: None,
+                            typed: false,
                             last: Vec::new(),
                             sent: None,
                         };
@@ -201,20 +221,24 @@ impl Page {
         }
     }
 
-    /// The key the test presses, given to egui before the window reads its input, as a browser gives it.
-    pub(super) fn smoke_keys(&mut self, ctx: &egui::Context) {
+    /// The key the test presses, given to egui with the input of the frame, as a browser gives it: egui takes the keyboard from a field at
+    /// Escape before the window is shown.
+    pub(super) fn smoke_keys(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let Some(Smoke::Editing(editing)) = &mut self.smoke else { return };
-        let Some(key) = editing.press.take() else { return };
-        let modifiers = if ctx.os() == egui::os::OperatingSystem::Mac {
+        let Some(press) = editing.press.take() else { return };
+        let command = if ctx.os() == egui::os::OperatingSystem::Mac {
             egui::Modifiers { mac_cmd: true, command: true, ..egui::Modifiers::default() }
         } else {
             egui::Modifiers { ctrl: true, command: true, ..egui::Modifiers::default() }
         };
-        ctx.input_mut(|input| {
-            for pressed in [true, false] {
-                input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
-            }
-        });
+        let (key, modifiers) = match press {
+            Press::Command(key) => (key, command),
+            Press::Key(key) => (key, egui::Modifiers::default()),
+            Press::Text(text) => return input.events.push(egui::Event::Text(text.to_owned())),
+        };
+        for pressed in [true, false] {
+            input.events.push(egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers });
+        }
     }
 
     /// Whether the copy of the file changed since the last key, once the session answered: the key did something.
@@ -275,7 +299,7 @@ impl Page {
                 }
                 editing.said = format!("{}; added `{}` ({CALL}) to `{file}` and wired `{FROM}` to it", editing.said, editing.node);
                 editing.last = editing.edited.clone();
-                editing.press = Some(egui::Key::Z);
+                editing.press = Some(Press::Command(egui::Key::Z));
                 editing.step = Step::Undo;
             }
             // Each Ctrl+Z undoes one step: the first leaves the node, the second gives the file back.
@@ -288,7 +312,7 @@ impl Page {
                     return fail(&format!("{}; then Ctrl+Z {} gave `{file}` back: {back}", editing.said, editing.undone));
                 }
                 editing.last = copy;
-                editing.press = Some(if back { egui::Key::Y } else { egui::Key::Z });
+                editing.press = Some(Press::Command(if back { egui::Key::Y } else { egui::Key::Z }));
                 if back {
                     editing.step = Step::Redo;
                 }
@@ -308,7 +332,7 @@ impl Page {
                     editing.reply = Some(self.send("settings.set", json!({ "key": key, "value": value })));
                     editing.step = Step::UserSetting;
                 } else {
-                    editing.press = Some(egui::Key::Y);
+                    editing.press = Some(Press::Command(egui::Key::Y));
                 }
             }
             Step::UserSetting => {
@@ -358,7 +382,7 @@ impl Page {
                     // As the page does once `save` gave the zip to the browser (`save` itself is tried by hand).
                     self.shared.supervisor.borrow_mut().mark_saved();
                     let said = format!(
-                        "{}; `{DOWNLOAD}` gave {} bytes, to save as `{name}`, and leaving the page then asks nothing; the page loads again",
+                        "{}; `{DOWNLOAD}` gave {} bytes, to save as `{name}`, and leaving the page then asks nothing, but while a name is half typed; the page loads again",
                         editing.said,
                         zip.len()
                     );
@@ -369,6 +393,26 @@ impl Page {
             },
             // The window writes the flag at the next frame: the zip saved, leaving loses nothing.
             Step::Saved => {
+                if !LEAVING_LOSES.with(std::cell::Cell::get) {
+                    self.ide.ask("function.rename");
+                    editing.step = Step::Typed;
+                    editing.since = now;
+                }
+            }
+            Step::Typed => {
+                let waited = now - editing.since;
+                if LEAVING_LOSES.with(std::cell::Cell::get) {
+                    editing.press = Some(Press::Key(egui::Key::Escape));
+                    editing.step = Step::GivenUp;
+                    editing.since = now;
+                } else if waited > PATIENCE_TYPED {
+                    return fail(&format!("{}; then leaving the page asked nothing with a name half typed", editing.said));
+                } else if waited > FIELD_OPENS && !editing.typed {
+                    editing.typed = true;
+                    editing.press = Some(Press::Text("x"));
+                }
+            }
+            Step::GivenUp => {
                 if !LEAVING_LOSES.with(std::cell::Cell::get)
                     && let Some(sent) = editing.sent.take()
                 {

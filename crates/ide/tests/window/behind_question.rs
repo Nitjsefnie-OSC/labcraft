@@ -1092,6 +1092,30 @@ fn an_update_says_that_a_text_typed_is_not_written() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The web page asks before another project takes the place of one with a text half typed (ide.md 12): the window says that it holds one,
+/// whichever field it is in, not for a field left as it was, and no more once the other project is open.
+#[test]
+fn a_text_half_typed_is_held_until_another_project_opens() {
+    let held = |harness: &Harness<'_, State>| harness.state().ide.holds_text(&harness.state().host.snapshot().view);
+    let mut wrong = Vec::new();
+    for field in outside() {
+        let mut harness = (field.open)();
+        // The definition of a new type comes after its name, which is typed already.
+        let before = held(&harness) && field.command != "type.create";
+        typed(&mut harness, field.typed);
+        assert!(holds(&harness, field.typed), "CONTROL, {}: the field holds what is typed", field.name);
+        let typed = held(&harness);
+        harness.state_mut().host = Fake { number: 1, ..fake_with(&[("/p/Other.lct", "labcraft 1\n\ntype Other = f64\n")]) };
+        steps(&mut harness, 4);
+        assert!(says(&harness, "type Other"), "CONTROL, {}: the window shows the other project", field.name);
+        let after = held(&harness);
+        if (before, typed, after) != (false, true, false) {
+            wrong.push(format!("{}: before {before}, typed {typed}, in the other project {after}", field.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// What an agent writes under a field of [`outside`]: the field, the command with its parameters, and what the field then shows.
 fn written_by_an_agent() -> [(&'static str, &'static str, Value, &'static str); 4] {
     [

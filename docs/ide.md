@@ -1106,8 +1106,8 @@ Its start page has `Learn` too (section 10): the first page says how to install 
 no program. It holds the project in memory: an example opens as it is, with no copy and nothing written on a disk; `New project` makes `main` in memory; `Open folder` chooses a folder, or one is
 dropped on the page; no project is recent. The page holds one project: another replaces it, and when the project
 changed (a file written, or a step in its history) the page asks first, as it does before it is left or reloaded; a
-project saved by `Download` counts as unchanged until it changes again. The address names the folder and the function
-shown.
+project saved by `Download` counts as unchanged until it changes again. The page asks too while a text typed, in a
+field or in a view `Text`, is not written yet. The address names the folder and the function shown.
 
 ## 13. Left for later
 

@@ -233,10 +233,12 @@ impl Page {
     }
 
     /// Whether the project open changed: its files, or its history (a trap of the worker loses the history, not the
-    /// files); not when the page saved them as a zip since (`Download`).
+    /// files); not when the page saved them as a zip since (`Download`). A text typed and not written, which no zip holds,
+    /// counts as a change.
     fn changed(&self) -> bool {
         let supervisor = self.shared.supervisor.borrow();
-        self.has_project() && !supervisor.saved() && (supervisor.edited() || !self.ide.history_is_empty())
+        let changed = !supervisor.saved() && (supervisor.edited() || !self.ide.history_is_empty());
+        self.has_project() && (changed || self.ide.holds_text(&supervisor.snapshot().view))
     }
 
     /// Whether another project may replace the one open: always, unless it changed and the user says no (ide.md 12).
@@ -414,8 +416,9 @@ impl Page {
 }
 
 impl eframe::App for Page {
-    fn raw_input_hook(&mut self, ctx: &egui::Context, _: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         self.ide.before_input(ctx);
+        self.smoke_keys(ctx, input);
     }
 
     fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
@@ -429,7 +432,6 @@ impl eframe::App for Page {
             let Some(zip) = downloaded else { break };
             self.downloaded(zip);
         }
-        self.smoke_keys(ui.ctx());
         let host = self.has_project().then_some(&self.shared as &dyn Host);
         let outward = self.ide.show(ui, host, &self.start);
         self.perform();

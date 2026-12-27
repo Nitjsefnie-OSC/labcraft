@@ -883,6 +883,16 @@ impl Ide {
         self.history.undo.is_none() && self.history.redo.is_none()
     }
 
+    /// Whether a text typed in a field, or in a view `Text` open, is not written yet: closing the window to install an update stops it (ide.md 2),
+    /// and the web page asks before it goes (ide.md 12).
+    pub fn holds_text(&self, view: &Published) -> bool {
+        let open = |file: &str| {
+            let detached = view.detached.iter().filter_map(WindowShown::tab);
+            view.opened.iter().cloned().chain(detached).any(|tab| file_of_opened(view, &tab) == Some(file))
+        };
+        self.holds_unwritten() || self.texts.iter().any(|(file, editing)| editing.dirty() && open(file))
+    }
+
     /// The detached function whose window has focus, if it still is detached: the window of the project otherwise.
     pub fn focused(&self, view: &Published) -> Option<String> {
         self.focus.as_ref().and_then(Opened::function).filter(|function| view.is_detached(function)).map(str::to_owned)
@@ -1058,11 +1068,7 @@ impl Ide {
         if view.operator.as_ref().is_some_and(|published| self.operator_closed != Some(published.generation)) {
             stops.push("the operator window, and its run".to_owned());
         }
-        let open = |file: &str| {
-            let detached = view.detached.iter().filter_map(WindowShown::tab);
-            view.opened.iter().cloned().chain(detached).any(|tab| file_of_opened(view, &tab) == Some(file))
-        };
-        if self.holds_unwritten() || self.texts.iter().any(|(file, editing)| editing.dirty() && open(file)) {
+        if self.holds_text(view) {
             stops.push("a text typed and not written".to_owned());
         }
         if !self.agent_view.connected.is_empty() {
@@ -1921,6 +1927,10 @@ impl Ide {
         self.panels.clear();
         self.texts.clear();
         self.type_views.clear();
+        // Their files are those of the project before.
+        self.renaming = panels::Renaming::default();
+        self.new_function = panels::NewFunction::default();
+        self.types = None;
         self.recovery = None;
         self.recovery_asked = false;
         self.callables = panels::Callables::default();
@@ -6709,9 +6719,12 @@ impl Content<'_> {
         let folded = &mut self.ide.prefs.folded_sections;
         let before = folded.len();
         let inspected = &mut self.ide.inspected;
-        let asked = inspect::inspector(ui, self.view, shown, &self.ide.callables, inspected, editable_panel, folded);
+        // A text typed for a function never goes to the one of its name in the next project.
+        let asked = ui.push_id(("session", self.ide.session), |ui| {
+            inspect::inspector(ui, self.view, shown, &self.ide.callables, inspected, editable_panel, folded)
+        });
         self.ide.prefs_changed |= before != self.ide.prefs.folded_sections.len();
-        asked
+        asked.inner
     }
 
     /// A detached window (ide.md 9): the toolbar of its function, its canvas, its inspector beside it and the palette of

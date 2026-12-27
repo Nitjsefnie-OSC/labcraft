@@ -48,6 +48,8 @@ struct Fake {
     /// The keys of the user given while `slow_settings`, which the session takes at [`Fake::take_settings`].
     slow_settings: std::cell::Cell<bool>,
     settings_given: RefCell<Vec<serde_json::Map<String, Value>>>,
+    /// The number of the session: another one is another project, whatever its folder.
+    number: u64,
 }
 
 impl Fake {
@@ -99,7 +101,7 @@ impl Host for Fake {
             view: session.view().clone(),
             project: Some("/p".to_owned()),
             notices: self.notices.borrow().clone(),
-            session: 0,
+            session: self.number,
             waiting: None,
             steps,
         }
@@ -187,6 +189,7 @@ fn fake_in(files: &[(&str, &str)], clock: Arc<dyn labcraft_engine::Clock>, shipp
         notices: RefCell::default(),
         slow_settings: std::cell::Cell::default(),
         settings_given: RefCell::default(),
+        number: 0,
     }
 }
 

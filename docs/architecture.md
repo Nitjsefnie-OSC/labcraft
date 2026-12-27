@@ -1712,7 +1712,8 @@ not hosted.
   in that of the project; and posts the zip of `Download`. The server unpacks it in memory with the `zip` crate,
   refusing an entry whose path would leave its folder, and fails unless `check`, run in the process with the
   libraries shipped, gives no error, the file edited differs from that of `examples/` and holds the node, every other
-  program file of `examples/` is there byte for byte, and `.labcraft/config.toml` holds the key of the project. The page
+  program file of `examples/` is there byte for byte, and `.labcraft/config.toml` holds the key of the project. With the zip
+  saved, leaving the page must ask nothing, but while a letter typed in the field of `Rename` is not written. The page
   then loads itself again (`?smoke&reloaded`) and reports whether its session holds the setting of the user. WebGPU
   itself is seen only in a browser that has it. The server serves only the names of `target/web`, on the loopback, one
   request at a time.
