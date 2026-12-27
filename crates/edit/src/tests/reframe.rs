@@ -1019,6 +1019,14 @@ fn a_value_moved_beside_a_place_that_reads_another_one_of_its_name_leaves_that_p
         )
     };
     let of_tock = |lines: &str| format!("use notifier\n\nfn h(tock: notifier<f64>, x: f64, ok: bool) -> (y: f64, z: f64) {{\n{lines}}}\n");
+    // The same function, where a line of its body makes the outer `v`. No line comes before that one: it waits for the input `x` alone.
+    let made = |function: String| {
+        function.replacen(
+            "(v: f64, x: f64, ok: bool) -> (y: f64, z: f64) {\n",
+            "(x: f64, ok: bool) -> (y: f64, z: f64) {\n    v = core.mul(x, 2)\n",
+            1,
+        )
+    };
     let into_z = |nodes: &[&str]| reframe(nodes, Some("z"), Some("true"));
     each_gives(vec![
         (
@@ -1026,6 +1034,13 @@ fn a_value_moved_beside_a_place_that_reads_another_one_of_its_name_leaves_that_p
             of_v(&arm_of_b("", "            b = core.add(v, 2)\n", "b", "x")),
             into_z(&["v"]),
             left(&arm_of_b(", v2_2", "            b = core.add(v, 2)\n            v2 = core.abs(x)\n", "(b, v2)", "(x, ?)")),
+        ),
+        (
+            // The inner `v`, by its line: the outer one is the sixth, then the `match`, its arm, and the inner one.
+            "an argument that reads a line of the body of the function",
+            made(of_v(&arm_of_b("", "            b = core.add(v, 2)\n", "b", "x"))),
+            into_z(&["@9"]),
+            made(left(&arm_of_b(", v2_2", "            b = core.add(v, 2)\n            v2 = core.abs(x)\n", "(b, v2)", "(x, ?)"))),
         ),
         (
             "an order wire",
