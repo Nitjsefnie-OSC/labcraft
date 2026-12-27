@@ -941,8 +941,8 @@ impl Canvas {
         let origin = self.viewport.origin;
         let offset = frame.offset_of(field.placed);
         // A row of the list of sources chosen with the arrows: Enter writes its name, and the field keeps the keyboard. The
-        // field of a source has no box, so `over_the_canvas` draws the list. While another list is in use,
-        // the keys are that list's.
+        // field of a source has no box, so `over_the_canvas` draws the list. While another list is in use, the
+        // keys are that list's.
         let own = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(OVER_THE_CANVAS));
         if !field.pending
             && !under_a_list(&frame.ctx, own)

@@ -29,7 +29,7 @@ fn holds(harness: &Harness<'_, State>, text: &str) -> bool {
     roles.into_iter().any(|role| harness.query_all_by_role(role).any(|node| node.value().as_deref() == Some(text)))
 }
 
-/// The same, of a size too, which says its unit while its field has no keyboard.
+/// A field holds `text`, or is that of a size, which says its unit after the number while the field has no keyboard.
 fn holds_or_shows(harness: &Harness<'_, State>, text: &str) -> bool {
     holds(harness, text) || holds(harness, &format!("{text} places"))
 }

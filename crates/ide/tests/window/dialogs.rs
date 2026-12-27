@@ -1308,8 +1308,8 @@ fn a_list_in_use_keeps_the_keyboard_from_a_field_in_place_once_a_question_is_clo
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The same with a source clicked in the list of the field as the question comes: the field, which waits for the keyboard since then, leaves
-/// it to the list in use, and is written.
+/// A source clicked in the list of its field as a question comes: the field waits for the keyboard since then, but leaves it to a list in
+/// use once the question is closed, and is written once.
 #[test]
 fn a_source_clicked_as_a_question_comes_is_written_under_a_list_in_use() {
     let mut harness = source_clicked_as_a_question_comes();
@@ -1322,7 +1322,8 @@ fn a_source_clicked_as_a_question_comes_is_written_under_a_list_in_use() {
     assert_eq!(body_of(&text_of(&harness, arms::path())), arms::with_arm("gain => yield 0.0"));
 }
 
-/// The same with nothing typed in the field: it closes, writes nothing, and the list keeps the keyboard.
+/// A field in place with nothing typed in it closes once the question is closed, if a list is in use: it writes nothing, and the list keeps
+/// the keyboard.
 #[test]
 fn a_field_in_place_left_as_it_was_closes_under_a_list_in_use_once_a_question_is_closed() {
     let mut harness = constant_at("100 %");
