@@ -256,23 +256,25 @@ impl TypeView {
     }
 
     /// The documentation that the user changed and that the file does not hold.
-    fn unwritten_doc(&self) -> Option<&str> {
+    pub fn unwritten_doc(&self) -> Option<&str> {
         let (doc, behind) = self.doc.as_ref()?;
         let written = matches!(&self.form, Some(Ok(form)) if form.doc == doc.trim_end());
         (behind.is_changed(doc) && !written).then_some(doc.as_str())
     }
 
-    /// The view goes away: sends the documentation typed and not written, against the file as `editing` last read or wrote it: the form
-    /// of a tab behind another one is older. Gives the replies not taken yet, that one included.
-    pub fn leave(&mut self, host: &dyn Host, editing: Option<&Editing>) -> Vec<Reply> {
-        if let Some(editing) = editing {
-            self.read(editing);
-        }
+    /// Sends the documentation typed and not written, before the view goes away. The command names no revision: the form can be older
+    /// than the file, behind another tab or in a window minimized, and no field is left to type the text again.
+    pub fn write_doc(&mut self, host: &dyn Host) {
+        self.revision = None;
         if let Some(doc) = self.unwritten_doc().map(str::to_owned) {
             self.send(host, "type.set_doc", json!({ "doc": doc }), Sent::Other);
         }
         self.doc = None;
-        self.sent.drain(..).map(|(_, reply)| reply).collect()
+    }
+
+    /// The replies of the commands sent that [`TypeView::follow`] has not taken, for who follows them once the view is gone.
+    pub fn take_replies(&mut self) -> impl Iterator<Item = Reply> {
+        self.sent.drain(..).map(|(_, reply)| reply)
     }
 
     /// The field of a name is about to be entered, or a command sent has no answer yet.

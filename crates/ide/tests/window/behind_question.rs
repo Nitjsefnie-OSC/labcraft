@@ -1281,9 +1281,14 @@ fn half_documented() -> Harness<'static, State> {
     harness
 }
 
-/// The session runs a command that no key and no click of the window asked, and the frames that follow.
-fn runs(harness: &mut Harness<'static, State>, command: &str, params: &Value) {
+/// The session runs a command that no key and no click of the window asked, and no frame follows.
+fn runs_unseen(harness: &Harness<'static, State>, command: &str, params: &Value) {
     harness.state().host.session.borrow_mut().execute(command, params).unwrap();
+}
+
+/// [`runs_unseen`], and the frames that follow.
+fn runs(harness: &mut Harness<'static, State>, command: &str, params: &Value) {
+    runs_unseen(harness, command, params);
     steps(harness, 4);
 }
 
@@ -1311,6 +1316,52 @@ fn the_documentation_of_a_type_behind_another_tab_is_written_in_the_file_as_it_i
     assert_sent_once(&harness, "labcraft 1\n\n/// A step.\ntype Step = struct { floor: f64, high: f64 }\n");
 }
 
+/// An agent renames a field, and no frame comes before the view goes away: its tab closes at once, or LabCraft closes, minimized. The
+/// documentation is written beside the new name.
+#[test]
+fn the_documentation_of_a_type_is_written_in_a_file_that_the_window_has_not_read_again() {
+    for exits in [false, true] {
+        let mut harness = half_documented();
+        runs_unseen(&harness, "type.rename_member", &json!({ "file": "Step.lct", "member": "low", "name": "floor" }));
+        if exits {
+            let State { ide, host, .. } = harness.state_mut();
+            ide.before_exit(host);
+        } else {
+            runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
+        }
+        assert_sent_once(&harness, "labcraft 1\n\n/// A step.\ntype Step = struct { floor: f64, high: f64 }\n");
+    }
+}
+
+/// What the status bar says of a documentation typed whose file is gone.
+const NOT_WRITTEN: &str = "Step.lct: the documentation typed is not written, since the file is no longer in the project";
+
+/// An agent renames the type, whose tab follows its new name: the status bar says that the documentation typed is not written, and says
+/// nothing for a field where nothing is typed.
+#[test]
+fn the_documentation_of_a_type_renamed_is_said_not_written() {
+    let rename = json!({ "file": "Step.lct", "name": "Stage" });
+    let mut harness = documentation_of_a_type();
+    runs(&mut harness, "type.rename", &rename);
+    assert!(!says(&harness, "documentation typed"), "nothing is typed");
+    let mut harness = half_documented();
+    runs(&mut harness, "type.rename", &rename);
+    assert!(says(&harness, NOT_WRITTEN), "the status bar says it");
+    assert_eq!(sent(&harness, "type.set_doc"), 0);
+    assert_eq!(text_of(&harness, "/p/Stage.lct"), STEP.replace("Step", "Stage"));
+    assert_eq!(file(&harness, "/p/Step.lct"), None);
+}
+
+/// Ctrl+S, and an agent renames the type before the next frame: `Save` does not say that every change is written.
+#[test]
+fn ctrl_s_does_not_answer_for_a_documentation_whose_type_is_renamed() {
+    let mut harness = documentation_of_a_type();
+    ctrl_s_after(&mut harness, [egui::Event::Text("A step.".to_owned())]);
+    runs(&mut harness, "type.rename", &json!({ "file": "Step.lct", "name": "Stage" }));
+    assert!(!already_written(&harness), "the documentation is not written");
+    assert!(says(&harness, NOT_WRITTEN), "the status bar says it");
+}
+
 /// The field had the keyboard, and the user typed nothing: once the tab closes, the documentation that an agent wrote meanwhile stays.
 #[test]
 fn the_documentation_of_a_type_left_as_it_was_is_not_written_when_its_tab_closes() {
@@ -1319,6 +1370,16 @@ fn the_documentation_of_a_type_left_as_it_was_is_not_written_when_its_tab_closes
     agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "A step." }));
     runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
     assert_eq!(text_of(&harness, "/p/Step.lct"), DOCUMENTED);
+    assert_eq!(sent(&harness, "type.set_doc"), 0);
+}
+
+/// The file does not read as its tab closes, and the user typed nothing in the field, which had the keyboard: nothing is sent, nor refused.
+#[test]
+fn a_tab_of_a_type_that_does_not_read_closed_with_nothing_typed_writes_nothing() {
+    let mut harness = documentation_of_a_type();
+    saved_elsewhere(&mut harness, HALF_SAVED);
+    assert!(says(&harness, "This file does not read"), "CONTROL: the form is not shown");
+    runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
     assert_eq!(sent(&harness, "type.set_doc"), 0);
 }
 
@@ -1974,7 +2035,7 @@ mod between_windows {
         assert_eq!(sent(&harness, "type.set_doc"), 0);
     }
 
-    /// The tab closes with its file: the documentation typed brings no file back.
+    /// The tab closes with its file: the documentation typed brings no file back, and the window of the project says that it is not written.
     #[test]
     fn the_documentation_of_a_type_deleted_is_not_written() {
         let mut harness = documenting("A step.");
@@ -1982,6 +2043,7 @@ mod between_windows {
         assert!(!harness.state().host.snapshot().view.has_type_tab("Step.lct"), "CONTROL: the tab closes");
         assert_eq!(file(&harness, "/p/Step.lct"), None);
         assert_eq!(sent(&harness, "type.set_doc"), 0);
+        assert!(says(&harness, NOT_WRITTEN), "the status bar says it");
     }
 
     /// A field in the window of `tab`, and the window of `other`, where the user goes with its text half typed.
