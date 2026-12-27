@@ -795,7 +795,7 @@ pub fn palette(ui: &mut egui::Ui, callables: &mut Callables, shows: Shows<'_>) -
 }
 
 /// How a call names the callable: `visa.open`, `settle`.
-fn call_of(callable: &Callable) -> String {
+pub(crate) fn call_of(callable: &Callable) -> String {
     if callable.library.is_empty() || callable.name.contains('.') { callable.name.clone() } else { format!("{}.{}", callable.library, callable.name) }
 }
 

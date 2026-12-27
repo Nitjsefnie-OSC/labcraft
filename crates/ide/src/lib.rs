@@ -3899,7 +3899,7 @@ impl Ide {
         if !matches!(purpose, types::Purpose::Insert { .. }) && self.waits_for_type() {
             return;
         }
-        let project = self.project_types();
+        let project = self.project_types(&file);
         let at = at.or(self.pointer).or_else(|| self.canvas_rect.map(|rect| rect.center())).unwrap_or_default();
         self.types = Some(types::TypeList::new(function.to_owned(), file, String::new(), purpose, project, at));
     }
@@ -4054,14 +4054,19 @@ impl Ide {
         }
     }
 
-    /// The types of the project and of its libraries, as the list of types offers them after those of the language
-    /// (`Verdict`, `visa.Session`).
-    fn project_types(&self) -> Vec<String> {
+    /// The types of the project and of its libraries that `file` can name, each as `file` writes it (spec 4, "Scope"), as the
+    /// list of types offers them after those of the language: `Mode` in its own library, `visa.Session` in any other.
+    fn project_types(&self, file: &str) -> Vec<String> {
+        let library = structures::library_of(file);
+        let written = |callable: &panels::Callable| {
+            if callable.library == library { labcraft_editor::own_name(&callable.name).to_owned() } else { panels::call_of(callable) }
+        };
         self.callables
             .list
             .iter()
-            .filter(|callable| callable.kind == "type")
-            .map(|callable| if callable.library.is_empty() { callable.name.clone() } else { format!("{}.{}", callable.library, callable.name) })
+            // Nothing can use the root: its types are for its own files.
+            .filter(|callable| callable.kind == "type" && (library.is_empty() || !callable.library.is_empty()))
+            .map(written)
             .collect()
     }
 
@@ -4079,7 +4084,7 @@ impl Ide {
         if self.waits_for_type() {
             return;
         }
-        let project = self.project_types();
+        let project = self.project_types(path);
         let at = self.pointer.or_else(|| self.canvas_rect.map(|rect| rect.center())).unwrap_or_default();
         self.types = Some(types::TypeList::new(String::new(), path.to_owned(), String::new(), types::Purpose::Define, project, at));
     }
@@ -4090,7 +4095,7 @@ impl Ide {
             return;
         }
         let Some(function) = view.functions.iter().find(|listed| listed.file == file).map(|listed| listed.function.clone()) else { return };
-        let project = self.project_types();
+        let project = self.project_types(file);
         let at = self.pointer.or_else(|| self.canvas_rect.map(|rect| rect.center())).unwrap_or_default();
         // The type of an element parameter stays that of an element (spec 10.1, #525).
         let element = purpose == types::Purpose::Set && inspect::own_slot(&self.callables, file, terminal).and_then(inspect::element_type).is_some();
