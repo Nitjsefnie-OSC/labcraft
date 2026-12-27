@@ -4,7 +4,7 @@
 //! fails says nothing of the question; a `DEFECT` is what the question wrote. Each text expected is written by hand, from the
 //! text of the file before the question and the command that the field sends (commands.md 6.7, 9.4 and 9.9). The same fields are
 //! tried while another window has the focus. The last tests are of a field of the `Inspector` whose node is renamed, with a question or
-//! none, and of the `Inspector` of each of two windows.
+//! none, and of a field of one window while the user goes to another.
 
 use super::dialogs::{
     ASKED, another_window_has_the_focus, close_question, on_a_button, press, question, says, the_window_has_the_focus_again, typed,
@@ -1745,7 +1745,7 @@ fn a_place_typed_never_goes_to_the_node_that_takes_the_name_of_a_node_renamed() 
     goes_with_its_field(harness, &[("/p/main.lcf", Some(renamed))], "main", ("nodes", "volts", "a"));
 }
 
-/// Two windows of the system, each with an `Inspector` of its own (ide.md 9).
+/// The windows of the functions and of the types, each with fields of its own (ide.md 9).
 #[cfg(feature = "native-windows")]
 mod between_windows {
     use egui::Event;
@@ -1766,17 +1766,21 @@ mod between_windows {
         }
     }
 
-    /// `main` in the window of the project and `helper` in a window of its own, the node `a` selected in each, which its file places.
-    fn two_windows() -> Harness<'static, State> {
+    /// `main` in the window of the project, `helper` and the type `Step` each in a window of its own, the node `a` selected in the two
+    /// functions, whose files place it.
+    fn three_windows() -> Harness<'static, State> {
         // The windows of the case before, on the thread of this test.
         CHILDREN.take();
         FOCUSED.take();
-        let mut harness = harness(fake_with(&[("/p/main.lcf", NAMED), ("/p/helper.lcf", &helper())]));
+        let mut harness = harness(fake_with(&[("/p/main.lcf", NAMED), ("/p/helper.lcf", &helper()), ("/p/Step.lct", STEP)]));
         open_windows(&harness.ctx);
         harness.ctx.add_plugin(Focus);
         run_in_palette(&mut harness, "view.show_function {\"function\": \"helper\"}");
         run_in_palette(&mut harness, "view.detach {\"function\": \"helper\"}");
-        steps(&mut harness, 4);
+        for command in ["view.show_file", "view.detach"] {
+            harness.state().host.session.borrow_mut().execute(command, &json!({ "file": "Step.lct" })).unwrap();
+            steps(&mut harness, 4);
+        }
         select(&mut harness, "main", "nodes", "a");
         select(&mut harness, "helper", "nodes", "a");
         harness
@@ -1786,19 +1790,19 @@ mod between_windows {
         NAMED.replace("fn main(", "fn helper(")
     }
 
-    /// The user goes to the window that shows `function`.
-    fn go_to(harness: &mut Harness<'static, State>, function: &str) {
-        focus(harness, Some(function).filter(|function| *function != "main"));
+    /// The user goes to the window that shows `tab`.
+    fn go_to(harness: &mut Harness<'static, State>, tab: &str) {
+        focus(harness, Some(tab).filter(|tab| *tab != "main"));
         steps(harness, 4);
     }
 
-    /// `events` in the window that shows `function`, one a frame.
-    fn send(harness: &mut Harness<'static, State>, function: &str, events: impl IntoIterator<Item = Event>) {
+    /// `events` in the window that shows `tab`, one a frame.
+    fn send(harness: &mut Harness<'static, State>, tab: &str, events: impl IntoIterator<Item = Event>) {
         for event in events {
-            if function == "main" {
+            if tab == "main" {
                 harness.input_mut().events.push(event);
             } else {
-                CHILDREN.with_borrow_mut(|children| children.get_mut(function).unwrap().events.push(event));
+                CHILDREN.with_borrow_mut(|children| children.get_mut(tab).unwrap().events.push(event));
             }
             steps(harness, 1);
         }
@@ -1810,38 +1814,95 @@ mod between_windows {
         [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE })
     }
 
-    /// A place half typed in the `Inspector` of one window while the user goes to the other window and back: the text stays in its own
-    /// field, and Enter writes it once, in the file of its function.
+    fn click(pos: egui::Pos2) -> [Event; 3] {
+        let button = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        [Event::PointerMoved(pos), button(true), button(false)]
+    }
+
+    /// A field in the window of `tab`, and the window of `other`, where the user goes with its text half typed.
+    struct Between {
+        tab: &'static str,
+        other: &'static str,
+        /// The name of the field for a reader of the screen.
+        label: &'static str,
+        /// What is typed before, whether the cursor then goes before the last letter of it, and what is typed after.
+        half: &'static str,
+        cursor_back: bool,
+        rest: &'static str,
+        command: &'static str,
+        /// The file that the field writes, what it holds, and what is there once the field is written.
+        file: &'static str,
+        written: (&'static str, &'static str),
+    }
+
+    /// A text half typed in one window while the user goes to another and back: the text stays in its own field, its cursor where it was,
+    /// nothing is written meanwhile, and leaving the field writes it once, in its own file.
     #[test]
     fn a_text_half_typed_stays_in_its_window_while_the_user_goes_to_another() {
+        let place = |tab, other, file| Between {
+            tab,
+            other,
+            label: "Place X",
+            half: "1",
+            cursor_back: true,
+            rest: "5",
+            command: "node.place",
+            file,
+            // 200, then `1` at its end, and `5` before that.
+            written: ("a at (200,", "a at (20051,"),
+        };
+        let fields = [
+            place("main", "helper", "/p/main.lcf"),
+            place("helper", "main", "/p/helper.lcf"),
+            place("helper", "Step", "/p/helper.lcf"),
+            Between {
+                tab: "Step",
+                other: "main",
+                label: "Documentation of Step",
+                half: "A st",
+                cursor_back: false,
+                rest: "ep.",
+                command: "type.set_doc",
+                file: "/p/Step.lct",
+                written: ("type Step", "/// A step.\ntype Step"),
+            },
+        ];
+        let files = |harness: &Harness<'_, State>| ["/p/main.lcf", "/p/helper.lcf", "/p/Step.lct"].map(|path| (path, text_of(harness, path)));
         let mut wrong = Vec::new();
-        for (function, other) in [("main", "helper"), ("helper", "main")] {
-            let mut harness = two_windows();
-            go_to(&mut harness, function);
-            let pos = if function == "main" { inspector_field(&harness, "Place X").center() } else { place_in(function, "Place X") };
-            assert!(pos.y < 560.0, "CONTROL, {function}: the field is on the screen, at {pos:?}");
-            let button = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-            send(&mut harness, function, [Event::PointerMoved(pos), button(true), button(false)]);
-            send(&mut harness, function, key(Key::End));
-            // The place is 200.
-            send(&mut harness, function, [Event::Text("1".to_owned())]);
-            assert_eq!(gesture(&harness), Some(labcraft_engine::Gesture::Field), "CONTROL, {function}: a text is typed");
-            assert_eq!(holds(&harness, "2001"), function == "main", "CONTROL, {function}: in the window of the project");
+        for Between { tab, other, label, half, cursor_back, rest, command, file, written } in fields {
+            let case = format!("{label} in the window of {tab}, the user in that of {other}");
+            let mut harness = three_windows();
+            go_to(&mut harness, tab);
+            let pos = if tab == "main" { inspector_field(&harness, label).center() } else { place_in(tab, label) };
+            assert!(pos.y < 560.0, "CONTROL, {case}: the field is on the screen, at {pos:?}");
+            send(&mut harness, tab, click(pos));
+            send(&mut harness, tab, key(Key::End));
+            send(&mut harness, tab, [Event::Text(half.to_owned())]);
+            if cursor_back {
+                send(&mut harness, tab, key(Key::ArrowLeft));
+            }
+            let (before, lock) = (files(&harness), gesture(&harness));
+            assert_eq!(lock.is_some(), command == "node.place", "CONTROL, {case}: a text is typed, which holds an agent but in a type");
+            assert_eq!(holds(&harness, "2001"), tab == "main", "CONTROL, {case}: the window of the project holds its own text alone");
             go_to(&mut harness, other);
-            let (lock, in_the_project) = (gesture(&harness), holds(&harness, "2001"));
-            go_to(&mut harness, function);
-            send(&mut harness, function, [Event::Text("5".to_owned())]);
-            send(&mut harness, function, key(Key::Enter));
+            if files(&harness) != before || sent(&harness, command) != 0 || gesture(&harness) != lock || holds(&harness, "2001") != (tab == "main") {
+                let times = sent(&harness, command);
+                wrong.push(format!("{case}: sent {times} times meanwhile, the gesture: {:?}", gesture(&harness)));
+                continue;
+            }
+            go_to(&mut harness, tab);
+            send(&mut harness, tab, [Event::Text(rest.to_owned())]);
+            if command == "type.set_doc" {
+                // Enter is a line of this text: a click above the field writes it.
+                send(&mut harness, tab, click(pos - egui::vec2(0.0, 22.0)));
+            } else {
+                send(&mut harness, tab, key(Key::Enter));
+            }
             steps(&mut harness, 4);
-            let found = [text_of(&harness, "/p/main.lcf"), text_of(&harness, "/p/helper.lcf")];
-            let times = sent(&harness, "node.place");
-            let placed = |shown: &str, text: String| if shown == function { text.replace("a at (200,", "a at (20015,") } else { text };
-            let expected = [placed("main", NAMED.to_owned()), placed("helper", helper())];
-            if lock.is_none() || in_the_project != (function == "main") || found != expected || times != 1 {
-                wrong.push(format!(
-                    "typed in the window of {function}: in the other one, the gesture: {lock:?}, that of the project holds it: {in_the_project}; \
-                     then sent {times} times, the files hold {found:?}"
-                ));
+            let expected = before.map(|(path, text)| (path, if path == file { text.replace(written.0, written.1) } else { text }));
+            let (found, times) = (files(&harness), sent(&harness, command));
+            if found != expected || times != 1 {
+                wrong.push(format!("{case}: sent {times} times, expected {expected:?}, found {found:?}"));
             }
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
