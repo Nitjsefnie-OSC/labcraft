@@ -21,14 +21,14 @@ fn bench(file: &str) -> Harness<'static, State> {
     harness
 }
 
-fn show(harness: &mut Harness<'_, State>, file: &str) {
+pub(super) fn show(harness: &mut Harness<'_, State>, file: &str) {
     harness.state().host.session.borrow_mut().execute("view.show_file", &json!({ "file": file })).unwrap();
     settle(harness);
 }
 
 /// The frames that a command takes, then those of its check, which the watcher of the files starts, and of the answers of
 /// `type.uses`.
-fn settle(harness: &mut Harness<'_, State>) {
+pub(super) fn settle(harness: &mut Harness<'_, State>) {
     steps(harness, 3);
     harness.state().host.session.borrow_mut().files_changed();
     steps(harness, 8);
@@ -42,13 +42,13 @@ fn says(harness: &Harness<'_, State>, text: &str) -> bool {
     harness.query_all_by_label_contains(text).next().is_some()
 }
 
-fn click(harness: &mut Harness<'_, State>, label: &str) {
+pub(super) fn click(harness: &mut Harness<'_, State>, label: &str) {
     harness.get_by_label(label).click();
     steps(harness, 3);
 }
 
 /// Text typed in the field that has the keyboard, then Enter.
-fn type_in(harness: &mut Harness<'_, State>, text: &str) {
+pub(super) fn type_in(harness: &mut Harness<'_, State>, text: &str) {
     harness.input_mut().events.push(egui::Event::Text(text.to_owned()));
     steps(harness, 2);
     harness.key_press(Key::Enter);

@@ -5582,6 +5582,8 @@ mod save;
 mod start_page;
 #[path = "window/structures.rs"]
 mod structures;
+#[path = "window/type_names.rs"]
+mod type_names;
 #[path = "window/types.rs"]
 mod types;
 #[path = "window/units.rs"]

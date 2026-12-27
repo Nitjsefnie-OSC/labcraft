@@ -30,7 +30,7 @@ fn choose(harness: &mut Harness<'_, State>, name: &str) {
     steps(harness, 4);
 }
 
-fn open_menu(harness: &mut Harness<'_, State>, name: &str) {
+pub(super) fn open_menu(harness: &mut Harness<'_, State>, name: &str) {
     let at = line(harness, name).unwrap_or_else(|| panic!("no line {name}")).left_center() + egui::vec2(60.0, 0.0);
     right_click(harness, at);
 }

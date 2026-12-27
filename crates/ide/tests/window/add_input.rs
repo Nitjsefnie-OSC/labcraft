@@ -23,19 +23,25 @@ fn add_input(harness: &mut Harness<'_, State>, typed: &str) {
     steps(harness, 3);
 }
 
-/// "Add input" of the menu of the terminal of `v`, and `typed` in its field.
-fn type_input(harness: &mut Harness<'_, State>, typed: &str) {
+/// The menu of the terminal of the input `name` of the function shown.
+pub(super) fn input_menu(harness: &mut Harness<'_, State>, name: &str) {
     use egui_kittest::kittest::NodeT as _;
+    let terminal = format!("input {name},");
     let at = harness
-        .query_all_by_label_contains("input v")
+        .query_all_by_label_contains(&terminal)
         .find(|node| {
             let node = node.accesskit_node();
-            node.role() == egui::accesskit::Role::ListBoxOption && node.label().is_some_and(|found| found.starts_with("input v,"))
+            node.role() == egui::accesskit::Role::ListBoxOption && node.label().is_some_and(|found| found.starts_with(&terminal))
         })
         .map(|node| node.rect().center())
-        .expect("the terminal of `v` on the canvas");
+        .expect("the terminal of the input on the canvas");
     click_with(harness, at, egui::PointerButton::Secondary, Modifiers::NONE);
     steps(harness, 2);
+}
+
+/// "Add input" of the menu of the terminal of `v`, and `typed` in its field.
+fn type_input(harness: &mut Harness<'_, State>, typed: &str) {
+    input_menu(harness, "v");
     menu_entry(harness, "Add input").click();
     steps(harness, 3);
     harness.input_mut().events.push(egui::Event::Text(typed.to_owned()));
