@@ -4537,6 +4537,24 @@ fn a_node_moved_to_another_frame_keeps_its_open_wire_and_its_size() {
     assert_eq!(text(&memory, "/p/h.lcf"), before);
 }
 
+/// What the canvas says of nodes dragged into another frame is what `node.reframe` does at the drop (notation 2.4). `b` reads `q`, which waits for
+/// `y` by an `after:`. In the arm of `y`, `b` would make the `match` read `q`: each would wait for the other, a cycle that an order wire closes
+/// as a value does (spec 5.2, 5.3). That order wire stays in the body of the function and crosses no edge.
+#[test]
+fn a_node_does_not_go_where_an_order_wire_closes_a_cycle() {
+    let text = "labcraft 1\n\nuse core\n\nfn h(x: f64, on: bool) -> (y: f64) {\n    y = match on {\n        true => yield x\n        false => yield 2.0\n    }\n    q = core.abs(x, after: y)\n    b = core.neg(q)\n}\n";
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", text);
+    let drawing = drawn(&mut session, "h.lcf", text);
+    let params = json!({ "file": "h.lcf", "nodes": ["b"], "inside": "y", "arm": "true" });
+    let error = refused(&mut session, &Author::User, "node.reframe", params);
+    assert_eq!(error.code, "wire.cycle", "the command: {}", error.message);
+    let node = drawing.placed.iter().position(|placed| placed.name == "b").unwrap();
+    let body = drawing.bodies.iter().position(|body| body.arm == "true").unwrap();
+    let verdict = labcraft_diagram::reframing(&drawing, &[node], body);
+    assert!(matches!(&verdict, labcraft_diagram::Reframing::Refused(refusal) if refusal.code == "wire.cycle"), "the canvas: {verdict:?}");
+}
+
 /// The `Step` of `examples/Step.lct`: its fields are worked out by hand from it, in the order of their declaration.
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
