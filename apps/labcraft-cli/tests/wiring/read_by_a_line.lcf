@@ -2,8 +2,8 @@ labcraft 1
 
 use core
 
-/// Lines that only give a wire a second name (R-4): `k` reads what goes into the loop `y`, `j` gives what goes out of it, and
-/// `m` reads the input `on`, which the node `on` would hide from it in its arm (R-3).
+/// Lines that only give a wire a second name (R-4): `k` reads `a`, which a test drags into the loop `y`; `j` gives `b` its
+/// value, and a test drags `b` out; `m` reads the input `on`, which the node `on` would hide from `m` in the arm `false` (R-3).
 fn read_by_a_line(x: i32, on: i32, ok: bool) -> (w: i32, y: i32, z: i32) {
     a = core.abs(x)
     k = a

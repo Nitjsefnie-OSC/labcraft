@@ -5004,8 +5004,9 @@ fn a_value_read_in_an_array_or_a_range_leaves_a_loop_by_its_last_value() {
 }
 
 /// Notation 2.4: a value that goes through a line of a second name, which reads the node moved or gives a value to that node, keeps its type, since
-/// what reads the line takes that type already. So the two types compared are one, that of the port that gives the value or, for a field that a
-/// line takes, that of the port that reads the field: a `last` for each loop, or a carry for an `error`, by the rule of 2.5 for two types alike.
+/// what reads the line takes that type already. So the two types compared are one, that of the port that gives the value: a `last` for each loop,
+/// or a carry for an `error`, by the rule of 2.5 for two types alike. A field that leaves the loop has the type of the port that reads the field
+/// instead, when that port has one (`core.to_f32(m)`, not `core.abs(m)`).
 /// `check` finds no error in what the command then writes.
 #[test]
 fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
