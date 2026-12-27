@@ -64,43 +64,62 @@ fn enclosing(destinations: &HashMap<&[Step], HashSet<usize>>, loc: &Loc) -> Opti
 }
 
 /// The wires that cross the edge of each structure, by the name that the drawing gives them there ([`name_at_an_edge`]).
-pub(super) type Crossings = HashMap<Loc, HashMap<String, BTreeSet<usize>>>;
+pub(super) type Crossings<'l> = HashMap<&'l Loc, HashMap<String, BTreeSet<usize>>>;
 
 /// [`Crossings`] of the structures among `asked`. None when no line gives a value a second name or the value of a field: each value then crosses by
 /// its own name. The judge is asked only of the calls inside these structures.
-pub(super) fn crossings(
+pub(super) fn crossings<'l>(
     edit: &Edit,
     judge: &dyn Judge,
     function: &Function,
     (bindings, wires): (&Bindings, &HashMap<usize, usize>),
-    asked: &HashSet<&Loc>,
-) -> Crossings {
+    asked: &HashSet<&'l Loc>,
+) -> Crossings<'l> {
     let mut found = Crossings::new();
     if bindings.values.iter().all(|value| read_by_its_line(edit, function, bindings, value).is_none()) {
         return found;
     }
-    let edge_of = |body: &[Step]| body.split_last().map(|(step, around)| Loc { body: around.to_vec(), index: step.stmt });
-    // The statements of one body come one after the other.
-    let mut last: Option<(BodyPath, bool)> = None;
-    // An edge that a value crossed already is walked no more, nor are those around it.
-    let mut crossed: HashSet<(usize, BodyPath)> = HashSet::new();
+    // The statements of one body come one after the other, and each body before those inside it.
+    let mut body: BodyPath = Vec::new();
+    // Of the structures around `body`, those asked about, each with the depth of its body that holds `body`, the outermost first.
+    let mut around: Vec<(usize, &'l Loc)> = Vec::new();
+    // What crosses edges in one way: a wire, by one name, from the depth where it is seen; and that of each value.
+    let mut ways: HashMap<(String, usize, usize), usize> = HashMap::new();
+    let mut way_of: HashMap<usize, usize> = HashMap::new();
+    // An edge crossed already in one way is crossed no more, nor are those around it. So this has as many as the drawing has wires there.
+    let mut crossed: HashSet<(usize, &'l Loc)> = HashSet::new();
     for loc in scope::all(function) {
-        let inside = match &last {
-            Some((body, inside)) if *body == loc.body => *inside,
-            _ => (1..=loc.body.len()).filter_map(|depth| edge_of(loc.body.get(..depth)?)).any(|edge| asked.contains(&edge)),
-        };
-        last = Some((loc.body.clone(), inside));
-        let Some(statement) = scope::statement(function, &loc).filter(|_| inside || asked.contains(&loc)) else { continue };
+        if loc.body != body {
+            let shared = scope::common_depth(&loc.body, &body);
+            around.retain(|(depth, _)| *depth <= shared);
+            for depth in shared + 1..=loc.body.len() {
+                let edge = loc.body.get(..depth).and_then(<[Step]>::split_last).map(|(step, outer)| Loc { body: outer.to_vec(), index: step.stmt });
+                around.extend(edge.and_then(|edge| asked.get(&edge)).map(|edge| (depth, *edge)));
+            }
+            body.clone_from(&loc.body);
+        }
+        // What the bodies of a structure give is read in them, by its own statement.
+        let own = asked.get(&loc).map(|edge| (loc.body.len() + 1, *edge));
+        if around.is_empty() && own.is_none() {
+            continue;
+        }
+        let Some(statement) = scope::statement(function, &loc) else { continue };
         for read in statement_reads(edit, judge, statement, &loc) {
             let Some(id) = bindings.read(read.name, &read.seen_in) else { continue };
-            let (Some(value), Some(wire)) = (bindings.values.get(id), wires.get(&id)) else { continue };
-            let mut body = read.seen_in.as_slice();
-            while body.len() > value.seen_in.len() && crossed.insert((id, body.to_vec())) {
-                let (Some(edge), Some((_, around))) = (edge_of(body), body.split_last()) else { break };
-                if asked.contains(&edge) {
-                    found.entry(edge).or_default().entry(name_at_an_edge(edit, function, bindings, value)).or_default().insert(*wire);
+            let (Some(value), Some(&wire)) = (bindings.values.get(id), wires.get(&id)) else { continue };
+            let seen = value.seen_in.len();
+            let way = *way_of.entry(id).or_insert_with(|| {
+                let next = ways.len();
+                *ways.entry((name_at_an_edge(edit, function, bindings, value), wire, seen)).or_insert(next)
+            });
+            for &(depth, edge) in own.iter().chain(around.iter().rev()) {
+                if depth > read.seen_in.len() {
+                    continue;
                 }
-                body = around;
+                if depth <= seen || !crossed.insert((way, edge)) {
+                    break;
+                }
+                found.entry(edge).or_default().entry(name_at_an_edge(edit, function, bindings, value)).or_default().insert(wire);
             }
         }
     }
