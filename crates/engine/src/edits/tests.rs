@@ -4796,6 +4796,77 @@ fn each_source_of_a_pasted_events_waits_on_what_it_names_in_the_text() {
     assert!(wrong.is_empty(), "{} of 9 rows\n{}", wrong.len(), wrong.join("\n"));
 }
 
+/// Spec R-2: an arm that waits on `q`, an input and an output of the function, waits on the input, and nothing reads the line that gives the output.
+/// The text of a copy has no input (commands.md 6.7), so that line takes a suffix there, with its place and its routes. The route of the input
+/// stays behind. Pasted into the function, the arm waits on the input; in another one, its name waits for a notifier (9.1).
+#[test]
+fn a_copy_keeps_an_arm_on_the_input_apart_from_the_line_of_the_output_of_its_name() {
+    let (mut session, memory) = session();
+    let event = |e: &str| format!("    {e} = events {{\n        q(v) => yield v\n    }}\n");
+    let layout = |entries: &str| format!("\nlayout {{\n{entries}}}\n");
+    let function = |lines: &str, entries: &str| {
+        let head = "labcraft 1\n\nuse core\nuse notifier\n\nfn h(c: bool, q: notifier<bool>) -> (q: notifier<bool>, y: bool) {\n";
+        format!("{head}{lines}    y = e\n}}\n{}", layout(entries))
+    };
+    let program = function(
+        &format!("    k = core.not(c)\n    q = notifier.new(k)\n{}", event("e")),
+        "    node e at (320, 80)\n    node k at (40, 80)\n    node q at (200, 80)\n    wire k -> q via (160, 96)\n    wire q -> e via (240, 160)\n",
+    );
+    memory.put("/p/h.lcf", program.as_str());
+    assert_eq!((is_canonical(&program), found_in(&mut session, "h.lcf")), (true, Vec::new()));
+    let result = ok(&mut session, "fragment.copy", json!({ "file": "h.lcf", "nodes": ["e", "k", "q"] }));
+    let copied = result["text"].as_str().unwrap_or_default().to_owned();
+    let lines = format!("{}    k = core.not()\n    q2 = notifier.new(k)\n", event("e"));
+    let entries = layout("    node e at (280, 0)\n    node k at (0, 0)\n    node q2 at (160, 0)\n    wire k -> q2 via (120, 16)\n");
+    ok(&mut session, "fragment.paste", json!({ "file": "h.lcf", "text": copied, "at": [40, 400] }));
+    ok(&mut session, "fragment.paste", json!({ "file": "f.lcf", "text": copied, "at": [0, 0] }));
+    let twice = function(
+        &format!("    k = core.not(c)\n    k2 = core.not()\n    q = notifier.new(k)\n{}{}    q2 = notifier.new(k2)\n", event("e"), event("e2")),
+        "    node e at (320, 80)\n    node e2 at (320, 400)\n    node k at (40, 80)\n    node k2 at (40, 400)\n    node q at (200, 80)\n    \
+         node q2 at (200, 400)\n    wire k -> q via (160, 96)\n    wire k2 -> q2 via (160, 416)\n    wire q -> e via (240, 160)\n",
+    );
+    let uses = "labcraft 1\n\nuse core\nuse notifier\n\n";
+    let found = [copied, text(&memory, "/p/h.lcf"), text(&memory, "/p/f.lcf")];
+    let expected = [
+        format!("{uses}fn clipboard() -> () {{\n{lines}}}\n{entries}"),
+        twice,
+        format!("{uses}fn f(x: f64) -> (y: f64) {{\n{lines}    y = x\n}}\n{entries}"),
+    ];
+    assert!(found == expected, "{}", found.join("\n"));
+}
+
+/// As [`a_copy_keeps_an_arm_on_the_input_apart_from_the_line_of_the_output_of_its_name`], by the lines of the text alone: a line takes a suffix only
+/// when an arm would wait on it in place of the input, and one that the text does not read.
+#[test]
+fn a_copy_renames_only_the_line_that_an_arm_would_wait_on() {
+    let on = |sources: &[&str]| {
+        let arms: String = sources.iter().map(|source| format!("        {source}(v) => yield v\n")).collect();
+        format!("    e = events {{\n{arms}    }}\n")
+    };
+    let made = |name: &str| format!("    {name} = notifier.new(initial: false)\n");
+    let own = "    #w: _ = loop {\n        q = notifier.new(initial: true)\n        stop = events {\n            q(v) => yield v\n        }\n        until stop\n    }\n";
+    let mut wrong = Vec::new();
+    for (case, lines, nodes, copied) in [
+        ("an arm on `q2` beside it", format!("{}{}", made("q"), on(&["q", "q2"])), &["e", "q"][..], format!("{}{}", on(&["q", "q2"]), made("q3"))),
+        // Controls: the text has the names of the function.
+        ("the line stays behind", format!("{}{}", made("q"), on(&["q"])), &["e"], on(&["q"])),
+        ("the arm reads a line of its loop", format!("{}{own}", made("q")), &["@6", "#w"], format!("{}{own}", made("q"))),
+        ("a loop of the copy binds the name too", format!("{}{}{own}", made("q"), on(&["q"])), &["e", "#w"], format!("{}{own}", on(&["q"]))),
+    ] {
+        let (mut session, memory) = session();
+        let head = "fn h(q: notifier<bool>, q2: notifier<bool>) -> (q: notifier<bool>)";
+        let program = format!("labcraft 1\n\nuse notifier\n\n{head} {{\n{lines}}}\n");
+        memory.put("/p/h.lcf", program.as_str());
+        let (canonical, before) = (is_canonical(&program), found_in(&mut session, "h.lcf"));
+        let result = ok(&mut session, "fragment.copy", json!({ "file": "h.lcf", "nodes": nodes }));
+        let found = result["text"].as_str().unwrap_or_default();
+        if !canonical || !before.is_empty() || !found.contains(&format!("fn clipboard() -> () {{\n{copied}}}\n")) {
+            wrong.push(format!("=== {case}: canonical {canonical}, before {before:?}\n{found}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 4 rows\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A structure `m` for each end that a wire reaches from inside (spec 11), and that end as an entry names it. The end reads the value of `a`
 /// by the name `read`: `a`, or `b`, which the line `b = a` gives to its wire.
 fn ends_from_inside(read: &str) -> [(&'static str, String, &'static str); 5] {

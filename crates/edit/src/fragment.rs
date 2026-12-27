@@ -23,7 +23,7 @@ use crate::bindings::{Bindings, Designated, InsideEnds, Namesakes, OutputWires, 
 use crate::delete::{label_readers, readers, sources, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
-use crate::names::{fresh, fresh_copy, rename_each_source, taken};
+use crate::names::{fresh, fresh_copy, rename_each_source, rename_target, taken, taken_for_a_value};
 use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots, value_places, value_slots};
 use crate::refs::{NodeName, is_node_line, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
@@ -366,9 +366,10 @@ pub(crate) fn loop_only(statement: &labcraft_graph::Statement) -> bool {
 
 /// `fragment.copy`: the text of the function `clipboard` that holds the nodes named, and what they hold.
 pub(crate) fn copy(edit: &Edit, judge: &dyn Judge, nodes: &[String]) -> Result<String, EditError> {
-    let Clipped { mut clip, outside, waited, mut items, .. } = clip(edit, judge, nodes, Becomes::Copy)?;
+    let Clipped { mut clip, outside, heard, waited, mut items, .. } = clip(edit, judge, nodes, Becomes::Copy)?;
     // What the selection reads from outside: left out, or a hole (9.1). A value that a node outside reads is no output.
     take_out_all(&mut clip, judge, outside, waited)?;
+    rename_givers(&mut clip, edit, judge, &heard, &mut items)?;
     // The route of a wire goes with what read its value.
     settle_routes(&clip, judge, &mut items, Becomes::Copy)?;
     set_layout(&mut clip, items);
@@ -384,6 +385,45 @@ pub(crate) fn copy(edit: &Edit, judge: &dyn Judge, nodes: &[String]) -> Result<S
         return Err(too_large("nodes"));
     }
     Ok(text)
+}
+
+/// Gives a suffix to each line of the copy `clip` that gives an output of a name in `heard`. An arm of the copy waits on the input of that name (R-2),
+/// which the text does not bind, so the arm would read the line. No place of the function `edit` reads that line: only the entries of `layout` that
+/// name its node follow.
+fn rename_givers(clip: &mut Edit, edit: &Edit, judge: &dyn Judge, heard: &HashSet<Name>, items: &mut [Kept]) -> Result<(), EditError> {
+    let function = clip.body_function()?;
+    let gives = |value: &Value| value.seen_in.is_empty() && heard.contains(&value.name);
+    let givers: Vec<Value> = scope::values(function).into_iter().filter(gives).collect();
+    if givers.is_empty() {
+        return Ok(());
+    }
+    // Free in the text (N-14), with the libraries that it can name.
+    let mut avoided = taken_for_a_value(clip, judge);
+    avoided.extend(names_in_text(clip, function));
+    avoided.extend(crate::imports::imported(edit));
+    let mut renamed: HashMap<(Id, Name), Name> = HashMap::new();
+    for value in givers {
+        let to = fresh(clip.text(value.name), &avoided);
+        let name = clip.intern(&to);
+        avoided.insert(to);
+        if let Bound::Line(loc, _) = &value.bound
+            && let Some(line) = scope::statement(clip.body_function()?, loc)
+        {
+            renamed.insert((line.id, value.name), name);
+        }
+        rename_target(clip, &value, name)?;
+    }
+    for kept in items {
+        let end = match &mut kept.item.kind {
+            LayoutKind::Node { node, .. } | LayoutKind::Frame { node: Some(node), .. } => node,
+            LayoutKind::Wire { to, .. } => &mut to.node,
+            _ => continue,
+        };
+        if let Some(name) = kept.node.filter(|_| !end.is_label).and_then(|line| renamed.get(&(line, end.name))) {
+            end.name = *name;
+        }
+    }
+    Ok(())
 }
 
 /// Names what `own`, the library of `edit`, declares by the name of that library, in the nodes `clip` copied from it: `write`
@@ -459,6 +499,8 @@ pub(crate) struct Clipped {
     pub inside: Vec<bool>,
     /// The names of the values that the nodes read and that are bound outside them, an input of the function included, each once.
     pub outside: Vec<Name>,
+    /// The names of the notifiers bound outside the nodes that an arm of the nodes waits on (spec 6.5).
+    pub heard: HashSet<Name>,
     /// These values by their index among `bindings`, with the notifiers that an arm of the nodes waits on (spec 6.5), which no operand
     /// holds, and the inputs of the function that a node selected reads and binds again as an output of their name (R-2): what enters a
     /// function made of the nodes, in the order of the text where the nodes first read it (commands.md 9.8).
@@ -813,6 +855,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
     let is_taken_out = |name: &Name, id: Option<usize>| !top.contains(name) || id.is_some_and(is_input);
     let outside: Vec<Name> =
         read.iter().filter(|((name, id), is_source)| !is_source && is_taken_out(name, *id)).map(|((name, _), _)| *name).collect();
+    let heard: HashSet<Name> = read.iter().filter(|(_, is_source)| *is_source).map(|((name, _), _)| *name).collect();
     let mut entering: Vec<usize> = read.into_iter().filter_map(|((_, id), _)| id).collect();
     once(&mut entering);
     let labels: Vec<Name> =
@@ -891,7 +934,7 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         }
         items.push(wire);
     }
-    Ok(Clipped { clip, outer, held, bindings, inside, outside, entering, waited: labels, items, leaves, origin, drawn })
+    Ok(Clipped { clip, outer, held, bindings, inside, outside, heard, entering, waited: labels, items, leaves, origin, drawn })
 }
 
 /// Takes out of `items` the entries that have no wire in the function of `clip` as it is written. A copy asks only of the unsure ones, whose
