@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::ports::{Refusal, around, chain, is_plain, outward, value_of};
+use crate::route::strongly_connected;
 use crate::shape::{Drawing, Holds, Port};
 
 /// What a frame would do with nodes dropped into it.
@@ -274,8 +275,8 @@ impl<'d> Move<'d> {
         Reframing::Takes { leaving: self.leaving(left) }
     }
 
-    /// Whether one of the nodes `changed` depends on itself. `reads`: those of the ports. The search goes back from each of these nodes, so that a
-    /// line that none of them depends on costs nothing.
+    /// Whether one of the nodes `changed` depends on itself. `reads`: those of the ports. One search goes back from all of these nodes, so that a
+    /// line that none of them depends on costs nothing, and a line that many of them depend on is visited once.
     fn closes_a_cycle(&self, reads: impl Iterator<Item = Read<'d>>, given: &HashMap<&str, usize>, changed: &HashSet<usize>) -> bool {
         if changed.is_empty() {
             return false;
@@ -307,28 +308,33 @@ impl<'d> Move<'d> {
             let source = |read: &Read<'d>| {
                 let ends = self.ends(read, self.source(read)?);
                 // Past the edges of structures, an `after:` finds a value only if another reader takes the value at least as far out. Otherwise
-                // the name is unknown there, and only the order wire is refused.
-                let counts = read.waits.is_none() || ends.way.structures <= given.get(read.name).copied().unwrap_or_default();
+                // the name is unknown there, and only the order wire is refused. So is one between two bodies of one structure.
+                let known = given.get(read.name).copied().unwrap_or_default();
+                let within = ends.gives == node.map(Point::Node);
+                let counts = read.waits.is_none() || ends.way.structures == 0 || (ends.way.structures <= known && !within);
                 ends.gives.filter(|_| counts && ends.takes == node)
             };
             reads.iter().filter_map(source).collect()
         };
-        let mut known: HashMap<Point<'d>, Vec<Point<'d>>> = HashMap::new();
-        changed.iter().any(|&node| {
-            let (mut seen, mut pending) = (HashSet::new(), vec![Point::Node(node)]);
-            while let Some(point) = pending.pop() {
-                #[cfg(test)]
-                crate::ports::POINTS_VISITED.with(|count| count.set(count.get() + 1));
-                for &source in known.entry(point).or_insert_with(|| sources(point)).iter() {
-                    if source == Point::Node(node) {
-                        return true;
-                    }
-                    if seen.insert(source) {
-                        pending.push(source);
-                    }
-                }
-            }
-            false
+        // The points that the nodes depend on, the nodes first, each with a number, and the numbers of what each point reads.
+        let mut points: Vec<Point<'d>> = changed.iter().map(|&node| Point::Node(node)).collect();
+        let mut numbers: HashMap<Point<'d>, usize> = points.iter().enumerate().map(|(number, &point)| (point, number)).collect();
+        let mut edges: Vec<Vec<usize>> = Vec::new();
+        while let Some(&point) = points.get(edges.len()) {
+            #[cfg(test)]
+            crate::ports::POINTS_VISITED.with(|count| count.set(count.get() + 1));
+            let number = |source: Point<'d>| {
+                *numbers.entry(source).or_insert_with(|| {
+                    points.push(source);
+                    points.len() - 1
+                })
+            };
+            edges.push(sources(point).into_iter().map(number).collect());
+        }
+        // A point depends on itself when it reads itself, or when another point that it depends on depends on it.
+        strongly_connected(&edges).iter().any(|part| match part.as_slice() {
+            [alone] => *alone < changed.len() && edges.get(*alone).is_some_and(|read| read.contains(alone)),
+            part => part.iter().any(|&number| number < changed.len()),
         })
     }
 

@@ -1154,7 +1154,7 @@ fn constraints(verticals: &[&Vertical]) -> Vec<Vec<usize>> {
 }
 
 /// The strongly connected parts of a graph (Tarjan), without recursion, each in the order it is found.
-fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
+pub(crate) fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let count = edges.len();
     let mut index = vec![usize::MAX; count];
     let mut low = vec![0usize; count];
