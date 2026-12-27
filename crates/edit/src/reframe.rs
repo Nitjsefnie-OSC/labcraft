@@ -354,7 +354,7 @@ pub(crate) fn reframe(
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
         edit.file.layout = Some(layout);
     }
-    settle_structures(edit, judge, &asked)?;
+    forget_lost(edit, judge, &asked)?;
 
     // The places: the first node on the grid of its new frame at `at`, the others as far as they were from it.
     let mut labelled = Labelled::default();
@@ -868,58 +868,34 @@ fn fate_of(starts: bool, ends: bool, between: bool) -> Fate {
     }
 }
 
-/// Settles the entries `asked`, which each designated one wire to a structure before the move. When the last node that reads a value inside
-/// leaves the structure, that value enters the structure no more, and an entry of its notch (`wire c -> y.c`) designates nothing. The selector,
-/// or the duration of a `timeout`, serves as the notch of its value (spec 11): the route goes to the wire of that value to the header when no
-/// other entry has that wire, and goes otherwise. An entry that fits several nodes of one name goes too. An entry that fits several inputs of
-/// one node is left to [`crate::keep`], which names the input.
-fn settle_structures(edit: &mut Edit, judge: &dyn Judge, asked: &HashSet<Id>) -> Result<(), EditError> {
+/// Takes out of `layout` those of the entries `asked`, which each designated one wire before the move, that designate none now. When the last
+/// node that reads a value inside leaves a structure, that value crosses its edge no more: the entry of that wire goes, also when the value is
+/// the selector too, whose wire still joins the two (commands.md 9.1). An entry that fits several nodes of one name now goes too. An entry
+/// that fits several inputs of one node is left to [`crate::keep`], which names the input.
+fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &HashSet<Id>) -> Result<(), EditError> {
     if asked.is_empty() {
         return Ok(());
     }
-    let mut lost: HashSet<Id> = HashSet::new();
-    let mut to_header: HashSet<Id> = HashSet::new();
-    {
+    let lost: HashSet<Id> = {
         let function = edit.body_function()?;
         let nodes_of = entry_index(function, &index(function));
         let items = edit.file.layout.as_ref().map(|layout| layout.items.as_slice()).unwrap_or_default();
         let outputs = OutputWires::of(edit, judge, function, items);
         let mut namesakes: HashMap<(bool, Name), Namesakes> = HashMap::new();
-        let mut enters_no_more: Vec<(Id, &TerminalRef, &TerminalRef)> = Vec::new();
-        // The wires that an entry has without a name for their input, or by the place of the selector.
-        let mut taken: HashSet<((bool, Name), usize)> = HashSet::new();
+        let mut lost = HashSet::new();
         for item in items.iter().filter(|item| asked.contains(&item.id)) {
             let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
             let end = (to.node.is_label, to.node.name);
             let nodes = nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
-            let Some(found) = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes)).designated(from, to) else { continue };
-            if found.count == 0 {
-                enters_no_more.push((item.id, from, to));
-            } else if found.count > 1 && nodes.len() > 1 {
+            let found = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes)).designated(from, to);
+            if found.is_some_and(|found| found.count == 0 || (found.count > 1 && nodes.len() > 1)) {
                 lost.insert(item.id);
-            } else if to.terminal.and_then(Terminal::name).is_none() {
-                taken.extend(found.wire.map(|wire| (end, wire)));
             }
         }
-        for (id, from, to) in enters_no_more {
-            let (end, to) = ((to.node.is_label, to.node.name), TerminalRef { terminal: None, ..*to });
-            let header = namesakes.get_mut(&end).and_then(|nodes| {
-                let node = nodes.end(from, &to)?;
-                let found = nodes.designated(from, &to).filter(|found| found.unnamed == 1)?;
-                // A value inside the structure can have that name too, and end at the structure from inside.
-                found.wire.filter(|wire| outputs.wire_read(from.node.name, &node.body) == Some(*wire))
-            });
-            let of_the_entry = if header.is_some_and(|wire| taken.insert((end, wire))) { &mut to_header } else { &mut lost };
-            of_the_entry.insert(id);
-        }
-    }
+        lost
+    };
     if let Some(layout) = &mut edit.file.layout {
         layout.items.retain(|item| !lost.contains(&item.id));
-        for item in layout.items.iter_mut().filter(|item| to_header.contains(&item.id)) {
-            if let LayoutKind::Wire { to, .. } = &mut item.kind {
-                to.terminal = None;
-            }
-        }
     }
     Ok(())
 }
