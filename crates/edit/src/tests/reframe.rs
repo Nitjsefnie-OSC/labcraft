@@ -1675,6 +1675,42 @@ fn a_route_by_a_second_name_does_not_go_to_another_value_of_that_name() {
     ]);
 }
 
+/// Commands.md 9.1 and spec R-2: the output `a` gives the wire of `v` a second name, by which no node reads it, since `a` read is the input. So
+/// `wire a -> y.v` is the route of `v`: it goes when `v` enters `y` no more, though the input `a` enters `y` still, and stays while `v` does. An
+/// input that is no name of a value tells the wire of such an entry as it does for any other.
+#[test]
+fn a_route_by_the_name_of_an_output_does_not_go_to_the_input_of_that_name() {
+    let program = |outside: &str, inside: &str, layout: &str| {
+        format!(
+            "use core\n\nfn h(a: f64, ok: bool) -> (a: f64, y: f64) {{\n    v = core.abs(a)\n{outside}    y = match ok {{\n        true => {{\n{inside}            yield u\n        }}\n        false => yield 0.0\n    }}\n    a = v\n}}\n{layout}"
+        )
+    };
+    let route = "\nlayout {\n    wire a -> y.v via (8, 8)\n}\n";
+    let n = "n = core.neg(v)\n";
+    let case = |u: &str, left: &str| {
+        let u = format!("            u = {u}\n");
+        (program("", &format!("            {n}{u}"), route), reframe(&["n"], None, None), program(&format!("    {n}"), &u, left))
+    };
+    let ((gone, out, without), (kept, again, with)) = (case("core.neg(a)", ""), case("core.add(a, v)", route));
+    // `x` is the output now, `t` in `z` reads `v`, and `#b` takes the input `x` into the other `t`, on line 10.
+    let called = |beside: &str, inside: &str, end: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (x: f64, y: f64, z: f64) {{\n    v = core.abs(x)\n    y = match ok {{\n        true => {{\n{beside}            t = match ok {{\n                true => {{\n{inside}                    g = core.abs(1.0)\n                    yield g\n                }}\n                false => yield 2.0\n            }}\n            yield t\n        }}\n        false => yield 0.0\n    }}\n    z = match ok {{\n        true => {{\n            t = core.add(v, 1.0)\n            yield t\n        }}\n        false => yield 1.0\n    }}\n    x = v\n}}\n\nlayout {{\n    wire x -> {end} via (8, 8)\n}}\n"
+        )
+    };
+    let b = "#b: b = core.neg(x)\n";
+    each_gives(vec![
+        ("the last reader of the value", gone, out, without),
+        ("beside another reader", kept, again, with),
+        (
+            "to a node, when the input enters a structure of its name",
+            called(&format!("            {b}"), "", "t"),
+            reframe(&["#b"], Some("@10"), Some("true")),
+            called("", &format!("                    {b}"), "t.a"),
+        ),
+    ]);
+}
+
 /// Commands.md 6.7: the readers of a value that leaves a structure follow it inside, at each place where one of them reads it.
 #[test]
 fn a_reader_that_names_a_value_many_times_follows_it_everywhere() {
