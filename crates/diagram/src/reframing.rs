@@ -23,8 +23,9 @@ pub enum Reframing {
 pub struct Leaving {
     /// Its name, as `through` names it.
     pub value: String,
-    /// The port that gives it and one that reads it whole outside the loops, the port that gives it again without one, by their
-    /// index in [`Drawing::ports`]: their types choose the passages (notation 2.5).
+    /// The port that gives it, through the lines of second names (`k = a`), and one that reads it whole outside the loops, by their index in
+    /// [`Drawing::ports`]: their types choose the passages (notation 2.5). Without such a reader, or where the lines take a field of what the
+    /// port gives, one port twice, whose type asks for the type that the value has.
     pub source: usize,
     pub reader: usize,
     /// The bodies of the loops it leaves, from the inside out.
@@ -145,14 +146,15 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     let named = Bound::of(drawing, |port| if of_moved(port) { body } else { port.body })
         .sources(drawing, reads.iter().map(|read| (spot_of_reader(read.reader).map_or(body, |spot| spot.body), read.name)));
     let mut ways = Ways::of(drawing);
-    let mut leaving: BTreeMap<&str, Leaving> = BTreeMap::new();
+    // Each value that leaves loops, by its name, with the read that takes the value out of the most of them, and those loops.
+    let mut left: BTreeMap<&str, (usize, Vec<usize>)> = BTreeMap::new();
     // What depends on what once the nodes moved, in the body that both ends see, and whether the move changes that edge.
     let mut edges: Vec<(usize, usize, bool)> = Vec::new();
     // The values that a structure gives after the move, by their names where the nodes were, each with how many structures it leaves at most.
     let mut given: HashMap<&str, usize> = HashMap::new();
     // `node.reframe` judges the order wires last, after the cycles.
     let mut order_crosses = false;
-    for (read, named) in reads.iter().zip(named) {
+    for (rank, (read, named)) in reads.iter().zip(named).enumerate() {
         let (Some(source), Some(target)) = (spot_of_source(read.source, read.name), spot_of_reader(read.reader)) else { continue };
         let changed = moves(source) || moves(target);
         // The nodes that hold the two ends in the body that both see, and what the value leaves on its way: how many structures, and which loops.
@@ -175,25 +177,16 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
         if hiding.is_some() && crossing && !read.order {
             return refused("wire.out_of_scope", format!("`{}` cannot be seen from there: a value of the same name hides it (R-3)", read.name));
         }
-        if let Reader::Port(reader) = read.reader {
-            if crossing && leaves && read.order {
-                // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter.
-                order_crosses = true;
-            } else if crossing && leaves {
-                // The structure that gives the value reads the value, from another of its arms or by an input of its own.
-                if ends.0 == ends.1 {
-                    return refused("wire.cycle", CYCLE.to_owned());
-                }
-                // The line of a second name has no port, so `Leaving` cannot name the line: the loops that its value leaves are left to the
-                // command.
-                if let Source::Port(source) = read.source
-                    && leaving.get(read.name).map_or(0, |known| known.exits.len()) < exits.len()
-                {
-                    // The type of an array, of a range or of a field says nothing of the value: the port that gives it, named twice, asks for
-                    // the type that the value has.
-                    let reader = if read.whole { reader } else { source };
-                    leaving.insert(read.name, Leaving { value: read.name.to_owned(), source, reader, exits: exits.to_vec() });
-                }
+        if crossing && leaves && read.order {
+            // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter.
+            order_crosses = true;
+        } else if crossing && leaves {
+            // The structure that gives the value reads the value, from another of its arms or by an input of its own.
+            if ends.0 == ends.1 {
+                return refused("wire.cycle", CYCLE.to_owned());
+            }
+            if left.get(read.name).map_or(0, |(_, known)| known.len()) < exits.len() {
+                left.insert(read.name, (rank, exits.to_vec()));
             }
         }
         // What waits by an `after:` depends on what it waits for (spec 5.2). Past the edges of structures, that is a value which they give to another
@@ -224,7 +217,69 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     if order_crosses {
         return refused("wire.out_of_scope", "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)".to_owned());
     }
-    Reframing::Takes { leaving: leaving.into_values().collect() }
+    Reframing::Takes { leaving: leaving(drawing, &reads, left) }
+}
+
+/// The values of `left`, each with the two ports whose types choose its passages. A line has no port: the port that gives its value is found
+/// through the lines, and so is a port that reads its value.
+fn leaving(drawing: &Drawing, reads: &[Read<'_>], left: BTreeMap<&str, (usize, Vec<usize>)>) -> Vec<Leaving> {
+    // The walk of the reads is as long as the drawing: none when no value leaves a loop.
+    if left.is_empty() {
+        return Vec::new();
+    }
+    let givers = givers(reads);
+    // By the port that gives a value, the first port that reads the whole value through lines.
+    let mut read_through: HashMap<usize, usize> = HashMap::new();
+    for (read, giver) in reads.iter().zip(&givers) {
+        if let (Reader::Port(reader), Source::Line(_), Some((giver, true))) = (read.reader, read.source, *giver)
+            && read.whole
+            && !read.order
+        {
+            read_through.entry(giver).or_insert(reader);
+        }
+    }
+    let typed = |port: usize| drawing.ports.get(port).is_some_and(|port| port.ty.is_some());
+    let of_value = |(value, (rank, exits)): (&str, (usize, Vec<usize>))| {
+        let read = reads.get(rank)?;
+        let (giver, whole) = givers.get(rank).copied().flatten()?;
+        let reader = match read.reader {
+            Reader::Port(port) => Some(port),
+            Reader::Line(_) => read_through.get(&giver).copied(),
+        };
+        let (source, reader) = match reader.filter(|_| read.whole) {
+            Some(reader) if whole => (giver, reader),
+            // The lines take a field, whose type only what reads the field can say.
+            Some(reader) if typed(reader) => (reader, reader),
+            // Nothing says a type that suits the value but the value itself.
+            _ => (giver, giver),
+        };
+        Some(Leaving { value: value.to_owned(), source, reader, exits })
+    };
+    left.into_iter().filter_map(of_value).collect()
+}
+
+/// For each read, the port that gives the value through the lines of second names, and whether these lines take that value whole. None for an
+/// order wire that waits for a label, and for names that read one another in a ring, in a file with an error.
+fn givers(reads: &[Read<'_>]) -> Vec<Option<(usize, bool)>> {
+    let mut givers = vec![None; reads.len()];
+    let mut of_line: HashMap<(usize, &str), Vec<usize>> = HashMap::new();
+    let mut pending: Vec<(usize, usize, bool)> = Vec::new();
+    for (rank, read) in reads.iter().enumerate() {
+        match read.source {
+            Source::Port(port) => pending.push((rank, port, true)),
+            Source::Line(body) => of_line.entry((body, read.name)).or_default().push(rank),
+            Source::Node(_) => {}
+        }
+    }
+    while let Some((rank, port, whole)) = pending.pop() {
+        let (Some(read), Some(giver)) = (reads.get(rank), givers.get_mut(rank)) else { continue };
+        *giver = Some((port, whole));
+        if let Reader::Line(line) = read.reader {
+            let readers = of_line.get(&line).into_iter().flatten();
+            pending.extend(readers.map(|&reader| (reader, port, whole && read.whole)));
+        }
+    }
+    givers
 }
 
 /// Why a move that closes a cycle is refused.

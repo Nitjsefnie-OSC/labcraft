@@ -4930,11 +4930,12 @@ fn a_node_does_not_go_where_it_would_hide_what_a_line_reads() {
 }
 
 /// The canvas judges `moved` over the loop `into`, or over the body of the function when `into` is empty, then `node.reframe` moves it with
-/// `through`. What comes back: each value that leaves loops, as `a: f64, [f64], 1`, with the types of the port that gives it and of the one that reads
-/// it, which choose the passages (notation 2.5), and how many loops it leaves; the text written; how many errors `check` finds.
+/// `through`. What comes back: each value that leaves loops, as `a: f64, [f64], 1`, with the types of the port that gives the value and of the port
+/// that reads the value, which choose the passages (notation 2.5), and how many loops the value leaves; the text written; how many errors `check`
+/// finds.
 fn taken_out(program: &str, moved: &str, into: &str, through: Value) -> (Vec<String>, String, Value) {
     let (mut session, memory) = session();
-    memory.put("/p/Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64 }\n");
+    memory.put("/p/Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64, err: error }\n");
     memory.put("/p/h.lcf", program);
     let drawing = drawn(&mut session, "h.lcf", program);
     let node = |name: &str| drawing.placed.iter().position(|placed| placed.name == name).unwrap_or_else(|| panic!("no node {name}: {program}"));
@@ -4990,6 +4991,158 @@ fn a_value_read_in_an_array_a_range_or_by_a_field_leaves_a_loop_by_its_last_valu
     let expected = "    y, a = for i in 0..3 {\n        a2 = core.abs(x)\n        last a2\n        last a2\n    }\n    b = array.sum([x, a])\n";
     if leaving != ["a: f64, f64, 1"] || !after.contains(expected) || errors != 0 {
         wrong.push(format!("{out}{leaving:?}, {errors} errors\n{after}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Notation 2.5, for a value that a line of a second name reads, or gives to the node moved. The line has no port, so the types compared are those
+/// of the port that gives the value and of a port that reads the value whole, both found through the lines. The passages of each row are worked out
+/// by hand from that rule: two types alike, a `last`, or a carry for an `error`; a reader that takes any type, the default of the loop, a `collect`
+/// for a `for`. Where the lines take a field, or no port reads the value whole, the types further down say nothing of the value, which keeps its type
+/// by a `last`.
+#[test]
+fn a_value_that_a_line_takes_out_of_a_loop_goes_by_the_types_at_the_two_ends_of_the_lines() {
+    let program =
+        |signature: &str, lines: &str| format!("labcraft 1\n\nuse array\nuse core\nuse errors\nuse time\n\nfn h{signature} {{\n{lines}}}\n");
+    // `b` goes out of the loop `y`, which holds `lines`.
+    let out = |given: &str, lines: &str| program(&format!("({given}) -> (y: f64)"), &format!("    y = for i in 0..3 {{\n{lines}    }}\n"));
+    // What `before` gives goes into the loop `y`, and `after` reads it.
+    let into = |outputs: &str, before: &str, after: &str| {
+        program(
+            &format!("(x: f64, on: bool, step: Limits) -> (y: f64{outputs})"),
+            &format!("{before}    y = for i in 0..3 {{\n        last x\n    }}\n{after}"),
+        )
+    };
+    let (a, s) = ("    a = core.abs(x)\n", "    s = core.select(on, step, step)\n");
+    let a_leaves = "    y, a = for i in 0..3 {\n        a2 = core.abs(x)\n        last x\n        last a2\n    }\n";
+    let s_leaves = "    y, s = for i in 0..3 {\n        s2 = core.select(on, step, step)\n        last x\n        last s2\n    }\n";
+    let deep = "    y = for i in 0..3 {\n        w = for j in 0..3 {\n            last x\n        }\n        last w\n    }\n";
+    let last = |value: &str| json!({ value: "last" });
+    let rows = [
+        // A plain line, then a chain of two, whose value the node reads.
+        (
+            out("step: f64", "        k = step\n        b = core.to_f32(k)\n        last k\n"),
+            ("b", ""),
+            "k: f64, f64, 1",
+            last("k"),
+            "    y, k = for i in 0..3 {\n        k2 = step\n        last k2\n        last k2\n    }\n    b = core.to_f32(k)\n",
+        ),
+        (
+            out("step: f64", "        j = step\n        k = j\n        b = core.to_f32(k)\n        last j\n"),
+            ("b", ""),
+            "k: f64, f64, 1",
+            last("k"),
+            "    y, k = for i in 0..3 {\n        j = step\n        k2 = j\n        last j\n        last k2\n    }\n    b = core.to_f32(k)\n",
+        ),
+        // A line that takes a field: the value is a number, and the port that gives it a struct. The input of `b` says the type, or none does.
+        (
+            out("step: Limits", "        m = step.low\n        b = core.to_f32(m)\n        last m\n"),
+            ("b", ""),
+            "m: f64, f64, 1",
+            last("m"),
+            "        m2 = step.low\n        last m2\n        last m2\n    }\n    b = core.to_f32(m)\n",
+        ),
+        (
+            out("step: Limits", "        m = step.low\n        b = core.abs(m)\n        last m\n"),
+            ("b", ""),
+            "m: Limits, Limits, 1",
+            last("m"),
+            "        m2 = step.low\n        last m2\n        last m2\n    }\n    b = core.abs(m)\n",
+        ),
+        // The line gives an element of the array that `b` reads.
+        (
+            out("step: f64, x: f64", "        k = step\n        b = array.sum([x, k])\n        last k\n"),
+            ("b", ""),
+            "k: f64, f64, 1",
+            last("k"),
+            "        k2 = step\n        last k2\n        last k2\n    }\n    b = array.sum([x, k])\n",
+        ),
+        // An `error`, whole, then a field of a struct.
+        (
+            out("x: f64", "        e = time.wait(1 s)\n        k = e\n        b = errors.merge(k, none)\n        last x\n"),
+            ("b", ""),
+            "k: error, error, 1",
+            json!({ "k": "carry" }),
+            "carry k2_2 = none {\n        e = time.wait(1 s)\n        k2 = e\n        next k2_2 = k2\n        last x\n    }\n    b = errors.merge(k, none)\n",
+        ),
+        (
+            out("x: f64, step: Limits", "        m = step.err\n        b = errors.merge(m, none)\n        last x\n"),
+            ("b", ""),
+            "m: error, error, 1",
+            json!({ "m": "carry" }),
+            "carry m2_2 = none {\n        m2 = step.err\n        next m2_2 = m2\n        last x\n    }\n    b = errors.merge(m, none)\n",
+        ),
+        // A plain line, then a chain of two, that reads the node.
+        (into(", z: f32", &format!("{a}    k = a\n"), "    z = core.to_f32(k)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        (into(", z: f32", &format!("{a}    k = a\n    j = k\n"), "    z = core.to_f32(j)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        // A line that takes a field, read or that gives an output of the function.
+        (into(", z: f32", &format!("{s}    m = s.low\n"), "    z = core.to_f32(m)\n"), ("s", "y"), "s: Limits, Limits, 1", last("s"), s_leaves),
+        (into(", z: f64", s, "    z = s.low\n"), ("s", "y"), "s: Limits, Limits, 1", last("s"), s_leaves),
+        // A line that nothing reads, one that a node waits for, and one that an array reads.
+        (into("", &format!("{a}    k = a\n"), ""), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        (into("", &format!("{a}    k = a\n"), "    z = core.abs(x, after: k)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        (into(", z: f64", &format!("{a}    k = a\n"), "    z = array.sum([x, k])\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        // The output `n` of the function reads the value through two lines. An `f32` goes to an `f64`: neither the same type nor an array, so the
+        // default of the `loop`.
+        (
+            program(
+                "(x: f64) -> (y: f64, n: f64)",
+                "    a = core.to_f32(x)\n    k = a\n    y = loop {\n        last x\n        until true\n    }\n    n = k\n",
+            ),
+            ("a", "y"),
+            "a: f32, f64, 1",
+            last("a"),
+            "    y, a = loop {\n        a2 = core.to_f32(x)\n        last x\n        last a2\n        until true\n    }\n    k = a\n    n = k\n",
+        ),
+        // Two loops left at once, by the node that reads the line, then by the line. In the third program, `t` takes `a` out of the inner loop alone.
+        (
+            program(
+                "(step: f64) -> (y: f64)",
+                "    y = for i in 0..3 {\n        w = for j in 0..3 {\n            k = step\n            b = core.to_f32(k)\n            last k\n        }\n        last w\n    }\n",
+            ),
+            ("b", ""),
+            "k: f64, f64, 2",
+            json!({ "k": ["last", "last"] }),
+            "    b = core.to_f32(k)\n",
+        ),
+        (
+            program("(x: f64) -> (y: f64, z: f32)", &format!("{a}    k = a\n{deep}    z = core.to_f32(k)\n")),
+            ("a", "w"),
+            "a: f64, f64, 2",
+            json!({ "a": ["last", "last"] }),
+            "    k = a\n",
+        ),
+        (
+            program("(x: f64) -> (y: f64)", &format!("{a}    k = a\n{}", deep.replace("        w =", "        t = core.to_f32(a)\n        w ="))),
+            ("a", "w"),
+            "a: f64, f64, 2",
+            json!({ "a": ["last", "last"] }),
+            "    k = a\n",
+        ),
+        // A reader that takes any type, the two programs of a `for`.
+        (
+            out("step: f64", "        k = step\n        b = core.abs(k)\n        last k\n"),
+            ("b", ""),
+            "k: f64, , 1",
+            json!({ "k": "collect" }),
+            "        k2 = step\n        last k2\n        collect k2\n    }\n    b = core.abs(k)\n",
+        ),
+        (
+            into(", z: f64", &format!("{a}    k = a\n"), "    z = core.neg(k)\n"),
+            ("a", "y"),
+            "a: f64, , 1",
+            json!({ "a": "collect" }),
+            "        last x\n        collect a2\n    }\n    k = a\n    z = core.neg(k)\n",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (program, (moved, into), expected, through, written) in rows {
+        // An array of numbers then reaches a node that takes a number, which `check` says, as for a wire drawn to that node.
+        let fits = !expected.contains(", ,");
+        let (leaving, after, errors) = taken_out(&program, moved, into, through);
+        if leaving != [expected] || !after.contains(written) || (errors == 0) != fits {
+            wrong.push(format!("{program}{leaving:?}, not {expected}; {errors} errors\n{after}"));
+        }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
