@@ -804,7 +804,8 @@ fn wiring_as(drawing: &Drawing, from: usize, field: Option<&FieldOf>) -> Vec<Opt
     let reading = field.filter(|_| !start.input);
     let graph = Dependencies::of(drawing);
     let values = Values::of(drawing);
-    let made_by = |source: &Port| values.made_by(source);
+    let mut makers = HashMap::new();
+    let mut made_by = |source| values.made_by(source, &mut makers);
     let ahead = if start.input { None } else { made_by(start).map(|placed| graph.reaching(placed)) };
     let behind = if start.input { start.placed.map(|placed| graph.reached(drawing, placed)) } else { None };
     // What each structure reads, deep, once each.
@@ -836,8 +837,9 @@ fn wiring_as(drawing: &Drawing, from: usize, field: Option<&FieldOf>) -> Vec<Opt
                         _ => lifted_cycle(drawing, &graph, &mut upstream, made_by, reader),
                     }
                 }
-                // A carry or a clause taken out of its loop (commands.md 6.7, `through`): the loop gives it, so a reader
-                // outside it that feeds the loop closes a cycle.
+                // A carry or a clause taken out of its loop (commands.md 6.7, `through`), or the name of a line that reads a value
+                // from outside its structure (`n = s`): the structure gives it, so a reader outside that feeds the structure
+                // closes a cycle.
                 (None, Some(reader)) if source.frame && !source.input => match drawing.bodies.get(source.body).and_then(|body| body.owner) {
                     // A part of a structure (a `yield`) is read in the body that holds it: there, the loop is no reader.
                     Some(owner) if target.frame && lifted(drawing, owner, target.body).is_some() => false,
@@ -894,7 +896,7 @@ pub fn constant_wiring(drawing: &Drawing, from: usize) -> Vec<Option<Verdict>> {
 }
 
 /// The values of a drawing that a name gives in each body: the ports where a wire starts, notches left out, by body and
-/// name. The names of the lines that draw no node have no port: [`Values::hides`] asks the drawing for them.
+/// name. The names of the lines that draw no node have no port: [`Values::made_by`] and [`Values::hides`] ask the drawing for them.
 pub(crate) struct Values<'a> {
     drawing: &'a Drawing,
     by_name: HashMap<(usize, &'a str), Vec<&'a Port>>,
@@ -916,13 +918,36 @@ impl<'a> Values<'a> {
     }
 
     /// The node that makes the value a wire from `source` carries, by its index in [`Drawing::placed`]: its own node,
-    /// or for an outer value read inside a structure, the node of that value; none for an input of the function, a
-    /// carry, an `in` clause or a pattern, from which no wire closes a cycle.
-    fn made_by(&self, source: &Port) -> Option<usize> {
+    /// or for an outer value read inside a structure, the node of that value, also through the lines of its body that name a
+    /// wire or a field (`n = s.low`); none for an input of the function, a carry, an `in` clause, a pattern, or a line that reads
+    /// a value of a body around. `known`: the node of each name already followed, by body, so that the notches of one chain of
+    /// names follow the chain once.
+    fn made_by(&self, source: &'a Port, known: &mut HashMap<(usize, &'a str), Option<usize>>) -> Option<usize> {
         if !source.frame {
             return source.placed;
         }
-        self.by_name.get(&(source.body, source.name.as_str()))?.iter().find(|port| !port.frame).and_then(|port| port.placed)
+        // The names stop at this body: a node of a body around feeds the structure that holds this one, by which `wiring_as` judges the wire.
+        let body = source.body;
+        let lines = self.drawing.bodies.get(body).map(|found| &found.undrawn_names);
+        let (mut name, mut followed) = (value_of(&source.name), Vec::new());
+        let made = loop {
+            if let Some(&made) = known.get(&(body, name)) {
+                break made;
+            }
+            // None until the end of the chain is found: names that read one another in a ring, in a file with an error, have no node.
+            known.insert((body, name), None);
+            followed.push(name);
+            // A port comes before a line: a name that is an input and an output of the function reads the input (R-2).
+            if let Some(ports) = self.by_name.get(&(body, name)) {
+                break ports.iter().find(|port| !port.frame).and_then(|port| port.placed);
+            }
+            match lines.and_then(|lines| lines.get(name)) {
+                Some((shown, _)) => name = value_of(shown),
+                None => break None,
+            }
+        };
+        known.extend(followed.into_iter().map(|name| ((body, name), made)));
+        made
     }
 
     /// Whether `body` binds the name for a value other than `source` (R-3), by a port or by a line that draws no node.

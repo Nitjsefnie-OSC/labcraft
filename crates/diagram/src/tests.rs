@@ -3573,6 +3573,217 @@ fn a_wire_out_of_an_arm_to_what_feeds_its_structure_is_a_cycle() {
     assert_eq!(code_of(&verdict_of(&drawing, "d", "s.b")), "wire.cycle");
 }
 
+/// What the drawing says of a wire between each notch that shows `shown` and the input named `to`, drawn from the notch, then from the input.
+fn said_from_notches(drawing: &crate::Drawing, shown: &str, to: &str) -> Vec<&'static str> {
+    let end = drawing.ports.iter().position(|port| port.input && port.name == to).unwrap_or_else(|| panic!("no input {to}"));
+    let notches = (0..drawing.ports.len()).filter(|&at| drawing.ports[at].notch && drawing.ports[at].caption == shown);
+    let verdict = |from: usize, at: usize| crate::wiring(drawing, from).into_iter().nth(at).flatten();
+    notches.flat_map(|start| [verdict(start, end), verdict(end, start)]).map(|said| said.map_or("no wire", |said| code_of(&said))).collect()
+}
+
+/// Checks [`said_from_notches`] on rows, each of the outputs of the function, its lines, what the notch shows, the input and what is expected.
+fn check_the_notches(rows: &[(&str, String, &str, &str, &str)]) {
+    let mut wrong = Vec::new();
+    for (outputs, lines, shown, to, expected) in rows {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64, w: f64, xs: [f64], one: One, on: bool) -> ({outputs}) {{\n{lines}}}\n");
+        let drawing = drawing_with(&[
+            ("main.lcf", main.as_str()),
+            ("Limits.lct", LIMITS),
+            ("One.lct", "labcraft 1\n\ntype One = enum { Value(f64), Empty }\n"),
+            ("limits_of.lcf", "labcraft 1\n\nfn limits_of(v: f64) -> (made: Limits) {\n    made = Limits { low: v }\n}\n"),
+        ]);
+        let said = said_from_notches(&drawing, shown, to);
+        if said.is_empty() || said.iter().any(|said| said != expected) {
+            wrong.push(format!("{lines}{shown} -> {to}: {said:?}, expected {expected}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A `for` that reads `r`, the notch of which shows what the line of `r` reads. `name` is its output, `by` the spaces before its lines.
+fn reads_r(name: &str, by: &str) -> String {
+    format!("{by}{name} = for i in xs {{\n{by}    t = core.add(i, r)\n{by}    last t\n{by}}}\n")
+}
+
+/// Commands.md 6.7 and spec 6.2: a wire from a notch into the node that makes the value read there, or into one that feeds that node, closes a
+/// cycle. The notch shows what a line reads (R-4): a name, the path of a field, or a name that another line gives. Each name on the way to
+/// the node is that of the body of its own line, or of one around (R-3).
+#[test]
+fn a_wire_from_a_notch_into_what_makes_its_value_is_a_cycle() {
+    let read = reads_r("y", "    ");
+    let deeper = reads_r("ts", "            ");
+    let chain = "    s = core.neg(x)\n    n = s\n    r = n\n";
+    check_the_notches(&[
+        ("y: f64", format!("    s = core.neg(x)\n    r = s\n{read}"), "s", "s.x", "wire.cycle"),
+        ("y: f64", format!("    s = limits_of(x)\n    r = s.low\n{read}"), "s.low", "s.v", "wire.cycle"),
+        ("y: f64", format!("{chain}{read}"), "n", "s.x", "wire.cycle"),
+        ("y: f64", format!("    s = limits_of(x)\n    n = s\n    r = n.low\n{read}"), "n.low", "s.v", "wire.cycle"),
+        ("y: f64", format!("    s = limits_of(x)\n    n = s.low\n    r = n\n{read}"), "n", "s.v", "wire.cycle"),
+        ("y: f64", format!("    a = core.abs(x)\n    s = core.neg(a)\n    n = s\n    r = n\n{read}"), "n", "a.x", "wire.cycle"),
+        ("y: f64", format!("    a = core.abs(x)\n    s = limits_of(a)\n    r = s.low\n{read}"), "s.low", "a.x", "wire.cycle"),
+        // `n` binds an output of the function, which is read back (R-2).
+        ("n: f64, y: f64", format!("{chain}{read}"), "n", "s.x", "wire.cycle"),
+        // The node and the lines in one arm, then in one loop.
+        (
+            "y: f64",
+            format!(
+                "    y = match on {{\n        true => {{\n            s = core.neg(x)\n            n = s\n            r = n\n{deeper}            yield ts\n        }}\n        false => yield x\n    }}\n"
+            ),
+            "n",
+            "s.x",
+            "wire.cycle",
+        ),
+        (
+            "y: f64",
+            format!(
+                "    y = for z in xs {{\n        s = core.neg(z)\n        n = s\n        r = n\n{}        last ts\n    }}\n",
+                reads_r("ts", "        ")
+            ),
+            "n",
+            "s.x",
+            "wire.cycle",
+        ),
+        // The arm has an `m` of its own, which the line `n = m` of the function does not read.
+        (
+            "y: f64",
+            format!(
+                "    s = core.neg(x)\n    m = s\n    n = m\n    y = match on {{\n        true => {{\n            m = x\n            r = n\n{deeper}            u = core.add(m, ts)\n            yield u\n        }}\n        false => yield x\n    }}\n"
+            ),
+            "n",
+            "s.x",
+            "wire.cycle",
+        ),
+    ]);
+}
+
+/// Commands.md 6.7, "Out of an arm": the line `n = s` stands in an arm or in a loop, and a wire from its notch to a node outside leaves that
+/// structure, which gives the value from then on. The wire closes a cycle where that node feeds the structure, though the node does not feed
+/// `s` (`c`), and none where the node feeds neither (`d`).
+#[test]
+fn a_wire_from_the_notch_of_a_line_in_a_structure_is_judged_by_that_structure() {
+    let deeper = reads_r("ts", "            ");
+    let in_an_arm = format!(
+        "    c = core.abs(x)\n    d = core.neg(x)\n    g = core.gt(c, 0.0)\n    s = core.neg(x)\n    y = match g {{\n        true => {{\n            e = core.abs(x)\n            n = s\n            r = n\n{deeper}            yield ts\n        }}\n        false => yield x\n    }}\n"
+    );
+    let in_a_loop = format!(
+        "    c = core.to_i32(x)\n    d = core.neg(x)\n    s = core.neg(x)\n    y = for j in 0..c {{\n        n = s\n        r = n\n{}        last ts\n    }}\n",
+        reads_r("ts", "        ")
+    );
+    let nested = format!(
+        "    c = core.abs(x)\n    d = core.neg(x)\n    g = core.gt(c, 0.0)\n    s = core.neg(x)\n    y = match on {{\n        true => {{\n            v = match g {{\n                true => {{\n                    n = s\n                    r = n\n{}                    yield ts\n                }}\n                false => yield x\n            }}\n            yield v\n        }}\n        false => yield x\n    }}\n",
+        reads_r("ts", "                    ")
+    );
+    let mut rows = vec![("y: f64", in_an_arm.clone(), "n", "e.x", "takes")];
+    for lines in [in_an_arm, in_a_loop, nested] {
+        for (to, expected) in [("c.x", "wire.cycle"), ("s.x", "wire.cycle"), ("d.x", "takes")] {
+            rows.push(("y: f64", lines.clone(), "n", to, expected));
+        }
+    }
+    check_the_notches(&rows);
+}
+
+/// Spec 6.2, R-2 and R-3: a wire from a notch closes no cycle into a node that does not feed the value read there. No node makes what a carry, a
+/// clause, a pattern or an input of the function gives, also where a node of another body has the name of one, nor what the line of an output
+/// reads (`err = e1`) for a reader of the input of that name. Where the body of the input binds the name of the notch for another value, the
+/// notch does not go there.
+#[test]
+fn a_wire_from_a_notch_to_what_does_not_make_its_value_is_no_cycle() {
+    let read = reads_r("y", "    ");
+    let (inner, deeper) = (reads_r("ts", "        "), reads_r("ts", "            "));
+    let chain = "    s = core.neg(x)\n    n = s\n    r = n\n";
+    let of_a = "        n = a\n        r = n\n";
+    check_the_notches(&[
+        ("y: f64", format!("    d = core.abs(x)\n{chain}{read}"), "n", "d.x", "takes"),
+        ("y: f64", format!("    d = core.abs(x)\n    s = limits_of(x)\n    r = s.low\n{read}"), "s.low", "d.x", "takes"),
+        // `q` reads the value already.
+        ("y: f64", format!("    s = core.neg(x)\n    n = s\n    q = core.abs(n)\n    r = n\n{read}"), "n", "q.x", "takes"),
+        (
+            "y: f64, z: f64",
+            format!("    a = core.neg(x)\n    y = for a in xs {{\n{of_a}{inner}        last ts\n    }}\n    z = core.abs(a)\n"),
+            "n",
+            "a.x",
+            "takes",
+        ),
+        (
+            "y: f64, z: f64",
+            format!(
+                "    a = core.neg(x)\n    a2, y = for j in xs, carry a = 0.0 {{\n{of_a}{inner}        next a = j\n        last ts\n    }}\n    z = core.abs(a)\n"
+            ),
+            "n",
+            "a.x",
+            "takes",
+        ),
+        (
+            "y: f64, z: f64",
+            format!(
+                "    a = core.neg(x)\n    y = match one {{\n        One.Value(a) => {{\n            n = a\n            r = n\n{deeper}            yield ts\n        }}\n        One.Empty => yield x\n    }}\n    z = core.abs(a)\n"
+            ),
+            "n",
+            "a.x",
+            "takes",
+        ),
+        (
+            "y: f64, z: f64",
+            format!(
+                "    n = w\n    r = n\n{read}    z = match on {{\n        true => {{\n            w = core.neg(x)\n            yield w\n        }}\n        false => yield x\n    }}\n"
+            ),
+            "n",
+            "w.x",
+            "takes",
+        ),
+        // `n` reads the `m` of the function, `x`, and not the `m` of the arm, which `s` makes.
+        (
+            "y: f64",
+            format!(
+                "    m = x\n    n = m\n    s = core.neg(x)\n    y = match on {{\n        true => {{\n            m = s\n            r = n\n{deeper}            u = core.add(m, ts)\n            yield u\n        }}\n        false => yield x\n    }}\n"
+            ),
+            "n",
+            "s.x",
+            "takes",
+        ),
+        // The arm of `q` has an `n` of its own (R-3).
+        (
+            "y: f64, z: f64",
+            format!(
+                "{chain}{read}    z = match on {{\n        true => {{\n            n = core.abs(x)\n            q = core.neg(n)\n            yield q\n        }}\n        false => yield x\n    }}\n"
+            ),
+            "n",
+            "q.x",
+            "wire.out_of_scope",
+        ),
+    ]);
+    let main = "labcraft 1\n\nuse time\n\nfn main(err: error = none) -> (y: error, err: error) {\n    e1 = time.wait(1 s)\n    r = err\n    y = for i in 0..3 {\n        e2 = time.wait(1 s, err: r)\n        last e2\n    }\n    err = e1\n}\n";
+    assert_eq!(said_from_notches(&drawing_of(main), "err", "e1.err"), ["takes"; 2]);
+}
+
+/// A chain of 20,000 second names, each with a notch, all judged from the input of the node at its end: a walk of the whole chain for each notch,
+/// or a call for each name, takes the time or the stack. No bound on the cost is asserted. Names that read one another in a ring, which no
+/// file that checks has, name no node.
+#[test]
+fn a_long_chain_of_second_names_ends_at_its_node_and_a_ring_at_none() {
+    let main = format!(
+        "labcraft 1\n\nuse core\n\nfn main(x: f64, xs: [f64]) -> (y: f64) {{\n    s = core.neg(x)\n    n = s\n    r = n\n{}}}\n",
+        reads_r("y", "    ")
+    );
+    let mut drawing = drawing_of(&main);
+    let notch = drawing.ports.iter().position(|port| port.notch && port.caption == "n").unwrap();
+    let end = drawing.ports.iter().position(|port| port.input && port.name == "s.x").unwrap();
+    let (many, first) = (20_000, drawing.ports.len());
+    for at in 0..many {
+        let next = if at + 1 < many { format!("c{}", at + 1) } else { "s".to_owned() };
+        drawing.bodies[0].undrawn_names.insert(format!("c{at}"), (next, None));
+        let port = crate::Port { name: format!("c{at}"), caption: format!("c{at}"), ..drawing.ports[notch].clone() };
+        drawing.ports.push(port);
+    }
+    let said = |drawing: &crate::Drawing, code: &str| {
+        let verdicts = crate::wiring(drawing, end);
+        verdicts[first..].iter().flatten().filter(|&verdict| code_of(verdict) == code).count()
+    };
+    assert_eq!(said(&drawing, "wire.cycle"), many);
+    drawing.bodies[0].undrawn_names.insert(format!("c{}", many - 1), ("c0".to_owned(), None));
+    assert_eq!(said(&drawing, "takes"), many);
+}
+
 /// Spec 3.4: two number types that meet in one operation give the smallest type that both widen to, so an input of a
 /// type variable that the other input settles takes a value that meets it, not only one that fits it: `u16` and `i32`
 /// give an `i32`; `i64` and `f64` have none; a change of scale on integers goes through an `f64`. The bound of the
