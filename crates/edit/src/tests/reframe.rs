@@ -3,7 +3,7 @@
 //! bound to an output of the function, and spec 5.2 for the order of the lines (by name among those ready; `collect` and
 //! `last` after the others in a loop body). The cases are those of the sheet of the owner (2026-11-25): A, B, C, D.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::{FILE, gives, refused, run, text};
 use crate::{Op, Passage, Point, StructureKind, Through, Within};
@@ -1366,6 +1366,37 @@ fn past_the_budget_the_route_of_a_node_that_has_the_name_of_a_node_moved_goes() 
         let after = program(names, moved, "yield t", "(48, 104)", &format!("{kept}{shifted}"));
         assert!(edited.texts.get(FILE) == Some(&after), "{names} names: the last entries are not {kept:?} and {shifted:?}");
     }
+}
+
+/// Commands.md 9.1 and architecture 12.7: `v` leaves the outer `t`, as in the test on the inputs above, and each of its names `aI` has an entry to
+/// the inner `t`. The entries read before the budget ends name their input, `t.aI`, the others stay as written, and none goes.
+#[test]
+fn past_the_budget_a_route_that_would_name_its_input_stays_as_written() {
+    const NAMES: usize = 1000;
+    const READS: usize = 100;
+    let program = |more: usize| {
+        let lines: String = (0..NAMES).map(|at| format!("            a{at:04} = v\n")).collect();
+        let wires: String = (0..NAMES).map(|at| format!("    wire a{at:04} -> t via (8, 8)\n")).collect();
+        let (reads, more) = (["v"; READS].join(", "), vec!["1"; more + 1].join(", "));
+        text(&format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n    t = match ok {{\n        true => {{\n            v = core.abs(x)\n{lines}            n = core.neg(v)\n            p = [{more}]\n            t = match ok {{\n                true => {{\n                    u = [{reads}]\n                    yield 1.0\n                }}\n                false => yield 2.0\n            }}\n            yield t\n        }}\n        false => yield 0.0\n    }}\n    y = core.abs(t)\n}}\n\nlayout {{\n{wires}}}\n"
+        ))
+    };
+    let mut wrong = Vec::new();
+    // Of 262,144, an entry costs 3 * 100 + 2 before the move, the last 100 for its input, and 3 * 100 + 8 when it is tried with that input, so about
+    // 855 entries are tried and 840 answered. `p` takes 100 more each time: over four times, the budget ends once at least in those last 100.
+    for more in [0, READS, 2 * READS, 3 * READS] {
+        let edited = run(&program(more), reframe(&["n"], None, None)).unwrap_or_else(|error| panic!("{error:?}"));
+        let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+        let lines: HashSet<&str> = after.lines().collect();
+        let count = |entry: &dyn Fn(usize) -> String| (0..NAMES).filter(|at| lines.contains(entry(*at).as_str())).count();
+        let named = count(&|at| format!("    wire a{at:04} -> t.a{at:04} via (8, 8)"));
+        let as_written = count(&|at| format!("    wire a{at:04} -> t via (8, 8)"));
+        if named == 0 || as_written == 0 || named + as_written != NAMES {
+            wrong.push(format!("{more} more: {named} name their input, {as_written} are as written, of {NAMES}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Spec 11: an entry starts at the value that its node reads, not at another value of that name (R-3), and ends at the node or at the output
