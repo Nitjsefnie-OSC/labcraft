@@ -1928,8 +1928,7 @@ impl Ide {
     }
 
     /// The views `Type`: the answers that came, and what they say in the status bar. The view of a closed tab goes once the
-    /// documentation typed in it is written or refused, and the window of the project says a refusal, since the tab has no window. When
-    /// the file is no longer in the project, nothing is sent, and the status bar says so.
+    /// documentation typed in it is written or refused, and the window of the project says a refusal, since the tab has no window.
     fn follow_type_views(&mut self, host: &dyn Host, view: &Published, ctx: &egui::Context) {
         let mut waiting = false;
         let mut refused = false;
@@ -1937,13 +1936,7 @@ impl Ide {
             let open = view.has_type_tab(file);
             if !open {
                 refused |= form.drop_name();
-                if view.types.iter().any(|listed| listed.file == *file) {
-                    form.leave_doc(host);
-                } else if form.drop_doc() {
-                    let why = format!("{file}: the documentation typed is not written, since the file is no longer in the project");
-                    self.messages.say_in(None, Kind::Refusal, why);
-                    refused = true;
-                }
+                form.leave_doc(host);
             }
             let window = open.then(|| Opened::Type(file.clone()));
             for said in form.follow(host) {

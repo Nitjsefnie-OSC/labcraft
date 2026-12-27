@@ -23,6 +23,8 @@ use crate::types::Purpose;
 const READ_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// Why a documentation typed is refused, when the file holds another one than when its edit started.
 const OVERTAKEN: &str = "the documentation typed is not written, since that of the file changed meanwhile";
+/// Why it is refused, when its file is renamed, moved or deleted.
+const GONE: &str = "the documentation typed is not written, since the file is no longer in the project";
 
 /// The width of the grip at the head of a line.
 const GRIP: f32 = 18.0;
@@ -82,9 +84,11 @@ enum Sent {
         uses: Option<usize>,
         more: bool,
     },
-    /// `type.set_doc` of a documentation typed, when the file holds another one than when its edit started: sent to be refused, so that
-    /// the journal keeps the text.
-    Overtaken,
+    /// `type.set_doc` of a documentation typed whose edit the window ended. `overtaken`: the file holds another one than when the edit
+    /// started, and the command is sent to be refused, so that the journal keeps the text.
+    Left {
+        overtaken: bool,
+    },
     Other,
 }
 
@@ -170,6 +174,8 @@ pub(crate) struct TypeView {
     dragged: Option<String>,
     /// The frame it was last drawn in.
     drawn: Option<u64>,
+    /// The pass of egui that drew the field of the documentation last.
+    field_drawn: Option<u64>,
 }
 
 impl TypeView {
@@ -192,6 +198,7 @@ impl TypeView {
             listed: None,
             dragged: None,
             drawn: None,
+            field_drawn: None,
         }
     }
 
@@ -269,8 +276,11 @@ impl TypeView {
                 false
             }
             Some(Err(error)) => {
-                let overtaken = matches!(sent, Sent::Overtaken) && error.code == "file.stale";
-                said.push(Err(if overtaken { OVERTAKEN.to_owned() } else { error.message }));
+                said.push(Err(match (sent, error.code) {
+                    (Sent::Left { overtaken: true }, "file.stale") => OVERTAKEN.to_owned(),
+                    (Sent::Left { .. }, "path.not_found") => GONE.to_owned(),
+                    _ => error.message,
+                }));
                 false
             }
         });
@@ -293,14 +303,13 @@ impl TypeView {
     /// The field of a name, or that of the documentation, holds a text not written yet.
     pub fn typing(&self) -> bool {
         self.typed.as_ref().is_some_and(|typed| typed.text.trim() != typed.member.as_deref().unwrap_or_default())
-            || self.typing_doc()
+            || self.doc.as_ref().is_some_and(|doc| doc.is_changed() && !self.shows(doc))
             || !self.leaving.is_empty()
     }
 
-    /// The user changed the documentation, and the file does not hold it.
-    fn typing_doc(&self) -> bool {
-        let written = |doc: &Doc| matches!(&self.form, Some(Ok(form)) if form.doc == doc.text.trim_end());
-        self.doc.as_ref().is_some_and(|doc| doc.is_changed() && !written(doc))
+    /// The file held this very documentation when the window read it last.
+    fn shows(&self, doc: &Doc) -> bool {
+        matches!(&self.form, Some(Ok(form)) if form.doc == doc.text.trim_end())
     }
 
     /// The window ends the edit of the documentation, not the user: what they typed is written once the session has read the file
@@ -309,13 +318,6 @@ impl TypeView {
         if let Some(doc) = self.doc.take().filter(Doc::is_changed) {
             self.leaving.push(Leaving { doc, read: host.send("file.read", json!({ "path": self.file })) });
         }
-    }
-
-    /// The file is no longer in the project: drops the documentation typed. Whether there was one.
-    pub fn drop_doc(&mut self) -> bool {
-        let typing = self.typing_doc();
-        self.doc = None;
-        typing
     }
 
     /// Its tab is closed: drops the name typed. Whether `Save` was about to enter it.
@@ -335,21 +337,23 @@ impl TypeView {
 
     /// Sends `doc` once its file is `read`, none when it could not be. The command names the revision of that text, if it still holds the
     /// documentation that the edit started from, so that the session refuses a write that comes in between. Else it names
-    /// [`Doc::revision`], and the session writes over that text alone.
+    /// [`Doc::revision`], and the session writes over that text alone, or refuses, as when the file is gone.
     fn write_left(&mut self, host: &dyn Host, doc: Doc, read: Option<Value>) {
-        let (mut revision, mut sent) = (doc.revision, Sent::Other);
+        let (mut revision, mut overtaken) = (doc.revision.clone(), false);
         // A text cut (`file.read` gives 1 MiB at most) is not the file.
         let whole = read.as_ref().filter(|read| read.get("truncated").and_then(Value::as_bool) == Some(false));
         if let Some(text) = whole.and_then(|read| read.get("text")).and_then(Value::as_str) {
             // As the view `Text` reads it: the revision is that of the bytes, before CR LF is made LF.
             match labcraft_edit::type_form(&self.file, &text.replace("\r\n", "\n"), &Limits::default()) {
                 Ok(form) if form.doc == doc.text.trim_end() => return,
-                Ok(form) if !doc.behind.started_from(&form.doc) => sent = Sent::Overtaken,
+                Ok(form) if !doc.behind.started_from(&form.doc) => overtaken = true,
                 // The session refuses a file that does not read, and says why.
                 _ => revision = Some(labcraft_engine::revision(text.as_bytes())),
             }
+        } else if self.shows(&doc) {
+            return;
         }
-        self.send_against(host, "type.set_doc", json!({ "doc": doc.text }), sent, revision);
+        self.send_against(host, "type.set_doc", json!({ "doc": doc.text }), Sent::Left { overtaken }, revision);
     }
 
     /// The field of a name is about to be entered, or a text typed or a command sent has no answer yet.
@@ -405,13 +409,11 @@ impl TypeView {
     /// The view, in `ui`, of the file as `editing` last read or wrote it (nothing while it is read), for the check
     /// `checks`.
     pub fn show(&mut self, ui: &mut egui::Ui, host: &dyn Host, editing: &Editing, checks: u64) -> Vec<Wanted> {
-        let unread = matches!(self.form, Some(Err(_)));
         self.read(editing);
         self.unwritten = editing.dirty();
         // A frame without it (another tab shown) gives the keys back to the window.
         let frame = ui.ctx().cumulative_frame_nr();
-        let away = self.drawn.is_some_and(|drawn| drawn + 1 < frame);
-        if away {
+        if self.drawn.is_some_and(|drawn| drawn + 1 < frame) {
             self.focused = false;
         }
         self.drawn = Some(frame);
@@ -436,7 +438,7 @@ impl TypeView {
         self.ask_uses(host, checks);
         let area = egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.add_space(6.0);
-            self.head(ui, host, &form, unread || away);
+            self.head(ui, host, &form);
             ui.add_space(8.0);
             match form.kind {
                 FormKind::Struct | FormKind::Enum => self.table(ui, host, &form, &mut wanted),
@@ -461,8 +463,8 @@ impl TypeView {
         wanted
     }
 
-    /// `struct Step`, and its documentation in a field (`type.set_doc`). `again`: the frames before this one did not draw it.
-    fn head(&mut self, ui: &mut egui::Ui, host: &dyn Host, form: &Form, again: bool) {
+    /// `struct Step`, and its documentation in a field (`type.set_doc`).
+    fn head(&mut self, ui: &mut egui::Ui, host: &dyn Host, form: &Form) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(form.kind.word()).monospace().weak());
             ui.label(RichText::new(&form.name).heading().strong());
@@ -473,12 +475,13 @@ impl TypeView {
             }
         });
         if self.fixed() {
-            self.doc = None;
             if !form.doc.is_empty() {
                 ui.label(&form.doc);
             }
             return;
         }
+        let pass = ui.ctx().cumulative_pass_nr();
+        let again = self.field_drawn.replace(pass).is_some_and(|drawn| drawn + 1 < pass);
         let mut doc = self.doc.clone().unwrap_or_else(|| Doc { text: form.doc.clone(), ..Doc::default() });
         let label = format!("Documentation of {}", form.name);
         let output = egui::TextEdit::multiline(&mut doc.text).desired_rows(1).desired_width(f32::INFINITY).hint_text("Documentation").show(ui);
@@ -497,8 +500,9 @@ impl TypeView {
             return;
         }
         if again || !left {
-            // The user did not leave the field: its tab went to another window, or some frames did not draw it. After a single frame
-            // without it, egui still says that it lost the keyboard, as when the user leaves it: `again` tells the two apart.
+            // The user did not leave the field: its tab went to another window, or some passes did not draw it (another tab, a file that
+            // did not read, changes of `Text` not written). After a single pass without it, egui still says that it lost the keyboard, as
+            // when the user leaves it: `again` tells the two apart.
             self.doc = Some(doc);
             self.leave_doc(host);
         } else if doc.text.trim_end() != form.doc {
