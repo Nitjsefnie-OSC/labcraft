@@ -9,6 +9,7 @@ use labcraft_types::{Diagnostic, Limits};
 
 use super::{FILE, Table, delete, refused, text};
 use crate::model::Edit;
+use crate::scope::{self, Sight};
 use crate::{EditError, Edited, Files, Judge, Lookup, Op, Point, StructureKind, TypeKind, ValueType, VariantShape, Within, apply};
 
 /// The judge of the table, with the types of some values by their name.
@@ -2803,6 +2804,32 @@ fn the_values_of_a_function_leave_out_its_element_parameters() {
     let values = crate::scope::values(edit.body_function().unwrap());
     let names: Vec<&str> = values.iter().map(|value| edit.text(value.name)).collect();
     assert!(names.contains(&"n") && names.contains(&"x") && !names.contains(&"stop"), "{names:?}");
+}
+
+/// Spec R-3: the input `k` is read by `r1` and `r4` alone. A line hides it from `r2`, and from `r3` in a body inside that one; a clause hides it
+/// from `r5`, a carry from `r6` and a pattern from `r7`. [`Sight`] says of each value what `sees` does, whichever body is asked about first.
+#[test]
+fn a_value_is_seen_up_to_the_bodies_that_hide_it() {
+    let source = text(
+        "use core\n\nfn f(k: f64, xs: [f64], c: bool, e: error) -> () {\n    r1 = core.abs(k)\n    a = match c {\n        true => {\n            k = core.abs(1.0)\n            r2 = core.abs(k)\n            b = match c {\n                true => {\n                    r3 = core.abs(k)\n                    yield r3\n                }\n                false => yield r2\n            }\n            yield b\n        }\n        false => {\n            r4 = core.abs(k)\n            yield r4\n        }\n    }\n    d = for k in xs {\n        r5 = core.abs(k)\n        collect r5\n    }\n    g = loop carry k = k {\n        r6 = core.abs(k)\n        next k = r6\n        until true\n    }\n    h = handle e {\n        ok => yield none\n        _(k) => {\n            r7 = core.abs(1.0)\n            yield k\n        }\n    }\n}\n",
+    );
+    let edit = Edit::read(FILE, &source, &Limits::default()).unwrap();
+    let function = edit.body_function().unwrap();
+    let (values, all) = (scope::values(function), scope::all(function));
+    for value in &values {
+        let (first, last) = (Sight::of(function, value), Sight::of(function, value));
+        for loc in all.iter().rev() {
+            last.sees(&loc.body);
+        }
+        for loc in &all {
+            let seen = scope::sees(function, value, &loc.body);
+            assert_eq!((first.sees(&loc.body), last.sees(&loc.body)), (seen, seen), "{value:?} at {loc:?}");
+        }
+    }
+    let input = Sight::of(function, &values[0]);
+    let seen = all.iter().filter(|loc| input.sees(&loc.body)).filter_map(|loc| scope::statement(function, loc).and_then(scope::line_name));
+    let readers: Vec<&str> = seen.map(|name| edit.text(name)).filter(|name| name.starts_with('r')).collect();
+    assert_eq!(readers, ["r1", "r4"]);
 }
 
 /// A judge that types a value by the text of its line: `time.wait` gives an `error`, anything else a float. Its lines are

@@ -1,7 +1,8 @@
 //! Where things are in a function: the bodies, nested in their structures, the statements in them, the values they bind
 //! and who can see them (spec 6: a value is seen in its body and in the bodies inside it; a name bound inside hides it).
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 
 use labcraft_graph::{Body, ClauseKind, Function, Operand, Rhs, Statement, StatementKind, Target};
 use labcraft_types::Name;
@@ -248,22 +249,45 @@ pub(crate) fn binds_the_output_of_an_input(function: &Function, value: &Value) -
 
 /// Whether a value seen in `seen_in` reaches a reader in `reader`, with nothing of the same name between them.
 pub(crate) fn sees(function: &Function, value: &Value, reader: &[Step]) -> bool {
-    if !reader.starts_with(&value.seen_in) {
-        return false;
+    let mut between = (value.seen_in.len() + 1..=reader.len()).filter_map(|depth| reader.get(..depth));
+    reader.starts_with(&value.seen_in) && !between.any(|path| hides(function, value.name, path))
+}
+
+/// Whether the body at `path` binds `name` for itself, at its head or by a line, and so hides an outer value of that name (R-3). A path
+/// through a statement that does not exist hides every value.
+fn hides(function: &Function, name: Name, path: &[Step]) -> bool {
+    let Some((last, outer)) = path.split_last() else { return true };
+    let Some(statement) = body(function, outer).and_then(|body| body.statements.get(last.stmt)) else { return true };
+    head_names(statement, last.sub).contains(&name)
+        || body(function, path).is_some_and(|inner| inner.statements.iter().any(|line| targets(line).contains(&name)))
+}
+
+/// [`sees`] for one value and many readers: each body is walked once.
+pub(crate) struct Sight<'f> {
+    function: &'f Function,
+    value: &'f Value,
+    /// Whether each body asked about, or around one, sees the value.
+    known: RefCell<HashMap<BodyPath, bool>>,
+}
+
+impl<'f> Sight<'f> {
+    pub fn of(function: &'f Function, value: &'f Value) -> Sight<'f> {
+        Sight { function, value, known: RefCell::default() }
     }
-    // A body between the two that binds the name for itself, at its head or by a line, hides the value.
-    for depth in value.seen_in.len() + 1..=reader.len() {
-        let Some(path) = reader.get(..depth) else { return false };
-        let Some((last, outer)) = path.split_last() else { return false };
-        let Some(statement) = body(function, outer).and_then(|body| body.statements.get(last.stmt)) else { return false };
-        if head_names(statement, last.sub).contains(&value.name) {
+
+    pub fn sees(&self, reader: &[Step]) -> bool {
+        if !reader.starts_with(&self.value.seen_in) {
             return false;
         }
-        if body(function, path).is_some_and(|inner| inner.statements.iter().any(|line| targets(line).contains(&value.name))) {
-            return false;
+        let (own, mut known) = (self.value.seen_in.len(), self.known.borrow_mut());
+        let nearest = (own + 1..=reader.len()).rev().find_map(|depth| Some((depth, *known.get(reader.get(..depth)?)?)));
+        let (depth, mut seen) = nearest.unwrap_or((own, true));
+        for path in (depth + 1..=reader.len()).filter_map(|depth| reader.get(..depth)) {
+            seen = seen && !hides(self.function, self.value.name, path);
+            known.insert(path.to_vec(), seen);
         }
+        seen
     }
-    true
 }
 
 /// The labels of the function, with their statements.

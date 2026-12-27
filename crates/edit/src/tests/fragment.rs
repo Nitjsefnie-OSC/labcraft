@@ -461,6 +461,20 @@ fn a_copy_beside_many_wires_of_a_name_that_many_bodies_bind_is_linear() {
     assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
 }
 
+/// The arm of `m` holds 20,000 nodes that read `k`, which stays behind. This test guards against a timeout: a walk of that arm for each node
+/// takes far longer. It asserts no bound on the cost.
+#[test]
+fn a_copy_of_an_arm_of_many_nodes_that_read_a_value_outside_is_linear() {
+    let arm = |c: &str, k: &str, x: &str| {
+        let lines: String = (0..20_000).map(|at| format!("            d{at:05} = core.add({k}, {at}.5)\n")).collect();
+        format!("    m = match {c} {{\n        true => {{\n{lines}            yield d00000\n        }}\n        false => yield {x}\n    }}\n")
+    };
+    let before =
+        format!("use core\n\nfn p(x: f64, ok: bool) -> (y: f64) {{\n    k = core.abs(x)\n{}    y = core.add(k, m)\n}}\n", arm("ok", "k", "x"));
+    let copied = copy(&before, &["m"]).unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(copied == text(&format!("use core\n\nfn clipboard() -> () {{\n{}}}\n", arm("?", "?", "?"))), "a node keeps `k`, or another line changed");
+}
+
 /// Structures in the order of a body (spec 5.2). From inside, a wire goes to each end of theirs: `v` and `n` to a `yield` of `m`, `t` to the
 /// `next` and `stop` to the `until` of `n`, `u` to the `last` of `p`, the label `#inc` to the `next` of `q`, `w` to the `collect` of `ys`.
 const STRUCTURES: &str = "    n = loop carry s = 0.0 {
