@@ -4537,6 +4537,24 @@ fn a_node_moved_to_another_frame_keeps_its_open_wire_and_its_size() {
     assert_eq!(text(&memory, "/p/h.lcf"), before);
 }
 
+/// What the canvas says of nodes dragged into another frame is what `node.reframe` does at the drop (notation 2.4). The line `k = on` of the arm
+/// `false` reads the input `on`. The node `on` of the arm `true` would hide that input from the line (R-3), so neither takes the move.
+#[test]
+fn a_node_does_not_go_where_it_would_hide_what_a_line_reads() {
+    let text = "labcraft 1\n\nuse core\n\nfn h(on: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            on = core.neg(2.0)\n            yield 1.0\n        }\n        false => {\n            k = on\n            yield k\n        }\n    }\n}\n";
+    let (mut session, memory) = session();
+    memory.put("/p/h.lcf", text);
+    let drawing = drawn(&mut session, "h.lcf", text);
+    let params = json!({ "file": "h.lcf", "nodes": ["on"], "inside": "y", "arm": "false" });
+    let error = refused(&mut session, &Author::User, "node.reframe", params);
+    assert_eq!(error.code, "wire.out_of_scope", "the command: {}", error.message);
+    assert!(error.message.contains("would hide `on`"), "the command: {}", error.message);
+    let node = drawing.placed.iter().position(|placed| placed.name == "on").unwrap();
+    let body = drawing.bodies.iter().position(|body| body.arm == "false").unwrap();
+    let verdict = labcraft_diagram::reframing(&drawing, &[node], body);
+    assert!(matches!(&verdict, labcraft_diagram::Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope"), "the canvas: {verdict:?}");
+}
+
 /// The `Step` of `examples/Step.lct`: its fields are worked out by hand from it, in the order of their declaration.
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
