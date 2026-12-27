@@ -1011,7 +1011,7 @@ fn a_value_read_in_a_deep_body_costs_as_much_as_one_read_in_the_function() {
         let head = crate::Head::of_a_hole(crate::StructureKind::For, &std::collections::BTreeSet::new());
         crate::surrounding(drawing, &head, 0, (node.x, node.y), (node.x + node.width, node.y + node.height)).unwrap();
     };
-    let asked: [(&str, &dyn Fn(&Drawing)); 2] = [("a drag", &dragged), ("a structure", &around)];
+    let asked = [("a drag", &dragged as &dyn Fn(&Drawing)), ("a structure", &around as &dyn Fn(&Drawing))];
     let mut wrong = Vec::new();
     // `x` is read in that body already, and `t` is made there; the first one that reads `a` asks for a way.
     for (value, few) in [("x", 0), ("v#", 0), ("t", 0), ("a", 1)] {
