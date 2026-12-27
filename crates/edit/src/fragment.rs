@@ -707,9 +707,12 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
     };
     let (read, waited) = values_read(edit, judge, function, &held, enters);
     let waited: HashSet<Name> = waited.into_iter().collect();
-    // Without the notifiers: a copy keeps the name of a source, which has no hole (spec 14.5). Beside a line of the copy that gives the
-    // output of its name (R-2), a copy reads that line.
-    let outside: Vec<Name> = read.iter().filter(|((name, _), is_source)| !is_source && !top.contains(name)).map(|((name, _), _)| *name).collect();
+    // Without the notifiers: a copy keeps the name of a source, which has no hole (spec 14.5). A name that a line of the copy binds there too
+    // is taken out only when its readers read the input of the function that has the name of an output (R-2): the copy has no such input.
+    let is_input = |id: usize| bindings.values.get(id).is_some_and(|value| value.bound == Bound::Input);
+    let is_taken_out = |name: &Name, id: Option<usize>| !top.contains(name) || id.is_some_and(is_input);
+    let outside: Vec<Name> =
+        read.iter().filter(|((name, id), is_source)| !is_source && is_taken_out(name, *id)).map(|((name, _), _)| *name).collect();
     let mut entering: Vec<usize> = read.into_iter().filter_map(|((_, id), _)| id).collect();
     once(&mut entering);
     let labels: Vec<Name> =
