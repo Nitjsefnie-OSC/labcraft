@@ -614,16 +614,21 @@ impl<'e> OutputWires<'e> {
         let found = self.found();
         let Some(given) = found.given.get(&output) else { return Some(place.is_none() && value == output) };
         let mut elements = self.elements.borrow_mut();
-        let sources: &Sources = match place {
-            None => &given.sources,
-            Some(place) => elements.entry((output, place)).or_insert_with(|| self.element(found, &given.line, place, &found.wires)),
-        };
+        let sources = self.sources_at(&mut elements, given, output, place);
         if sources.names.contains(&value) {
             return Some(true);
         }
         let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&sources.wires));
         let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output, place)).or_insert_with(shared);
         (place.is_some() || !on_the_wire).then_some(on_the_wire)
+    }
+
+    /// What the output `output` takes, or the element of its array at `place`, which is read once for all the entries: `elements` is
+    /// [`OutputWires::elements`].
+    fn sources_at<'s>(&self, elements: &'s mut HashMap<(Name, u32), Sources>, given: &'s Given, output: Name, place: Option<u32>) -> &'s Sources {
+        let Some(place) = place else { return &given.sources };
+        let found = self.found();
+        elements.entry((output, place)).or_insert_with(|| self.element(found, &given.line, place, &found.wires))
     }
 
     /// What the element at `place` of the array at `line` reads, with the arrays in it; nothing for another line, and past its elements. `wires`:
@@ -845,7 +850,9 @@ impl WiresLeft<'_, '_, '_> {
             let names =
                 |named: &HashMap<Name, HashSet<usize>>, taken: &HashSet<usize>| named.get(&value).is_some_and(|wires| !wires.is_disjoint(taken));
             let stays = names(&self.named, taken);
-            (stays || names(&found.named, &given.sources.wires)).then_some(stays)
+            let mut elements = outputs.elements.borrow_mut();
+            let before = outputs.sources_at(&mut elements, given, output, place);
+            (stays || names(&found.named, &before.wires)).then_some(stays)
         });
         self.known.insert((value, output, place), known);
         known

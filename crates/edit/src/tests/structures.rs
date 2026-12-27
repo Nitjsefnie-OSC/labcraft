@@ -2539,6 +2539,47 @@ fn the_routes_of_many_arms_go_to_a_new_function() {
     assert_eq!((routes(FILE), routes("take.lcf")), (0, 2 * arms));
 }
 
+/// How many `wire` entries the caller and the new function have once the node `o` of `before` is a function.
+fn routes_once_o_is_extracted(before: &str) -> (usize, usize) {
+    let judge = typed(&[("c", TypeKind::Bool), ("o", TypeKind::Other), ("r", TypeKind::Other), ("x", TypeKind::Other)]);
+    let edited = extracted(&judge, before, &["o"], "take", "take.lcf");
+    let routes = |file: &str| edited.texts.get(file).map_or(0, |text| text.lines().filter(|line| line.starts_with("    wire ")).count());
+    (routes(FILE), routes("take.lcf"))
+}
+
+/// Many loops bind `a`, each a value of its own that goes to an element of the output `z`, and the arm of `o` alone gives the name to the wire of
+/// `r`, which goes to many other elements. Once `o` is extracted, no entry of those names a wire (commands.md 9.8). This test guards against a
+/// timeout: comparing the wires of the name with those of the whole array for each entry takes far longer. It asserts no bound on the cost.
+#[test]
+fn the_routes_to_many_elements_go_with_the_only_line_that_names_their_wire() {
+    let (loops, reads) = (30_000, 40_000);
+    let lines: String = (0..loops).map(|at| format!("    m{at:05} = for a in s {{\n        last a\n    }}\n")).collect();
+    let array: Vec<String> = (0..loops).map(|at| format!("m{at:05}")).chain(std::iter::repeat_n("r".to_owned(), reads)).collect();
+    let wires: String = (loops..loops + reads).map(|at| format!("    wire a -> z.{at} via (8, 8)\n")).collect();
+    let before = format!(
+        "fn f(c: bool, r: f64, s: [f64]) -> (o: f64, z: [f64]) {{\n{lines}    o = match c {{\n        true => {{\n            a = r\n            \
+         yield a\n        }}\n        false => yield 0.0\n    }}\n    z = [{}]\n}}\n\nlayout {{\n{wires}}}\n",
+        array.join(", ")
+    );
+    assert_eq!(routes_once_o_is_extracted(&before), (0, 0));
+}
+
+/// One element of the output `z` is an array of many values, each with a second name and an entry by that name, which all stay when `o` is
+/// extracted (commands.md 9.8). This test guards against a timeout: reading the element again for each name takes far longer. It asserts no
+/// bound on the cost.
+#[test]
+fn the_routes_to_one_element_by_many_names_stay() {
+    let names = 20_000;
+    let lines: String = (0..names).map(|at| format!("    r{at:05} = core.abs(x)\n    a{at:05} = r{at:05}\n")).collect();
+    let array: Vec<String> = (0..names).map(|at| format!("r{at:05}")).collect();
+    let wires: String = (0..names).map(|at| format!("    wire a{at:05} -> z.0 via (8, 8)\n")).collect();
+    let before = format!(
+        "use core\n\nfn f(x: f64) -> (o: f64, z: [[f64]]) {{\n    o = core.neg(x)\n{lines}    z = [[{}]]\n}}\n\nlayout {{\n{wires}}}\n",
+        array.join(", ")
+    );
+    assert_eq!(routes_once_o_is_extracted(&before), (names, 0));
+}
+
 /// Many lines `a = v` give one wire as many names, and each element of `d` reads that wire (spec 11). The reads of a wire are paid from the
 /// budget of the entries for each name, before they are walked: a few names leave enough for `z -> d.0`, which names no wire and goes, and
 /// many leave nothing, so that the entry stays. The entry of each other name goes to the new function both times.
