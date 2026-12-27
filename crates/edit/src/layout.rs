@@ -768,6 +768,10 @@ pub(crate) fn arrange(
     }));
     let Some(mut layout) = edit.file.layout.take() else { return Ok(()) };
     let mut items = std::mem::take(&mut layout.items);
+    // A wire that goes to an output is not between two nodes, whatever node has the name of that output (spec 11).
+    let function = edit.body_function()?;
+    let entries_of = fragment::entry_index(function, &fragment::index(function));
+    let outputs = OutputWires::of(edit, judge, function, &items);
     for (index, item) in items.iter_mut().enumerate() {
         match &mut item.kind {
             LayoutKind::Node { at, size, .. } => {
@@ -811,7 +815,9 @@ pub(crate) fn arrange(
         | LayoutKind::Element { .. }
         | LayoutKind::Container { .. } => true,
         LayoutKind::Wire { from, to, .. } => {
-            let between = named.contains(&from.node.name) && named.contains(&to.node.name);
+            let between = named.contains(&from.node.name)
+                && named.contains(&to.node.name)
+                && fragment::end_of(&outputs, &entries_of, from, to).is_none_or(|end| end.node().is_some());
             let routed = resolved.iter().any(|(wire, drawn)| crate::route::entry_names(edit, &nodes_of, &of_value, from, to, wire, drawn.as_deref()));
             !(whole || between || routed)
         }

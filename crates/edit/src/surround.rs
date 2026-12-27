@@ -15,7 +15,7 @@ use labcraft_types::Name;
 
 use crate::bindings::{Bindings, Namesakes, OutputWires, elements, end_inside};
 use crate::delete::{inside, label_readers};
-use crate::fragment;
+use crate::fragment::{self, EntryEnd};
 use crate::frame::{Within, target};
 use crate::layout::{Designation, Labelled, Look, designate, designate_new, designation, pick_place, point_of, shown};
 use crate::model::Edit;
@@ -130,7 +130,8 @@ impl WireReads {
 enum End<'a> {
     /// At this node; or at an output, when this node is the only one outside that reads the name of the entry.
     Node(&'a Loc),
-    /// Only inside the nodes surrounded, where several nodes have that name: the entry goes, since the command does not follow it there.
+    /// Only inside the nodes surrounded, where several nodes have that name, or at the output that one of them gives: the entry goes, since
+    /// the command does not follow it there.
     Inside,
     /// At an output of the function, or at no one node: no wire matches the entry, or several do.
     Elsewhere,
@@ -178,10 +179,18 @@ impl<'a, 'o, 'e> Ends<'a, 'o, 'e> {
         if let Some(known) = self.known.get(&entry) {
             return *known;
         }
-        // With one line of that name, there is nothing to tell apart.
-        let alone = fragment::named_by(before.nodes_of, &to.node).is_some();
-        let by_output = if alone { Some(false) } else { outputs.takes_by_name(from, to) };
-        let end = match by_output {
+        // With one line of that name, there is no other node to tell apart.
+        if fragment::named_by(before.nodes_of, &to.node).is_some() {
+            let end = match fragment::end_of(outputs, before.entries_of, from, to) {
+                Some(EntryEnd::Node(node)) => End::Node(node),
+                Some(EntryEnd::Given(line)) if (before.in_selection)(line) => End::Inside,
+                Some(EntryEnd::Given(_) | EntryEnd::Output(_)) | None => End::Elsewhere,
+            };
+            self.known.insert(entry, end);
+            return end;
+        }
+        let end = match outputs.takes_by_name(from, to) {
+            Some(true) if outputs.given_by(to.node.name).is_some_and(|(line, _)| (before.in_selection)(line)) => End::Inside,
             Some(true) => End::Elsewhere,
             Some(false) => match (self.inside.nodes.as_slice(), self.outside.nodes.as_slice()) {
                 ([one], []) | ([], [one]) => End::Node(one),

@@ -89,10 +89,43 @@ pub(crate) fn named_by<'i>(index: &'i Index, node: &NodeRef) -> Option<&'i Loc> 
     }
 }
 
-/// The node where the `wire` entry `from -> to` ends, through `index` and its [`entry_index`]. Of several lines of the name of `to`,
-/// none when the entry ends at the output of the function that has that name, not at the node ([`OutputWires::takes`]).
-pub(crate) fn end_of<'i>(outputs: &OutputWires<'_>, index: &'i Index, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<&'i Loc> {
-    named_by(index, &to.node).or_else(|| named_by(entries, &to.node).filter(|loc| !outputs.takes(from, to, Some(*loc))))
+/// Where a `wire` entry ends ([`end_of`]).
+#[derive(Clone, Copy)]
+pub(crate) enum EntryEnd<'i> {
+    /// At this node. An array that gives an output is one too: it is a node where that output is not (spec 5.1), in a copy or in a structure.
+    Node(&'i Loc),
+    /// At the output that this line gives, a node or a second name of a value.
+    Given(&'i Loc),
+    /// At an output of the function that has the name of this node, if a node has it.
+    Output(Option<&'i Loc>),
+}
+
+impl<'i> EntryEnd<'i> {
+    /// The node where the entry ends, when it ends at one.
+    pub fn node(self) -> Option<&'i Loc> {
+        match self {
+            EntryEnd::Node(node) => Some(node),
+            EntryEnd::Given(_) | EntryEnd::Output(_) => None,
+        }
+    }
+}
+
+/// Where the `wire` entry `from -> to` ends, through an [`entry_index`]. A name that is both a node and an output designates the one that the
+/// value goes to (spec 11, [`OutputWires::takes`]). None when it ends at no output, and no node or several have the name. Past the budget of
+/// [`Namesakes`], an entry that can end at either is given to the node.
+pub(crate) fn end_of<'i>(outputs: &OutputWires<'_>, entries: &'i Index, from: &TerminalRef, to: &TerminalRef) -> Option<EntryEnd<'i>> {
+    let line = named_by(entries, &to.node);
+    let given = outputs.given_by(to.node.name).filter(|(giver, _)| line == Some(*giver));
+    let depends = given.is_none() && outputs.takes_by_name(from, to).is_none();
+    let past_the_budget = depends && line.is_some_and(|line| !outputs.affords(line));
+    if past_the_budget || !outputs.takes(from, to, line) {
+        return line.map(EntryEnd::Node);
+    }
+    Some(match (line, given) {
+        (Some(line), Some((_, true))) => EntryEnd::Node(line),
+        (Some(line), Some((_, false))) => EntryEnd::Given(line),
+        (node, _) => EntryEnd::Output(node),
+    })
 }
 
 /// How the `layout` section names the node at `loc`, as `layout::designation` does, through the index; through an [`entry_index`],
@@ -408,6 +441,8 @@ pub(crate) struct Kept {
     pub unsure: bool,
     /// Whether the value where a wire starts took another name there.
     pub renamed: bool,
+    /// Whether a wire ends at an output of the function that `node` gives, not at an input of `node`.
+    pub to_output: bool,
 }
 
 /// Nodes of one frame as a function of their own, `clipboard`, which `fragment.copy` and `function.extract` (commands.md
@@ -519,9 +554,19 @@ impl Carried<'_, '_, '_> {
         let (function, outputs, entries_of, moves) = (self.function, self.outputs, self.entries_of, self.moves);
         let is_held = |loc: &&Loc| holds(self.outer, loc);
         let name = from.node.name;
-        let one = end_of(outputs, self.nodes_of, entries_of, from, to);
+        let ended = end_of(outputs, entries_of, from, to);
+        // An output goes to a new function with the line that gives it, and not to a copy.
+        let one = match ended {
+            Some(EntryEnd::Given(line)) if moves => Some(line),
+            // By the name that the line reads or gives: once that line is gone, a second name of the value outside can still name the wire.
+            Some(EntryEnd::Output(_)) if moves && outputs.takes_by_name(from, to) == Some(true) => {
+                let given = outputs.given_by(to.node.name).and_then(|(line, _)| self.outer.binary_search(line).ok());
+                given.and_then(|at| self.outer.get(at))
+            }
+            ended => ended.and_then(EntryEnd::node),
+        };
         // Of several nodes of one name, the one where the entry ends, which a copy does not look for.
-        let several = entries_of.get(&(false, to.node.name)).filter(|nodes| moves && one.is_none() && !to.node.is_label && nodes.len() > 1);
+        let several = entries_of.get(&(false, to.node.name)).filter(|nodes| moves && ended.is_none() && !to.node.is_label && nodes.len() > 1);
         let told = several.and_then(|nodes| self.namesakes.entry(to.node.name).or_insert_with(|| outputs.namesakes(nodes)).end(from, to));
         let node = one.or(told);
         let end = node.filter(is_held);
@@ -530,14 +575,27 @@ impl Carried<'_, '_, '_> {
         }
         let line = node.and_then(|loc| *self.lines.entry(loc).or_insert_with(|| scope::statement(function, loc)));
         // The value that the wire carries: at the end of a structure from inside, the one that is read there; to an output of the function,
-        // the one that its line gives; else the one that the node sees (R-3).
+        // the one that its line gives, or that the output takes by the name; else the one that the node sees (R-3).
         let input = to.terminal.map_or(Some(None), |terminal| terminal.name().map(Some));
-        let given = line.zip(input).and_then(|(line, input)| self.inside_structures.get(&(line.id, name, input))).copied();
-        let to_its_output = || {
-            let is_its_line = name == to.node.name && !to.node.is_label && to.terminal.is_none() && node?.body.is_empty();
-            self.to_outputs.get(&name).copied().filter(|_| is_its_line)
+        let inside_of = line.filter(|_| !matches!(ended, Some(EntryEnd::Output(_))));
+        let given = inside_of.zip(input).and_then(|(line, input)| self.inside_structures.get(&(line.id, name, input))).copied();
+        let seen = || {
+            let beside = match ended {
+                Some(EntryEnd::Output(node)) => node,
+                Some(EntryEnd::Given(_)) => None,
+                Some(EntryEnd::Node(_)) | None => return self.bindings.read(name, &node?.body),
+            };
+            let of_its_line = self.to_outputs.get(&name).copied();
+            if name == to.node.name {
+                return of_its_line;
+            }
+            // The body of the function gives the wire that name, or that of the node beside the output does, or a line whose name reads an
+            // input (R-2).
+            let in_a_body = |body: &[Step]| self.bindings.read(name, body);
+            let values = [in_a_body(&[]), beside.and_then(|node| in_a_body(&node.body)), of_its_line];
+            values.into_iter().flatten().find(|id| outputs.is_taken(*id, to.node.name))
         };
-        let start = given.or_else(to_its_output).or_else(|| self.bindings.read(name, &node?.body)).filter(|_| !from.node.is_label);
+        let start = given.or_else(seen).filter(|_| !from.node.is_label);
         let label = named_by(self.nodes_of, &from.node).filter(|_| from.node.is_label).filter(is_held);
         let by_name = self.bound_inside.contains(&name);
         let made = match start {
@@ -566,12 +624,14 @@ impl Carried<'_, '_, '_> {
             crosses: to.terminal == Some(Terminal::Name(name)) && line.is_some_and(|line| enters_by_its_name(line, name)),
             unsure: !sure,
             renamed: false,
+            to_output: matches!(ended, Some(EntryEnd::Given(_) | EntryEnd::Output(_))),
         };
         (leaves, goes.then(kept))
     }
 }
 
-/// The wires of a function, asked which of them the text leaves for an entry. The nodes of each name are read once.
+/// The wires of a function, asked which of them the text leaves for an entry. The nodes of each name are read once, and the line that gives an
+/// output only when it is one of them.
 struct Left<'o, 'e, 'n> {
     outputs: &'o OutputWires<'e>,
     entries_of: &'n Index,
@@ -583,17 +643,17 @@ impl<'o, 'e, 'n> Left<'o, 'e, 'n> {
         Left { outputs, entries_of, nodes: HashMap::new() }
     }
 
-    /// The wires that the entry `from -> to`, which ends at `node`, matches: those to any node that the end of the entry can mean count. None
-    /// past the budget of [`Namesakes`].
-    fn designated(&mut self, from: &TerminalRef, to: &TerminalRef, node: &'n Loc) -> Option<Designated> {
+    /// The wires that the entry `from -> to` matches, but for that to an output: those to any node that the end of the entry can mean count.
+    /// None past the budget of [`Namesakes`].
+    fn designated(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<Designated> {
         let (outputs, end) = (self.outputs, (to.node.is_label, to.node.name));
-        let several = self.entries_of.get(&end).map(Vec::as_slice).filter(|nodes| nodes.len() > 1);
-        self.nodes.entry(end).or_insert_with(|| outputs.namesakes(several.unwrap_or(std::slice::from_ref(node)))).designated(from, to)
+        let nodes = self.entries_of.get(&end).map(Vec::as_slice).unwrap_or_default();
+        self.nodes.entry(end).or_insert_with(|| outputs.namesakes(nodes)).designated(from, to)
     }
 
     /// Whether a wire is left for the entry. Past the budget, one can be.
-    fn is_left(&mut self, from: &TerminalRef, to: &TerminalRef, node: &'n Loc) -> bool {
-        self.designated(from, to, node).is_none_or(|found| found.count > 0)
+    fn is_left(&mut self, from: &TerminalRef, to: &TerminalRef) -> bool {
+        self.designated(from, to).is_none_or(|found| found.count > 0)
     }
 }
 
@@ -700,7 +760,16 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
                 if is_held(loc) {
                     leaves.insert(item.id);
                     let start = bindings.read(*from, &value.seen_in);
-                    wires.push(Kept { item: item.clone(), in_frame, node: None, start, crosses: false, unsure: false, renamed: false });
+                    wires.push(Kept {
+                        item: item.clone(),
+                        in_frame,
+                        node: None,
+                        start,
+                        crosses: false,
+                        unsure: false,
+                        renamed: false,
+                        to_output: false,
+                    });
                 }
             }
             LayoutKind::Wire { from, to, .. } => {
@@ -812,7 +881,16 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         }
         let in_frame = loc.body.len() == frame;
         let node = clip_function.body.statements.get(place_index).filter(|_| in_frame).map(|line| line.id);
-        let kept = |item: LayoutItem, in_frame: bool| Kept { item, in_frame, node, start: None, crosses: false, unsure: false, renamed: false };
+        let kept = |item: LayoutItem, in_frame: bool| Kept {
+            item,
+            in_frame,
+            node,
+            start: None,
+            crosses: false,
+            unsure: false,
+            renamed: false,
+            to_output: false,
+        };
         items.push(kept(node_item(&mut clip, named, point, look), in_frame));
         if let Some(size) = sizes.get(&loc).copied() {
             items.push(kept(frame_item(&mut clip, named, size), false));
@@ -855,10 +933,10 @@ pub(crate) fn settle_routes(clip: &Edit, judge: &dyn Judge, items: &mut Vec<Kept
             let LayoutKind::Wire { from, to, .. } = &kept.item.kind else { continue };
             let Some((id, loc)) = kept.node.and_then(|id| places.get_key_value(&id)) else { continue };
             if becomes == Becomes::Copy {
-                gone.extend((!left.is_left(from, to, loc)).then_some(kept.item.id));
+                gone.extend((!left.is_left(from, to)).then_some(kept.item.id));
                 continue;
             }
-            let Some(found) = left.designated(from, to, loc) else { continue };
+            let Some(found) = left.designated(from, to) else { continue };
             let is_its_own = |wire: usize| !kept.renamed || outputs.wire_read(from.node.name, &loc.body) == Some(wire);
             let fits = if outputs.takes(from, to, Some(loc)) {
                 // The terminal of the output has no name, like the end of a `yield`: when the wire reaches such an end of the node too, the
@@ -1176,7 +1254,7 @@ fn prepare(
                 continue;
             }
             LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => (named_by(&entries_of, node), None),
-            LayoutKind::Wire { from, to, .. } => (end_of(&outputs, &nodes_of, &entries_of, from, to), Some((*from, *to))),
+            LayoutKind::Wire { from, to, .. } => (end_of(&outputs, &entries_of, from, to).and_then(EntryEnd::node), Some((*from, *to))),
             LayoutKind::OpenWire { from, .. } => {
                 match owned.get(from).map(|value| &value.bound) {
                     Some(Bound::Line(loc, _)) => kept.push((item, loc.body.is_empty())),
@@ -1195,7 +1273,7 @@ fn prepare(
             // The name of a value that is not pasted can be that of a value of a body that the reader does not see (R-3): the entry comes
             // when a wire is left for it.
             let seen = bindings.read(name, &loc.body).and_then(|id| bindings.values.get(id)).is_some_and(|value| value.bound != Bound::Input);
-            if !from.node.is_label && !seen && !left.is_left(&from, &to, loc) {
+            if !from.node.is_label && !seen && !left.is_left(&from, &to) {
                 continue;
             }
         }

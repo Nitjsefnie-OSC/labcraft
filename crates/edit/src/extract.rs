@@ -273,10 +273,10 @@ fn rename_errors(
     };
     for kept in items {
         let start = name_of(kept.start);
-        // The line that gives the error can have its name.
+        // The line that gives the error can have its name, and the output that it gave has it: that output is `err` now.
         let end = |name: &mut Name| {
             if kept.node == Some(made.line) && *name == leaving.name {
-                *name = own;
+                *name = if kept.to_output { err } else { own };
             }
         };
         match &mut kept.item.kind {
