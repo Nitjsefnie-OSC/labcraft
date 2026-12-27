@@ -1259,6 +1259,9 @@ impl Ide {
         window_of(view, self.working())
     }
 
+    /// Before the app ends, once no frame comes any more: the documentation typed in a view `Type` is written, as when its tab closes.
+    pub fn before_exit(&mut self, _host: &dyn Host) {}
+
     /// Before each frame, from eframe's `raw_input_hook` (the desktop app, the web page, and the tests between frames):
     /// the commands the Craft runtime fired since the frame before (an entry of a menu, a row of the menu of a panel)
     /// are asked for, to run with the keys of the next frame; the runtime gets the window's commands and their states,

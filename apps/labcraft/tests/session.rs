@@ -145,6 +145,17 @@ fn a_function_no_longer_drawable_keeps_its_last_drawing() {
     assert!(fresh.snapshot().view.main.drawing.as_ref().unwrap().undrawn && !fresh.snapshot().view.main.kept);
 }
 
+/// The window closes right after it sent a command: the session runs it before its thread ends, and the text is on the disk.
+#[test]
+fn a_command_sent_as_the_window_closes_is_done() {
+    let folder = Folder::new(&[("main.lcf", ONE), ("Step.lct", "labcraft 1\n\ntype Step = struct { low: f64 }\n")]);
+    let handle = spawn(&folder.0, false, None);
+    drop(handle.send("type.set_doc", json!({ "file": "Step.lct", "doc": "A step." })));
+    drop(handle);
+    let written = std::fs::read_to_string(folder.0.join("Step.lct")).unwrap();
+    assert_eq!(written, "labcraft 1\n\n/// A step.\ntype Step = struct { low: f64 }\n");
+}
+
 /// Every example, library and program of the RFCs opened, each function shown in both views, each structure
 /// unfolded: no program file changed (scenario 6, point 6). On copies: the session keeps its journal in the folder it
 /// opens (architecture 12.5), which is no program file.
