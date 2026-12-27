@@ -461,6 +461,85 @@ fn a_copy_beside_many_wires_of_a_name_that_many_bodies_bind_is_linear() {
     assert_eq!(copy(&before, &["a"]).as_deref(), Ok(copied));
 }
 
+/// Structures in the order of a body (spec 5.2). From inside, a wire goes to each end of theirs: `v` and `n` to a `yield` of `m`, `t` to the
+/// `next` and `stop` to the `until` of `n`, `u` to the `last` of `p`, the label `#inc` to the `next` of `q`, `w` to the `collect` of `ys`.
+const STRUCTURES: &str = "    n = loop carry s = 0.0 {
+        stop = core.lt(s, 1.0)
+        t = core.add(s, 1.0)
+        next s = t
+        until stop
+    }
+    m = match ? {
+        true => {
+            v = core.abs(1.0)
+            yield v
+        }
+        false => yield n
+    }
+    p = for item in [1.0, 2.0] {
+        u = core.abs(item)
+        last u
+    }
+    q = loop carry r = m {
+        #inc: next r = core.add(r, 1.0)
+        until true
+    }
+    ys = for item in [1.0, 2.0] {
+        w = core.abs(item)
+        collect w
+    }
+";
+
+/// The `layout` of [`STRUCTURES`], whose corner is at (`x`, `y`). Two wires are in the frame of the structures, `m -> q.r`, to the start of a
+/// carry, and `n -> m.n`, to the edge of `m`, which `n` crosses. The others end at a structure from inside, so their points are in its frame,
+/// like the places of the nodes that it holds (spec 11).
+fn entries_of_structures(x: i64, y: i64) -> String {
+    let outer = |dx: i64, dy: i64| format!("({}, {})", x + dx, y + dy);
+    format!(
+        "layout {{
+    node m at {}
+    node n at {}
+    node p at {}
+    node q at {}
+    node stop at (16, 24)
+    node t at (16, 96)
+    node ys at {}
+    wire #inc -> q.r via (80, 48)
+    wire m -> q.r via {}
+    wire n -> m via (24, 56)
+    wire n -> m.n via {}
+    wire stop -> n via (80, 40)
+    wire t -> n.s via (80, 112)
+    wire u -> p via (80, 32)
+    wire v -> m via (80, 24)
+    wire w -> ys via (80, 40)
+}}
+",
+        outer(160, 0),
+        outer(0, 0),
+        outer(0, 160),
+        outer(320, 0),
+        outer(0, 320),
+        outer(280, 40),
+        outer(120, 80),
+    )
+}
+
+/// Spec 11: "a structure that moves moves what it holds, and its entries do not change". A copy counts the structures from their corner,
+/// (40, 80), and a paste puts that corner at (400, 200). Both leave the routes to the ends of the structures from inside as they are.
+#[test]
+fn a_copy_and_a_paste_keep_the_routes_to_the_ends_of_a_structure() {
+    let nodes = ["m", "n", "p", "q", "ys"];
+    let before = format!("use core\n\nfn f() -> () {{\n{STRUCTURES}}}\n\n{}", entries_of_structures(40, 80));
+    let copied = text(&format!("use core\n\nfn clipboard() -> () {{\n{STRUCTURES}}}\n\n{}", entries_of_structures(0, 0)));
+    assert_eq!(copy(&before, &nodes).as_deref(), Ok(copied.as_str()));
+    let pasted = format!(
+        "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n{STRUCTURES}    y = b\n}}\n\n{}",
+        entries_of_structures(400, 200)
+    );
+    gives(TWO, paste(&copied, 400, 200), &pasted);
+}
+
 #[test]
 fn a_line_of_a_loop_goes_with_its_loop() {
     // `next`, `collect` and `until` belong in a loop; a paste goes into the body of the function until step 5.
