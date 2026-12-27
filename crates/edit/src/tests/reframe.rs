@@ -1066,8 +1066,8 @@ fn a_value_moved_beside_a_place_that_reads_another_one_of_its_name_leaves_that_p
 }
 
 /// Spec 11 and R-3: the line `v`, which the node `w` takes out of its arm, is renamed inside, and the entries of `layout` that name that line
-/// follow: its place, the wire to the node `s`, and the wire into the structure `t` with the input that the line names there. The entry from
-/// the input `v` stays.
+/// follow: its place, the wire to the node `s`, the wire into the structure `t` with the input that the line names there, and an open wire. The
+/// entry from the input `v` stays, and the entries of a structure follow the name of its line.
 #[test]
 fn the_entries_of_a_value_renamed_inside_follow_it_and_those_of_the_input_of_its_name_stay() {
     let program = |arm: &str, output: &str, given: &str, w: &str, entries: &str| {
@@ -1113,6 +1113,20 @@ fn the_entries_of_a_value_renamed_inside_follow_it_and_those_of_the_input_of_its
                 w,
                 "    wire v -> z via (24, 160)\n    wire v2 -> t.v2 via (24, 40)\n",
             ),
+        ),
+        (
+            // The line `v` alone binds the name: the wire that `check` still calls open (`LC5025`) starts there.
+            "an open wire",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            v = core.abs(x)\n            s = core.add(v, 2)\n            w = core.add(v, 1)\n            yield s\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire v -> ? via (24, 40) at (100, 64)\n}\n".to_owned(),
+            reframe(&["w"], None, None),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y, v = match ok {\n        true => {\n            v2 = core.abs(x)\n            s = core.add(v2, 2)\n            yield (s, v2)\n        }\n        false => yield (x, ?)\n    }\n    w = core.add(v, 1)\n}\n\nlayout {\n    wire v2 -> ? via (24, 40) at (100, 64)\n}\n".to_owned(),
+        ),
+        (
+            // The value leaves as a carry, whose output goes before that of a `last` (spec 6.2) and names the line.
+            "a loop whose line takes another name",
+            "use core\n\nfn h(k: f64, x: f64) -> (y: f64, z: f64) {\n    n = loop {\n        b = core.add(k, 2)\n        last b\n        until true\n    }\n    v = core.abs(x)\n    y = core.add(v, 1)\n    z = core.abs(n)\n}\n\nlayout {\n    frame n size (320, 200)\n    node n at (40, 80)\n    wire k -> n.k via (24, 40)\n    wire n -> z.x via (24, 160)\n}\n".to_owned(),
+            with_through(reframe(&["v"], Some("n"), None), &[("v", Through::All(Passage::Carry))]),
+            "use core\n\nfn h(k: f64, x: f64) -> (y: f64, z: f64) {\n    v, n = loop carry v2_2 = ? {\n        b = core.add(k, 2)\n        v2 = core.abs(x)\n        next v2_2 = v2\n        last b\n        until true\n    }\n    y = core.add(v, 1)\n    z = core.abs(n)\n}\n\nlayout {\n    frame v size (320, 200)\n    node v at (40, 80)\n    wire k -> v.k via (24, 40)\n    wire n -> z.x via (24, 160)\n}\n".to_owned(),
         ),
     ]);
 }
