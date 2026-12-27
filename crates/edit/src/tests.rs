@@ -2434,6 +2434,25 @@ fn an_open_branch_ignores_the_wires_of_another_body() {
     assert_eq!(edited.texts.get(FILE).map(String::as_str), Some(after.as_str()));
 }
 
+/// A junction lies on a wire of its own value (commands.md 9.1, "a wire of its value"). Here `go` is an input and an output: `y` reads the
+/// input, and the line `go = …` gives the output (spec R-2), two values of one name. The wire into the output comes from its node at
+/// (100, 120) and only crosses the wire of the input, at (140, 40). That point is no junction, so it stays when the other wire runs 16
+/// lower.
+#[test]
+fn a_point_on_a_wire_of_another_value_of_the_same_name_stays() {
+    let program = |placed: &str| {
+        format!(
+            "use core\n\nfn f(go: f64) -> (go: f64, y: f64) {{\n    go = core.abs(1.0)\n    y = core.abs(go)\n}}\n\nlayout {{\n{placed}    \
+             wire go -> go via (140, 40) (140, 16)\n}}\n"
+        )
+    };
+    let wires =
+        |height: i64| vec![drawn("go -> y.x", &[(0, height), (200, height)]), drawn("go -> go", &[(100, 120), (140, 120), (140, 16), (300, 16)])];
+    let judge = Drawn { by_text: vec![("node y at (200, 56)", wires(56)), ("fn f", wires(40))] };
+    let edited = run_judged(&judge, &program(""), placing("y", 200, 56)).unwrap_or_else(|error| panic!("{error:?}"));
+    assert_eq!(edited.texts.get(FILE), Some(&text(&program("    node y at (200, 56)\n"))));
+}
+
 /// A branch that the command routes is as the command leaves it.
 #[test]
 fn a_branch_routed_is_as_the_command_leaves_it() {
