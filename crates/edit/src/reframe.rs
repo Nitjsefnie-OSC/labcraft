@@ -71,6 +71,8 @@ struct Moved {
     held: HashSet<Key>,
     /// Those that a name reads, by that name.
     named: HashMap<Name, Key>,
+    /// The outputs of the function that they give (R-2).
+    outputs: HashSet<Name>,
     /// Their labels and the names of their lines, each with whether it is a label.
     names: HashSet<(bool, Name)>,
 }
@@ -175,6 +177,7 @@ pub(crate) fn reframe(
         ids,
         held: held.iter().map(|(found, _)| *found).collect(),
         named: held.iter().filter(|(found, name)| before.read(*name, &frame) == Some(*found)).map(|(found, name)| (*name, *found)).collect(),
+        outputs: held.iter().filter(|(found, _)| to_output.contains(found)).map(|(_, name)| *name).collect(),
         names: lines().flat_map(names_of_line).collect(),
     };
     let entries = entries_named(edit, judge, &function, &before, &moved);
@@ -332,14 +335,23 @@ pub(crate) fn reframe(
     }
 
     // The entries of `layout`, by the names of now.
+    let mut asked: HashSet<Id> = HashSet::new();
     if let Some(mut layout) = layout {
+        let line = |node: &Id| places.get(node).and_then(|loc| scope::statement(&function, loc));
+        let structures: HashSet<(bool, Name)> = around.iter().filter_map(line).flat_map(names_of_line).collect();
         for (item, entry) in &mut kept {
-            let line = entry.node.and_then(|node| scope::statement(&function, places.get(&node)?));
-            entry.rename(&mut item.kind, line.and_then(scope::line_name), &levels_of);
+            entry.rename(&mut item.kind, entry.node.as_ref().and_then(line).and_then(scope::line_name), &levels_of);
+            if let LayoutKind::Wire { to, .. } = &item.kind
+                && entry.designates
+                && structures.contains(&(to.node.is_label, to.node.name))
+            {
+                asked.insert(item.id);
+            }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
         edit.file.layout = Some(layout);
     }
+    forget_lost(edit, judge, &asked)?;
 
     // The places: the first node on the grid of its new frame at `at`, the others as far as they were from it.
     let mut labelled = Labelled::default();
@@ -694,6 +706,8 @@ struct Entry {
     start: Option<Key>,
     /// The value whose name is that of the input, where a wire enters a structure (spec 11).
     input: Option<Key>,
+    /// Whether the entry designates one wire to a node.
+    designates: bool,
 }
 
 impl Entry {
@@ -725,7 +739,16 @@ fn entries_named(edit: &Edit, judge: &dyn Judge, function: &Function, values: &V
     let nodes_of = entry_index(function, &index(function));
     let owners = crate::open::owners(edit, function);
     let outputs = OutputWires::of(edit, judge, function, items);
-    let mut routes = Routes { function, values, moved, nodes_of: &nodes_of, outputs: &outputs, namesakes: HashMap::new(), on: HashMap::new() };
+    let mut routes = Routes {
+        function,
+        values,
+        moved,
+        nodes_of: &nodes_of,
+        outputs: &outputs,
+        namesakes: HashMap::new(),
+        on: HashMap::new(),
+        made: HashSet::new(),
+    };
     if items.iter().any(|item| matches!(item.kind, LayoutKind::Wire { .. })) {
         routes.find_wires();
     }
@@ -755,15 +778,24 @@ struct Routes<'a, 'o, 'e> {
     namesakes: HashMap<(bool, Name), Namesakes<'o, 'e, 'a>>,
     /// The value that has each name on each wire: a line `x = y` puts two names on one wire (spec 5.1).
     on: HashMap<(Name, usize), Key>,
+    /// The wires that the nodes moved make. A line that only gives a new name makes none.
+    made: HashSet<usize>,
 }
 
 impl Routes<'_, '_, '_> {
-    /// Fills `on`.
+    /// Fills `on` and `made`.
     fn find_wires(&mut self) {
         for value in &self.values.bindings.values {
             // Under the name of an input, this is the input: the output of that name is read by no name (R-2).
             let found = self.values.read(value.name, &value.seen_in).zip(self.outputs.wire_read(value.name, &value.seen_in));
-            self.on.extend(found.map(|(found, wire)| ((value.name, wire), found)));
+            let Some((found, wire)) = found else { continue };
+            self.on.insert((value.name, wire), found);
+            if self.moved.held.contains(&found)
+                && let Bound::Line(loc, _) = &value.bound
+                && scope::statement(self.function, loc).is_some_and(|line| !scope::only_names(line, &HashSet::new()))
+            {
+                self.made.insert(wire);
+            }
         }
     }
 
@@ -776,30 +808,43 @@ impl Routes<'_, '_, '_> {
         let told = namesakes.end(from, to);
         let found = namesakes.designated(from, to);
         let node = if let [one] = nodes { Some(one) } else { told };
-        let fate = fate_of(moved.has_start(start), moved.names.contains(&end), true);
         let line = |node: &Loc| scope::statement(self.function, node);
         let Some(found) = found else {
             // Past the budget of [`Namesakes`], the names decide.
             let by_name = || moved.named.get(&start.name).copied().or_else(|| values.read(start.name, &node?.body));
             let value = if start.is_label { None } else { by_name() };
-            return Entry { fate, node: node.and_then(line).map(|line| line.id), start: value, input: None };
+            let fate = fate_of(moved.has_start(start), moved.names.contains(&end), true);
+            return Entry { fate, node: node.and_then(line).map(|line| line.id), start: value, ..Entry::default() };
         };
         let to_output = outputs.takes_by_name(from, to).unwrap_or_else(|| node.is_none_or(|node| outputs.takes(from, to, Some(node))));
         let node = node.filter(|_| !to_output);
         let line = node.and_then(line);
         let body = node.map_or(&[][..], |node| node.body.as_slice());
-        // The value that has the name `name` on the wire of the entry. The body of the node can see another value of that name: the wire can
-        // end at a structure from inside, or have that name in another body.
-        let on_the_wire = |name: Name| match found.wire.filter(|wire| !to_output && outputs.wire_read(name, body) != Some(*wire)) {
-            Some(wire) => self.on.get(&(name, wire)).copied(),
-            None => values.read(name, body),
+        // The value that has the name `name` on the wire of the entry, and that wire. The body of the node can see another value of that name:
+        // the wire can end at a structure from inside, or have that name in another body.
+        let on_the_wire = |name: Name| {
+            let read = outputs.wire_read(name, body);
+            match found.wire.filter(|wire| !to_output && read != Some(*wire)) {
+                Some(wire) => (self.on.get(&(name, wire)).copied(), Some(wire)),
+                None => (values.read(name, body), read),
+            }
         };
+        let (value, wire) = if start.is_label { (None, None) } else { on_the_wire(start.name) };
+        let (held, made) = if start.is_label {
+            let moves = moved.has_start(start);
+            (moves, moves)
+        } else {
+            (value.is_some_and(|value| moved.held.contains(&value)), wire.is_some_and(|wire| self.made.contains(&wire)))
+        };
+        // The end at an output of the function moves with the line that gives the output, and is none of the nodes.
+        let ends = if to_output { moved.outputs.contains(&to.node.name) } else { line.is_some_and(|line| moved.ids.contains(&line.id)) };
         let input = to.terminal.and_then(Terminal::name).filter(|name| line.is_some_and(|line| enters_by_its_name(line, *name)));
         Entry {
-            fate,
+            fate: fate_of(held || made, ends, held && made && !to_output),
             node: line.map(|line| line.id),
-            start: if start.is_label { None } else { on_the_wire(start.name) },
-            input: input.and_then(on_the_wire),
+            start: value,
+            input: input.and_then(|name| on_the_wire(name).0),
+            designates: found.count == 1 && line.is_some(),
         }
     }
 }
@@ -812,6 +857,37 @@ fn fate_of(starts: bool, ends: bool, between: bool) -> Fate {
         (true, true) if between => Fate::Shifts,
         _ => Fate::Goes,
     }
+}
+
+/// Takes out of `layout` those of the entries `asked`, which each designated one wire before the move, that designate none now: a value enters
+/// a structure no more when the last node that reads the value inside leaves the structure. An entry that several nodes of one name take now
+/// goes too: [`crate::keep`] settles an entry by its input only where one node has the name.
+fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &HashSet<Id>) -> Result<(), EditError> {
+    if asked.is_empty() {
+        return Ok(());
+    }
+    let lost: HashSet<Id> = {
+        let function = edit.body_function()?;
+        let nodes_of = entry_index(function, &index(function));
+        let items = edit.file.layout.as_ref().map(|layout| layout.items.as_slice()).unwrap_or_default();
+        let outputs = OutputWires::of(edit, judge, function, items);
+        let mut namesakes: HashMap<(bool, Name), Namesakes> = HashMap::new();
+        let mut lost = HashSet::new();
+        for item in items.iter().filter(|item| asked.contains(&item.id)) {
+            let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
+            let end = (to.node.is_label, to.node.name);
+            let nodes = nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
+            let found = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes)).designated(from, to);
+            if found.is_some_and(|found| found.count == 0 || (found.count > 1 && nodes.len() > 1)) {
+                lost.insert(item.id);
+            }
+        }
+        lost
+    };
+    if let Some(layout) = &mut edit.file.layout {
+        layout.items.retain(|item| !lost.contains(&item.id));
+    }
+    Ok(())
 }
 
 /// The label of a line and its name, each with whether it is the label: what an entry of `layout` can call the line.
