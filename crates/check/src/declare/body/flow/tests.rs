@@ -1215,6 +1215,95 @@ fn f(x: f64) -> (a: bool) {{
     assert!(!judged_events("", "a: bool", "a = events {\n    timeout 1.0 => yield true\n}").is_empty());
 }
 
+/// The input `a` of `judged_panel`, hidden by a line of the body of a loop that waits on its element.
+const HIDDEN_BY_A_LINE: &str =
+    "y = for x in [1.0, 2.0] {\n    a = core.abs(x)\n    w = events {\n        a(v) => yield v\n    }\n    z = core.add(w, a)\n    last z\n}";
+
+#[test]
+fn the_element_of_an_input_is_no_source_whatever_hides_its_name() {
+    // R-23: the source is the element "even if a value has the same name", so what a body binds (R-3) changes no answer.
+    let of_input = "    control a: numeric";
+    let rows = [
+        ("hidden by a line of a loop", "y: f64", HIDDEN_BY_A_LINE, of_input, "LC4011"),
+        (
+            "hidden by a carry",
+            "y: f64",
+            "y = loop carry a = 0.0 {\n    w = events {\n        a(v) => yield v\n    }\n    next a = w\n    until true\n}",
+            of_input,
+            "LC4011",
+        ),
+        (
+            "hidden by the variable of a `for`",
+            "y: f64",
+            "y = for a in [1.0, 2.0] {\n    w = events {\n        a(v) => yield v\n    }\n    last w\n}",
+            of_input,
+            "LC4011",
+        ),
+        (
+            "hidden by a line of an arm",
+            "y: f64",
+            "high = core.gt(a, 0.0)\ny = match high {\n    true => {\n        a = 2.0\n        w = events {\n            a(v) => yield v\n        }\n        z = core.add(w, a)\n        yield z\n    }\n    false => yield 0.0\n}",
+            of_input,
+            "LC4011",
+        ),
+        // The second `events` is in a loop of its own, so there is no `LC4009` (6.5).
+        (
+            "hidden by the binding of a pattern",
+            "y: f64",
+            "y = events {\n    stop(a) => {\n        w = loop {\n            b = events {\n                a(v) => yield v\n            }\n            last b\n            until true\n        }\n        yield w\n    }\n}",
+            "    control a: numeric\n    control stop: button",
+            "LC4011",
+        ),
+        ("not hidden", "y: f64", "y = events {\n    a(v) => yield v\n}", of_input, "LC4011"),
+        (
+            "the element of an output, hidden",
+            "y: f64",
+            "y = for x in [1.0, 2.0] {\n    y = core.abs(x)\n    w = events {\n        y(v) => yield v\n    }\n    z = core.add(w, y)\n    last z\n}",
+            "    indicator y: numeric",
+            "LC4011",
+        ),
+        (
+            "the element of an input and an output of one name, hidden",
+            "a: f64",
+            "a = for x in [1.0, 2.0] {\n    a = core.abs(x)\n    w = events {\n        a(v) => yield v\n    }\n    z = core.add(w, a)\n    last z\n}",
+            of_input,
+            "LC4011",
+        ),
+        // Neither an input nor an output: R-1 refuses the value, and the arm is right.
+        (
+            "an element that exists only live",
+            "y: f64",
+            "y = for x in [1.0, 2.0] {\n    level = core.abs(x)\n    w = events {\n        level(v) => yield v\n    }\n    z = core.add(w, level)\n    last z\n}",
+            "    control level: numeric(default: 0.0)",
+            "LC2014",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (case, outputs, body, panel, expected) in rows {
+        let found = judged_panel(outputs, body, panel);
+        if found != [expected] {
+            wrong.push(format!("{case}: {found:?}, not [{expected:?}]"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn an_arm_on_the_element_of_a_hidden_input_is_said_on_the_arm() {
+    // `a(v) => yield v` on line 12, after `labcraft 1`, a blank line, `USES`, a blank line, `fn` and three lines of the body.
+    let text = format!("{USES}\nfn f(a: f64 = 1.0) -> (y: f64) {{\n{HIDDEN_BY_A_LINE}\n}}\n\npanel {{\n    control a: numeric\n}}");
+    let found = diagnostics(&[("f.lcf", text.as_str())]);
+    let said: Vec<_> = found
+        .iter()
+        .map(|diagnostic| {
+            let span = diagnostic.span.map(|span| (span.start.line, span.start.column, span.end.line, span.end.column));
+            (diagnostic.message.as_str(), span)
+        })
+        .collect();
+    let message = "`a` cannot be the source of an arm: it is the element of an input, read once as the call starts (6.5, R-23)";
+    assert_eq!(said, [(message, Some((12, 9, 12, 24)))]);
+}
+
 #[test]
 fn a_read_and_an_arm_on_one_button_see_one_press_twice() {
     // Spec 6.5, 10: a `ui.get` of a button that an arm names (`LC4105`); a `held` button is not taken by a read.
