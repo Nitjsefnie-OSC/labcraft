@@ -1026,6 +1026,14 @@ fn find_wire(edit: &Edit, judge: &dyn Judge, function: &Function, wire: &str, ar
         Reader::Slot(_, slot) if by_place => bound_place(&statement, *slot),
         _ => None,
     };
+    // Whether `part` is the place of the only bound of the range that the value gives. A refusal of that place gives the name of the wire.
+    let of_a_bound = match &part {
+        Part::Variadic(param, index) => {
+            let mut given = found.iter().filter(|(_, named)| named == param);
+            matches!((given.next(), given.next()), (Some((Reader::Slot(_, slot), _)), None) if bound_place(&statement, *slot) == Some(*index))
+        }
+        _ => false,
+    };
     let is_selector = |reader: &Reader| matches!(reader, Reader::Slot(_, Slot::Selector));
     let chosen: Vec<(Reader, String)> = match &part {
         // A `yield` whose name is the selector's too is named with its arm (9.2): the name alone is the selector.
@@ -1062,6 +1070,11 @@ fn find_wire(edit: &Edit, judge: &dyn Judge, function: &Function, wire: &str, ar
         }
     };
     match chosen.as_slice() {
+        [] if of_a_bound => {
+            let named = to.rsplit_once('.').map_or(to.as_str(), |(range, _)| range);
+            let why = format!("no wire is named `{wire}`: the wire of a bound of a range is named by the range, `{from} -> {named}`");
+            Err(EditError::new("edit.unknown", why).of("wire"))
+        }
         [] => Err(no_wire()),
         [(reader, input)] => Ok(Found::Reader { name, label, reader: reader.clone(), input: input.clone(), node: statement_node(&statement) }),
         // The `yield` of several arms: named by `arm` (9.2).
