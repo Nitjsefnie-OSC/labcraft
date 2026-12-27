@@ -728,7 +728,8 @@ struct Entry {
     /// Whether the entry designates one wire to a node, with `inputs` known.
     designates: bool,
     /// Those by which an entry can name its wire ([`Namesakes::inputs`]), each with the value that has its name, when the move can bring the entry
-    /// another wire. None for an entry that names an input other than the edge of a structure.
+    /// another wire. None for an entry that names an input other than the edge of a structure. At an edge, without a name that no value
+    /// has on the wire.
     inputs: Vec<(EntryInput, Option<Key>)>,
 }
 
@@ -892,13 +893,15 @@ impl Routes<'_, '_, '_> {
             EntryInput::Value(name) => on_the_wire(name).0,
             EntryInput::Written(_) | EntryInput::Unwritten(_) => None,
         };
+        // The name of an output that is an input too is read by no place (R-2): at an edge, it would name the input.
+        let tells = |(input, value): &(EntryInput, Option<Key>)| value.is_some() || !matches!(input, EntryInput::Value(_));
         Entry {
             fate: fate_of(held || made, ends, held && made && !to_output),
             node: line.map(|line| line.id),
             start: value,
             input: by_name.and_then(|name| on_the_wire(name).0),
             designates: found.count == 1 && line.is_some() && inputs.is_some(),
-            inputs: inputs.unwrap_or_default().into_iter().map(|input| (input, value_of(input))).collect(),
+            inputs: inputs.unwrap_or_default().into_iter().map(|input| (input, value_of(input))).filter(tells).collect(),
         }
     }
 }
