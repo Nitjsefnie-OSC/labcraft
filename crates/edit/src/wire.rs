@@ -863,7 +863,7 @@ pub(crate) fn disconnect(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Op
             forget_wire(edit, judge, from, holder, Some(&carry));
         }
     };
-    match find_in_arm(edit, judge, &function, wire, arm)? {
+    match find_to_change(edit, judge, &function, wire, arm)? {
         // `next x = v`: the line goes, and the carry has no `next` until it is wired (commands.md 6.7).
         Found::NextLine(loc) => {
             let carry = scope::statement(&function, &loc).and_then(|statement| match &statement.kind {
@@ -962,8 +962,20 @@ pub(crate) fn arm_written(edit: &Edit, function: &Function, wire: &str, arm: &st
     crate::frame::arm_names(edit, arms).get(index).cloned()
 }
 
-/// [`find`], with the arm of a `yield` (`arm`).
+/// [`find`], with the arm of a `yield` (`arm`). The wire of a bound of a range has the name that the drawing and `layout` give it, by the range
+/// alone, `b -> y.i` (spec 11).
 pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, wire: &str, arm: Option<&str>) -> Result<Found, EditError> {
+    find_wire(edit, judge, function, wire, arm, false)
+}
+
+/// [`find_in_arm`], for a command that changes the wire: the place of a bound of a range names its wire too, `b -> y.i.1`, as `wire.connect` names
+/// that bound (9.2).
+pub(crate) fn find_to_change(edit: &Edit, judge: &dyn Judge, function: &Function, wire: &str, arm: Option<&str>) -> Result<Found, EditError> {
+    find_wire(edit, judge, function, wire, arm, true)
+}
+
+/// What [`find_in_arm`] finds, or [`find_to_change`] when `by_place`.
+fn find_wire(edit: &Edit, judge: &dyn Judge, function: &Function, wire: &str, arm: Option<&str>, by_place: bool) -> Result<Found, EditError> {
     let (from, to) = split_wire(wire)?;
     let end_name = InputName::parse(&to, "wire")?;
     // An arm names an arm of the structure that the wire reaches, else no wire is named so.
@@ -1010,11 +1022,9 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
             found.push((Reader::After(loc.clone()), "after".to_owned()));
         }
     }
-    // A place names a bound of a range only where a wire or a constant goes in. The wire of a bound is named by the range, as its entry of
-    // `layout`, when the value gives that bound alone.
-    let of_a_bound = match &part {
-        Part::Variadic(param, _) => is_range(edit, &statement, param) && found.iter().filter(|(_, named)| named == param).count() == 1,
-        _ => false,
+    let bound_of = |reader: &Reader| match reader {
+        Reader::Slot(_, slot) if by_place => bound_place(&statement, *slot),
+        _ => None,
     };
     let is_selector = |reader: &Reader| matches!(reader, Reader::Slot(_, Slot::Selector));
     let chosen: Vec<(Reader, String)> = match &part {
@@ -1027,7 +1037,10 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
             .into_iter()
             .filter(|(reader, named)| *named == index.to_string() || (*index == 0 && matches!(reader, Reader::Slot(_, Slot::Selector))))
             .collect(),
-        Part::Variadic(param, index) => found.into_iter().filter(|(_, named)| *named == format!("{param}.{index}")).collect(),
+        Part::Variadic(param, index) => found
+            .into_iter()
+            .filter(|(reader, named)| *named == format!("{param}.{index}") || (named == param && bound_of(reader) == Some(*index)))
+            .collect(),
         Part::Next(_) => return Err(step_five("wire", "the `next` of a loop")),
         // The notifier of an arm, `h.source.quit` (9.2): the wire carries the notifier itself, which the frame of the
         // `events` sees; an element of the panel enters by no wire.
@@ -1049,11 +1062,6 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
         }
     };
     match chosen.as_slice() {
-        [] if of_a_bound => {
-            let named = to.rsplit_once('.').map_or(to.as_str(), |(range, _)| range);
-            let why = format!("no wire is named `{wire}`: the wire of a bound of a range is named by the range, `{from} -> {named}`");
-            Err(EditError::new("edit.unknown", why).of("wire"))
-        }
         [] => Err(no_wire()),
         [(reader, input)] => Ok(Found::Reader { name, label, reader: reader.clone(), input: input.clone(), node: statement_node(&statement) }),
         // The `yield` of several arms: named by `arm` (9.2).
@@ -1076,9 +1084,15 @@ pub(crate) fn find_in_arm(edit: &Edit, judge: &dyn Judge, function: &Function, w
             .of("arm")
             .expecting(named))
         }
-        several => Err(EditError::new("edit.ambiguous", format!("`{from}` reaches `{}` by several inputs: name the input", node_name.shown()))
-            .of("wire")
-            .expecting(several.iter().map(|(_, input)| format!("{from} -> {}.{input}", node_name.shown())).collect())),
+        several => {
+            let named = |(reader, input): &(Reader, String)| {
+                let place = bound_of(reader).map(|place| format!(".{place}")).unwrap_or_default();
+                format!("{from} -> {}.{input}{place}", node_name.shown())
+            };
+            Err(EditError::new("edit.ambiguous", format!("`{from}` reaches `{}` by several inputs: name the input", node_name.shown()))
+                .of("wire")
+                .expecting(several.iter().map(named).collect()))
+        }
     }
 }
 
@@ -1294,12 +1308,17 @@ fn clause_name(edit: &Edit, clause: &labcraft_graph::Clause) -> String {
     }
 }
 
-/// Whether `clause` names a range that the `for` of `statement` walks.
-fn is_range(edit: &Edit, statement: &Statement, clause: &str) -> bool {
-    let StatementKind::Binding { value: Rhs::For(each), .. } = &statement.kind else { return false };
-    each.clauses
-        .iter()
-        .any(|found| matches!(&found.kind, labcraft_graph::ClauseKind::In(walked) if walked.end.is_some()) && clause_name(edit, found) == clause)
+/// The place by which a command names the bound of a range that `slot` of `statement` holds (9.2), 0 for the start and 1 for the end; none for a
+/// slot that holds no bound.
+pub(crate) fn bound_place(statement: &Statement, slot: Slot) -> Option<usize> {
+    let (index, place) = match slot {
+        Slot::Source(index) => (index, 0),
+        Slot::End(index) => (index, 1),
+        _ => return None,
+    };
+    let StatementKind::Binding { value: Rhs::For(each), .. } = &statement.kind else { return None };
+    let clause = each.clauses.get(index)?;
+    matches!(&clause.kind, labcraft_graph::ClauseKind::In(walked) if walked.end.is_some()).then_some(place)
 }
 
 fn is_output(edit: &Edit, function: &Function, name: &str) -> bool {
@@ -1706,14 +1725,13 @@ pub(crate) fn resolve_end(
                 (labcraft_graph::ClauseKind::Carry(_), None) => Slot::Init(index),
                 (labcraft_graph::ClauseKind::In(_), None) => Slot::Source(index),
                 // The bounds of a range, by their places (9.2).
-                (labcraft_graph::ClauseKind::In(clause), Some(place)) if clause.end.is_some() => match place {
-                    0 => Slot::Source(index),
-                    1 => Slot::End(index),
-                    _ => {
+                (labcraft_graph::ClauseKind::In(clause), Some(place)) if clause.end.is_some() => [Slot::Source(index), Slot::End(index)]
+                    .into_iter()
+                    .find(|slot| bound_place(statement, *slot) == Some(place))
+                    .ok_or_else(|| {
                         let bounds = (0..2).map(|place| format!("{}.{input}.{place}", node_name.shown())).collect();
-                        return Err(unknown("of that place: a range has a start, at 0, and an end, at 1", bounds));
-                    }
-                },
+                        unknown("of that place: a range has a start, at 0, and an end, at 1", bounds)
+                    })?,
                 (_, Some(_)) => return Err(unknown("of that place: in a `for`, only the bounds of a range have one", Vec::new())),
             };
             Ok(End::Slot(loc.clone(), slot))
