@@ -2286,11 +2286,11 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   goes gave a wire that name; in a copy, it also picks the entries that the text written is asked about. One list of what
   the nodes read from outside gives the holes of a copy and the inputs of `function.extract`, which shares `clip` with the
   copy. The text written is asked whether a wire is left for an entry (`Namesakes::designated`): by a copy and a paste, for
-  an entry whose value is not one that they bind where its reader sees the name; by `node.reframe`, for an entry that ends
-  at a structure around the frame that the nodes leave or the one that takes them, since the value can enter that structure
-  no more; and by `function.extract`, for each `wire` entry, since the new function has other outputs, and errors with other
-  names. The reads of a wire are paid from the budget for each of its names, before they are walked, and past the budget the
-  entry stays.
+  an entry whose value is not one that they bind where its reader sees the name; by `node.reframe`, for an entry whose end
+  has the name of a structure around the frame that the nodes leave or the one that takes them, with the node where the
+  entry ends now (`Namesakes::end`), since a value can enter that structure no more, or only now; and by `function.extract`,
+  for each `wire` entry, since the new function has other outputs, and errors with other names. The reads of a wire are paid
+  from the budget for each of its names, before they are walked, and past the budget the entry stays.
 - **Structures.** In `edit`, `frame.rs` turns `inside` and `arm` into the body that they name (an arm by its
   patterns, spaces aside), for `node.add`, `constant.add`, `fragment.paste` and `layout.arrange`; `surround.rs` makes
   `structure.surround`: its head is read from its text (`_ = match ok { … }`), so that what the grammar reads is what it
