@@ -163,24 +163,19 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
             (structures, exits) = (way.structures, way.exits.as_slice());
         }
         let leaves = structures > 0;
+        let crossing = moves(source) != moves(target);
+        // Another value of that name, in a body between the source and the reader, hides the source from the reader (R-3).
+        let hiding = named.and_then(|named| spot_of_source(named, read.name)).filter(|named| !leaves && named.body != source.body);
+        if hiding.is_some_and(moves) {
+            return refused(
+                "wire.out_of_scope",
+                format!("in that frame, the node moved would hide `{}` from what reads it: rename one of them first", read.name),
+            );
+        }
+        if hiding.is_some() && crossing && !read.order {
+            return refused("wire.out_of_scope", format!("`{}` cannot be seen from there: a value of the same name hides it (R-3)", read.name));
+        }
         if let Reader::Port(reader) = read.reader {
-            let crossing = moves(source) != moves(target);
-            // Another value of that name, in a body between the source and the reader, hides the source from the reader (R-3).
-            let hiding = named.and_then(|named| spot_of_source(named, read.name)).filter(|named| !leaves && named.body != source.body);
-            if let Some(hiding) = hiding {
-                if moves(hiding) {
-                    return refused(
-                        "wire.out_of_scope",
-                        format!("in that frame, the node moved would hide `{}` from what reads it: rename one of them first", read.name),
-                    );
-                }
-                if crossing && !read.order {
-                    return refused(
-                        "wire.out_of_scope",
-                        format!("`{}` cannot be seen from there: a value of the same name hides it (R-3)", read.name),
-                    );
-                }
-            }
             if crossing && leaves && read.order {
                 // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter.
                 order_crosses = true;

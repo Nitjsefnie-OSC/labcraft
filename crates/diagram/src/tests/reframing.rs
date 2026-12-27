@@ -903,6 +903,43 @@ fn an_order_wire_counts_in_a_cycle_as_a_value_does() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Spec R-3: a line reads the nearest value of its name, as a node does. A node moved between the line and that value, in the frame of the line or in
+/// one around the line, would hide the value; so would a value that stands between the line and the new place of the node that the line reads.
+#[test]
+fn a_node_does_not_go_where_a_line_would_read_another_value() {
+    // The node `k` of the arm `true`, and what the arm `false` holds.
+    let beside = |arm: &str| {
+        format!(
+            "    y = match on {{\n        true => {{\n            k = core.neg(x)\n            yield x\n        }}\n        false => {{\n{arm}        }}\n    }}\n"
+        )
+    };
+    let past = |carry: &str| {
+        format!(
+            "    y = loop carry {carry} = 0.0 {{\n        v = match on {{\n            true => {{\n                w = core.neg(x)\n                t = for i in 0..3 {{\n                    m = w\n                    last m\n                }}\n                yield t\n            }}\n            false => yield {carry}\n        }}\n        next {carry} = v\n        until true\n    }}\n"
+        )
+    };
+    let in_a_loop = "            w = for i in 0..3 {\n                m = k\n                last m\n            }\n            yield w\n";
+    let rows = [
+        ("(x: f64, on: bool, k: f64) -> (y: f64)", beside("            m = k\n            yield m\n"), "k", "y false", "wire.out_of_scope"),
+        ("(x: f64, on: bool, k: f64) -> (y: f64)", beside(in_a_loop), "k", "y false", "wire.out_of_scope"),
+        ("(x: f64, on: bool, k: f64) -> (y: f64)", beside(in_a_loop), "k", "w ", "wire.out_of_scope"),
+        ("(x: f64, on: bool, k: Limits) -> (y: f64)", beside("            m = k.low\n            yield m\n"), "k", "y false", "wire.out_of_scope"),
+        // The line of the arm reads `x`, and nothing reads the input `k`.
+        ("(x: f64, on: bool, k: f64) -> (y: f64)", beside("            m = x\n            yield m\n"), "k", "y false", "takes"),
+        // `w` goes out to the body of the function, past the loop `y`, whose carry `w` would hide it from the line `m`. A carry `c` hides nothing.
+        ("(x: f64, on: bool) -> (y: f64)", past("w"), "w", "", "wire.out_of_scope"),
+        ("(x: f64, on: bool) -> (y: f64)", past("c"), "w", "", "takes"),
+    ];
+    let mut wrong = Vec::new();
+    for (signature, lines, nodes, into, expected) in &rows {
+        let said = dragged(signature, lines, nodes, into);
+        if said != *expected {
+            wrong.push(format!("{lines}`{nodes}` into `{into}`: {said}, not {expected}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// `a` goes into the arm of `y`. 20,000 lines name `a`, `q` reads each of these names, and a chain of 20,000 names goes from `q` to `c`: `y` reads
 /// `c`, which closes a cycle at the far end of the chain, or `x`. A search for each line that names `a` would walk the whole chain each time. No
 /// bound on the cost is asserted. The lines and the inputs are put into the drawing by hand, so that `check` and the layout do not take the time.
