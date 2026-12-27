@@ -1800,6 +1800,43 @@ fn a_node_that_goes_takes_only_the_entry_that_names_its_input() {
     assert_eq!(edited.texts.get(FILE), Some(&text(&called)));
 }
 
+/// Commands.md 9.6 and spec 11: `wire y -> y` goes from the node `y` to the output that it gives, and `wire m -> y` beside `y = m` to that output
+/// too. The line that gives the output surrounded, that wire crosses the edge, and the route goes. The route between `m` and an array, a node
+/// in the structure (spec 5.1), stays with both, and names the array by its name there.
+#[test]
+fn the_route_to_an_output_goes_when_the_line_that_gives_it_is_surrounded() {
+    let program = |y: &str, lines: &str, entries: &str| {
+        let layout = if entries.is_empty() { String::new() } else { format!("\nlayout {{\n{entries}}}\n") };
+        format!("use core\n\nfn f(x: f64) -> (y: {y}) {{\n    m = core.add(x, 1)\n{lines}}}\n{layout}")
+    };
+    gives_with(
+        &typed(&[]),
+        &program("f64", "    y = core.abs(m)\n", "    wire m -> y via (120, 40)\n    wire y -> y via (300, 40)\n"),
+        with_selector(surround(StructureKind::Match, &["y"]), "?"),
+        &program("f64", "    y = match ? {\n        _ => {\n            abs = core.abs(m)\n            yield abs\n        }\n    }\n", ""),
+    );
+    for (y, line, entry, nodes, kept) in [
+        ("f64", "    y = m\n", "    wire m -> y via (120, 40)\n", &["m", "y"][..], 0),
+        ("f64", "    y = m\n", "    wire m -> y via (120, 40)\n", &["y"], 0),
+        // A node of a loop has the name of the output.
+        (
+            "f64",
+            "    n = for i in [1.0] {\n        y = core.abs(i)\n        collect y\n    }\n    y = m\n",
+            "    wire m -> y via (120, 40)\n",
+            &["@11"],
+            0,
+        ),
+        ("[f64]", "    y = [m, 1.0]\n", "    wire m -> y.0 via (120, 40)\n", &["m", "y"], 1),
+    ] {
+        let edited = run_with(&typed(&[]), &program(y, line, entry), with_selector(surround(StructureKind::Match, nodes), "?"));
+        let edited = edited.unwrap_or_else(|error| panic!("{error:?}"));
+        let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
+        let routes: Vec<&str> = after.lines().filter(|line| line.starts_with("    wire ")).collect();
+        let is_right = |route: &&str| route.starts_with("    wire m -> ") && route.ends_with(".0 via (120, 40)") && !route.contains("-> y.0");
+        assert!(routes.len() == kept && routes.iter().all(is_right), "{after}");
+    }
+}
+
 /// The judge of the table, which records each callee that it is asked about.
 struct Asked(RefCell<Vec<String>>);
 

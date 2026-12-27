@@ -476,7 +476,7 @@ impl<'e> OutputWires<'e> {
             Some(Terminal::Place(_)) => true,
             Some(Terminal::Name(_) | Terminal::Value { .. }) => return Some(false),
         };
-        if from.node.is_label || !self.outputs.contains(&output) {
+        if from.node.is_label || to.node.is_label || !self.outputs.contains(&output) {
             return Some(false);
         }
         let found = self.found();
@@ -490,6 +490,25 @@ impl<'e> OutputWires<'e> {
         let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&given.wires));
         let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(shared);
         (numbered || !on_the_wire).then_some(on_the_wire)
+    }
+
+    /// The line that gives the output `output`, and whether it is an array; none for a name of no output, and for an output that no line gives.
+    pub fn given_by(&self, output: Name) -> Option<(&Loc, bool)> {
+        let found = self.outputs.contains(&output).then(|| self.found())?;
+        found.given.get(&output).map(|given| (&given.line, given.array))
+    }
+
+    /// Whether the value `id`, by its index among those of the function, is on a wire that the output `output` takes.
+    pub fn is_taken(&self, id: usize, output: Name) -> bool {
+        let found = self.found();
+        found.given.get(&output).zip(found.wires.get(&id)).is_some_and(|(given, wire)| given.wires.contains(wire))
+    }
+
+    /// Pays for the walk of `node` that [`OutputWires::takes`] makes for the first entry whose end depends on what the node reads. False past
+    /// the budget of [`Namesakes`], at once when nothing is left of it.
+    pub fn affords(&self, node: &Loc) -> bool {
+        let pays = || self.work.get() > 0 && scope::statement(self.function, node).is_some_and(|line| self.pays_for(line, 1));
+        self.nodes.borrow().contains_key(node) || pays()
     }
 
     /// The nodes of `nodes`, all of one name, that read each name: where an entry of that name can end, when [`OutputWires::takes_by_name`]

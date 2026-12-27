@@ -370,6 +370,59 @@ fn a_copy_and_a_paste_leave_the_wire_whose_input_another_entry_names() {
     assert_eq!(wires(pasted), ["    wire k -> y2.x via (16, 16)"], "{pasted}");
 }
 
+/// Spec 11 and commands.md 6.7: `wire y -> y` goes from the node `y` to the output that it gives, and `wire m -> y`, beside `y = m`, to that
+/// output too. A copy and a paste take no output, so these entries stay behind. An array that gives an output is a node in the copy, and once
+/// pasted (spec 5.1), so the route of its wire comes. `y` is taken in the function: `y2` (N-14).
+#[test]
+fn a_copy_and_a_paste_leave_the_routes_to_the_outputs() {
+    for (y, given, entries, kept) in [
+        ("f64", "core.add(m, 1)", "    wire m -> y via (120, 40)\n    wire y -> y via (300, 40)\n", "    wire m -> y via (120, 40)\n"),
+        ("f64", "m", "    wire m -> y via (300, 40)\n", ""),
+        ("[f64]", "[m, 1.0]", "    wire m -> y.0 via (120, 40)\n", "    wire m -> y.0 via (120, 40)\n"),
+    ] {
+        let layout = |entries: &str| if entries.is_empty() { String::new() } else { format!("\nlayout {{\n{entries}}}\n") };
+        let program = format!("use core\n\nfn f(x: f64) -> (y: {y}) {{\n    m = core.abs(x)\n    y = {given}\n}}\n{}", layout(entries));
+        let copied = format!("use core\n\nfn clipboard() -> () {{\n    m = core.abs()\n    y = {given}\n}}\n{}", layout(kept));
+        assert_eq!(copy(&program, &["m", "y"]).as_deref(), Ok(text(&copied).as_str()), "{given}");
+        let pasted = format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    a = core.add(x, 1)\n    b = core.mul(a, 2)\n    m = core.abs()\n    y2 = {given}\n    y = b\n}}\n{}",
+            layout(&kept.replace("-> y", "-> y2"))
+        );
+        gives(TWO, paste(&text(&program), 0, 0), &pasted);
+    }
+    // `#y` is the label of the node `k`, whatever output has the name `y`.
+    let nodes = |m: &str| format!("    m = core.abs({m})\n    #y: k = core.abs(m)\n");
+    let layout = "\nlayout {\n    wire m -> #y via (120, 40)\n}\n";
+    let labelled = format!("use core\n\nfn f(x: f64) -> (y: f64, z: f64) {{\n{}    y = m\n    z = k\n}}\n{layout}", nodes("x"));
+    let copied = text(&format!("use core\n\nfn clipboard() -> () {{\n{}}}\n{layout}", nodes("")));
+    assert_eq!(copy(&labelled, &["m", "#y"]).as_deref(), Ok(copied.as_str()));
+}
+
+/// Loops named as outputs of the function, each around the next one, and `wire w -> eN` for each: `w` is a second name of the value that the
+/// output takes, and no loop reads it, so each route goes to an output (spec 11) and stays behind. What a loop holds is walked for
+/// that, and each walk is paid from the budget of the entries: past it, the routes that are left come with the loops (commands.md 6.7).
+#[test]
+fn the_loops_named_as_outputs_are_paid_from_the_budget_of_the_entries() {
+    let copied = |loops: usize, elements: usize| {
+        let names: Vec<String> = (0..loops).map(|at| format!("e{at:02}")).collect();
+        let outputs: String = names.iter().map(|name| format!("{name}: [f64], ")).collect();
+        let starts: String = names.iter().map(|name| format!("{name} = for i{name} in xs {{\n")).collect();
+        let array = vec!["1.0"; elements].join(", ");
+        let ends: String = names.iter().skip(1).rev().map(|name| format!("last {name}\n}}\n")).collect();
+        let gives: String = names.iter().map(|name| format!("{name} = m\n")).collect();
+        let wires: String = names.iter().map(|name| format!("    wire w -> {name} via (8, 8)\n")).collect();
+        let before = format!(
+            "fn f(x: [f64], xs: [f64], c: bool) -> ({outputs}y: [f64]) {{\nm = [1.0]\nw = m\ny = match c {{\ntrue => {{\n\
+             {starts}a = [{array}]\nlast a\n}}\n{ends}yield e00\n}}\nfalse => yield x\n}}\n{gives}}}\n\nlayout {{\n{wires}}}\n"
+        );
+        let copied = copy(&before, &["m", "w", "y"]).unwrap_or_else(|error| panic!("{error:?}"));
+        copied.lines().filter(|line| line.starts_with("    wire w -> ")).count()
+    };
+    assert_eq!(copied(40, 1), 0);
+    let past_the_budget = copied(40, 20_000);
+    assert!((1..40).contains(&past_the_budget), "{past_the_budget} routes of 40");
+}
+
 /// Whether an entry ends at an output is asked of one table of the wires. This test guards against a timeout: with this many
 /// entries into a node that has the name of an output, a walk of the body for each entry takes about a minute instead of a second. It
 /// asserts no bound on the cost.
