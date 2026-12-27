@@ -880,7 +880,8 @@ fn fate_of(starts: bool, ends: bool, between: bool) -> Fate {
 /// inside leaves a structure, that value crosses its edge no more: the entry of that wire goes, also when the value is the selector too, whose
 /// wire still joins the two (commands.md 9.1). A structure that the value enters now, or that takes the name of the node, can take the entry,
 /// and so can a node moved: the entry goes then too. An entry that fits several inputs of its node is left to [`crate::keep`], which names the
-/// input. Past the budget of [`Namesakes`] nothing is known, and the entry stays.
+/// input, unless the value also goes to another node of that name: the entry then goes. Past the budget of [`Namesakes`] nothing is known, and
+/// the entry stays.
 ///
 /// Only an entry whose end has the name of a structure around one of the frames is asked. No other node gains or loses a wire, or gains a name
 /// that an entry has.
