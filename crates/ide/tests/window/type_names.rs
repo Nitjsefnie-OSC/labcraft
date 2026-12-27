@@ -32,15 +32,15 @@ const LIBRARIES: [(&str, &str); 9] = [
 fn bench(files: &[(&str, &str)]) -> Harness<'static, State> {
     let clean = [("/p/broken.lcf", "labcraft 1\n\nfn broken() -> () {}\n")];
     let harness = harness(fake_shipped(&[&clean[..], files].concat()));
-    assert_eq!(errors(&harness), Vec::<String>::new(), "CONTROL: the project checks");
+    assert_eq!(errors(&harness), Vec::<Value>::new(), "CONTROL: the project checks");
     harness
 }
 
 /// The errors that `check` finds in the project.
-fn errors(harness: &Harness<'_, State>) -> Vec<String> {
+fn errors(harness: &Harness<'_, State>) -> Vec<Value> {
     let report = harness.state().host.session.borrow_mut().execute("library.check", &json!({})).unwrap();
     let diagnostics = report["diagnostics"].as_array().cloned().unwrap_or_default();
-    diagnostics.iter().filter(|diagnostic| diagnostic["severity"] == "error").map(ToString::to_string).collect()
+    diagnostics.into_iter().filter(|diagnostic| diagnostic["severity"] == "error").collect()
 }
 
 /// The rows of the list of types open under `title` once `query` is typed in its search, from the top.
@@ -58,16 +58,16 @@ fn offered(harness: &mut Harness<'_, State>, title: &str, query: &str) -> Vec<St
 }
 
 /// Enter takes the first row for `query`, which must be `named`, before what is typed: what is wrong, if anything, in the rows, in
-/// the text of `path`, its `layout` left out, or in the check of the project.
-fn wrong(harness: &mut Harness<'_, State>, title: &str, (query, named): (&str, &str), (path, text): (&str, &str)) -> Option<String> {
+/// the text of `path`, its `layout` left out, or in the errors of the project, whose codes must be `codes`.
+fn wrong(harness: &mut Harness<'_, State>, title: &str, (query, named): (&str, &str), (path, text): (&str, &str), codes: &[&str]) -> Option<String> {
     let rows = offered(harness, title, query);
     harness.key_press(Key::Enter);
     settle(harness);
     let written = file(harness, path).unwrap_or_default();
     let written = written.split("\nlayout {").next().unwrap_or_default();
     let errors = errors(harness);
-    let right = rows == [named, query] && written == text && errors.is_empty();
-    (!right).then(|| format!("{path}: `{query}` offers {rows:?}, writes\n{written}and the check says {errors:?}"))
+    let right = rows == [named, query] && written == text && errors.iter().map(|error| &error["code"]).eq(codes);
+    (!right).then(|| format!("{path}: `{query}` offers {rows:?}, writes\n{written}and the check says {}", json!(errors)))
 }
 
 /// "Type…" of the menu of the terminal of the input `x` of `function`.
@@ -93,7 +93,7 @@ fn the_type_of_an_input_is_named_as_its_file_writes_it() {
     for (function, chosen, expected) in cases {
         let mut harness = bench(&LIBRARIES);
         open_types_of_x(&mut harness, function);
-        found.extend(wrong(&mut harness, "A new type for input x", chosen, expected));
+        found.extend(wrong(&mut harness, "A new type for input x", chosen, expected, &[]));
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
@@ -113,7 +113,7 @@ fn the_type_of_a_field_is_named_as_its_file_writes_it() {
         show(&mut harness, shown);
         click(&mut harness, "Add field");
         type_in(&mut harness, "added");
-        found.extend(wrong(&mut harness, "The type of added", chosen, (format!("/p/{shown}").as_str(), text)));
+        found.extend(wrong(&mut harness, "The type of added", chosen, (format!("/p/{shown}").as_str(), text), &[]));
     }
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
@@ -131,7 +131,8 @@ fn the_type_of_a_queue_inserted_is_named_as_its_file_writes_it() {
     type_then_enter(&mut harness, "queue.new");
     let text = "labcraft 1\n\nuse core\nuse driver\nuse queue\n\nfn main(x: f64) -> (y: f64) {\n    a = core.mul(x, 2.0)\n    queue2, _ = queue.new<driver.Mode>()\n    y = core.add(a, 1.0)\n}\n";
     let title = "The type of queue.new (Escape: none yet)";
-    let found = wrong(&mut harness, title, ("mode", "driver.Mode"), ("/p/main.lcf", text));
+    // An insertion leaves the required input `capacity` to wire, whatever the type: `LC2101`.
+    let found = wrong(&mut harness, title, ("mode", "driver.Mode"), ("/p/main.lcf", text), &["LC2101"]);
     assert_eq!(found, None);
 }
 
@@ -145,7 +146,7 @@ fn a_new_type_names_a_type_of_its_folder_without_its_library() {
     type_in(&mut harness, "Speed");
     click(&mut harness, "Pick a type…");
     let title = "The type that driver/Speed.lct stands for";
-    let found = wrong(&mut harness, title, ("mode", "Mode"), ("/p/driver/Speed.lct", "labcraft 1\n\ntype Speed = Mode\n"));
+    let found = wrong(&mut harness, title, ("mode", "Mode"), ("/p/driver/Speed.lct", "labcraft 1\n\ntype Speed = Mode\n"), &[]);
     assert_eq!(found, None);
 }
 
@@ -166,9 +167,9 @@ fn a_type_of_the_root_is_offered_in_a_file_of_the_root_alone() {
     let mut harness = bench(&root);
     open_types_of_x(&mut harness, "driver.read");
     let expected = ("/p/driver/read.lcf", "labcraft 1\n\nfn read(x: Mode) -> () {}\n");
-    found.extend(wrong(&mut harness, title, ("mode", "Mode"), expected));
+    found.extend(wrong(&mut harness, title, ("mode", "Mode"), expected, &[]));
     let mut harness = bench(&root);
     open_types_of_x(&mut harness, "start");
-    found.extend(wrong(&mut harness, title, ("plan", "Plan"), ("/p/start.lcf", "labcraft 1\n\nfn start(x: Plan) -> () {}\n")));
+    found.extend(wrong(&mut harness, title, ("plan", "Plan"), ("/p/start.lcf", "labcraft 1\n\nfn start(x: Plan) -> () {}\n"), &[]));
     assert!(found.is_empty(), "{}", found.join("\n"));
 }

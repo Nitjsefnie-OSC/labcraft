@@ -468,7 +468,7 @@ const VOLTS: &str = "labcraft 1\n\ntype Volts = f64[V]\n";
 fn fake_shipped(files: &[(&str, &str)]) -> Fake {
     let shipped = Shipped::new(vec![labcraft_engine::ShippedLibrary {
         name: "tool",
-        manifest: "name = \"tool\"\n",
+        manifest: "name = \"tool\"\nversion = \"0.1.0\"\n",
         files: vec![
             labcraft_engine::ShippedFile {
                 name: "probe.lcf",
