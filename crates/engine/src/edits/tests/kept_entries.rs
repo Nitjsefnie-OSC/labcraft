@@ -301,6 +301,114 @@ layout {
 }
 ";
 
+/// `g` stands before `s` in the text, by its name (spec 5.2). Once an arm of `t` yields `s`, it stands after it.
+const BEFORE_ITS_SOURCE: &str = "labcraft 1
+
+use core
+
+fn h(x: f64, c: bool) -> (y: f64, w: f64) {
+    g = loop {
+        t = match c {
+            true => {
+                n = core.abs(x)
+                yield n
+            }
+            false => yield 2.0
+        }
+        last t
+        until c
+    }
+    s = match c {
+        true => {
+            q = core.abs(1.0)
+            yield q
+        }
+        false => yield 3.0
+    }
+    w = core.abs(g)
+    y = core.abs(s)
+}
+
+layout {
+    wire c -> t via (8, 8) (8, 40)
+}
+";
+
+/// The loop stands before `m` by the name of its carry, and after it without the carry, whose readers then read `x`.
+const CARRIED: &str = "labcraft 1
+
+use core
+
+fn h(x: f64, c: bool) -> (y: f64, w: f64) {
+    a, z = loop carry a = x {
+        t = match c {
+            true => {
+                n = core.abs(x)
+                yield n
+            }
+            false => yield a
+        }
+        next a = t
+        last t
+        until c
+    }
+    m = match c {
+        true => {
+            q = core.abs(1.0)
+            yield q
+        }
+        false => yield 3.0
+    }
+    w = core.abs(m)
+    y = core.abs(z)
+}
+
+layout {
+    wire x -> t via (8, 8) (8, 40)
+}
+";
+
+/// `err` is an input, an output and the node that gives the output. `e` is a second name of the input (R-2).
+const OUTPUT_OF_AN_INPUT: &str = "labcraft 1
+
+use time
+
+fn h(err: error, other: error) -> (err: error) {
+    e = err
+    err = time.wait(1 s, err: e)
+}
+
+layout {
+    wire e -> err via (8, 8) (8, 40)
+}
+";
+
+/// The input `n` has a second name, `b`, and so has `w`: the output `n`.
+const OUTPUT_AT_THE_EDGE: &str = "labcraft 1
+
+use core
+
+fn h(n: f64, c: bool) -> (n: f64, y: f64) {
+    b = n
+    t = match c {
+        true => {
+            j = core.abs(1.0)
+            k = core.abs(n)
+            q = core.add(j, k)
+            yield q
+        }
+        false => yield 2.0
+    }
+    w = core.neg(b)
+    y = core.abs(t)
+    n = w
+}
+
+layout {
+    wire n -> t.n via (16, 8) (16, 40)
+}
+";
+
 /// The points of the long routes: 64 copies are over the 4 MiB of `--max-file-size`.
 const MANY: usize = 20_000;
 /// A text longer than this is given by its size.
@@ -453,6 +561,10 @@ fn the_programs_are_right() {
         ("ARRAY", ARRAY.to_owned()),
         ("SECOND_NAME_ALONE", SECOND_NAME_ALONE.to_owned()),
         ("RANGE", RANGE.to_owned()),
+        ("BEFORE_ITS_SOURCE", BEFORE_ITS_SOURCE.to_owned()),
+        ("CARRIED", CARRIED.to_owned()),
+        ("OUTPUT_OF_AN_INPUT", OUTPUT_OF_AN_INPUT.to_owned()),
+        ("OUTPUT_AT_THE_EDGE", OUTPUT_AT_THE_EDGE.to_owned()),
         ("one_route(3)", one_route(3)),
         ("one_route(MANY)", one_route(MANY)),
         ("beside_a_structure(3)", long(3)),
@@ -549,6 +661,38 @@ fn an_entry_follows_the_value_that_a_name_reads_in_its_body() {
         }
     }
     assert!(wrong.is_empty(), "an entry names another wire: {} of 2 arms\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The command moves a structure in the text, so that the bodies come in another order there: the entry keeps its wire all the same.
+#[test]
+fn an_entry_keeps_its_wire_when_a_structure_moves_in_the_text() {
+    let mut wrong = Vec::new();
+    for (program, id, params, expected) in [
+        (BEFORE_ITS_SOURCE, "wire.connect", json!({ "from": "s", "to": "t", "arm": "false", "replace": true }), "wire c -> t via (8, 8) (8, 40)"),
+        (BEFORE_ITS_SOURCE, "structure.add_yield", json!({ "structure": "t", "arm": "false", "value": "s" }), "wire c -> t via (8, 8) (8, 40)"),
+        (CARRIED, "structure.inline_carry", json!({ "structure": "a", "carry": "a" }), "wire x -> t.x via (8, 8) (8, 40)"),
+    ] {
+        let done = run(program, id, params);
+        let moved = done.after.find(" = match c {\n        true").is_some_and(|at| done.after.find(" = loop").is_some_and(|after| at < after));
+        if !moved || done.refused.is_some() || entries(&done.after) != [expected] {
+            wrong.push(done.shown());
+        }
+    }
+    assert!(wrong.is_empty(), "no structure moved, or the entry changed its wire: {} of 3 commands\n{}", wrong.len(), wrong.join("\n"));
+}
+
+/// The wire that leaves the node `err` for the output is not one of the input `err`: once `other` takes the place of `e`, the entry goes.
+#[test]
+fn an_entry_goes_though_the_node_gives_an_output_with_the_name_of_its_value() {
+    let done = run(OUTPUT_OF_AN_INPUT, "wire.connect", json!({ "from": "other", "to": "err.err", "replace": true }));
+    assert!(done.leaves(&[]), "{}", done.shown());
+}
+
+/// `w`, which is the output `n` too, enters `t` beside the input `n`: `n` names both there, and `b` the input alone.
+#[test]
+fn an_entry_takes_another_name_of_its_value_at_the_edge() {
+    let done = run(OUTPUT_AT_THE_EDGE, "wire.connect", json!({ "from": "w", "to": "j.x", "replace": true }));
+    assert!(done.leaves(&["wire n -> t.b via (16, 8) (16, 40)"]), "{}", done.shown());
 }
 
 /// An entry to a node that is no structure takes its input too: the place of an element of an array, or the name of a parameter, also when the
