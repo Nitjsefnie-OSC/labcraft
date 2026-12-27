@@ -2417,3 +2417,21 @@ mod between_windows {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
+
+/// Another project takes the place of the one shown, as on the web page, while the user is in the documentation of a type: what they typed
+/// is in the file of the type, in the first project, or the window says that it is not.
+#[test]
+fn a_documentation_half_typed_is_not_lost_in_silence_when_another_project_opens() {
+    let mut harness = documentation_of_a_type();
+    typed(&mut harness, "A step.");
+    assert!(holds(&harness, "A step."), "CONTROL: the field holds what is typed");
+    let other = fake_with(&[("/p/Other.lct", "labcraft 1\n\ntype Other = f64\n")]);
+    let first = std::mem::replace(&mut harness.state_mut().host, other);
+    steps(&mut harness, 4);
+    assert!(says(&harness, "type Other") && !says(&harness, "type Step"), "CONTROL: the window shows the other project");
+    let text = first.memory.get("/p/Step.lct").map(|bytes| String::from_utf8(bytes).unwrap()).unwrap_or_default();
+    let sent = first.sent.borrow().iter().filter(|(id, _)| id == "type.set_doc").count();
+    let announced = super::messages::announced(&harness);
+    let written = text == "labcraft 1\n\n/// A step.\ntype Step = struct { low: f64, high: f64 }\n";
+    assert!(written || !announced.is_empty(), "`Step.lct` of the first project holds {text:?}, sent {sent} times, and the window says nothing");
+}
