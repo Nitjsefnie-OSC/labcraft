@@ -176,17 +176,18 @@ fn the_selector_serves_as_the_notch_of_its_value() {
     keeps(&selector, &outside, "wire.connect", json!({ "from": "e", "to": "m", "arm": "_" }), &["wire e -> m.0 via (110, 176)"]);
 }
 
-/// The selector and the duration of a `timeout` are the notch of their value too (spec 11): once the last node that reads the value inside
-/// leaves the structure, the route of a notch of its own is that of the one wire left, unless that wire has an entry.
+/// The entry of a wire goes when a command removes that wire and others still join the two (commands.md 9.1). Once the last node that reads the
+/// value inside leaves the structure, the wire that crosses its edge is gone, and the one to the selector, or to the duration of a `timeout`,
+/// stays with the entry that it has, or with none.
 #[test]
-fn the_route_of_a_notch_that_nothing_reads_goes_to_the_header() {
+fn the_entry_of_a_value_that_nothing_reads_inside_goes_beside_the_selector() {
     let read = ARMS.replace("x: f64, n: i64", "n: i64").replace("core.abs(x)", "core.abs(n)").replace("f64", "i64").replace("1.0", "1");
     let selector = read.replace("match n", "match e");
     let out = json!({ "nodes": ["a"] });
-    keeps(&selector, &["wire e -> m.e via (110, 176)"], "node.reframe", out.clone(), &["wire e -> m via (110, 176)"]);
+    keeps(&selector, &["wire e -> m.e via (110, 176)"], "node.reframe", out.clone(), &[]);
     let both = ["wire e -> m via (110, 176)", "wire e -> m.e via (30, 40)"];
     keeps(&selector, &both, "node.reframe", out.clone(), &both[..1]);
-    keeps(TIMEOUT, &["wire d -> h.d via (110, 176)"], "node.reframe", out, &["wire d -> h via (110, 176)"]);
+    keeps(TIMEOUT, &["wire d -> h.d via (110, 176)"], "node.reframe", out, &[]);
 }
 
 /// Two arms that yield one value as it is keep an automatic route (spec 11): no entry can name one of them, and the one that
