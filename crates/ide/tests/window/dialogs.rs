@@ -1063,17 +1063,9 @@ fn the_palette_over_a_field_writes_it() {
     assert_eq!(split(&harness), split_with("3.1"), "once the palette is closed");
 }
 
-/// `Save`, run from the palette over a question, enters the field as Enter does. It also enters a source clicked in the list of a
-/// field in the frame where the question comes.
-#[test]
-fn save_from_the_palette_over_a_question_writes_a_field() {
-    let mut harness = typed_in_its_box("3.1");
-    question(&mut harness);
-    steps(&mut harness, 4);
-    run_in_palette(&mut harness, "ide.save {}");
-    assert!(says(&harness, ASKED), "the question is still open");
-    assert_eq!(split(&harness), split_with("3.1"));
-
+/// The field of [`source_of_an_arm`], the source `gain` clicked in its list in the frame where a question comes: the field holds it, and
+/// waits behind the question for the keyboard.
+fn source_clicked_as_a_question_comes() -> Harness<'static, State> {
     let mut harness = source_of_an_arm();
     let row = harness
         .query_all_by(|node| node.role() == egui::accesskit::Role::Button && node.label().is_some_and(|label| label == "gain"))
@@ -1086,7 +1078,22 @@ fn save_from_the_palette_over_a_question_writes_a_field() {
     harness.input_mut().events.extend([egui::Event::PointerMoved(row), button(true), button(false)]);
     steps(&mut harness, 4);
     assert!(says(&harness, ASKED) && holds(&harness, "gain"), "the question is open, and the field holds the source clicked");
-    assert_eq!(text_of(&harness, arms::path()), before, "nothing is written before `Save`");
+    assert_eq!(text_of(&harness, arms::path()), before, "nothing is written behind the question");
+    harness
+}
+
+/// `Save`, run from the palette over a question, enters the field as Enter does. It also enters a source clicked in the list of a
+/// field in the frame where the question comes.
+#[test]
+fn save_from_the_palette_over_a_question_writes_a_field() {
+    let mut harness = typed_in_its_box("3.1");
+    question(&mut harness);
+    steps(&mut harness, 4);
+    run_in_palette(&mut harness, "ide.save {}");
+    assert!(says(&harness, ASKED), "the question is still open");
+    assert_eq!(split(&harness), split_with("3.1"));
+
+    let mut harness = source_clicked_as_a_question_comes();
     run_in_palette(&mut harness, "ide.save {}");
     assert_eq!(body_of(&text_of(&harness, arms::path())), arms::with_arm("gain => yield 0.0"));
 }
@@ -1299,6 +1306,20 @@ fn a_list_in_use_keeps_the_keyboard_from_a_field_in_place_once_a_question_is_clo
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same with a source clicked in the list of the field as the question comes: the field, which waits for the keyboard since then, leaves
+/// it to the list in use, and is written.
+#[test]
+fn a_source_clicked_as_a_question_comes_is_written_under_a_list_in_use() {
+    let mut harness = source_clicked_as_a_question_comes();
+    assert!(list_in_front_of_a_question(&mut harness), "CONTROL: the list is open in front of the question");
+    close_question(&mut harness);
+    typed(&mut harness, "zz");
+    steps(&mut harness, 4);
+    let found = (holds(&harness, "mulzz"), sent(&harness, "structure.set_patterns"));
+    assert_eq!(found, (true, 1), "whether the list holds what is typed, and how many times the field is sent");
+    assert_eq!(body_of(&text_of(&harness, arms::path())), arms::with_arm("gain => yield 0.0"));
 }
 
 /// The same with nothing typed in the field: it closes, writes nothing, and the list keeps the keyboard.
