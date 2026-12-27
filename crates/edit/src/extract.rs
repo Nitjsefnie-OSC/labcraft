@@ -135,6 +135,7 @@ pub fn extract(
     // The labels outside that the nodes waited for go to the call.
     fragment::take_out_all(&mut clip, judge, Vec::new(), waited.clone())?;
     fragment::settle_routes(&clip, judge, &mut items, Becomes::Function)?;
+    drop_entries_of_outputs(&clip, &mut items)?;
     let bare = clip.render()?;
     let wanted = corner_of(&clip, judge, new_file, &bare);
     match wanted {
@@ -189,6 +190,20 @@ pub fn extract(
     edited.texts.insert(new_file.to_owned(), new_text);
     // A body around the call can be in a cycle too: a unit that the nodes leave behind names a line there now.
     crate::cycle::refuse(files, edited, limits)
+}
+
+/// Takes out of `items` the `node` entry of each line that gives an output of the new function a constant or an array: such a line, a node
+/// where it comes from, is a terminal there (spec 5.1, R-4). An entry inside a structure bears no line ([`Kept::node`]), and stays (R-3).
+fn drop_entries_of_outputs(clip: &Edit, items: &mut Vec<Kept>) -> Result<(), EditError> {
+    let function = clip.body_function()?;
+    let outputs: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
+    let is_terminal = |line: &&Statement| {
+        matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(_), .. })
+            && scope::line_name(line).is_some_and(|name| outputs.contains(&name))
+    };
+    let terminals: HashSet<Id> = function.body.statements.iter().filter(is_terminal).map(|line| line.id).collect();
+    items.retain(|kept| !matches!(kept.item.kind, LayoutKind::Node { .. }) || kept.node.is_none_or(|line| !terminals.contains(&line)));
+    Ok(())
 }
 
 /// Whether one of these entries is an open wire from the value `id`.

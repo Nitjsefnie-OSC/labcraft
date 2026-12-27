@@ -4600,6 +4600,88 @@ fn a_copy_leaves_out_each_argument_that_a_yield_reads_too() {
     assert!(copied.starts_with(&expected), "{copied}");
 }
 
+/// Spec 5.1 and R-4: a line that gives an output a constant or an array makes no node, it is a terminal. So where a named constant or an
+/// array leaves the nodes, it has no `node` entry in the new function ("each node gets an entry", commands.md 9.8), and `check` finds
+/// nothing in the two files. The route of a wire that goes to such an array stays, and so does the entry of an array in an arm (R-3).
+#[test]
+fn a_constant_that_leaves_a_function_made_of_nodes_has_no_entry_there() {
+    let number = "    k = 2.0\n    y = core.add(x, k)\n";
+    let structure = "    #m: k, n = match ok {\n        true => {\n            k = [x, 2.0]\n            yield (k, 1.0)\n        }\n        false => yield ([1.0], x)\n    }\n";
+    let in_an_arm = format!("{structure}    s = array.sum(k)\n    y = core.add(n, s)\n");
+    let made_of_the_arm = format!("(ok: bool, x: f64) -> (k: [f64], n: f64) {{\n{structure}}}\n");
+    let mut wrong = Vec::new();
+    for (case, uses, body, layout, nodes, made, entries) in [
+        ("a number", "use core", number, "", json!(["k"]), "() -> (k: f64) {\n    k = 2.0\n}\n", &[][..]),
+        ("a number that has an entry", "use core", number, "    node k at (40, 80)\n", json!(["k"]), "() -> (k: f64) {\n    k = 2.0\n}\n", &[]),
+        (
+            "an array of constants",
+            "use array",
+            "    k = [1.0, 2.0]\n    y = array.sum(k)\n",
+            "",
+            json!(["k"]),
+            "() -> (k: [f64]) {\n    k = [1.0, 2.0]\n}\n",
+            &[],
+        ),
+        (
+            "an array that a wire reaches",
+            "use array",
+            "    k = [x, 2.0]\n    y = array.sum(k)\n",
+            "",
+            json!(["k"]),
+            "(x: f64) -> (k: [f64]) {\n    k = [x, 2.0]\n}\n",
+            &[],
+        ),
+        (
+            "an array beside the node that it reads, whose wire has a route",
+            "use array\nuse core",
+            "    m = core.abs(x)\n    k = [m, 2.0]\n    y = array.sum(k)\n",
+            "    wire m -> k via (120, 96)\n",
+            json!(["k", "m"]),
+            "(x: f64) -> (k: [f64]) {\n    m = core.abs(x)\n    k = [m, 2.0]\n}\n",
+            &["node m", "wire m -> k"],
+        ),
+        (
+            "a number beside a node, which has its entry",
+            "use core",
+            "    k = 2.0\n    m = core.add(x, k)\n    y = core.mul(m, k)\n",
+            "",
+            json!(["k", "m"]),
+            "(x: f64) -> (k: f64, m: f64) {\n    k = 2.0\n    m = core.add(x, k)\n}\n",
+            &["node m"],
+        ),
+        (
+            "an array of an arm, a node there under the name of an output",
+            "use array\nuse core",
+            in_an_arm.as_str(),
+            "    node #m at (40, 80)\n",
+            json!(["#m"]),
+            made_of_the_arm.as_str(),
+            &["node #m", "node k"],
+        ),
+    ] {
+        let (mut session, memory) = session();
+        let said = |session: &mut Session, file: &str| -> Vec<String> {
+            let report = ok(session, "library.check", json!({}));
+            let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] == file);
+            found.map(|found| format!("{}: {}", found["code"], found["message"])).collect()
+        };
+        let layout = if layout.is_empty() { String::new() } else { format!("\nlayout {{\n{layout}}}\n") };
+        memory.put("/p/h.lcf", format!("labcraft 1\n\n{uses}\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n{body}}}\n{layout}"));
+        let before = said(&mut session, "h.lcf");
+        ok(&mut session, "function.extract", json!({ "file": "h.lcf", "nodes": nodes, "name": "made" }));
+        let after = [said(&mut session, "h.lcf"), said(&mut session, "made.lcf")];
+        let written = text(&memory, "/p/made.lcf");
+        let (function, layout) = written.split_once("\nlayout {\n").unwrap_or((&written, ""));
+        let entry =
+            |line: &str| line.trim_start().split_once(" at (").or_else(|| line.trim_start().split_once(" via (")).map(|(entry, _)| entry.to_owned());
+        let found: Vec<String> = layout.lines().filter_map(entry).collect();
+        if !before.is_empty() || !after.iter().all(Vec::is_empty) || !function.ends_with(&format!("fn made{made}")) || found != entries {
+            wrong.push(format!("{case}: before {before:?}, after {after:?}\n{written}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
