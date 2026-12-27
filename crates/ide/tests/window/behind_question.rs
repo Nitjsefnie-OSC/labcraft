@@ -2,10 +2,13 @@
 //! "Dialogs"): the question writes nothing, and neither does a key pressed behind it, nor the click that answers it. Once it is
 //! closed, a field has the keyboard again, its text and its selection as they were, and its key writes it. A `CONTROL` that
 //! fails says nothing of the question; a `DEFECT` is what the question wrote. Each text expected is written by hand, from the
-//! text of the file before the question and the command that the field sends (commands.md 6.7, 9.4 and 9.9). The last tests are of
-//! a field of the `Inspector` whose node is renamed, with a question or none.
+//! text of the file before the question and the command that the field sends (commands.md 6.7, 9.4 and 9.9). The same fields are
+//! tried while another window has the focus. The last tests are of a field of the `Inspector` whose node is renamed, with a question or
+//! none, and of the `Inspector` of each of two windows.
 
-use super::dialogs::{ASKED, close_question, on_a_button, press, question, says, typed};
+use super::dialogs::{
+    ASKED, another_window_has_the_focus, close_question, on_a_button, press, question, says, the_window_has_the_focus_again, typed,
+};
 use super::*;
 use egui::accesskit::Role;
 
@@ -24,6 +27,11 @@ fn assert_files(harness: &Harness<'_, State>, files: Files<'_>, why: &str) {
 fn holds(harness: &Harness<'_, State>, text: &str) -> bool {
     let roles = [Role::TextInput, Role::MultilineTextInput, Role::SpinButton];
     roles.into_iter().any(|role| harness.query_all_by_role(role).any(|node| node.value().as_deref() == Some(text)))
+}
+
+/// The same, of a size too, which says its unit while its field has no keyboard.
+fn holds_or_shows(harness: &Harness<'_, State>, text: &str) -> bool {
+    holds(harness, text) || holds(harness, &format!("{text} places"))
 }
 
 /// The question comes, once the answers under way have come, and stays five frames with no key pressed.
@@ -904,8 +912,7 @@ fn asked_over(harness: &mut Harness<'static, State>, field: &Outside, (key, fram
     }
     steps(harness, 5);
     assert!(says(harness, ASKED), "CONTROL, {}: the question is open", field.name);
-    // A size says its unit while its field has no keyboard.
-    let held = holds(harness, field.typed) || holds(harness, &format!("{} places", field.typed));
+    let held = holds_or_shows(harness, field.typed);
     if field.files(harness) != files || sent(harness, field.command) != 0 {
         return Some(format!("{}: written behind the question", field.name));
     }
@@ -1110,7 +1117,7 @@ fn a_field_left_as_it_was_takes_what_an_agent_writes() {
             let files = field.files(&harness);
             assert_ne!(files, before, "CONTROL, {name}: the agent wrote");
             close_question(&mut harness);
-            let held = holds(&harness, value) || holds(&harness, &format!("{value} places"));
+            let held = holds_or_shows(&harness, value);
             let lock = gesture(&harness);
             click_at(&mut harness, egui::pos2(640.0, 795.0), Modifiers::NONE);
             steps(&mut harness, 4);
@@ -1143,15 +1150,20 @@ fn a_text_changed_stays_when_an_agent_writes_behind_a_question() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The numbers of [`written_by_an_agent`], each with what the user then types over it.
+fn numbers_written_by_an_agent() -> impl Iterator<Item = (&'static str, &'static str, Value, &'static str)> {
+    written_by_an_agent().into_iter().filter_map(|(name, command, params, _)| match name {
+        "the width of an element" => Some((name, command, params, "176")),
+        "the top size of a block" => Some((name, command, params, "7")),
+        _ => None,
+    })
+}
+
 /// A number left as it was, all of it selected, takes a longer one with all of that selected: what is typed is the whole number.
 #[test]
 fn a_number_that_an_agent_changed_is_typed_over_whole() {
     let mut wrong = Vec::new();
-    for (name, command, params, number) in written_by_an_agent().into_iter().filter_map(|(name, command, params, _)| match name {
-        "the width of an element" => Some((name, command, params, "176")),
-        "the top size of a block" => Some((name, command, params, "7")),
-        _ => None,
-    }) {
+    for (name, command, params, number) in numbers_written_by_an_agent() {
         let field = outside_named(name);
         for closed_before in [false, true] {
             let mut harness = (field.open)();
@@ -1279,6 +1291,99 @@ fn a_field_out_of_the_canvas_waits_for_the_focus_of_the_window() {
         (field.end)(&mut harness);
         steps(&mut harness, 4);
         wrong.extend(field.wrong(&harness, &field.typed_over()));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Another window has the focus for a while, as after Alt+Tab, with no question, with one that comes meanwhile, or with one that comes and
+/// goes: the field keeps the text half typed, the window still says that it holds one (architecture 12.5), and nothing is written. Once
+/// the window has the focus again and no question is in front, the field goes on where its selection was, and its key writes it once.
+#[test]
+fn a_field_out_of_the_canvas_goes_on_once_its_window_has_the_focus_again() {
+    let mut wrong = Vec::new();
+    for field in outside() {
+        for asked in [[false, false, false], [false, true, true], [false, true, false]] {
+            let case = format!("a question before, meanwhile and after: {asked:?}");
+            let mut harness = field.with_text();
+            harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowLeft);
+            steps(&mut harness, 2);
+            let (files, lock) = (field.files(&harness), gesture(&harness));
+            another_window_has_the_focus(&mut harness, asked);
+            let (kept, held, sent) = (field.files(&harness) == files, holds_or_shows(&harness, field.typed), sent(&harness, field.command));
+            if !kept || !held || sent != 0 || gesture(&harness) != lock {
+                let now = gesture(&harness);
+                wrong.push(format!("{}, {case}: holds what is typed: {held}, the gesture: {now:?}, sent {sent} times", field.name));
+                continue;
+            }
+            the_window_has_the_focus_again(&mut harness);
+            typed(&mut harness, field.over);
+            (field.end)(&mut harness);
+            steps(&mut harness, 4);
+            wrong.extend(field.wrong(&harness, &field.typed_over()).map(|found| format!("{case}, {found}")));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Escape once the window has the focus again gives the edit up: nothing is written, and no agent waits any more. Not tried for the
+/// documentation of a type and a size of a block, which Escape writes as a click elsewhere does.
+#[test]
+fn escape_once_the_window_has_the_focus_again_gives_a_field_up() {
+    let mut wrong = Vec::new();
+    for field in outside().into_iter().filter(|field| !matches!(field.command, "type.set_doc" | "block.set_size")) {
+        let mut harness = field.with_text();
+        let files = field.files(&harness);
+        another_window_has_the_focus(&mut harness, [false; 3]);
+        the_window_has_the_focus_again(&mut harness);
+        press(&mut harness, &[Key::Escape]);
+        steps(&mut harness, 4);
+        let (kept, held, sent) = (field.files(&harness) == files, holds(&harness, field.typed), sent(&harness, field.command));
+        if !kept || held || sent != 0 || gesture(&harness).is_some() {
+            wrong.push(format!("{}: holds what was typed: {held}, the gesture: {:?}, sent {sent} times", field.name, gesture(&harness)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// An agent writes while another window has the focus: a field left as it was takes the value, says no text typed, and writes nothing on a
+/// click elsewhere once the window has the focus again.
+#[test]
+fn a_field_left_as_it_was_takes_what_an_agent_writes_while_another_window_has_the_focus() {
+    let mut wrong = Vec::new();
+    for (name, command, params, value) in written_by_an_agent() {
+        let field = outside_named(name);
+        let mut harness = (field.open)();
+        let before = field.files(&harness);
+        another_window_has_the_focus(&mut harness, [false; 3]);
+        agent_does(&mut harness, command, &params);
+        let files = field.files(&harness);
+        assert_ne!(files, before, "CONTROL, {name}: the agent wrote");
+        let (held, lock) = (holds_or_shows(&harness, value), gesture(&harness));
+        the_window_has_the_focus_again(&mut harness);
+        click_at(&mut harness, egui::pos2(640.0, 795.0), Modifiers::NONE);
+        steps(&mut harness, 4);
+        let sent = sent(&harness, field.command);
+        if !held || lock.is_some() || field.files(&harness) != files || sent != 0 {
+            wrong.push(format!("{name}: holds `{value}`: {held}, the gesture: {lock:?}, sent {sent} times"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A number that an agent changes while another window has the focus stays selected whole: what is typed next is the whole number.
+#[test]
+fn a_number_that_an_agent_changed_while_another_window_has_the_focus_is_typed_over_whole() {
+    let mut wrong = Vec::new();
+    for (name, command, params, number) in numbers_written_by_an_agent() {
+        let field = outside_named(name);
+        let mut harness = (field.open)();
+        another_window_has_the_focus(&mut harness, [false; 3]);
+        agent_does(&mut harness, command, &params);
+        the_window_has_the_focus_again(&mut harness);
+        typed(&mut harness, number);
+        (field.end)(&mut harness);
+        steps(&mut harness, 4);
+        wrong.extend(field.wrong(&harness, number));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
@@ -1638,4 +1743,107 @@ fn a_place_typed_never_goes_to_the_node_that_takes_the_name_of_a_node_renamed() 
     let field = inspector_field(&harness, "Place X");
     all_selected(&mut harness, field.center());
     goes_with_its_field(harness, &[("/p/main.lcf", Some(renamed))], "main", ("nodes", "volts", "a"));
+}
+
+/// Two windows of the system, each with an `Inspector` of its own (ide.md 9).
+#[cfg(feature = "native-windows")]
+mod between_windows {
+    use egui::Event;
+
+    use super::super::detached::{CHILDREN, FOCUSED, focus, open_windows, place_in};
+    use super::*;
+
+    /// The input of each window says whether that window has the focus, as eframe gives it.
+    struct Focus;
+
+    impl egui::Plugin for Focus {
+        fn debug_name(&self) -> &'static str {
+            "the focus of each window"
+        }
+
+        fn input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+            input.focused = input.viewport().focused.unwrap_or(true);
+        }
+    }
+
+    /// `main` in the window of the project and `helper` in a window of its own, the node `a` selected in each, which its file places.
+    fn two_windows() -> Harness<'static, State> {
+        // The windows of the case before, on the thread of this test.
+        CHILDREN.take();
+        FOCUSED.take();
+        let mut harness = harness(fake_with(&[("/p/main.lcf", NAMED), ("/p/helper.lcf", &helper())]));
+        open_windows(&harness.ctx);
+        harness.ctx.add_plugin(Focus);
+        run_in_palette(&mut harness, "view.show_function {\"function\": \"helper\"}");
+        run_in_palette(&mut harness, "view.detach {\"function\": \"helper\"}");
+        steps(&mut harness, 4);
+        select(&mut harness, "main", "nodes", "a");
+        select(&mut harness, "helper", "nodes", "a");
+        harness
+    }
+
+    fn helper() -> String {
+        NAMED.replace("fn main(", "fn helper(")
+    }
+
+    /// The user goes to the window that shows `function`.
+    fn go_to(harness: &mut Harness<'static, State>, function: &str) {
+        focus(harness, Some(function).filter(|function| *function != "main"));
+        steps(harness, 4);
+    }
+
+    /// `events` in the window that shows `function`, one a frame.
+    fn send(harness: &mut Harness<'static, State>, function: &str, events: impl IntoIterator<Item = Event>) {
+        for event in events {
+            if function == "main" {
+                harness.input_mut().events.push(event);
+            } else {
+                CHILDREN.with_borrow_mut(|children| children.get_mut(function).unwrap().events.push(event));
+            }
+            steps(harness, 1);
+        }
+        steps(harness, 2);
+    }
+
+    /// A press of `key`, and its release.
+    fn key(key: Key) -> [Event; 2] {
+        [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE })
+    }
+
+    /// A place half typed in the `Inspector` of one window while the user goes to the other window and back: the text stays in its own
+    /// field, and Enter writes it once, in the file of its function.
+    #[test]
+    fn a_text_half_typed_stays_in_its_window_while_the_user_goes_to_another() {
+        let mut wrong = Vec::new();
+        for (function, other) in [("main", "helper"), ("helper", "main")] {
+            let mut harness = two_windows();
+            go_to(&mut harness, function);
+            let pos = if function == "main" { inspector_field(&harness, "Place X").center() } else { place_in(function, "Place X") };
+            assert!(pos.y < 560.0, "CONTROL, {function}: the field is on the screen, at {pos:?}");
+            let button = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            send(&mut harness, function, [Event::PointerMoved(pos), button(true), button(false)]);
+            send(&mut harness, function, key(Key::End));
+            // The place is 200.
+            send(&mut harness, function, [Event::Text("1".to_owned())]);
+            assert_eq!(gesture(&harness), Some(labcraft_engine::Gesture::Field), "CONTROL, {function}: a text is typed");
+            assert_eq!(holds(&harness, "2001"), function == "main", "CONTROL, {function}: in the window of the project");
+            go_to(&mut harness, other);
+            let (lock, in_the_project) = (gesture(&harness), holds(&harness, "2001"));
+            go_to(&mut harness, function);
+            send(&mut harness, function, [Event::Text("5".to_owned())]);
+            send(&mut harness, function, key(Key::Enter));
+            steps(&mut harness, 4);
+            let found = [text_of(&harness, "/p/main.lcf"), text_of(&harness, "/p/helper.lcf")];
+            let times = sent(&harness, "node.place");
+            let placed = |shown: &str, text: String| if shown == function { text.replace("a at (200,", "a at (20015,") } else { text };
+            let expected = [placed("main", NAMED.to_owned()), placed("helper", helper())];
+            if lock.is_none() || in_the_project != (function == "main") || found != expected || times != 1 {
+                wrong.push(format!(
+                    "typed in the window of {function}: in the other one, the gesture: {lock:?}, that of the project holds it: {in_the_project}; \
+                     then sent {times} times, the files hold {found:?}"
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }

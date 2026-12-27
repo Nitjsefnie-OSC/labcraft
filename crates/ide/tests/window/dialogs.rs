@@ -299,6 +299,32 @@ pub(super) fn close_question(harness: &mut Harness<'_, State>) {
     steps(harness, 3);
 }
 
+/// Another window has the focus, as after Alt+Tab. Whether the question of [`question`] is in front as the window loses the focus, then
+/// for a while, and as the window is about to have the focus again.
+pub(super) fn another_window_has_the_focus(harness: &mut Harness<'_, State>, [before, meanwhile, after]: [bool; 3]) {
+    let asks = |harness: &mut Harness<'_, State>, asked: bool| {
+        if asked {
+            question(harness);
+        } else {
+            harness.state_mut().ide.set_agent_questions(Vec::new());
+        }
+        steps(harness, 4);
+        assert_eq!(says(harness, ASKED), asked, "CONTROL: whether the question is open");
+    };
+    asks(harness, before);
+    harness.input_mut().focused = false;
+    steps(harness, 2);
+    asks(harness, meanwhile);
+    asks(harness, after);
+}
+
+/// The window has the focus again, and the question, if there is one, is closed after that.
+pub(super) fn the_window_has_the_focus_again(harness: &mut Harness<'_, State>) {
+    harness.input_mut().focused = true;
+    steps(harness, 2);
+    close_question(harness);
+}
+
 /// Whether a row is named `text`, or a field holds `text`.
 fn shows(harness: &Harness<'_, State>, text: &'static str) -> bool {
     let row =
@@ -1202,4 +1228,40 @@ fn a_dialog_stays_in_a_window_as_narrow_as_a_column() {
             inside(&harness, label);
         }
     }
+}
+
+/// How many commands that can change a file the window sent.
+fn edits_sent(harness: &Harness<'_, State>) -> usize {
+    harness.state().host.sent.borrow().iter().filter(|(id, params)| labcraft_engine::gesture::waits(id, params)).count()
+}
+
+/// Another window has the focus for a while, with a question that comes meanwhile, that goes, that does both, or with none: a field in
+/// place keeps its text and writes nothing. Once the window has the focus again and no question is in front, what is typed goes on at its
+/// cursor, and its key writes the field once.
+#[test]
+fn a_field_in_place_goes_on_once_its_window_has_the_focus_again() {
+    let mut wrong = Vec::new();
+    for InPlace { name, open, file, typed: text, written, held } in fields_in_place() {
+        let (half, rest) = text.split_at(text.len() - 1);
+        for asked in [[false, false, false], [false, true, true], [false, true, false], [true, false, false]] {
+            let case = format!("{name}, a question before, meanwhile and after: {asked:?}");
+            let mut harness = open();
+            typed(&mut harness, half);
+            let (before, edits) = (text_of(&harness, file), edits_sent(&harness));
+            another_window_has_the_focus(&mut harness, asked);
+            if text_of(&harness, file) != before || edits_sent(&harness) != edits || !holds(&harness, half) {
+                wrong.push(format!("{case}: written, or its text lost, while another window has the focus"));
+                continue;
+            }
+            the_window_has_the_focus_again(&mut harness);
+            typed(&mut harness, rest);
+            harness.key_press_modifiers(held, Key::Enter);
+            steps(&mut harness, 4);
+            let (after, times) = (text_of(&harness, file), edits_sent(&harness) - edits);
+            if body_of(&after) != body_of(&written) || times != 1 {
+                wrong.push(format!("{case}: expected {written:?}, the file holds {after:?}, sent {times} times"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

@@ -885,4 +885,30 @@ mod typing_tests {
         }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
+
+    /// Another window has the focus for a while, as after Alt+Tab, with a text half typed: nobody pressed Enter nor clicked
+    /// elsewhere, so the field keeps the text, as a field in place of the canvas does, and leaving it answers the text.
+    #[test]
+    fn a_text_half_typed_stays_while_another_window_has_the_focus() {
+        let mut wrong = Vec::new();
+        for Kind { role, field, before, typed, answer, .. } in kinds() {
+            let mut harness = entered(field(before), role);
+            harness.get_by_role(role).type_text(typed);
+            harness.run_steps(2);
+            let half = Some(format!("{before}{typed}"));
+            assert!(harness.state().typing && harness.get_by_role(role).value() == half, "CONTROL: a text is typed");
+            harness.input_mut().focused = false;
+            harness.run_steps(2);
+            let away = harness.get_by_role(role).value();
+            harness.input_mut().focused = true;
+            harness.run_steps(2);
+            let back = harness.get_by_role(role).value();
+            leave(&mut harness, role);
+            let answers = &harness.state().answers;
+            if away != half || back != half || *answers != [answer] {
+                wrong.push(wrong_row(before, &format!("{away:?} while another window has the focus, then"), &back, answers));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
 }
