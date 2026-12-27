@@ -1417,23 +1417,42 @@ fn a_documentation_written_meanwhile_stays_once_its_file_reads_again() {
     assert_other_stays(&harness);
 }
 
-/// The same when a single frame is without the form: in the next one, egui still says that the field lost the keyboard, as if the user had
+/// Whether each pass of egui draws the widget `id`. A frame can take two passes, the first one never shown.
+struct Drawn {
+    id: egui::Id,
+    passes: Arc<Mutex<Vec<bool>>>,
+}
+
+impl egui::Plugin for Drawn {
+    fn debug_name(&self) -> &'static str {
+        "the passes that draw a widget"
+    }
+
+    fn on_end_pass(&mut self, ui: &mut egui::Ui) {
+        let drawn = ui.ctx().viewport(|viewport| viewport.this_pass.widgets.get(self.id).is_some());
+        self.passes.lock().unwrap().push(drawn);
+    }
+}
+
+/// The same when a single pass is without the form: in the next one, egui still says that the field lost the keyboard, as if the user had
 /// left it.
 #[test]
-fn a_documentation_written_meanwhile_stays_after_one_frame_without_the_form_of_its_type() {
+fn a_documentation_written_meanwhile_stays_after_one_pass_without_the_form_of_its_type() {
     let mut harness = half_documented();
-    let unread = |harness: &Harness<'_, State>| says(harness, "This file does not read");
-    // The window asks for a text in one frame, and draws its form in the next.
-    for text in [HALF_SAVED, OTHER] {
-        harness.state().host.memory.put("/p/Step.lct", text);
-        harness.state().host.session.borrow_mut().files_changed();
-        assert!(!unread(&harness) && holds(&harness, "A step."), "CONTROL: the last frame drew the field");
-        steps(&mut harness, 1);
-    }
-    assert!(unread(&harness), "CONTROL: this frame did not draw it");
-    steps(&mut harness, 1);
-    assert!(!unread(&harness), "CONTROL: the next one did");
-    steps(&mut harness, 4);
+    let id = harness.ctx.memory(|memory| memory.focused()).expect("CONTROL: the field has the keyboard");
+    let passes = Arc::new(Mutex::new(Vec::new()));
+    harness.ctx.add_plugin(Drawn { id, passes: passes.clone() });
+    // The window asks for the text half saved, and its answer is held.
+    *harness.state().host.hold.borrow_mut() = Some("file.read");
+    saved_elsewhere(&mut harness, HALF_SAVED);
+    // The answer comes once the file holds another text. The pass that takes it draws no form, and asks for that text, which the next pass has.
+    harness.state().host.memory.put("/p/Step.lct", OTHER);
+    harness.state().host.session.borrow_mut().files_changed();
+    *harness.state().host.hold.borrow_mut() = None;
+    harness.state().host.release();
+    steps(&mut harness, 5);
+    let without = passes.lock().unwrap().iter().filter(|drawn| !**drawn).count();
+    assert_eq!(without, 1, "CONTROL: how many passes do not draw the field");
     assert_other_stays(&harness);
 }
 
