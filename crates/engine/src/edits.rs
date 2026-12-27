@@ -19,6 +19,8 @@ use serde_json::{Map, Value, json};
 
 mod mask;
 mod members;
+#[cfg(test)]
+mod osc_probe;
 pub(crate) use mask::set_mask;
 pub(crate) use members::uses;
 

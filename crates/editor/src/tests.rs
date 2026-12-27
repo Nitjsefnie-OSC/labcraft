@@ -24,6 +24,7 @@ mod hints;
 mod in_its_box;
 mod menus;
 mod open;
+mod osc_probe;
 mod output_stub;
 mod reframing;
 mod scrolling;
