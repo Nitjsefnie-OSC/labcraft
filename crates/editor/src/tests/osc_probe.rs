@@ -5,12 +5,14 @@ use std::collections::BTreeMap;
 
 use super::*;
 
-/// The cases of each class printed with their program.
+/// The cases of each class printed with their program, and those of the plain programs.
 const SAMPLES: usize = 3;
+const PLAIN_SAMPLES: usize = 12;
 
 #[test]
 fn osc_the_menu_of_a_carry_and_the_command_agree() {
     let Ok(path) = std::env::var("OSC_NOTCHES") else { return };
+    let most = if std::env::var("OSC_PLAIN").is_ok_and(|text| text == "1") { PLAIN_SAMPLES } else { SAMPLES };
     let programs = std::fs::read_to_string(path).unwrap();
     // The view of the window, as the session of the engine draws it.
     let view = ViewState { scrolling: true, fold_constructions: true, tabs: true, fields: true, ..ViewState::default() };
@@ -36,7 +38,7 @@ fn osc_the_menu_of_a_carry_and_the_command_agree() {
             }
             println!("case | {index:05} | carry | {canvas} | {command} | {name} of {structure}");
             let kept = samples.entry(class).or_default();
-            if kept.len() < SAMPLES {
+            if kept.len() < most {
                 let text: String = files[0].1.lines().map(|line| format!("\n    | {line}")).collect();
                 let said = format!("\n    the menu: {why}\n    the command: {message}");
                 kept.push(format!("sample | carry | {canvas} | {command} | {index:05} | {name} of {structure}{said}{text}"));

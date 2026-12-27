@@ -103,6 +103,10 @@ struct Frame {
 
 struct Writer {
     rng: Rng,
+    /// No `after:`, and no name bound twice in the program.
+    plain: bool,
+    /// Every name bound so far, in any body.
+    used: HashSet<String>,
     /// From the body of the function to the one being written.
     frames: Vec<Frame>,
     /// The outputs of the function, and those that nothing gives yet.
@@ -114,11 +118,21 @@ struct Writer {
     shapes: BTreeSet<&'static str>,
 }
 
-/// The program `index`, not in its canonical form, and what it holds.
-pub(super) fn program(index: u64) -> (String, BTreeSet<&'static str>) {
+/// The program `index`, not in its canonical form, and what it holds. `plain`: without `after:` nor a name bound twice, so that neither
+/// an order wire nor a hidden name (R-3) explains what is said of it.
+pub(super) fn program(index: u64, plain: bool) -> (String, BTreeSet<&'static str>) {
     let rng = Rng(0x0953_u64.wrapping_add(index.wrapping_mul(0xD134_2543_DE82_EF95)));
-    let mut writer =
-        Writer { rng, frames: vec![Frame::default()], outputs: Vec::new(), pending: Vec::new(), left: 13, fresh: 0, shapes: BTreeSet::new() };
+    let mut writer = Writer {
+        rng,
+        plain,
+        used: HashSet::new(),
+        frames: vec![Frame::default()],
+        outputs: Vec::new(),
+        pending: Vec::new(),
+        left: 13,
+        fresh: 0,
+        shapes: BTreeSet::new(),
+    };
     let text = writer.function();
     (text, writer.shapes)
 }
@@ -136,12 +150,14 @@ impl Writer {
             inputs.push(chosen);
         }
         for (name, ty) in &inputs {
+            self.used.insert((*name).to_owned());
             self.frames[0].bound.push(Named { name: (*name).to_owned(), ty: *ty, how: How::Input });
         }
         let mut outputs = vec![("y", Ty::Number)];
-        if inputs.contains(&("err", Ty::Error)) && self.rng.chance(75) {
+        // The default programs never change: plain is asked before each draw, which it leaves out.
+        if !self.plain && inputs.contains(&("err", Ty::Error)) && self.rng.chance(75) {
             outputs.push(("err", Ty::Error));
-        } else if self.rng.chance(15) {
+        } else if !self.plain && self.rng.chance(15) {
             outputs.push((first, Ty::Number));
         } else if self.rng.chance(40) {
             outputs.push(if self.rng.chance(50) { ("z", Ty::Number) } else { ("z", Ty::Truth) });
@@ -244,7 +260,7 @@ impl Writer {
     }
 
     fn after(&mut self) -> String {
-        if !self.rng.chance(15) {
+        if self.plain || !self.rng.chance(15) {
             return String::new();
         }
         let known = self.visible(|named| named.how != How::Constant);
@@ -256,8 +272,9 @@ impl Writer {
     /// Whether the body being written may bind this name.
     fn free(&self, name: &str) -> bool {
         let Some(frame) = self.frames.last() else { return false };
-        let output = self.frames.len() == 1 && self.outputs.iter().any(|(output, _)| output == name);
-        !output && !frame.read.contains(name) && !frame.bound.iter().any(|named| named.name == name)
+        let output = (self.plain || self.frames.len() == 1) && self.outputs.iter().any(|(output, _)| output == name);
+        let twice = self.plain && self.used.contains(name);
+        !output && !twice && !frame.read.contains(name) && !frame.bound.iter().any(|named| named.name == name)
     }
 
     fn bind(&mut self, name: &str, ty: Ty, how: How) {
@@ -271,6 +288,8 @@ impl Writer {
                 How::Pattern => "a pattern hides an outer name",
             });
         }
+        let first = self.used.insert(name.to_owned());
+        assert!(first || !self.plain, "`{name}` is bound twice in a plain program");
         self.frames.last_mut().unwrap().bound.push(Named { name: name.to_owned(), ty, how });
     }
 
@@ -290,7 +309,7 @@ impl Writer {
             }
             return name;
         }
-        let mut offered: Vec<String> = if self.frames.len() > 1 && self.rng.chance(45) {
+        let mut offered: Vec<String> = if !self.plain && self.frames.len() > 1 && self.rng.chance(45) {
             self.visible(|_| true).into_iter().map(|named| named.name).collect()
         } else {
             POOL.iter().map(|name| (*name).to_owned()).collect()
