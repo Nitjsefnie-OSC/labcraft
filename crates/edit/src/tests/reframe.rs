@@ -1630,6 +1630,39 @@ fn a_route_keeps_its_input_beside_a_structure_that_the_value_enters_now() {
     ]);
 }
 
+/// Commands.md 9.1, spec 5.1 and 11: `b = x` gives the wire of `x` a second name, and `wire b -> t` is the route of `x` into `t`. The node `b` of
+/// `t`, on line 11, goes beside `t`: its value enters `t` now, and is another one of that name. When no node of `t` reads `x` any more, the wire
+/// of the entry is gone, and the entry goes. When one still does, the entry stays.
+#[test]
+fn a_route_by_a_second_name_does_not_go_to_another_value_of_that_name() {
+    let program = |beside: &str, inside: &str, entry: &str| {
+        let layout = if entry.is_empty() { String::new() } else { format!("\nlayout {{\n    {entry} via (8, 8)\n}}\n") };
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {{\n    b = x\n    y = match ok {{\n        true => {{\n{beside}            t = match ok {{\n                true => {{\n{inside}                    yield u\n                }}\n                false => yield 0.0\n            }}\n            yield t\n        }}\n        false => yield 1.0\n    }}\n    z = core.abs(b)\n}}\n{layout}"
+        )
+    };
+    let (b, labelled) = ("                    b = core.abs(x)\n", "            #b: b = core.abs(x)\n");
+    let (of_b, of_x) = ("                    u = core.neg(b)\n", "                    u = core.neg(x)\n");
+    let out = || reframe(&["@11"], Some("y"), Some("true"));
+    // The variable of a loop is bound by the head of its body, not by a line. `n` leaves `t` for that body.
+    let looped = |beside: &str, inside: &str| {
+        format!(
+            "use core\n\nfn h(xs: [f64], ok: bool) -> (y: [f64]) {{\n    y = for k in xs {{\n{beside}        t = match ok {{\n            true => {{\n{inside}                u = core.neg(k)\n                yield u\n            }}\n            false => yield 0.0\n        }}\n        collect t\n    }}\n}}\n\nlayout {{\n    wire k -> t via (8, 8)\n}}\n"
+        )
+    };
+    each_gives(vec![
+        ("without an input", program("", &format!("{b}{of_b}"), "wire b -> t"), out(), program(labelled, of_b, "")),
+        ("with its input", program("", &format!("{b}{of_b}"), "wire b -> t.b"), out(), program(labelled, of_b, "")),
+        ("beside another reader", program("", &format!("{b}{of_x}"), "wire b -> t"), out(), program(labelled, of_x, "wire b -> t")),
+        (
+            "from the variable of a loop",
+            looped("", "                n = core.abs(k)\n"),
+            reframe(&["n"], Some("y"), None),
+            looped("        n = core.abs(k)\n", ""),
+        ),
+    ]);
+}
+
 /// Commands.md 6.7: the readers of a value that leaves a structure follow it inside, at each place where one of them reads it.
 #[test]
 fn a_reader_that_names_a_value_many_times_follows_it_everywhere() {
