@@ -1,8 +1,8 @@
 //! The forms of #300: a wire out of a loop beside the reader, an output bound by the node of its name, the reads of an
 //! input of the name of an output (R-2).
 
-use super::{FILE, connect, gives, refused, text};
-use crate::{Files, Op, Passage, Renamed, Through, apply};
+use super::{FILE, Table, connect, gives, refused, run, text};
+use crate::{Files, Judge, Op, Passage, Renamed, Through, apply};
 use labcraft_types::Limits;
 
 fn replace(from: &str, to: &str) -> Op {
@@ -300,4 +300,39 @@ fn the_values_beside_a_unit_and_a_category_take_a_wire() {
     gives(&before, connect("code", "e.code"), &unit_and_category("io.timeout, code", "?, [V]"));
     gives(&before, connect("why", "e.message"), &unit_and_category("io.timeout, message: why", "?, [V]"));
     gives(&before, connect("raw", "v.x"), &unit_and_category("io.timeout", "raw, [V]"));
+}
+
+/// `b = match on` in the body of the function, and a loop whose `collect` gives `inner` in an arm of `s`.
+fn a_match_and_a_loop_in_an_arm(selector: &str, inner: &str, collected: &str) -> String {
+    format!(
+        "fn f(off: bool, on: bool, x: f64) -> (y: f64, z: [bool]) {{\n    b = match {selector} {{\n        true => yield x\n        false => yield 0.0\n    }}\n    s = match on {{\n        true => {{\n            {inner} = for i in 0..3 {{\n                collect {collected}\n            }}\n            yield {inner}\n        }}\n        false => yield [on]\n    }}\n    y = b\n    z = s\n}}\n"
+    )
+}
+
+/// Connects `off` to `b`, in place of what is there: the code of a refusal, or the text written.
+fn off_to_b(before: &str) -> Result<String, &'static str> {
+    assert_eq!(Table.errors(FILE, &text(before)), [], "{before}");
+    run(&text(before), replace("off", "b")).map(|edited| edited.texts.get(FILE).cloned().unwrap_or_default()).map_err(|error| error.code)
+}
+
+/// `b` alone names the selector of `b = match …` (commands.md 9.2), when no loop gives a `b`.
+#[test]
+fn a_wire_goes_to_the_selector_of_the_match_that_it_names() {
+    let before = a_match_and_a_loop_in_an_arm("on", "c", "on");
+    assert_eq!(off_to_b(&before), Ok(text(&a_match_and_a_loop_in_an_arm("off", "c", "on"))));
+}
+
+/// The same wire, when the loop in the arm gives a `b` too: whatever the command answers for the `match`, the loop keeps its line.
+#[test]
+fn a_wire_to_the_selector_of_a_match_leaves_a_loop_in_another_body() {
+    let before = a_match_and_a_loop_in_an_arm("on", "b", "on");
+    let after = off_to_b(&before).unwrap_or_else(|_| text(&before));
+    let collected: Vec<&str> = after.lines().map(str::trim).filter(|line| line.starts_with("collect ")).collect();
+    assert_eq!(collected, ["collect on"], "{after}");
+}
+
+/// That `b` names two nodes, in two bodies: `edit.ambiguous` (commands.md 9.2, "Names that fail").
+#[test]
+fn a_name_of_a_match_and_of_a_loop_in_another_body_is_ambiguous() {
+    assert_eq!(off_to_b(&a_match_and_a_loop_in_an_arm("on", "b", "on")), Err("edit.ambiguous"));
 }
