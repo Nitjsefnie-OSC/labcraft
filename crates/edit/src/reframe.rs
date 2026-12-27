@@ -660,7 +660,11 @@ fn judge_reads(
         let same = match level {
             // A structure that a value leaves gives it as an output of its own; an order wire takes no such output (R-17).
             Some((home, _)) if read.place != Place::After => value.is_some_and(|value| value.seen_in == *home),
-            _ => found == Some(read.value),
+            // The carry by which a loop gives a value moves the place of its other outputs, whose names stay: the line tells.
+            _ => match (found, read.value) {
+                (Some(Key::Line(line, _)), Key::Line(before, _)) => line == before,
+                _ => found == Some(read.value),
+            },
         };
         if !same {
             let hidden = found.is_some_and(|found| held.contains(&found));

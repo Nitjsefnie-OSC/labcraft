@@ -1146,6 +1146,25 @@ fn the_entries_of_a_value_renamed_inside_follow_it_and_those_of_the_input_of_its
     ]);
 }
 
+/// Spec 6.2: the output of a carry goes before that of a `last`. The `n` that the loop makes inside leaves by a carry, so the output `n` of the
+/// loop is no longer its first one, and `y` reads that output still, as an argument or by an `after:`.
+#[test]
+fn a_loop_that_takes_a_carry_gives_its_other_outputs_to_their_readers_still() {
+    let before = |y: &str| {
+        format!(
+            "use core\n\nfn h(x: f64) -> (y: f64) {{\n    n = loop {{\n        n = core.abs(x)\n        w = core.add(n, 1)\n        last n\n        until true\n    }}\n    y = {y}\n}}\n"
+        )
+    };
+    let after = |y: &str| {
+        format!(
+            "use core\n\nfn h(x: f64) -> (y: f64) {{\n    n2_2, n = loop carry n2_2 = ? {{\n        n2 = core.abs(x)\n        next n2_2 = n2\n        last n2\n        until true\n    }}\n    w = core.add(n2_2, 1)\n    y = {y}\n}}\n"
+        )
+    };
+    let out = || with_through(reframe(&["w"], None, None), &[("n", Through::All(Passage::Carry))]);
+    let (reads, waits) = ("core.add(n, 2)", "core.abs(x, after: n)");
+    each_gives(vec![("an argument", before(reads), out(), after(reads)), ("an order wire", before(waits), out(), after(waits))]);
+}
+
 /// Spec R-3 and commands.md 6.7: nothing outside reads the line `v`, so the line keeps its name, and would hide the input `v` from `b` in the
 /// new frame. The move is refused whether `b` reads the input as an argument or waits for the input.
 #[test]
