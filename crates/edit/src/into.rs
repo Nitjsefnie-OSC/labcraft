@@ -35,7 +35,7 @@ pub(crate) fn node(
     // The wire, as it is before the node: where its value comes from, and the input that reads it.
     let before = Edit::read(path, text, limits)?;
     let function = before.body_function()?.clone();
-    let found = wire::find(&before, judge, &function, into).map_err(|error| error.of("into"))?;
+    let found = wire::find_to_change(&before, judge, &function, into, None).map_err(|error| error.of("into"))?;
     let (from, to) = split_wire(into).map_err(|error| error.of("into"))?;
     // Both ends named as the text before the node names them: an `@N` would name another line once the node is added.
     // The node goes in the frame where the wire is read: an arm, for a wire to its `yield`.
@@ -59,15 +59,23 @@ pub(crate) fn node(
         }
         // A `collect` or an `until` is named as the wire names it.
         Found::Reader { name, reader: Reader::Slot(_, Slot::Collect | Slot::Until), .. } => (before.text(name).to_owned(), to),
-        Found::Reader { name, input, node, .. } => {
-            let reader = match node {
-                Some((node, is_label)) => {
-                    let node = format!("{}{}", if is_label { "#" } else { "" }, before.text(node));
-                    if input.is_empty() { node } else { format!("{node}.{input}") }
-                }
-                None => to,
+        Found::Reader { name, reader, input, node, .. } => {
+            let node = match node {
+                Some((node, is_label)) => format!("{}{}", if is_label { "#" } else { "" }, before.text(node)),
+                // A node without a name, as the command names it.
+                None => to.split_once('.').map_or(to.as_str(), |(node, _)| node).to_owned(),
             };
-            (before.text(name).to_owned(), reader)
+            // A bound of a range by its place: the range alone names the start, whichever bound the wire reaches.
+            let bound = match &reader {
+                Reader::Slot(loc, slot) => scope::statement(&function, loc).and_then(|statement| wire::bound_place(statement, *slot)),
+                Reader::After(_) | Reader::Source(..) => None,
+            };
+            let end = match bound {
+                Some(place) => format!("{node}.{input}.{place}"),
+                None if input.is_empty() => node,
+                None => format!("{node}.{input}"),
+            };
+            (before.text(name).to_owned(), end)
         }
         Found::Alias(_) | Found::Bound { .. } => (from, format!("output {}", output_of(&to))),
         Found::NextLine(_) | Found::NextBound { .. } => return Err(EditError::internal("a `next` refused above")),
