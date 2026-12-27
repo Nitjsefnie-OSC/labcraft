@@ -1639,3 +1639,20 @@ fn a_place_typed_never_goes_to_the_node_that_takes_the_name_of_a_node_renamed() 
     all_selected(&mut harness, field.center());
     goes_with_its_field(harness, &[("/p/main.lcf", Some(renamed))], "main", ("nodes", "volts", "a"));
 }
+
+/// With no dialog, Escape gives up what is typed in a field out of the canvas, and nothing is written.
+#[test]
+fn escape_in_a_field_out_of_the_canvas_writes_nothing() {
+    let mut wrong = Vec::new();
+    for field in outside() {
+        let mut harness = field.with_text();
+        let files = field.files(&harness);
+        press(&mut harness, &[Key::Escape]);
+        steps(&mut harness, 4);
+        let times = sent(&harness, field.command);
+        if field.files(&harness) != files || times != 0 {
+            wrong.push(format!("{}: Escape sent `{}` {times} times, the files changed: {}", field.name, field.command, field.files(&harness) != files));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
