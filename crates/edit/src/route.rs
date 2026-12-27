@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
+use labcraft_graph::{Attached, Function, Id, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
 use labcraft_types::Name;
 
 use crate::add::coordinate;
@@ -81,7 +81,22 @@ impl Nodes {
         }
         let Ok(function) = edit.body_function() else { return false };
         let named = self.0.get_or_init(|| Named::of(edit, function));
-        matches!(named.find(edit, &NodeName::parse(a)), [one] if named.designates(edit, function, &NodeName::parse(b), one, writer))
+        matches!(named.find(edit, &NodeName::parse(a)), [one] if named.designated(edit, function, &NodeName::parse(b), writer).binary_search(one).is_ok())
+    }
+
+    /// The one node that the drawing of `edit` names `node`, none when several lines have that name.
+    fn drawn<'n>(&'n self, edit: &Edit, node: &str) -> Option<&'n Loc> {
+        let function = edit.body_function().ok()?;
+        match self.0.get_or_init(|| Named::of(edit, function)).find(edit, &NodeName::parse(node)) {
+            [one] => Some(one),
+            _ => None,
+        }
+    }
+
+    /// [`Named::designated`]; none for a name of no node.
+    fn designated(&self, edit: &Edit, node: &str, writer: Writer) -> Cow<'_, [Loc]> {
+        let Ok(function) = edit.body_function() else { return Cow::Borrowed(&[]) };
+        self.0.get_or_init(|| Named::of(edit, function)).designated(edit, function, &NodeName::parse(node), writer)
     }
 
     /// The names by which the wire that the drawing of `edit` names `wire` is found again in the drawing of another text, the surest
@@ -131,91 +146,173 @@ impl Named {
         found.map(Vec::as_slice).unwrap_or_default()
     }
 
-    /// What [`refs::designates`] says: `name` names the node at `loc`, and every other line of the name leaves it to that node.
+    /// The nodes that `name` can designate, in order: those to which every other line of the name leaves it, as [`refs::designates`] says.
     /// In an entry, other nodes without a label can have the name too ([`Writer::Entry`]).
-    fn designates(&self, edit: &Edit, function: &Function, name: &NodeName, loc: &Loc, writer: Writer) -> bool {
+    fn designated(&self, edit: &Edit, function: &Function, name: &NodeName, writer: Writer) -> Cow<'_, [Loc]> {
         match (name.line, self.find(edit, name)) {
-            (_, []) => false,
-            (_, [one]) => one == loc,
+            (_, found @ ([] | [_])) => Cow::Borrowed(found),
             // No index says which of the nodes that start on one line leave it.
-            (Some(_), _) => refs::designates(edit, function, name, loc),
+            (Some(_), found) => {
+                let mut found: Vec<Loc> = found.iter().filter(|loc| refs::designates(edit, function, name, loc)).cloned().collect();
+                found.sort_unstable();
+                Cow::Owned(found)
+            }
             (None, found) => {
-                let left = edit.names.find(&name.text).and_then(|text| self.entries.get(&(name.is_label, text)));
-                found.binary_search(loc).is_ok()
-                    && left.is_none_or(|left| match writer {
-                        Writer::Command => left.iter().all(|other| other == loc),
-                        Writer::Entry => left.is_empty() || left.binary_search(loc).is_ok(),
-                    })
+                let left = edit.names.find(&name.text).and_then(|text| self.entries.get(&(name.is_label, text))).map_or(&[][..], Vec::as_slice);
+                Cow::Borrowed(match (writer, left) {
+                    (_, []) => found,
+                    (Writer::Command, [_, _, ..]) => &[],
+                    (Writer::Command | Writer::Entry, left) => left,
+                })
             }
         }
     }
 }
 
-/// The wires drawn that `value -> node.input` names in `edit`: the input left out, every wire of that value to that node;
-/// several, those that reach an input without a name (spec 11).
-fn named<'a>(
-    edit: &Edit,
-    nodes: &Nodes,
-    drawn: &[&'a WireDrawn],
-    value: &str,
-    node: &str,
-    input: Option<&str>,
-    writer: Writer,
-) -> Vec<&'a WireDrawn> {
-    let found: Vec<&WireDrawn> = drawn
-        .iter()
-        .copied()
-        .filter(|candidate| {
-            parts(&candidate.name).is_some_and(|(v, n, i)| {
-                // The selector of a `match` is drawn without its place, `n -> m`, and an entry names it `m.0` too (commands.md 9.2).
-                v == value && input.is_none_or(|input| Some(input) == i || (input == "0" && i.is_none())) && nodes.same(edit, n, node, writer)
-            })
-        })
-        .collect();
-    if found.len() > 1 && input.is_none() {
-        let without: Vec<&WireDrawn> =
-            found.iter().copied().filter(|candidate| parts(&candidate.name).is_some_and(|(_, _, i)| i.is_none())).collect();
-        if without.len() == 1 {
-            return without;
-        }
-    }
-    found
+/// The inputs of the wires looked for.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Wanted<'a> {
+    Any,
+    /// The one drawn so; none for an input without a name.
+    Input(Option<&'a str>),
 }
 
-/// The drawn wires of each value, so that a name costs the wires of its value, not all of them.
-pub(crate) type ByValue<'a> = HashMap<&'a str, Vec<&'a WireDrawn>>;
+/// The wires of a drawing, found by the names that a command or an entry of `layout` gives them in one text: an entry costs about the wires that it
+/// can name, not all those of its value nor all the nodes of its name. Made for the nodes that the text has: after a command gives a node a label,
+/// make it again.
+pub(crate) struct Wires<'a> {
+    nodes: Nodes,
+    drawn: &'a [WireDrawn],
+    /// By their value and their input: the places in `drawn`, in order, here and below.
+    of_value: HashMap<(&'a str, Wanted<'a>), Vec<usize>>,
+    /// Those also by the name that the drawing gives their node.
+    by_name: HashMap<(&'a str, Wanted<'a>, &'a str), Vec<usize>>,
+    /// Those also by their node, by its index in `known`, when the name in the drawing is that of one node.
+    by_node: HashMap<(&'a str, Wanted<'a>, usize), Vec<usize>>,
+    known: HashMap<Loc, usize>,
+    /// The node of each wire, as for `by_node`.
+    ends: Vec<Option<Loc>>,
+}
 
-pub(crate) fn by_value(drawn: &[WireDrawn]) -> ByValue<'_> {
-    let mut found = ByValue::new();
-    for wire in drawn {
-        if let Some((value, _, _)) = parts(&wire.name) {
-            found.entry(value).or_default().push(wire);
+impl<'a> Wires<'a> {
+    /// `drawn`: the wires of the text of `edit`.
+    pub fn of(edit: &Edit, drawn: &'a [WireDrawn]) -> Wires<'a> {
+        let mut found = Wires {
+            nodes: Nodes::default(),
+            drawn,
+            of_value: HashMap::new(),
+            by_name: HashMap::new(),
+            by_node: HashMap::new(),
+            known: HashMap::new(),
+            ends: Vec::with_capacity(drawn.len()),
+        };
+        for (at, wire) in drawn.iter().enumerate() {
+            let Some((value, node, input)) = parts(&wire.name) else {
+                found.ends.push(None);
+                continue;
+            };
+            let end = found.nodes.drawn(edit, node).cloned();
+            let count = found.known.len();
+            let id = end.clone().map(|loc| *found.known.entry(loc).or_insert(count));
+            for wanted in [Wanted::Any, Wanted::Input(input)] {
+                found.of_value.entry((value, wanted)).or_default().push(at);
+                found.by_name.entry((value, wanted, node)).or_default().push(at);
+                if let Some(id) = id {
+                    found.by_node.entry((value, wanted, id)).or_default().push(at);
+                }
+            }
+            found.ends.push(end);
+        }
+        found
+    }
+
+    /// The wires that `value -> node` names with one of the inputs `wanted`, in the order of the drawing; `most` at most.
+    fn find(&self, edit: &Edit, (value, node): (&str, &str), wanted: &[Wanted], writer: Writer, most: usize) -> Vec<&'a WireDrawn> {
+        let mut found: BTreeSet<usize> = BTreeSet::new();
+        let designated = self.nodes.designated(edit, node, writer);
+        for &wanted in wanted {
+            let Some(all) = self.of_value.get(&(value, wanted)) else { continue };
+            found.extend(self.by_name.get(&(value, wanted, node)).into_iter().flatten().take(most));
+            // Through the shorter list: many nodes can have one name, and one value many wires.
+            if designated.len() < all.len() {
+                for id in designated.iter().filter_map(|loc| self.known.get(loc)) {
+                    if found.len() >= most {
+                        break;
+                    }
+                    found.extend(self.by_node.get(&(value, wanted, *id)).into_iter().flatten().take(most));
+                }
+            } else {
+                for at in all {
+                    if found.len() >= most {
+                        break;
+                    }
+                    if self.ends.get(*at).and_then(Option::as_ref).is_some_and(|loc| designated.binary_search(loc).is_ok()) {
+                        found.insert(*at);
+                    }
+                }
+            }
+        }
+        found.into_iter().take(most).filter_map(|at| self.drawn.get(at)).collect()
+    }
+
+    /// The wires drawn that `value -> node.input` names: the input left out, every wire of that value to that node; several, those that reach an
+    /// input without a name (spec 11). `most` at most, two or more: two tell that there are several.
+    fn named(&self, edit: &Edit, (value, node, input): (&str, &str, Option<&str>), writer: Writer, most: usize) -> Vec<&'a WireDrawn> {
+        let wanted = match input {
+            None => &[Wanted::Any][..],
+            // The selector of a `match` is drawn without its place, `n -> m`, and an entry names it `m.0` too (commands.md 9.2).
+            Some("0") => &[Wanted::Input(Some("0")), Wanted::Input(None)],
+            Some(_) => &[Wanted::Input(input)],
+        };
+        let found = self.find(edit, (value, node), wanted, writer, most);
+        if found.len() > 1 && input.is_none() {
+            let without = self.find(edit, (value, node), &[Wanted::Input(None)], writer, 2);
+            if without.len() == 1 {
+                return without;
+            }
+        }
+        found
+    }
+
+    /// The wire drawn that `wire` names: by its name, or by its value and its node alone when one wire joins them, or one
+    /// of them reaches an input without a name.
+    fn chosen(&self, edit: &Edit, wire: &str) -> Result<&'a WireDrawn, EditError> {
+        let Some((value, node, input)) = parts(wire) else {
+            return Err(EditError::invalid("wire", "a wire is named `value -> node` or `value -> node.input`"));
+        };
+        let input = input.map(|input| source_input(input).unwrap_or(input));
+        match self.named(edit, (value, node, input), Writer::Command, usize::MAX).as_slice() {
+            [one] => Ok(one),
+            [] => Err(EditError::new("edit.unknown", format!("no wire `{value} -> {}` is drawn in this function", end_of(node, input))).of("wire")),
+            several => Err(EditError::new("edit.ambiguous", format!("`{value}` reaches `{node}` by several wires: name the input"))
+                .of("wire")
+                .expecting(several.iter().map(|candidate| candidate.name.clone()).collect())),
         }
     }
-    found
+
+    /// The wire drawn that an entry designates, read as spec 11 reads it: none when it designates none, or several.
+    fn designated(&self, edit: &Edit, (value, node, input): &Texts) -> Option<&'a WireDrawn> {
+        match self.named(edit, (value, node, input.as_deref()), Writer::Entry, 2).as_slice() {
+            [one] => Some(*one),
+            _ => None,
+        }
+    }
+
+    /// The name of the wire drawn that the entry `from -> to` designates.
+    pub fn designated_name(&self, edit: &Edit, from: &TerminalRef, to: &TerminalRef) -> Option<&'a str> {
+        self.designated(edit, &texts_of(edit, from, to)).map(|found| found.name.as_str())
+    }
+
+    /// The name of the wire drawn that `wire`, as a command names it, designates; none when it designates none, or several.
+    pub fn resolve(&self, edit: &Edit, wire: &str) -> Option<&'a str> {
+        self.chosen(edit, wire).ok().map(|found| found.name.as_str())
+    }
 }
 
 /// The input of the notifier of an arm, `source.quit` in `h.source.quit` (commands.md 9.2), as an entry of `layout` names
 /// it, by the notifier: `quit` (spec 11).
 fn source_input(input: &str) -> Option<&str> {
     input.strip_prefix("source.").filter(|name| labcraft_format::is_name(name))
-}
-
-/// The wire drawn that `wire` names: by its name, or by its value and its node alone when one wire joins them, or one
-/// of them reaches an input without a name.
-fn chosen<'a>(edit: &Edit, nodes: &Nodes, of_value: &ByValue<'a>, wire: &str) -> Result<&'a WireDrawn, EditError> {
-    let Some((value, node, input)) = parts(wire) else {
-        return Err(EditError::invalid("wire", "a wire is named `value -> node` or `value -> node.input`"));
-    };
-    let input = input.map(|input| source_input(input).unwrap_or(input));
-    let found = named(edit, nodes, of_value.get(value).map_or(&[][..], Vec::as_slice), value, node, input, Writer::Command);
-    match found.as_slice() {
-        [one] => Ok(one),
-        [] => Err(EditError::new("edit.unknown", format!("no wire `{value} -> {}` is drawn in this function", end_of(node, input))).of("wire")),
-        several => Err(EditError::new("edit.ambiguous", format!("`{value}` reaches `{node}` by several wires: name the input"))
-            .of("wire")
-            .expecting(several.iter().map(|candidate| candidate.name.clone()).collect())),
-    }
 }
 
 /// Whether the node `node` is an `events` that an arm of waits on the notifier `name` (spec 6.5).
@@ -260,21 +357,6 @@ pub(crate) fn texts_of(edit: &Edit, from: &TerminalRef, to: &TerminalRef) -> Tex
     (shown(edit, &from.node), shown(edit, &to.node), to.terminal.map(|terminal| terminal.text(&edit.names)))
 }
 
-/// The wire drawn that an entry designates, read as spec 11 reads it, its nodes read in `edit`: none when it designates
-/// none, or several.
-fn designated<'a>(edit: &Edit, nodes: &Nodes, of_value: &ByValue<'a>, (value, node, input): &Texts) -> Option<&'a WireDrawn> {
-    let drawn = of_value.get(value.as_str()).map_or(&[][..], Vec::as_slice);
-    match named(edit, nodes, drawn, value, node, input.as_deref(), Writer::Entry).as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    }
-}
-
-/// The name of the wire drawn that `wire`, as a command names it, designates; none when it designates none, or several.
-pub(crate) fn resolve(edit: &Edit, nodes: &Nodes, of_value: &ByValue<'_>, wire: &str) -> Option<String> {
-    chosen(edit, nodes, of_value, wire).ok().map(|found| found.name.clone())
-}
-
 /// Whether `wire`, as a command names it, names its node by one of `names`, and otherwise than `drawn`, the name of that wire in the
 /// drawing.
 pub(crate) fn by_one_of(edit: &Edit, names: &HashSet<Name>, wire: &str, drawn: &str) -> bool {
@@ -282,23 +364,30 @@ pub(crate) fn by_one_of(edit: &Edit, names: &HashSet<Name>, wire: &str, drawn: &
     node != drawn_node && edit.names.find(node).is_some_and(|name| names.contains(&name))
 }
 
-/// Whether the entry `from -> to` of `edit` is the one of `wire`, as `layout.arrange` takes it: the entry designates the
-/// wire drawn that `wire` designates, `drawn` (spec 11); with no drawing, the same value, node and input.
-pub(crate) fn entry_names(
-    edit: &Edit,
-    nodes: &Nodes,
-    of_value: &ByValue<'_>,
-    from: &TerminalRef,
-    to: &TerminalRef,
-    wire: &str,
-    drawn: Option<&str>,
-) -> bool {
-    let texts = texts_of(edit, from, to);
-    if let Some(drawn) = drawn {
-        return designated(edit, nodes, of_value, &texts).is_some_and(|found| found.name == drawn);
+/// The `wire` entries of a text by what they write, for a wire that the drawing does not give: those of its value and its input, whose node it names.
+pub(crate) struct Written {
+    nodes: Nodes,
+    entries: HashMap<(String, Option<String>), Vec<(String, Id)>>,
+}
+
+impl Written {
+    pub fn of(edit: &Edit) -> Written {
+        let mut entries: HashMap<(String, Option<String>), Vec<(String, Id)>> = HashMap::new();
+        for item in edit.file.layout.iter().flat_map(|layout| &layout.items) {
+            if let LayoutKind::Wire { from, to, .. } = &item.kind {
+                let (value, node, input) = texts_of(edit, from, to);
+                entries.entry((value, input)).or_default().push((node, item.id));
+            }
+        }
+        Written { nodes: Nodes::default(), entries }
     }
-    let Some((v, n, i)) = parts(wire) else { return false };
-    v == texts.0 && texts.2 == i.map(plain) && nodes.same(edit, n, &texts.1, Writer::Command)
+
+    /// The ids of the entries of `wire`, as a command names it.
+    pub fn named(&self, edit: &Edit, wire: &str) -> Vec<Id> {
+        let Some((value, node, input)) = parts(wire) else { return Vec::new() };
+        let found = self.entries.get(&(value.to_owned(), input.map(plain))).into_iter().flatten();
+        found.filter(|(name, _)| self.nodes.same(edit, node, name, Writer::Command)).map(|(_, id)| *id).collect()
+    }
 }
 
 /// Whether `via` is the points of a route: one at least, no more than a route has, within the bounds of a coordinate.
@@ -338,9 +427,8 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
     if drawn.is_empty() {
         return Err(EditError::invalid("wire", "the function is not drawn now, so no wire of it can be routed"));
     }
-    let of_value = by_value(&drawn);
-    let nodes = Nodes::default();
-    let found = match chosen(edit, &nodes, &of_value, wire) {
+    let wires = Wires::of(edit, &drawn);
+    let found = match wires.chosen(edit, wire) {
         // A `yield` that the name of its `layout` entry would not tell apart: from the other arms, or from the selector.
         Err(error) if arm.is_some() && error.code == "edit.ambiguous" => {
             let several = matches!(
@@ -368,13 +456,7 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
         return Err(EditError::invalid("wire", "`wire.route` does not write an entry that ends at a place yet (spec 11): edit the `layout` section"));
     }
     // The input only when the value reaches that node by several wires (spec 11).
-    let alone = of_value
-        .get(value)
-        .map_or(&[][..], Vec::as_slice)
-        .iter()
-        .filter(|other| parts(&other.name).is_some_and(|(_, n, _)| nodes.same(edit, n, node, Writer::Command)))
-        .count()
-        == 1;
+    let alone = wires.find(edit, (value, node), &[Wanted::Any], Writer::Command, 2).len() == 1;
     let (value, node, input) = (value.to_owned(), node.to_owned(), input.map(str::to_owned));
     let function = edit.body_function()?;
     let source = input.as_deref().is_some_and(|input| input == value && names_a_source(edit, function, &node, input));
@@ -409,13 +491,13 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
     // The entries that designate this wire go: a wire has one entry (`LC5007`); the new one takes the place of the first.
     // An entry without its input designates the wire that spec 11 gives it, not every wire of its value to that node. The node
     // reached can have a new label, by which the entries name it now.
-    let nodes = Nodes::default();
+    let wires = Wires::of(edit, &drawn);
     let mut at = None;
     let mut index = 0;
     layout.items.retain(|item| {
         let keep = match &item.kind {
             LayoutKind::Wire { from: old_from, to: old_to, .. } => {
-                designated(edit, &nodes, &of_value, &texts_of(edit, old_from, old_to)).is_none_or(|other| other.name != found.name)
+                wires.designated_name(edit, old_from, old_to).is_none_or(|other| other != found.name)
             }
             LayoutKind::Node { .. }
             | LayoutKind::OpenWire { .. }
@@ -637,14 +719,12 @@ pub(crate) fn follow(
         return Ok(after);
     }
     let drawn_before = drawn.unwrap_or_else(|| judge.wires(path, before));
-    let of_value = by_value(&drawn_before);
-    // The names of each text are read in the nodes of that text.
-    let (nodes_before, nodes_after) = (Nodes::default(), Nodes::default());
+    let wires_before = Wires::of(&old, &drawn_before);
     let mut branches: Vec<Branch<'_>> = kept
         .iter()
         .filter_map(|(entry, texts, points)| {
             let &(x, y) = points.first()?;
-            let branch = designated(&old, &nodes_before, &of_value, texts)?;
+            let branch = wires_before.designated(&old, texts)?;
             Some((*entry, Some(branch), branch.value.as_str(), Net::of(branch), (x.saturating_mul(100), y.saturating_mul(100))))
         })
         .collect();
@@ -677,7 +757,7 @@ pub(crate) fn follow(
         let Some((trunk, (segment, along))) = trunk.and_then(|trunk| Some((trunk, segment_of(&trunk.path, at)?))) else { continue };
         let vertical = matches!((trunk.path.get(segment), trunk.path.get(segment + 1)), (Some(a), Some(b)) if a.0 == b.0);
         let segments = trunk.path.len().saturating_sub(1);
-        let names = nodes_before.lasting(&old, &trunk.name).into_iter().map(Cow::into_owned).collect();
+        let names = wires_before.nodes.lasting(&old, &trunk.name).into_iter().map(Cow::into_owned).collect();
         let (value, branch) = (value.to_owned(), name.to_owned());
         junctions.push((OnTrunk { entry, trunk: names, body: trunk.body, value, branch, segment, along, segments }, vertical, at));
     }
@@ -688,11 +768,12 @@ pub(crate) fn follow(
     if drawn_after.is_empty() {
         return Ok(after);
     }
-    let of_value_after = by_value(&drawn_after);
+    // The names of each text are read in the nodes of that text.
+    let wires_after = Wires::of(&edit, &drawn_after);
     // A name is the one of a wire in its frame: a value bound in two arms has the same names in both.
     let by_name: HashMap<(usize, Cow<'_, str>), &WireDrawn> = drawn_after
         .iter()
-        .flat_map(|drawn| nodes_after.lasting(&edit, &drawn.name).into_iter().map(move |name| ((drawn.body, name), drawn)))
+        .flat_map(|drawn| wires_after.nodes.lasting(&edit, &drawn.name).into_iter().map(move |name| ((drawn.body, name), drawn)))
         .collect();
     let trunk_of = |junction: &OnTrunk| junction.trunk.iter().find_map(|name| by_name.get(&(junction.body, Cow::Borrowed(name.as_str()))).copied());
     // The net and the name of each branch that has no wire of the name of its trunk now, as its entry designates it in the text after.
@@ -703,9 +784,7 @@ pub(crate) fn follow(
                 return None;
             }
             let own = match edit.file.layout.as_ref().and_then(|layout| layout.items.get(junction.entry)) {
-                Some(LayoutItem { kind: LayoutKind::Wire { from, to, .. }, .. }) => {
-                    designated(&edit, &nodes_after, &of_value_after, &texts_of(&edit, from, to))
-                }
+                Some(LayoutItem { kind: LayoutKind::Wire { from, to, .. }, .. }) => wires_after.designated(&edit, &texts_of(&edit, from, to)),
                 _ => None,
             };
             Some(own.map_or((Net::Named(junction.body, &junction.value), junction.branch.as_str()), |own| (Net::of(own), own.name.as_str())))

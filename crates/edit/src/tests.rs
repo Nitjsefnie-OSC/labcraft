@@ -2751,6 +2751,59 @@ fn a_command_beside_many_wires_into_a_node_named_by_its_line_is_linear() {
     assert!(edited.texts.get(FILE) == Some(&after), "the junction did not follow, or another entry changed");
 }
 
+/// An entry finds its wire among those that it can name. The two tests below guard against a timeout: a walk of all the wires of its value for each
+/// entry takes 40 million steps in the first and 400 million in the second. They assert no bound on the cost.
+///
+/// Here each of many arms binds `k` and holds a node `t` that reads it, and each entry `k -> t.x` can name any of their wires, so it names none.
+#[test]
+fn a_command_beside_many_entries_of_a_name_that_many_bodies_bind_is_linear() {
+    let (arms, entries) = (2_000, 20_000);
+    let arm = |at: usize| {
+        let pattern = if at + 1 == arms { "_".to_owned() } else { at.to_string() };
+        format!("        {pattern} => {{\n            k = core.abs(x)\n            t = core.abs(k)\n            yield t\n        }}\n")
+    };
+    let body: String = (0..arms).map(arm).collect();
+    let program = |placed: &str| {
+        let wires = "    wire k -> t.x via (8, 8)\n".repeat(entries);
+        format!(
+            "use core\n\nfn f(x: f64, n: i64) -> (y: f64) {{\n    a = core.abs(x)\n    m = match n {{\n{body}    }}\n    y = core.add(a, m)\n}}\n\n\
+             layout {{\n{placed}{wires}}}\n"
+        )
+    };
+    // `t` of the first arm is on line 10 of the text, and that of each arm five lines below the one before.
+    let wires: Vec<crate::WireDrawn> =
+        (0..arms).map(|at| crate::WireDrawn { body: at + 1, ..drawn(&format!("k -> @{}.x", 10 + 5 * at), &[(0, 8), (40, 8)]) }).collect();
+    let judge = Drawn { by_text: vec![("fn f", wires)] };
+    let edited = run_judged(&judge, &program(""), placing("a", 40, 80)).unwrap_or_else(|error| panic!("{error:?}"));
+    assert!(edited.texts.get(FILE) == Some(&text(&program("    node a at (40, 80)\n"))), "an entry changed");
+}
+
+/// Here one node reads one value in many places, each with an entry of its own. The junction of the first entry shows that the entries find their
+/// wires: it lies on the wire of `x` to `a`, which is drawn 16 lower after the command (notation 2.5), and no other wire goes through the point of
+/// another entry.
+#[test]
+fn a_command_beside_many_entries_that_differ_by_their_input_is_linear() {
+    let many = 20_000;
+    let array = vec!["x"; many].join(", ");
+    let program = |placed: &str, first: &str| {
+        let mut wires: Vec<String> = (1..many).map(|at| format!("    wire x -> d.{at} via ({}, 400)\n", 8 + 8 * at)).collect();
+        wires.push(format!("    wire x -> d.0 via {first}\n"));
+        wires.sort_unstable();
+        format!(
+            "use core\n\nfn f(x: f64) -> (y: [f64], z: f64) {{\n    a = core.abs(x)\n    d = [{array}]\n    y = d\n    z = a\n}}\n\nlayout {{\n{placed}{}}}\n",
+            wires.concat()
+        )
+    };
+    let wires = |height: i64| -> Vec<crate::WireDrawn> {
+        let into_d = (0..many).map(|at| drawn(&format!("x -> d.{at}"), &[(0, height), (0, 60), (40, 60)]));
+        into_d.chain([drawn("x -> a.x", &[(0, height), (40, height)])]).collect()
+    };
+    let judge = Drawn { by_text: vec![("    node a at (40, 80)\n", wires(24)), ("fn f", wires(8))] };
+    let edited = run_judged(&judge, &program("", "(8, 8)"), placing("a", 40, 80)).unwrap_or_else(|error| panic!("{error:?}"));
+    let after = text(&program("    node a at (40, 80)\n", "(8, 24)"));
+    assert!(edited.texts.get(FILE) == Some(&after), "the junction did not follow, or another entry changed");
+}
+
 /// From inside a structure, `s -> z` is the wire to `until`, the input without a name, not the one into the loop
 /// (spec 11).
 #[test]
