@@ -207,7 +207,7 @@ fn main(x: f64, w: f64, ok: bool) -> (y: f64) {
     }
 }
 
-/// Case C: `p`, bound to the output `p` of the function, leaves the `for` it goes into: one loop, read by that output.
+/// Case C: `p`, bound to the output `p` of the function, leaves the `for` it goes into: one loop, with the type of its node.
 #[test]
 fn a_value_that_would_leave_a_loop_is_named_with_its_loops() {
     let main = "labcraft 1
@@ -227,8 +227,7 @@ fn main(xs: [f64], g: f64) -> (t: [f64], p: f64) {
     let [one] = leaving.as_slice() else { panic!("{leaving:?}") };
     assert_eq!(one.value, "p");
     assert_eq!(one.exits, vec![body_of(&drawing, "t", "")]);
-    assert_eq!(drawing.ports.get(one.reader).map(|port| port.name.as_str()), Some("output p"));
-    assert_eq!(drawing.ports.get(one.source).map(|port| port.placed), Some(Some(node(&drawing, "p"))));
+    assert_eq!(drawing.ports.get(one.typed).map(|port| port.placed), Some(Some(node(&drawing, "p"))));
 }
 
 /// Out of an arm: `b` takes out the value of the arm that it reads; when the arm yields `b` too, the `match` would read

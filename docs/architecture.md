@@ -2363,7 +2363,7 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   gives each structure on the way an output: an arm a `yield`, a loop a carry or a `collect` (`through`; a `last` too, #211). On the canvas,
   the verdict of a wire lists the loops it leaves (`Verdict::Takes::exits`), each body says whether it is a `for`, a
   `for parallel` or a `loop continue_on_error`, and a terminal of a frame names the part it stands for (`Port::part`);
-  `editor/wiring.rs` chooses the passages from the types (`passages`), and `editor/parts.rs` gives the entries of the parts to the
+  `editor/wiring.rs` chooses the passages from the types (`passages`; `passages_kept` when nodes move), and `editor/parts.rs` gives the entries of the parts to the
   context menu of a structure (`editor/menu.rs`) and to the commands of the palette (`ide.add_arm`, `ide.add_carry`, `ide.add_clause`,
   `ide.continue_on_error`, `ide.parallel`).
   `last` (#211): a `collect` and a `last` are one statement of the graph, `StatementKind::Gather`, whose `Gather` says

@@ -26,11 +26,9 @@ pub enum Reframing {
 pub struct Leaving {
     /// Its name, as `through` names it.
     pub value: String,
-    /// The port that gives it and one that reads it outside the loops, by their index in [`Drawing::ports`]: their types choose the passages
-    /// (notation 2.5). One port twice where a line of a second name (`k = a`) stands between the two, or where the value is an element of an
-    /// array or a bound of a range: the value then keeps the type that its reader takes already.
-    pub source: usize,
-    pub reader: usize,
+    /// The port that has its type, by its index in [`Drawing::ports`]: the value keeps this type, which what reads it takes already (notation 2.4).
+    /// The port that gives the value, or the one that reads it when a line takes a field (`m = s.low`).
+    pub typed: usize,
     /// The bodies of the loops it leaves, from the inside out.
     pub exits: Vec<usize>,
 }
@@ -52,8 +50,7 @@ pub(crate) struct Read<'d> {
     /// The body where the name is read, and the name: `a` for the line `k = a`, `s` for `m = s.low`.
     pub body: usize,
     pub name: &'d str,
-    /// False for an input that takes the value among others ([`Port::in_parts`]), and for a line that takes a field of the value (`m = s.low`).
-    /// A port that takes a field itself (`core.abs(s.low)`) counts as one that takes the whole value: its passage goes by the two ports.
+    /// False for a line that takes a field of the value (`m = s.low`).
     whole: bool,
     /// For an order wire, what it waits for. None for a value, which [`Names::source`] finds.
     waits: Option<Source>,
@@ -338,20 +335,16 @@ impl<'d> Move<'d> {
         })
     }
 
-    /// The values of `left`, each with the two ports whose types choose its passages ([`Leaving::source`]).
+    /// The values of `left`, each with the port that has its type ([`Leaving::typed`]).
     fn leaving(&self, left: BTreeMap<&str, (Read<'d>, Vec<usize>)>) -> Vec<Leaving> {
-        let typed = |port: usize| self.drawing.ports.get(port).is_some_and(|port| port.ty.is_some());
+        let has_type = |port: &usize| self.drawing.ports.get(*port).is_some_and(|port| port.ty.is_some());
         let mut known = HashMap::new();
         let of_value = |(value, (read, exits)): (&str, (Read<'d>, Vec<usize>))| {
             let source = self.source(&read)?;
             let (giver, whole) = self.giver(source, read.name, &mut known)?;
-            let (source, reader) = match (source, read.port) {
-                (Source::Port(source), Some(reader)) if read.whole => (source, reader),
-                // The lines take a field. Its type, which can be `error`, is that of the port that reads the field, not that of the giver.
-                (_, Some(reader)) if !whole && typed(reader) => (reader, reader),
-                _ => (giver, giver),
-            };
-            Some(Leaving { value: value.to_owned(), source, reader, exits })
+            // The lines take a field. Its type, which can be `error`, is that of the port that reads the field, not that of the giver.
+            let typed = read.port.filter(|reader| !whole && has_type(reader)).unwrap_or(giver);
+            Some(Leaving { value: value.to_owned(), typed, exits })
         };
         left.into_iter().filter_map(of_value).collect()
     }
@@ -483,9 +476,9 @@ pub(crate) fn inputs(drawing: &Drawing) -> Vec<Read<'_>> {
     ports
         .filter(|(_, port)| !given_by_a_line(port))
         .flat_map(|(at, port)| {
-            let whole = port.in_parts.is_empty().then_some(&port.value);
-            let values = whole.into_iter().chain(&port.in_parts);
-            values.map(move |name| Read { port: Some(at), body: port.body, name, whole: whole.is_some(), waits: None })
+            let value = port.in_parts.is_empty().then_some(&port.value);
+            let values = value.into_iter().chain(&port.in_parts);
+            values.map(move |name| Read { port: Some(at), body: port.body, name, whole: true, waits: None })
         })
         .collect()
 }

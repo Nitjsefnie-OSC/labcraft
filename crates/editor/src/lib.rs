@@ -4507,8 +4507,8 @@ fn leaving_through(drawing: &Drawing, leaving: &[Leaving], alt: bool) -> Vec<(St
     leaving
         .iter()
         .filter_map(|value| {
-            let (source, reader) = (drawing.ports.get(value.source)?, drawing.ports.get(value.reader)?);
-            Some((value.value.clone(), wiring::passages(drawing, source, reader, &value.exits, alt)))
+            let typed = drawing.ports.get(value.typed)?;
+            Some((value.value.clone(), wiring::passages_kept(drawing, typed, &value.exits, alt)))
         })
         .collect()
 }

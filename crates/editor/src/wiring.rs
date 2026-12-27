@@ -1001,23 +1001,38 @@ pub(crate) fn passages(drawing: &Drawing, source: &Port, input: &Port, exits: &[
     if exits.is_empty() {
         return Vec::new();
     }
-    let text = |ty: Option<usize>| ty.and_then(|ty| drawing.types.get(ty)).cloned().unwrap_or_default();
-    let (found, wanted) = (text(source.ty), text(input.ty));
+    let (found, wanted) = (type_text(drawing, source), type_text(drawing, input));
     let count = exits.len();
-    let body = |at: &usize| drawing.bodies.get(*at);
     let chosen: Vec<&'static str> = if !found.is_empty() && wanted == found {
         vec!["last"; count]
     } else if !found.is_empty() && wanted == format!("{}{found}{}", "[".repeat(count), "]".repeat(count)) {
         vec!["collect"; count]
     } else {
-        exits.iter().map(|at| if body(at).is_some_and(|found| found.each) { "collect" } else { "last" }).collect()
+        exits.iter().map(|at| if drawing.bodies.get(*at).is_some_and(|found| found.each) { "collect" } else { "last" }).collect()
     };
+    taken_out(drawing, found, chosen, exits, alt)
+}
+
+/// How each of the loops `exits` takes out a value that leaves them when nodes move (notation 2.4): what reads the value took its type, that of the
+/// port `typed`, before the move, so a `last` keeps this type, known or not, or a carry for an `error`. Alt takes the other one.
+pub(crate) fn passages_kept(drawing: &Drawing, typed: &Port, exits: &[usize], alt: bool) -> Vec<&'static str> {
+    taken_out(drawing, type_text(drawing, typed), vec!["last"; exits.len()], exits, alt)
+}
+
+/// The type of a port as the drawing writes it, empty when it is not known.
+fn type_text<'d>(drawing: &'d Drawing, port: &Port) -> &'d str {
+    port.ty.and_then(|ty| drawing.types.get(ty)).map_or("", String::as_str)
+}
+
+/// The passages `chosen` for a value of the type `found`, one for each of the loops `exits`: a `last` of an `error` is a carry where the loop has
+/// one, and Alt takes the other passage.
+fn taken_out(drawing: &Drawing, found: &str, chosen: Vec<&'static str>, exits: &[usize], alt: bool) -> Vec<&'static str> {
     let error = found == "error";
     chosen
         .into_iter()
         .zip(exits)
         .map(|(passage, at)| {
-            let carried = error && passage == "last" && !body(at).is_some_and(|found| found.parallel);
+            let carried = error && passage == "last" && !drawing.bodies.get(*at).is_some_and(|found| found.parallel);
             match (alt, passage) {
                 (false, _) if carried => "carry",
                 (false, _) => passage,

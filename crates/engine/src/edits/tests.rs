@@ -5848,17 +5848,11 @@ fn a_value_that_leaves_a_loop_by_a_line_is_not_passed_over() {
         let node = |name: &str| drawing.placed.iter().position(|placed| placed.name == name).unwrap();
         let body = into.map_or(0, |structure| drawing.bodies.iter().position(|body| body.owner == Some(node(structure))).unwrap());
         let verdict = labcraft_diagram::reframing(&drawing, &[node(moved)], body);
-        // One port named twice is one type twice: a `last` (notation 2.5).
-        let keeps_its_type = match &verdict {
-            labcraft_diagram::Reframing::Takes { leaving } => {
-                matches!(leaving.as_slice(), [one] if one.value == value && one.source == one.reader)
-            }
-            labcraft_diagram::Reframing::Refused(_) => false,
-        };
+        let leaves = matches!(&verdict, labcraft_diagram::Reframing::Takes { leaving } if matches!(leaving.as_slice(), [one] if one.value == value));
         params["through"] = json!({ value: "last" });
         ok(&mut session, "node.reframe", params);
         let checked = ok(&mut session, "library.check", json!({}));
-        if !keeps_its_type || checked["summary"]["errors"] != 0 {
+        if !leaves || checked["summary"]["errors"] != 0 {
             passed_over.push(format!("{text}`{moved}`: {verdict:?}, then {checked}"));
         }
     }
@@ -5884,9 +5878,8 @@ fn a_node_does_not_go_where_it_would_hide_what_a_line_reads() {
 }
 
 /// The canvas judges `moved` over the loop `into`, or over the body of the function when `into` is empty, then `node.reframe` moves it with
-/// `through`. What comes back: each value that leaves loops, as `a: f64, [f64], 1`, with the types of the port that gives the value and of the port
-/// that reads the value, which choose the passages (notation 2.5), and how many loops the value leaves; the text written; how many errors `check`
-/// finds.
+/// `through`. What comes back: each value that leaves loops, as `a: f64, 1`, with the type that it keeps, which chooses the passages (notation 2.4),
+/// and how many loops the value leaves; the text written; how many errors `check` finds.
 fn taken_out(program: &str, moved: &str, into: &str, through: Value) -> (Vec<String>, String, Value) {
     let (mut session, memory) = session();
     memory.put("/p/Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64, err: error }\n");
@@ -5902,14 +5895,14 @@ fn taken_out(program: &str, moved: &str, into: &str, through: Value) -> (Vec<Str
     let verdict = labcraft_diagram::reframing(&drawing, &[node(moved)], body);
     let labcraft_diagram::Reframing::Takes { leaving } = verdict else { panic!("{program}`{moved}`: {verdict:?}") };
     let ty = |port: usize| drawing.ports[port].ty.map(|ty| drawing.types[ty].clone()).unwrap_or_default();
-    let leaving = leaving.iter().map(|one| format!("{}: {}, {}, {}", one.value, ty(one.source), ty(one.reader), one.exits.len())).collect();
+    let leaving = leaving.iter().map(|one| format!("{}: {}, {}", one.value, ty(one.typed), one.exits.len())).collect();
     ok(&mut session, "node.reframe", params);
     let checked = ok(&mut session, "library.check", json!({}));
     (leaving, text(&memory, "/p/h.lcf"), checked["summary"]["errors"].clone())
 }
 
-/// Notation 2.5: "the value's type, a `last`". An array and a range have a type of their own, which says nothing of the value read there, so
-/// the port of the value is named twice and a `last` keeps the type. The reader then reads the value as before, and `check` finds no error.
+/// Notation 2.4: a value that leaves a loop keeps its type. An array and a range have a type of their own, which says nothing of the value read
+/// there, and a `last` keeps that of the value. The reader then reads the value as before, and `check` finds no error.
 #[test]
 fn a_value_read_in_an_array_or_a_range_leaves_a_loop_by_its_last_value() {
     let into_y = |signature: &str, line: &str, reader: &str| {
@@ -5933,7 +5926,7 @@ fn a_value_read_in_an_array_or_a_range_leaves_a_loop_by_its_last_value() {
     ] {
         let (leaving, after, errors) = taken_out(&program, moved, "y", json!({ moved: "last" }));
         let expected = format!("    y, {moved} = for i in 0..3 {{\n        {moved}2 = {call}\n        last x\n        last {moved}2\n    }}\n");
-        if leaving != [format!("{moved}: {ty}, {ty}, 1")] || !after.contains(&expected) || errors != 0 {
+        if leaving != [format!("{moved}: {ty}, 1")] || !after.contains(&expected) || errors != 0 {
             wrong.push(format!("{program}{leaving:?}, {errors} errors\n{after}"));
         }
     }
@@ -5941,17 +5934,16 @@ fn a_value_read_in_an_array_or_a_range_leaves_a_loop_by_its_last_value() {
     let out = "labcraft 1\n\nuse array\nuse core\n\nfn h(x: f64) -> (y: f64) {\n    y = for i in 0..3 {\n        a = core.abs(x)\n        b = array.sum([x, a])\n        last a\n    }\n}\n";
     let (leaving, after, errors) = taken_out(out, "b", "", json!({ "a": "last" }));
     let expected = "    y, a = for i in 0..3 {\n        a2 = core.abs(x)\n        last a2\n        last a2\n    }\n    b = array.sum([x, a])\n";
-    if leaving != ["a: f64, f64, 1"] || !after.contains(expected) || errors != 0 {
+    if leaving != ["a: f64, 1"] || !after.contains(expected) || errors != 0 {
         wrong.push(format!("{out}{leaving:?}, {errors} errors\n{after}"));
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// Notation 2.4: a value that goes through a line of a second name, which reads the node moved or gives a value to that node, keeps its type, since
-/// what reads the line takes that type already. So the two types compared are one, that of the port that gives the value: a `last` for each loop,
-/// or a carry for an `error`, by the rule of 2.5 for two types alike. A field that leaves the loop has the type of the port that reads the field
-/// instead, when that port has one (`core.to_f32(m)`, not `core.abs(m)`).
-/// `check` finds no error in what the command then writes.
+/// what reads the line takes that type already, that of the port that gives the value: a `last` for each loop, or a carry for an `error`. A field
+/// that leaves the loop has the type of the port that reads the field instead, when that port has one (`core.to_f32(m)`, not `core.abs(m)`). `check`
+/// finds no error in what the command then writes.
 #[test]
 fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
     let program =
@@ -5977,14 +5969,14 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
         (
             out("step: f64", "        k = step\n        b = core.to_f32(k)\n        last k\n"),
             ("b", ""),
-            "k: f64, f64, 1",
+            "k: f64, 1",
             last("k"),
             "    y, k = for i in 0..3 {\n        k2 = step\n        last k2\n        last k2\n    }\n    b = core.to_f32(k)\n",
         ),
         (
             out("step: f64", "        j = step\n        k = j\n        b = core.to_f32(k)\n        last j\n"),
             ("b", ""),
-            "k: f64, f64, 1",
+            "k: f64, 1",
             last("k"),
             "    y, k = for i in 0..3 {\n        j = step\n        k2 = j\n        last j\n        last k2\n    }\n    b = core.to_f32(k)\n",
         ),
@@ -5992,14 +5984,14 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
         (
             out("step: Limits", "        m = step.low\n        b = core.to_f32(m)\n        last m\n"),
             ("b", ""),
-            "m: f64, f64, 1",
+            "m: f64, 1",
             last("m"),
             "        m2 = step.low\n        last m2\n        last m2\n    }\n    b = core.to_f32(m)\n",
         ),
         (
             out("step: Limits", "        m = step.low\n        b = core.abs(m)\n        last m\n"),
             ("b", ""),
-            "m: Limits, Limits, 1",
+            "m: Limits, 1",
             last("m"),
             "        m2 = step.low\n        last m2\n        last m2\n    }\n    b = core.abs(m)\n",
         ),
@@ -6007,7 +5999,7 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
         (
             out("step: f64, x: f64", "        k = step\n        b = array.sum([x, k])\n        last k\n"),
             ("b", ""),
-            "k: f64, f64, 1",
+            "k: f64, 1",
             last("k"),
             "        k2 = step\n        last k2\n        last k2\n    }\n    b = array.sum([x, k])\n",
         ),
@@ -6015,31 +6007,31 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
         (
             out("x: f64", "        e = time.wait(1 s)\n        k = e\n        b = errors.merge(k, none)\n        last x\n"),
             ("b", ""),
-            "k: error, error, 1",
+            "k: error, 1",
             json!({ "k": "carry" }),
             "carry k2_2 = none {\n        e = time.wait(1 s)\n        k2 = e\n        next k2_2 = k2\n        last x\n    }\n    b = errors.merge(k, none)\n",
         ),
         (
             out("x: f64, step: Limits", "        m = step.err\n        b = errors.merge(m, none)\n        last x\n"),
             ("b", ""),
-            "m: error, error, 1",
+            "m: error, 1",
             json!({ "m": "carry" }),
             "carry m2_2 = none {\n        m2 = step.err\n        next m2_2 = m2\n        last x\n    }\n    b = errors.merge(m, none)\n",
         ),
         // A plain line, then a chain of two, that reads the node.
-        (into(", z: f32", &format!("{a}    k = a\n"), "    z = core.to_f32(k)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
-        (into(", z: f32", &format!("{a}    k = a\n    j = k\n"), "    z = core.to_f32(j)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        (into(", z: f32", &format!("{a}    k = a\n"), "    z = core.to_f32(k)\n"), ("a", "y"), "a: f64, 1", last("a"), a_leaves),
+        (into(", z: f32", &format!("{a}    k = a\n    j = k\n"), "    z = core.to_f32(j)\n"), ("a", "y"), "a: f64, 1", last("a"), a_leaves),
         // A line that takes a field, read or that gives an output of the function.
-        (into(", z: f32", &format!("{s}    m = s.low\n"), "    z = core.to_f32(m)\n"), ("s", "y"), "s: Limits, Limits, 1", last("s"), s_leaves),
-        (into(", z: f64", s, "    z = s.low\n"), ("s", "y"), "s: Limits, Limits, 1", last("s"), s_leaves),
+        (into(", z: f32", &format!("{s}    m = s.low\n"), "    z = core.to_f32(m)\n"), ("s", "y"), "s: Limits, 1", last("s"), s_leaves),
+        (into(", z: f64", s, "    z = s.low\n"), ("s", "y"), "s: Limits, 1", last("s"), s_leaves),
         // A line that nothing reads, one that a node waits for, and one that an array reads.
-        (into("", &format!("{a}    k = a\n"), ""), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
-        (into("", &format!("{a}    k = a\n"), "    z = core.abs(x, after: k)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
-        (into(", z: f64", &format!("{a}    k = a\n"), "    z = array.sum([x, k])\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        (into("", &format!("{a}    k = a\n"), ""), ("a", "y"), "a: f64, 1", last("a"), a_leaves),
+        (into("", &format!("{a}    k = a\n"), "    z = core.abs(x, after: k)\n"), ("a", "y"), "a: f64, 1", last("a"), a_leaves),
+        (into(", z: f64", &format!("{a}    k = a\n"), "    z = array.sum([x, k])\n"), ("a", "y"), "a: f64, 1", last("a"), a_leaves),
         // An `f32` that reaches an `f64`: an input behind a line, then an output of the function, behind one line and behind two.
-        (into(", z: i32", &format!("{narrow}    k = a\n"), "    z = core.to_i32(k)\n"), ("a", "y"), "a: f32, f32, 1", last("a"), narrow_leaves),
-        (into(", n: f64", narrow, "    n = a\n"), ("a", "y"), "a: f32, f32, 1", last("a"), narrow_leaves),
-        (into(", n: f64", &format!("{narrow}    k = a\n"), "    n = k\n"), ("a", "y"), "a: f32, f32, 1", last("a"), narrow_leaves),
+        (into(", z: i32", &format!("{narrow}    k = a\n"), "    z = core.to_i32(k)\n"), ("a", "y"), "a: f32, 1", last("a"), narrow_leaves),
+        (into(", n: f64", narrow, "    n = a\n"), ("a", "y"), "a: f32, 1", last("a"), narrow_leaves),
+        (into(", n: f64", &format!("{narrow}    k = a\n"), "    n = k\n"), ("a", "y"), "a: f32, 1", last("a"), narrow_leaves),
         // Two loops left at once, by the node that reads the line, then by the line. In the third program, `t` takes `a` out of the inner loop alone.
         (
             program(
@@ -6047,21 +6039,21 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
                 "    y = for i in 0..3 {\n        w = for j in 0..3 {\n            k = step\n            b = core.to_f32(k)\n            last k\n        }\n        last w\n    }\n",
             ),
             ("b", ""),
-            "k: f64, f64, 2",
+            "k: f64, 2",
             json!({ "k": ["last", "last"] }),
             "    b = core.to_f32(k)\n",
         ),
         (
             program("(x: f64) -> (y: f64, z: f32)", &format!("{a}    k = a\n{deep}    z = core.to_f32(k)\n")),
             ("a", "w"),
-            "a: f64, f64, 2",
+            "a: f64, 2",
             json!({ "a": ["last", "last"] }),
             "    k = a\n",
         ),
         (
             program("(x: f64) -> (y: f64)", &format!("{a}    k = a\n{}", deep.replace("        w =", "        t = core.to_f32(a)\n        w ="))),
             ("a", "w"),
-            "a: f64, f64, 2",
+            "a: f64, 2",
             json!({ "a": ["last", "last"] }),
             "    k = a\n",
         ),
@@ -6069,11 +6061,11 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
         (
             out("step: f64", "        k = step\n        b = core.abs(k)\n        last k\n"),
             ("b", ""),
-            "k: f64, f64, 1",
+            "k: f64, 1",
             last("k"),
             "        k2 = step\n        last k2\n        last k2\n    }\n    b = core.abs(k)\n",
         ),
-        (into(", z: f64", &format!("{a}    k = a\n"), "    z = core.neg(k)\n"), ("a", "y"), "a: f64, f64, 1", last("a"), a_leaves),
+        (into(", z: f64", &format!("{a}    k = a\n"), "    z = core.neg(k)\n"), ("a", "y"), "a: f64, 1", last("a"), a_leaves),
     ];
     let mut wrong = Vec::new();
     for (program, (moved, into), expected, through, written) in rows {
@@ -6085,23 +6077,27 @@ fn a_value_that_goes_through_a_line_leaves_a_loop_with_its_type() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Notation 2.5: where a port reads the value itself, whole or by a field, the types of the two ports are compared as for a wire drawn from one to
-/// the other. An input that takes any number has no type to compare.
+/// Notation 2.4: a value that leaves a loop keeps its type also where a port reads the value itself: an input that takes any number, whole or by a
+/// field, and one that takes an `f32` as an `f64`. `check` finds no error in what the command then writes.
 #[test]
-fn a_value_that_a_port_reads_leaves_a_loop_by_the_types_of_the_two_ports() {
+fn a_value_that_a_port_reads_leaves_a_loop_with_its_type() {
     let into = |line: &str, reader: &str| {
         format!(
-            "labcraft 1\n\nuse core\n\nfn h(x: f64, on: bool, step: Limits) -> (y: f64, z: f64) {{\n    {line}\n    y = for i in 0..3 {{\n        last x\n    }}\n    z = {reader}\n}}\n"
+            "labcraft 1\n\nuse core\n\nfn h(x: f64, on: bool, step: Limits) -> (y: f64) {{\n    {line}\n    y = for i in 0..3 {{\n        last x\n    }}\n    z = {reader}\n}}\n"
         )
     };
     let out = "labcraft 1\n\nuse core\n\nfn h(x: f64) -> (y: f64) {\n    y = for i in 0..3 {\n        a = core.abs(x)\n        b = core.neg(a)\n        last a\n    }\n}\n";
     let found = [
         (into("a = core.abs(x)", "core.neg(a)"), "a", "y", "a"),
         (into("s = core.select(on, step, step)", "core.abs(s.low)"), "s", "y", "s"),
+        (into("a = core.to_f32(x)", "core.to_i32(a)"), "a", "y", "a"),
         (out.to_owned(), "b", "", "a"),
     ]
-    .map(|(program, moved, into, value)| taken_out(&program, moved, into, json!({ value: "collect" })).0);
-    assert_eq!(found, [["a: f64, , 1"], ["s: Limits, , 1"], ["a: f64, , 1"]]);
+    .map(|(program, moved, into, value)| {
+        let (leaving, _, errors) = taken_out(&program, moved, into, json!({ value: "last" }));
+        (leaving.join("; "), errors)
+    });
+    assert_eq!(found, ["a: f64, 1", "s: Limits, 1", "a: f32, 1", "a: f64, 1"].map(|kept| (kept.to_owned(), json!(0))));
 }
 
 /// Commands.md 6.7: a value that leaves its new frame "takes a suffix inside (N-14)", so the node `o` of the arm of `z` hides the outer `o` from `s`
