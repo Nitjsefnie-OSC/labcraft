@@ -20,7 +20,7 @@ use crate::{EditError, Judge, Renamed, WireDrawn};
 
 /// An entry that names more wires than this, the places of one value in an array, is left as it is *(proposed)*: each would
 /// take an entry of its own.
-const MOST_NAMED: usize = 64;
+pub(crate) const MOST_NAMED: usize = 64;
 
 /// What a wire reaches of the node that an entry names, or the input that the entry writes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -414,7 +414,7 @@ fn touched(edit: &Edit, judge: &dyn Judge) -> Result<(Vec<Ends>, Option<Vec<Wire
 }
 
 /// Puts `to` in place of the entries of these ids: one entry per input, none when the list is empty.
-fn rewrite(edit: &mut Edit, to: &HashMap<Id, Vec<Option<String>>>) {
+pub(crate) fn rewrite(edit: &mut Edit, to: &HashMap<Id, Vec<Option<String>>>) {
     let Some(mut layout) = edit.file.layout.take() else { return };
     let mut items = Vec::with_capacity(layout.items.len());
     for item in layout.items {
@@ -436,7 +436,6 @@ fn rewrite(edit: &mut Edit, to: &HashMap<Id, Vec<Option<String>>>) {
     }
     layout.items = items;
     edit.file.layout = Some(layout);
-    crate::layout::drop_empty(edit);
 }
 
 /// After a command, each entry of `layout` that it left names the wire that it named before, or goes with that wire; a wire
@@ -455,6 +454,7 @@ pub(crate) fn routes(edit: &mut Edit, judge: &dyn Judge, renamed: &[Renamed]) ->
     let to: HashMap<Id, Vec<Option<String>>> = found.iter().flat_map(|of| of.rewritten(&reached.inputs(&of.value.1, &of.node), &renamed)).collect();
     if !to.is_empty() {
         rewrite(edit, &to);
+        crate::layout::drop_empty(edit);
     }
     Ok(before)
 }

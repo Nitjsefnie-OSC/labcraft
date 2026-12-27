@@ -12,17 +12,19 @@ use labcraft_graph::{
 };
 use labcraft_types::Name;
 
-use crate::bindings::{Bindings, Namesakes, OutputWires, elements};
+use crate::bindings::{Bindings, EntryInput, Namesakes, OutputWires, elements};
 use crate::delete::{inside, sources};
 use crate::fragment::{Index, entry_index, index, loop_only, named_by, once};
 use crate::frame::{Within, target};
+use crate::keep::MOST_NAMED;
 use crate::layout::{Labelled, designate, designation, drawn_at, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename_after, rename_sources, rename_target, taken, taken_for_a_value};
 use crate::places::{Slot, args, args_mut, operand, operand_mut, read_names, rename_read, value_places};
+use crate::refs::entry_of;
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Step, Value};
 use crate::surround::enters_by_its_name;
-use crate::wire::{deep_reads, depends_on_itself, give, node_name_of, pass};
+use crate::wire::{deep_reads, depends_on_itself, give, input_name, node_name_of, pass};
 use crate::{EditError, Edited, Judge, Passage, Point, Renamed, Through, TypeKind};
 
 /// A value, by what binds it, so that it is found again when statements move: an input by its name, a line by its id and
@@ -126,7 +128,8 @@ pub(crate) fn reframe(
     let order: Vec<Id> = locs.iter().filter_map(id_at).collect();
     let ids: HashSet<Id> = order.iter().copied().collect();
     // The structures around the two frames, which a move could make read their own outputs.
-    let mut around: Vec<Id> = ancestors(&function, &frame).into_iter().chain(ancestors(&function, &to)).collect();
+    let holders: Vec<&Statement> = ancestors(&function, &frame).into_iter().chain(ancestors(&function, &to)).collect();
+    let mut around: Vec<Id> = holders.iter().map(|holder| holder.id).collect();
     // The body that takes the nodes, by the structure that holds it and its sub, found again after the move.
     let to_holder: Option<(Id, usize)> = to.split_last().and_then(|(last, outer)| {
         scope::body(&function, outer).and_then(|body| body.statements.get(last.stmt)).map(|statement| (statement.id, last.sub))
@@ -180,7 +183,9 @@ pub(crate) fn reframe(
         outputs: held.iter().filter(|(found, _)| to_output.contains(found)).map(|(_, name)| *name).collect(),
         names: lines().flat_map(names_of_line).collect(),
     };
-    let entries = entries_named(edit, judge, &function, &before, &moved);
+    // What a structure around the frames is called, or can be: one that gives nothing takes the name of the first value that leaves it.
+    let around_named: HashSet<(bool, Name)> = holders.into_iter().flat_map(names_of_line).chain(near.iter().map(|name| (false, *name))).collect();
+    let entries = entries_named(edit, judge, &function, &before, &moved, &around_named);
 
     // The output of an input takes its name inside before the move: in the new frame, a line of its name would hide the input (R-3).
     if !outputs_of_inputs.is_empty() {
@@ -336,7 +341,7 @@ pub(crate) fn reframe(
     }
 
     // The entries of `layout`, by the names of now.
-    let mut asked: HashMap<Id, &Loc> = HashMap::new();
+    let mut asked: Vec<Asked> = Vec::new();
     if let Some(mut layout) = layout {
         let line = |node: &Id| places.get(node).and_then(|loc| scope::statement(&function, loc));
         let structures: HashSet<(bool, Name)> = around.iter().filter_map(line).flat_map(names_of_line).collect();
@@ -344,12 +349,12 @@ pub(crate) fn reframe(
         for (item, entry) in &mut kept {
             let name = entry.node.and_then(|node| *names.entry(node).or_insert_with(|| line(&node).and_then(scope::line_name)));
             entry.rename(&mut item.kind, name, &levels_of);
-            if let LayoutKind::Wire { to, .. } = &item.kind
+            if let LayoutKind::Wire { from, to, .. } = &item.kind
                 && entry.designates
                 && structures.contains(&(to.node.is_label, to.node.name))
                 && let Some(node) = entry.node.and_then(|node| places.get(&node))
             {
-                asked.insert(item.id, node);
+                asked.push(Asked { id: item.id, ends: (*from, *to), node, inputs: entry.inputs_now(&levels_of) });
             }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
@@ -719,15 +724,17 @@ struct Entry {
     start: Option<Key>,
     /// The value whose name is that of the input, where a wire enters a structure (spec 11).
     input: Option<Key>,
-    /// Whether the entry designates one wire to a node.
+    /// Whether the entry designates one wire to a node, with `inputs` known.
     designates: bool,
+    /// For an entry that names no input, those by which one can name its wire ([`Namesakes::inputs`]), when the move can bring that entry another
+    /// wire.
+    inputs: Vec<EntryInput>,
 }
 
 impl Entry {
     /// Gives `kind`, the entry, the names of after the move: `line` is that of the line of its node. A value lifted has its inner name for
     /// each reader whose entry stays, since that reader is in the frame of the value.
     fn rename(&self, kind: &mut LayoutKind, line: Option<Name>, levels_of: &HashMap<Key, Levels>) {
-        let inner = |value: Option<Key>| levels_of.get(&value?)?.first().map(|(_, name)| *name);
         let of_node = |node: &mut NodeRef| {
             if let Some(name) = line.filter(|_| !node.is_label) {
                 node.name = name;
@@ -735,19 +742,31 @@ impl Entry {
         };
         match kind {
             LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => of_node(node),
-            LayoutKind::OpenWire { from, .. } => *from = inner(self.start).unwrap_or(*from),
+            LayoutKind::OpenWire { from, .. } => *from = inner_name(self.start, levels_of).unwrap_or(*from),
             LayoutKind::Wire { from, to, .. } => {
-                from.node.name = inner(self.start).unwrap_or(from.node.name);
+                from.node.name = inner_name(self.start, levels_of).unwrap_or(from.node.name);
                 of_node(&mut to.node);
-                to.terminal = inner(self.input).map(Terminal::Name).or(to.terminal);
+                to.terminal = to.terminal.map(|input| inner_name(self.input, levels_of).map_or(input, Terminal::Name));
             }
             LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => {}
         }
     }
+
+    /// `inputs` with the names of after the move. An argument keeps its slot.
+    fn inputs_now(&self, levels_of: &HashMap<Key, Levels>) -> Vec<EntryInput> {
+        let renamed = inner_name(self.input, levels_of).map(|name| EntryInput::Written(Terminal::Name(name)));
+        self.inputs.iter().map(|input| renamed.unwrap_or(*input)).collect()
+    }
 }
 
-/// What each entry of `layout` names, in their order, and what the move does to it.
-fn entries_named(edit: &Edit, judge: &dyn Judge, function: &Function, values: &Values, moved: &Moved) -> Vec<Entry> {
+/// The name that a value lifted has in its own body.
+fn inner_name(value: Option<Key>, levels_of: &HashMap<Key, Levels>) -> Option<Name> {
+    levels_of.get(&value?)?.first().map(|(_, name)| *name)
+}
+
+/// What each entry of `layout` names, in their order, and what the move does to it. `around`: the names, each with whether it is a label, that a
+/// structure around one of the frames can have once the nodes moved.
+fn entries_named(edit: &Edit, judge: &dyn Judge, function: &Function, values: &Values, moved: &Moved, around: &HashSet<(bool, Name)>) -> Vec<Entry> {
     let items = edit.file.layout.as_ref().map(|layout| layout.items.as_slice()).unwrap_or_default();
     if items.is_empty() {
         return Vec::new();
@@ -759,6 +778,7 @@ fn entries_named(edit: &Edit, judge: &dyn Judge, function: &Function, values: &V
         function,
         values,
         moved,
+        around,
         nodes_of: &nodes_of,
         outputs: &outputs,
         namesakes: HashMap::new(),
@@ -788,6 +808,8 @@ struct Routes<'a, 'o, 'e> {
     function: &'a Function,
     values: &'a Values,
     moved: &'a Moved,
+    /// Those of [`entries_named`].
+    around: &'a HashSet<(bool, Name)>,
     /// The nodes that an entry can mean by each name.
     nodes_of: &'a Index,
     outputs: &'o OutputWires<'e>,
@@ -826,6 +848,11 @@ impl Routes<'_, '_, '_> {
         let namesakes = self.namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
         let told = namesakes.end(from, to);
         let found = namesakes.designated(from, to);
+        // [`forget_lost`] tells by one input past [`MOST_NAMED`] that the wire has too many places.
+        let inputs = match &found {
+            Some(found) if to.terminal.is_none() && self.around.contains(&end) => namesakes.inputs(from, found, MOST_NAMED + 1),
+            _ => Some(Vec::new()),
+        };
         let node = if let [one] = nodes { Some(one) } else { told };
         let line = node.and_then(|node| *self.lines.entry(node).or_insert_with(|| scope::statement(function, node)));
         let Some(found) = found else {
@@ -858,13 +885,18 @@ impl Routes<'_, '_, '_> {
         };
         // The end at an output of the function moves with the line that gives the output, and is none of the nodes.
         let ends = if to_output { moved.outputs.contains(&to.node.name) } else { line.is_some_and(|line| moved.ids.contains(&line.id)) };
-        let input = to.terminal.and_then(Terminal::name).filter(|name| line.is_some_and(|line| enters_by_its_name(line, *name)));
+        let by_input = to.terminal.or_else(|| match inputs.as_deref()?.first()? {
+            EntryInput::Written(terminal) => Some(*terminal),
+            EntryInput::Unwritten(_) => None,
+        });
+        let input = by_input.and_then(Terminal::name).filter(|name| line.is_some_and(|line| enters_by_its_name(line, *name)));
         Entry {
             fate: fate_of(held || made, ends, held && made && !to_output),
             node: line.map(|line| line.id),
             start: value,
             input: input.and_then(|name| on_the_wire(name).0),
-            designates: found.count == 1 && line.is_some(),
+            designates: found.count == 1 && line.is_some() && inputs.is_some(),
+            inputs: inputs.unwrap_or_default(),
         }
     }
 }
@@ -879,44 +911,96 @@ fn fate_of(starts: bool, ends: bool, between: bool) -> Fate {
     }
 }
 
-/// Takes out of `layout` those of the entries `asked` that no longer name their wire: each designated one wire before the move, to the node
-/// given here where that node is now, and stays when it still ends at that node and matches a wire. When the last node that reads a value
-/// inside leaves a structure, that value crosses its edge no more: the entry of that wire goes, also when the value is the selector too, whose
-/// wire still joins the two (commands.md 9.1). A structure that the value enters now, or that takes the name of the node, can take the entry,
-/// and so can a node moved: the entry goes then too. An entry that fits several inputs of its node is left to [`crate::keep`], which names the
-/// input, unless the value also goes to another node of that name: the entry then goes. Past the budget of [`Namesakes`] nothing is known, and
-/// the entry stays.
+/// An entry of `layout` that the move can have made name another wire, or none ([`forget_lost`]).
+struct Asked<'p> {
+    id: Id,
+    /// The start and the end that the entry writes now.
+    ends: (TerminalRef, TerminalRef),
+    /// Where the node of its wire is now.
+    node: &'p Loc,
+    /// [`Entry::inputs`], with the names of now.
+    inputs: Vec<EntryInput>,
+}
+
+/// Rewrites the entries of `layout` that no longer name the wire that they named before the move, and takes out those that cannot name it.
+/// Each of the entries `asked` designated one wire before the move, to its `node`.
+///
+/// - An entry stays when it matches one wire, and that wire ends at the same node.
+/// - Another entry takes the input that its wire had before the move, when the entry then matches one wire to that node. A structure that the
+///   value enters now, or that takes the name of the node, makes this happen, and so does a node moved. One value given to several places has
+///   one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
+/// - An entry that no input helps goes (commands.md 9.1). Either no entry can name its wire, or the wire is gone: the last node that reads a
+///   value inside has left the structure. The entry goes too when the value is also the selector, whose wire still joins the two.
+/// - The exception: an entry that matches several inputs of its node and no other node stays, and [`crate::keep`] judges it.
+/// - An entry stays when the budget of [`Namesakes`] runs out before the answer.
 ///
 /// Only an entry whose end has the name of a structure around one of the frames is asked. No other node gains or loses a wire, or gains a name
 /// that an entry has.
-fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &HashMap<Id, &Loc>) -> Result<(), EditError> {
-    if asked.is_empty() {
-        return Ok(());
-    }
-    let lost: HashSet<Id> = {
-        let function = edit.body_function()?;
-        let nodes_of = entry_index(function, &index(function));
-        let items = edit.file.layout.as_ref().map(|layout| layout.items.as_slice()).unwrap_or_default();
-        let outputs = OutputWires::of(edit, judge, function, items);
-        let mut namesakes: HashMap<(bool, Name), Namesakes> = HashMap::new();
-        let mut lost = HashSet::new();
-        for item in items {
-            let (Some(node), LayoutKind::Wire { from, to, .. }) = (asked.get(&item.id), &item.kind) else { continue };
-            let end = (to.node.is_label, to.node.name);
-            let nodes = nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
-            let namesakes = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
-            // In this order: once `end` spends the last of the budget, `designated` gives none.
-            let (ends_at, found) = (namesakes.end(from, to), namesakes.designated(from, to));
-            if found.is_some_and(|found| found.count == 0 || ends_at != Some(*node)) {
-                lost.insert(item.id);
-            }
+fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<(), EditError> {
+    let as_written: Vec<_> = asked.iter().map(|entry| (entry.ends, entry.node)).collect();
+    let now = matches_of(edit, judge, &as_written)?;
+    let lost: Vec<(&Asked, (usize, bool))> =
+        asked.iter().zip(now).filter_map(|(entry, now)| Some((entry, now?))).filter(|(_, now)| *now != (1, true)).collect();
+    // The file takes the names of the inputs before the entries are read again: an input is known by its name.
+    let mut tried = Vec::new();
+    let mut inputs_of = Vec::with_capacity(lost.len());
+    for (entry, _) in &lost {
+        let (from, to) = entry.ends;
+        let mut inputs = Vec::with_capacity(entry.inputs.len());
+        for input in &entry.inputs {
+            inputs.extend(terminal_of(edit, judge, entry.node, *input)?);
         }
-        lost
-    };
-    if let Some(layout) = &mut edit.file.layout {
-        layout.items.retain(|item| !lost.contains(&item.id));
+        tried.extend(inputs.iter().map(|input| ((from, TerminalRef { terminal: Some(*input), ..to }), entry.node)));
+        inputs_of.push(inputs);
+    }
+    let mut found = matches_of(edit, judge, &tried)?.into_iter();
+    let mut named: HashMap<Id, Vec<Option<String>>> = HashMap::new();
+    for ((entry, (count, ends_there)), inputs) in lost.into_iter().zip(inputs_of) {
+        let found: Vec<Option<(usize, bool)>> = found.by_ref().take(inputs.len()).collect();
+        let fits: Vec<Terminal> = inputs.into_iter().zip(&found).filter(|(_, found)| **found == Some((1, true))).map(|(input, _)| input).collect();
+        let left_to_keep = fits.is_empty() && count > 1 && ends_there;
+        if left_to_keep || fits.len() > MOST_NAMED || found.contains(&None) {
+            continue;
+        }
+        named.insert(entry.id, fits.into_iter().map(|input| Some(input.text(&edit.names))).collect());
+    }
+    if !named.is_empty() {
+        crate::keep::rewrite(edit, &named);
     }
     Ok(())
+}
+
+/// How many wires each of these entries matches, by its start and its end, and whether it ends at the node beside them. None for an entry past
+/// the budget of [`Namesakes`].
+fn matches_of(edit: &Edit, judge: &dyn Judge, entries: &[((TerminalRef, TerminalRef), &Loc)]) -> Result<Vec<Option<(usize, bool)>>, EditError> {
+    if entries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let function = edit.body_function()?;
+    let nodes_of = entry_index(function, &index(function));
+    let items = edit.file.layout.as_ref().map(|layout| layout.items.as_slice()).unwrap_or_default();
+    let outputs = OutputWires::of(edit, judge, function, items);
+    let mut namesakes: HashMap<(bool, Name), Namesakes> = HashMap::new();
+    let mut found = Vec::with_capacity(entries.len());
+    for ((from, to), node) in entries {
+        let end = (to.node.is_label, to.node.name);
+        let nodes = nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
+        let namesakes = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
+        // In this order: once `end` spends the last of the budget, `designated` gives none.
+        let ends_there = namesakes.end(from, to) == Some(*node);
+        found.push(namesakes.designated(from, to).map(|found| (found.count, ends_there)));
+    }
+    Ok(found)
+}
+
+/// What an entry writes for the input `input` of the node at `node`. The file takes the name of a parameter that it does not hold yet.
+fn terminal_of(edit: &mut Edit, judge: &dyn Judge, node: &Loc, input: EntryInput) -> Result<Option<Terminal>, EditError> {
+    let slot = match input {
+        EntryInput::Written(terminal) => return Ok(Some(terminal)),
+        EntryInput::Unwritten(slot) => slot,
+    };
+    let text = scope::statement(edit.body_function()?, node).and_then(|line| input_name(edit, judge, line, slot));
+    Ok(text.map(|text| entry_of(edit, &text)))
 }
 
 /// The label of a line and its name, each with whether it is the label: what an entry of `layout` can call the line.
@@ -942,12 +1026,12 @@ fn locs_by_id(function: &Function) -> HashMap<Id, Loc> {
     scope::all(function).into_iter().filter_map(|loc| scope::statement(function, &loc).map(|statement| (statement.id, loc))).collect()
 }
 
-/// The structures that hold the body at `path`, by their ids.
-fn ancestors(function: &Function, path: &[Step]) -> Vec<Id> {
+/// The structures that hold the body at `path`.
+fn ancestors<'a>(function: &'a Function, path: &[Step]) -> Vec<&'a Statement> {
     (0..path.len())
         .filter_map(|depth| {
             let step = path.get(depth)?;
-            scope::body(function, path.get(..depth)?)?.statements.get(step.stmt).map(|statement| statement.id)
+            scope::body(function, path.get(..depth)?)?.statements.get(step.stmt)
         })
         .collect()
 }
