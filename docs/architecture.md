@@ -1839,9 +1839,11 @@ the operation left as it was, whose first point lay on another wire of its value
 at the same distance from the start of the same segment of that wire in the drawing after, cut to its length, or loses
 it when that wire has another number of segments and the point is no longer on it. The wires of one value start at one
 point of their body, by whatever names they are read, and `follow` tells them by that point from the wires of another
-value of the same name (R-2, R-3). Only a file that has a `wire … via` entry is drawn again for it. An operation never
-writes a file that does not parse: `apply` reads back each text it gives, and a text that does not read is `internal`, a
-bug of `edit`, which the fuzzing looks for (12.10).
+value of the same name (R-2, R-3). There, in `wire.route` and in `layout.arrange`, an entry finds the wire that it
+designates through one index of the wires, by their value, their input and their node (`route::Wires`), and costs about
+the wires that it can name. Only a file that has a `wire … via` entry is drawn again for it. An operation never writes a
+file that does not parse: `apply` reads back each text it gives, and a text that does not read is `internal`, a bug of
+`edit`, which the fuzzing looks for (12.10).
 
 ### 12.4 `diagram` (L5)
 
