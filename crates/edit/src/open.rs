@@ -383,6 +383,7 @@ pub(crate) fn heads_alone(
     }
     let mut all: BTreeSet<String> = taken.union(refused).cloned().collect();
     all.extend(crate::names::taken(edit));
+    all.extend(crate::fragment::names_in_text(edit, function));
     // Every name takes its new names first, then all are renamed in one walk of the function, as one name at a time would
     // give them the same names in the same order.
     let mut renames: Renames = HashMap::new();

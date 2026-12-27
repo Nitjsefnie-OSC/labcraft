@@ -4723,6 +4723,12 @@ fn each_source_of_a_pasted_events_waits_on_what_it_names_in_the_text() {
              until stop\n        }}\n        until true\n    }}\n"
         )
     };
+    let carries = |name: &str| {
+        let head = format!("    w = loop carry {name} = ? {{\n");
+        waits("", &[name, "q2"])
+            .replace("    #w: _ = loop {\n", &head)
+            .replace("        until", &format!("        next {name} = {name}\n        until"))
+    };
     let q = made("q");
     let mut wrong = Vec::new();
     // The lines and the panel of the function that takes the text, then the signature, the lines and the panel of the text, and the lines pasted.
@@ -4748,6 +4754,14 @@ fn each_source_of_a_pasted_events_waits_on_what_it_names_in_the_text() {
             ("() -> ()", format!("{q}    q2 = notifier.new(initial: true)\n{}", waits("", &["q", "q2"])), ""),
             format!("    q2 = notifier.new(initial: true)\n{}{}", made("q3"), waits("", &["q3", "q2"])),
         ),
+        // The text has no line `q2`: that arm keeps its name, and no value pasted takes the name.
+        (
+            "an arm on a notifier that has the first suffix, and is not in the text",
+            (two, ""),
+            ("() -> ()", format!("{q}{}", waits("", &["q", "q2"])), ""),
+            format!("{}{}", made("q3"), waits("", &["q3", "q2"])),
+        ),
+        ("the same, beside a carry that gives up its name to an element", ("", element), ("() -> ()", carries("q"), ""), carries("q3")),
         (
             "an element of the function that takes the text",
             ("", element),
@@ -4779,7 +4793,7 @@ fn each_source_of_a_pasted_events_waits_on_what_it_names_in_the_text() {
             wrong.push(format!("=== {case}: refused {:?}\n{after}", result.err()));
         }
     }
-    assert!(wrong.is_empty(), "{} of 7 rows\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} of 9 rows\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// A structure `m` for each end that a wire reaches from inside (spec 11), and that end as an entry names it. The end reads the value of `a`

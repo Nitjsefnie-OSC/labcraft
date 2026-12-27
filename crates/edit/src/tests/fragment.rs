@@ -200,6 +200,17 @@ fn a_suffix_is_free_of_the_names_that_the_structures_of_the_fragment_bind() {
     assert_eq!(edited.renamed, renamed(&[("v", "v3")]));
 }
 
+/// Notation 2.4 (N-14) and commands.md 6.7: the first name of a path that the fragment does not bind stays as it is written, `a2.low`, so `a`,
+/// which is taken, does not take the name `a2`: the path would read a field of it.
+#[test]
+fn a_suffix_is_free_of_the_paths_that_the_fragment_keeps() {
+    gives(
+        TWO,
+        paste("labcraft 1\n\nuse core\n\nfn clipboard() -> () {\n    a = core.abs(1.0)\n    s = core.abs(a2.low)\n}\n", 0, 0),
+        "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, 1)\n    a3 = core.abs(1.0)\n    b = core.mul(a, 2)\n    s = core.abs(a2.low)\n    y = b\n}\n",
+    );
+}
+
 #[test]
 fn a_name_that_only_a_structure_of_the_fragment_binds_is_read_from_outside_after_it() {
     // `w` reads a `v` that only the arm binds: from outside, so a hole, never the `v` of the function. The input `t`

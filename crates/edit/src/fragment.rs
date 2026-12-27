@@ -23,7 +23,7 @@ use crate::bindings::{Bindings, Designated, Namesakes, OutputWires, elements, en
 use crate::delete::{label_readers, readers, sources, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
-use crate::names::{fresh, fresh_copy, taken};
+use crate::names::{fresh, fresh_copy, rename_each_source, taken};
 use crate::places::{Slot, args, args_mut, bracket_name, operand, operand_mut, slots, value_places, value_slots};
 use crate::refs::{NodeName, is_node_line, node};
 use crate::scope::{self, BodyPath, Bound, Loc, Step, Value};
@@ -1024,6 +1024,13 @@ fn unbound(function: &Function) -> (Vec<Name>, Vec<Name>) {
     (values, waited.into_iter().filter(|label| !labels.contains(label)).collect())
 }
 
+/// The names that the lines of a text read, the first name of a path and the source of an arm included. A paste takes out a value that the text
+/// reads and does not bind, but keeps these two as written: a value of the text that took such a name would be read there.
+pub(crate) fn names_in_text(edit: &Edit, function: &Function) -> Vec<String> {
+    let (read, _) = reads_of(function, &scope::all(function), Order::Statements, false, slots, sources, |name, _| Some(name));
+    read.into_iter().map(|(name, _)| edit.text(name).to_owned()).collect()
+}
+
 /// Renames, in one pass, each line of the function of `edit` whose name `values` maps, with each reader that sees one
 /// of these lines (not the carry, the pattern or the clause of a structure that hides it, R-3), each label that
 /// `labels` maps with the `after:` that wait for it, their entries of `layout`, and the outputs of the function, which tell a
@@ -1037,10 +1044,16 @@ fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, 
             bound.entry(loc.body.clone()).or_default().extend(scope::targets(statement));
         }
     }
-    // Whether a reader in the body `reader` sees a line that binds `name`, and not a head that hides it.
+    let inputs: HashSet<Name> = function.signature.params.iter().map(|param| param.name).collect();
+    // An element that the text declares is no value, whatever line has its name (R-23).
+    let declared = elements(edit, &function);
+    // Whether a reader in the body `reader` sees a line that binds `name`, and not a head that hides it, nor an input of its name (R-2).
     let sees_line = |name: Name, reader: &[Step]| -> bool {
         for depth in (0..=reader.len()).rev() {
             let Some(path) = reader.get(..depth) else { return false };
+            if path.is_empty() && inputs.contains(&name) {
+                return false;
+            }
             if bound.get(path).is_some_and(|names| names.contains(&name)) {
                 return true;
             }
@@ -1099,6 +1112,8 @@ fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, 
                 }
             }
         }
+        // The sources of all the arms are read in the body that holds the `events` (spec 6.5).
+        rename_each_source(statement, |name| values.get(&name).copied().filter(|_| !declared.contains(&name) && sees_line(name, &loc.body)));
     }
     for output in &mut target.signature.outputs {
         output.name = values.get(&output.name).copied().unwrap_or(output.name);
@@ -1208,8 +1223,8 @@ fn prepare(
     crate::open::heads_alone(edit, judge, (taken, refused), left_open, edited, file)?;
 
     // A name of a line or a label already taken in the function gets a suffix, and its readers in the fragment follow
-    // (N-14); a suffix is free in the function and in the fragment, the names its structures bind included. So does a line, which
-    // is a value, that bears a name that R-1 refuses in the function.
+    // (N-14); a suffix is free in the function and in the fragment, the names that its structures bind and those that it reads included. So does
+    // a line, which is a value, that bears a name that R-1 refuses in the function.
     let function = edit.body_function()?.clone();
     let mut names: Vec<(Name, bool)> =
         scope::values(&function).into_iter().filter(|value| matches!(value.bound, Bound::Line(..))).map(|value| (value.name, false)).collect();
@@ -1220,6 +1235,7 @@ fn prepare(
     all.extend(scope::values(&function).into_iter().map(|value| edit.text(value.name).to_owned()));
     all.extend(names.iter().map(|(name, _)| edit.text(*name).to_owned()));
     let mut all_for_a_value: BTreeSet<String> = all.union(refused).cloned().collect();
+    all_for_a_value.extend(names_in_text(edit, &function));
     let (mut value_map, mut label_map) = (HashMap::new(), HashMap::new());
     for (name, is_label) in names {
         let from = edit.text(name).to_owned();

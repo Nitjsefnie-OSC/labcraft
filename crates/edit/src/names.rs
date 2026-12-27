@@ -389,13 +389,18 @@ pub(crate) fn rename_in_bodies(edit: &mut Edit, judge: &dyn Judge, renames: &Ren
 /// of the function, or that gives way to another value, or an element that `panel.rename` renames. A source of one segment
 /// only.
 pub(crate) fn rename_sources(statement: &mut Statement, from: Name, to: Name) {
+    rename_each_source(statement, |name| (name == from).then_some(to));
+}
+
+/// [`rename_sources`] of several names in one walk of the arms: `to` gives the new name of a source, none for one that keeps its name.
+pub(crate) fn rename_each_source(statement: &mut Statement, to: impl Fn(Name) -> Option<Name>) {
     let StatementKind::Binding { value: Rhs::Events(events), .. } = &mut statement.kind else { return };
     for arm in &mut events.arms {
         if let Pattern::Source { source, .. } = &mut arm.pattern
-            && source.first == from
             && source.rest.is_empty()
+            && let Some(name) = to(source.first)
         {
-            source.first = to;
+            source.first = name;
         }
     }
 }
