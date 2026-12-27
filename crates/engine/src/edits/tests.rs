@@ -4514,6 +4514,34 @@ fn a_function_made_of_nodes_drops_the_size_of_an_array_that_a_wire_reaches() {
     assert!(made.contains("[one, 2.0]") && made.contains("node k at (") && !made.contains("size"), "{made}");
 }
 
+/// Commands.md 9.8: a wire that crosses the edge of the nodes extracted loses its route. `w = m` gives the wire to the output `y` a second name, and
+/// `wire w -> y` names it. Once the line `y = m` is in the new function, nothing gives that name to the wire of the output, so the entry goes,
+/// whether or not a node of an arm is named `y` too.
+#[test]
+fn a_route_by_a_second_name_goes_with_the_line_that_gives_the_output() {
+    let mut wrong = Vec::new();
+    for (case, node) in [("a node `y` in an arm", "y"), ("no such node", "a")] {
+        let (mut session, memory) = session();
+        let said = |session: &mut Session| ok(session, "library.check", json!({}))["diagnostics"].clone();
+        memory.put(
+            "/p/h.lcf",
+            format!(
+                "labcraft 1\n\nuse core\n\nfn h(c: bool, x: f64) -> (q: f64, y: f64, z: f64) {{\n    m = core.abs(x)\n    w = m\n    q = core.neg(w)\n    \
+                 z = match c {{\n        true => {{\n            {node} = core.neg(1.0)\n            yield {node}\n        }}\n        \
+                 false => yield 0.0\n    }}\n    y = m\n}}\n\nlayout {{\n    wire w -> y via (304, 416)\n}}\n"
+            ),
+        );
+        let of_h = |found: &Value| found.as_array().into_iter().flatten().filter(|found| found["file"] == "h.lcf").count();
+        assert_eq!(of_h(&said(&mut session)), 0, "{case}");
+        ok(&mut session, "function.extract", json!({ "file": "h.lcf", "nodes": ["@16"], "name": "made" }));
+        let (caller, made) = (text(&memory, "/p/h.lcf"), text(&memory, "/p/made.lcf"));
+        if caller.contains("    wire ") || made.contains("    wire ") {
+            wrong.push(format!("=== {case}: {}\n{caller}\n{made}", said(&mut session)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
