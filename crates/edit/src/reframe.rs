@@ -737,9 +737,9 @@ struct Entry {
     input: Option<Key>,
     /// Whether the entry designates one wire to a node, with `inputs` known.
     designates: bool,
-    /// For an entry that names no input, those by which one can name its wire ([`Namesakes::inputs`]), when the move can bring that entry another
-    /// wire.
-    inputs: Vec<EntryInput>,
+    /// Those by which an entry can name its wire ([`Namesakes::inputs`]), each with the value that has its name, when the move can bring the entry
+    /// another wire. None for an entry that names an input other than the edge of a structure.
+    inputs: Vec<(EntryInput, Option<Key>)>,
 }
 
 impl Entry {
@@ -765,8 +765,7 @@ impl Entry {
 
     /// `inputs` with the names of after the move. An argument keeps its slot.
     fn inputs_now(&self, levels_of: &HashMap<Key, Levels>) -> Vec<EntryInput> {
-        let renamed = inner_name(self.input, levels_of).map(|name| EntryInput::Written(Terminal::Name(name)));
-        self.inputs.iter().map(|input| renamed.unwrap_or(*input)).collect()
+        self.inputs.iter().map(|(input, value)| inner_name(*value, levels_of).map_or(*input, EntryInput::Value)).collect()
     }
 }
 
@@ -859,13 +858,16 @@ impl Routes<'_, '_, '_> {
         let namesakes = self.namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
         let told = namesakes.end(from, to);
         let found = namesakes.designated(from, to);
-        // [`forget_lost`] tells by one input past [`MOST_NAMED`] that the wire has too many places.
-        let inputs = match &found {
-            Some(found) if to.terminal.is_none() && self.around.contains(&end) => namesakes.inputs(from, found, MOST_NAMED + 1),
-            _ => Some(Vec::new()),
-        };
         let node = if let [one] = nodes { Some(one) } else { told };
         let line = node.and_then(|node| *self.lines.entry(node).or_insert_with(|| scope::statement(function, node)));
+        let by_name = to.terminal.and_then(Terminal::name).filter(|name| line.is_some_and(|line| enters_by_its_name(line, *name)));
+        // [`forget_lost`] tells by one input past [`MOST_NAMED`] that the wire has too many places.
+        let inputs = match &found {
+            Some(found) if self.around.contains(&end) && (to.terminal.is_none() || by_name.is_some()) => {
+                namesakes.inputs(from, to, found, MOST_NAMED + 1)
+            }
+            _ => Some(Vec::new()),
+        };
         let Some(found) = found else {
             // Past the budget of [`Namesakes`], the names decide.
             let of_the_name = || moved.by_name.get(&start.name).copied().or_else(|| values.read(start.name, &node?.body));
@@ -896,18 +898,17 @@ impl Routes<'_, '_, '_> {
         };
         // The end at an output of the function moves with the line that gives the output, and is none of the nodes.
         let ends = if to_output { moved.outputs.contains(&to.node.name) } else { line.is_some_and(|line| moved.ids.contains(&line.id)) };
-        let by_input = to.terminal.or_else(|| match inputs.as_deref()?.first()? {
-            EntryInput::Written(terminal) => Some(*terminal),
-            EntryInput::Unwritten(_) => None,
-        });
-        let input = by_input.and_then(Terminal::name).filter(|name| line.is_some_and(|line| enters_by_its_name(line, *name)));
+        let value_of = |input: EntryInput| match input {
+            EntryInput::Value(name) => on_the_wire(name).0,
+            EntryInput::Written(_) | EntryInput::Unwritten(_) => None,
+        };
         Entry {
             fate: fate_of(held || made, ends, held && made && !to_output),
             node: line.map(|line| line.id),
             start: value,
-            input: input.and_then(|name| on_the_wire(name).0),
+            input: by_name.and_then(|name| on_the_wire(name).0),
             designates: found.count == 1 && line.is_some() && inputs.is_some(),
-            inputs: inputs.unwrap_or_default(),
+            inputs: inputs.unwrap_or_default().into_iter().map(|input| (input, value_of(input))).collect(),
         }
     }
 }
@@ -942,7 +943,8 @@ struct Asked<'p> {
 ///   of the start (R-3, or a second name of a wire, spec 5.1), and enter the structure in its place.
 /// - An entry stops naming its wire when its value enters or leaves a structure that has the name of the node, or when a structure takes that
 ///   name. The entry then takes the input that its wire had before the move, if with it the entry matches one wire, from that value to that node.
-///   One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
+///   The edge of a structure is one input with each name of its value: the entry takes the first name that tells its wire, also when it wrote
+///   another one. One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
 /// - An entry that no input helps goes (commands.md 9.1). Either no entry can name its wire, or the wire is gone: the last node that reads a
 ///   value inside has left the structure. The entry goes too when the value is also the selector, whose wire still joins the two.
 /// - The exception: an entry that matches several inputs of its node and no other node stays, and [`crate::keep`] judges it.
@@ -971,7 +973,12 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked], places: &Has
     let mut named: HashMap<Id, Vec<Option<String>>> = HashMap::new();
     for ((entry, (count, joins)), inputs) in lost.into_iter().zip(inputs_of) {
         let found: Vec<Option<(usize, bool)>> = found.by_ref().take(inputs.len()).collect();
-        let fits: Vec<Terminal> = inputs.into_iter().zip(&found).filter(|(_, found)| **found == Some((1, true))).map(|(input, _)| input).collect();
+        let mut fits: Vec<Terminal> =
+            inputs.into_iter().zip(&found).filter(|(_, found)| **found == Some((1, true))).map(|(input, _)| input).collect();
+        // The names of one input, not the places of a value.
+        if let Some(EntryInput::Value(_)) = entry.inputs.first() {
+            fits.truncate(1);
+        }
         let left_to_keep = fits.is_empty() && count > 1 && joins;
         if left_to_keep || fits.len() > MOST_NAMED || found.contains(&None) {
             continue;
@@ -1021,6 +1028,7 @@ fn matches_of(
 fn terminal_of(edit: &mut Edit, judge: &dyn Judge, node: &Loc, input: EntryInput) -> Result<Option<Terminal>, EditError> {
     let slot = match input {
         EntryInput::Written(terminal) => return Ok(Some(terminal)),
+        EntryInput::Value(name) => return Ok(Some(Terminal::Name(name))),
         EntryInput::Unwritten(slot) => slot,
     };
     let text = scope::statement(edit.body_function()?, node).and_then(|line| input_name(edit, judge, line, slot));

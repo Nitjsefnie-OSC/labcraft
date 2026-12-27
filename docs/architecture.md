@@ -2304,8 +2304,9 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   (`Namesakes::end`) and the value where its wire starts, since a value can enter that structure no more, or only now, and
   another one can have its name; and by `function.extract`, for each `wire` entry, since the new function has other outputs,
   and errors with other names. An entry without an input that no longer names its wire alone after `node.reframe` takes the
-  input that this wire had before the move (`Namesakes::inputs`). One value given to several places of an array or of a
-  variadic parameter then has one entry for each place, and past 64 places the entry stays as it is. When no entry names the
+  input that this wire had before the move (`Namesakes::inputs`). The edge of a structure is one input with each name of its
+  value: an entry that names it takes the first name that tells its wire. One value given to several places of an array or of
+  a variadic parameter then has one entry for each place, and past 64 places the entry stays as it is. When no entry names the
   wire by an input, the entry goes, but for one that fits several inputs of its own node and no other node: that one is left
   to the pass that keeps the routes after every command (`keep.rs`). The reads of a wire are paid from the budget for each of
   its names, before they are walked, and past the budget the entry stays.

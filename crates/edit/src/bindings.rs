@@ -743,6 +743,8 @@ pub(crate) struct Designated {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum EntryInput {
     Written(Terminal),
+    /// The name of a value that enters a structure: at its edge, or as the source of an arm. At the edge, one input has each name of its value.
+    Value(Name),
     /// The argument that this slot holds, whose parameter has a name that the file does not hold yet: [`input_name`] gives its text.
     Unwritten(Slot),
 }
@@ -815,27 +817,29 @@ impl<'n> Namesakes<'_, '_, 'n> {
         Some(Designated { count: matched.count, wire, input, unnamed: unnamed.count, reaches: !reached.ends.is_empty(), node: matched.node })
     }
 
-    /// The inputs by which an entry can name the wire `found`, that of an entry from `from` without an input: one, or the first `most` places
-    /// of a value given several times to an array or to a variadic parameter, which count as one wire (spec 11). No input for an end that no
-    /// entry can name, as a `yield`. None past the budget.
-    pub fn inputs(&self, from: &TerminalRef, found: &Designated, most: usize) -> Option<Vec<EntryInput>> {
+    /// The inputs by which an entry can name the wire `found`, that of the entry `from -> to`, whose input, if any, is the edge of a structure:
+    /// one, or the first `most` places of a value given several times to an array or to a variadic parameter, which count as one wire (spec 11).
+    /// The edge is given by the name of the entry, then by the names by which the nodes inside read the value. No input for an end that no entry
+    /// can name, as a `yield`. None past the budget.
+    pub fn inputs(&self, from: &TerminalRef, to: &TerminalRef, found: &Designated, most: usize) -> Option<Vec<EntryInput>> {
         let Some(wire) = found.wire else { return Some(Vec::new()) };
         if !self.outputs.spend(self.reads_of(wire, found.node).len()) {
             return None;
         }
-        let named = self.values(wire, found.node).filter_map(|read| match read.input {
-            // Of several inputs, the entry names the one without a name.
-            input if found.unnamed == 1 && self.without_a_name(found.node, input).is_none() => None,
-            // Each name of a value names the input by which it crosses the edge.
-            NodeInput::Edge => Some(EntryInput::Written(Terminal::Name(from.node.name))),
+        let named = self.values(wire, found.node).flat_map(|read| match read.input {
+            input if to.terminal.is_some() && input != NodeInput::Edge => [None, None],
+            // Of several inputs, an entry without one names the one without a name.
+            input if to.terminal.is_none() && found.unnamed == 1 && self.without_a_name(found.node, input).is_none() => [None, None],
+            NodeInput::Edge => [from.node.name, read.name].map(|name| Some(EntryInput::Value(name))),
+            NodeInput::Source(name) => [Some(EntryInput::Value(name)), None],
             input => match (self.written(found.node, input), input) {
-                (Some(terminal), _) => Some(EntryInput::Written(terminal)),
-                (None, NodeInput::Slot(slot)) if self.filled(found.node, input).is_some() => Some(EntryInput::Unwritten(slot)),
-                (None, _) => None,
+                (Some(terminal), _) => [Some(EntryInput::Written(terminal)), None],
+                (None, NodeInput::Slot(slot)) if self.filled(found.node, input).is_some() => [Some(EntryInput::Unwritten(slot)), None],
+                (None, _) => [None, None],
             },
         });
         let mut seen = HashSet::new();
-        Some(named.filter(|input| seen.insert(*input)).take(most).collect())
+        Some(named.flatten().filter(|input| seen.insert(*input)).take(most).collect())
     }
 
     /// [`Namesakes::starting_at`], found once for each name.

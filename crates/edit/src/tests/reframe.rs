@@ -1383,8 +1383,8 @@ fn past_the_budget_a_route_that_would_name_its_input_stays_as_written() {
         ))
     };
     let mut wrong = Vec::new();
-    // Of 262,144, an entry costs 3 * 100 + 2 before the move, the last 100 for its input, and 3 * 100 + 8 when it is tried with that input, so about
-    // 855 entries are tried and 840 answered. `p` takes 100 more each time: over four times, the budget ends once at least in those last 100.
+    // Of 262,144, an entry costs 3 * 100 + 2 before the move, the last 100 for its input, and 3 * 100 + 10 when it is tried with `aI` and `v2`, so
+    // about 855 entries are tried and 835 answered. `p` takes 100 more each time: over four times, the budget ends once at least in those last 100.
     for more in [0, READS, 2 * READS, 3 * READS] {
         let edited = run(&program(more), reframe(&["n"], None, None)).unwrap_or_else(|error| panic!("{error:?}"));
         let after = edited.texts.get(FILE).map(String::as_str).unwrap_or_default();
