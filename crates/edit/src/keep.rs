@@ -50,7 +50,8 @@ enum Input {
     Selector,
     /// The duration of the `timeout` of an `events`, which no entry names by an input (spec 11, 6.5).
     Duration,
-    /// From inside a structure, its `until`, a `collect`, a `last` or a `yield`: no entry can name one of several.
+    /// From inside a structure, its `until`, a `collect`, a `last` or a `yield`, or from the node to the output of its name: no entry can name
+    /// one of several.
     Inside,
     /// An element of an array or a value of a variant, by its place; a value of a variadic parameter, by its place in it.
     Place(Option<String>, u32),
@@ -325,9 +326,9 @@ impl<'a> Reached<'a> {
             }
             let body = bodies.get(wire.body);
             let header = headers.entry(loc).or_insert_with(|| Header::of(function, loc));
-            let reached = header.input(edit, value, input, body == Some(&loc.body));
-            // From a node to the output of its name.
+            // From a node to the output of its name: it reaches no input of the node, not even the selector.
             let to_its_output = input.is_none() && !node.is_label && node.text == value && body.is_some_and(Vec::is_empty);
+            let reached = header.input(edit, value, input, body == Some(&loc.body) && !to_its_output);
             let output = || names.outputs.get(&edit.names.find(value).filter(|_| to_its_output)?).copied();
             let read = output().or_else(|| names.read(value, body?)).map_or(Start::Text(value), Start::Wire);
             let crossing = || crossings.get(loc)?.get(input?);
