@@ -2,22 +2,27 @@
 //! in one step. What crosses an edge follows the rules of a wire: a value that the new frame sees is passed in; a value
 //! that leaves an arm becomes an output of its structure, the other arms yielding a hole; a value that leaves a loop goes
 //! out as `through` says. The nodes keep their names; a value that leaves a structure keeps its name outside and takes a
-//! suffix inside (N-14), as `structure.surround` does.
+//! suffix inside (N-14), as `structure.surround` does. What each place reads, and what each entry of `layout` names, is found
+//! before anything moves: the names follow that record, never the scope of the moment, where a value moved can hide another one.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use labcraft_graph::{Arg, Function, Id, LayoutKind, NodeRef, OrderRef, StatementKind, Target};
+use labcraft_graph::{
+    Arg, Function, Id, LayoutItem, LayoutKind, NodeRef, Operand, OrderRef, Statement, StatementKind, Target, Terminal, TerminalRef,
+};
 use labcraft_types::Name;
 
-use crate::delete::{Reader, inside, label_readers, readers, sources};
-use crate::fragment::loop_only;
+use crate::bindings::{Bindings, Namesakes, OutputWires};
+use crate::delete::{inside, sources};
+use crate::fragment::{Index, entry_index, index, loop_only, named_by};
 use crate::frame::{Within, target};
-use crate::layout::{Labelled, designate, designation, drawn_at, entry_of, fix, fixed_at, on_grid, shown};
+use crate::layout::{Labelled, designate, designation, drawn_at, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
-use crate::names::{fresh, rename, rename_in_layout, rename_target, taken, taken_for_a_value};
-use crate::places::{Slot, operand, operand_mut, rename_read, slots, value_places};
+use crate::names::{fresh, rename_after, rename_sources, rename_target, taken, taken_for_a_value};
+use crate::places::{Slot, args, args_mut, operand, operand_mut, read_names, rename_read, value_places};
 use crate::scope::{self, BodyPath, Bound, Frame, Loc, Step, Value};
-use crate::wire::{depends_on_itself, give, names_in, node_name_of, pass};
+use crate::surround::enters_by_its_name;
+use crate::wire::{deep_reads, depends_on_itself, give, node_name_of, pass};
 use crate::{EditError, Edited, Judge, Passage, Point, Renamed, Through, TypeKind};
 
 /// A value, by what binds it, so that it is found again when statements move: an input by its name, a line by its id and
@@ -29,13 +34,52 @@ enum Key {
     Head(Id, usize, Name),
 }
 
-/// Where a place reads: a slot of a statement, its `after:`, or the source of an arm of an `events` (spec 6.5), read in
-/// the frame of the structure.
+/// Where a statement reads: a slot, its `after:`, or the source of an arm of an `events` (spec 6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
-    Slot(Id, Slot),
-    After(Id),
-    Source(Id),
+    Slot(Slot),
+    After,
+    Source,
+}
+
+/// A place that reads the value `value` by the name `name` before anything moves.
+struct Read {
+    /// The statement that reads.
+    id: Id,
+    place: Place,
+    /// The arm of the statement in which the place is, for a value that this arm yields. None in the body that holds the statement.
+    arm: Option<usize>,
+    name: Name,
+    value: Key,
+}
+
+impl Read {
+    /// The body where the place is, its statement found in `at`.
+    fn body(&self, at: &HashMap<Id, Loc>) -> Option<BodyPath> {
+        let loc = at.get(&self.id)?;
+        Some(self.arm.map_or_else(|| loc.body.clone(), |arm| loc.sub(arm)))
+    }
+}
+
+/// The names of a value lifted: the one that it has in each body, from its own to the outermost.
+type Levels = Vec<(BodyPath, Name)>;
+
+/// The nodes that the command moves.
+struct Moved {
+    ids: HashSet<Id>,
+    /// The values that they make.
+    held: HashSet<Key>,
+    /// Those that a name reads, by that name.
+    named: HashMap<Name, Key>,
+    /// Their labels and the names of their lines, each with whether it is a label.
+    names: HashSet<(bool, Name)>,
+}
+
+impl Moved {
+    /// Whether one of the nodes has the label `start`, or a value of that name.
+    fn has_start(&self, start: NodeRef) -> bool {
+        if start.is_label { self.names.contains(&(true, start.name)) } else { self.named.contains_key(&start.name) }
+    }
 }
 
 pub(crate) fn reframe(
@@ -77,10 +121,10 @@ pub(crate) fn reframe(
         crate::add::in_range(at, "at")?;
     }
     let id_at = |loc: &Loc| scope::statement(&function, loc).map(|statement| statement.id);
-    let moved: Vec<Id> = locs.iter().filter_map(id_at).collect();
-    let moved_set: HashSet<Id> = moved.iter().copied().collect();
+    let order: Vec<Id> = locs.iter().filter_map(id_at).collect();
+    let ids: HashSet<Id> = order.iter().copied().collect();
     // The structures around the two frames, which a move could make read their own outputs.
-    let around: Vec<Id> = ancestors(&function, &frame).into_iter().chain(ancestors(&function, &to)).collect();
+    let mut around: Vec<Id> = ancestors(&function, &frame).into_iter().chain(ancestors(&function, &to)).collect();
     // The body that takes the nodes, by the structure that holds it and its sub, found again after the move.
     let to_holder: Option<(Id, usize)> = to.split_last().and_then(|(last, outer)| {
         scope::body(&function, outer).and_then(|body| body.statements.get(last.stmt)).map(|statement| (statement.id, last.sub))
@@ -104,196 +148,72 @@ pub(crate) fn reframe(
         }
     }
 
-    // What the nodes make, and who reads it outside them; what they read, and from where.
-    let values_before = scope::values(&function);
-    let key_of = |value: &Value| key(&function, value);
+    // What the nodes make, and what each place reads of that, and of what the nodes read, wherever they go.
+    let before = Values::of(&function);
+    let outputs_named: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
     let mut held: Vec<(Key, Name)> = Vec::new();
-    let mut held_readers: HashMap<Key, Vec<Place>> = HashMap::new();
     let mut to_output: HashSet<Key> = HashSet::new();
     let mut outputs_of_inputs: Vec<&Value> = Vec::new();
-    for value in &values_before {
-        let Bound::Line(loc, _) = &value.bound else { continue };
-        if !locs.contains(loc) {
+    for (value, found) in before.all() {
+        if !matches!(found, Key::Line(id, _) if ids.contains(&id)) {
             continue;
         }
-        let Some(found) = key_of(value) else { continue };
         held.push((found, value.name));
         // A line of the body of the function with the name of an output binds that output (R-2).
-        if frame.is_empty() && function.signature.outputs.iter().any(|output| output.name == value.name) {
+        if frame.is_empty() && outputs_named.contains(&value.name) {
             to_output.insert(found);
             // Nothing reads the output of an input of its name: what reads that name reads the input (R-2).
             if scope::binds_the_output_of_an_input(&function, value) {
                 outputs_of_inputs.push(value);
-                continue;
-            }
-        }
-        let places: Vec<Place> = readers(edit, judge, &function, value, &locs)
-            .into_iter()
-            .filter_map(|reader| match reader {
-                Reader::Slot(loc, slot) => id_at(&loc).map(|id| Place::Slot(id, slot)),
-                Reader::After(loc) => id_at(&loc).map(Place::After),
-                Reader::Source(loc, _) => id_at(&loc).map(Place::Source),
-            })
-            .collect();
-        held_readers.insert(found, places);
-    }
-    let held_keys: HashSet<Key> = held.iter().map(|(found, _)| *found).collect();
-    let named_before = by_name(&values_before);
-    // What each place of the function reads, to be found again after the move, which touches only the names that the nodes make
-    // or write.
-    let mut near: Vec<Name> = held.iter().map(|(_, name)| *name).collect();
-    for loc in &locs {
-        let Some(statement) = scope::statement(&function, loc) else { continue };
-        slots(statement, loc).into_iter().filter_map(|(slot, _)| operand(statement, slot)).for_each(|read| names_in(read, &mut near));
-    }
-    let near: HashSet<Name> = near.into_iter().collect();
-    let mut reads_before: Vec<(Place, Name, Key)> = Vec::new();
-    for (loc, read) in value_places(edit, judge, &function, |name, _| near.contains(&name)) {
-        let Some(statement) = scope::statement(&function, &loc) else { continue };
-        for (slot, seen_in) in read {
-            let mut names = Vec::new();
-            if let Some(found) = operand(statement, slot) {
-                names_in(found, &mut names);
-            }
-            for name in names {
-                if let Some(found) = resolve(&function, &named_before, name, &seen_in).as_ref().and_then(key_of) {
-                    reads_before.push((Place::Slot(statement.id, slot), name, found));
-                }
-            }
-        }
-        for (_, name) in sources(statement) {
-            if let Some(found) = resolve(&function, &named_before, name, &loc.body).as_ref().and_then(key_of) {
-                reads_before.push((Place::Source(statement.id), name, found));
             }
         }
     }
-    // The order wires: of the nodes moved, and to them.
-    let mut waits: Vec<(Id, OrderTo)> = Vec::new();
-    for loc in &locs {
-        let Some(statement) = scope::statement(&function, loc) else { continue };
-        for arg in crate::places::args(statement).into_iter().flatten() {
-            let Arg::After { refs, .. } = arg else { continue };
-            for reference in refs {
-                match reference {
-                    OrderRef::Label(label) => {
-                        if let Some((_, found)) = scope::labels(&function).into_iter().find(|(name, _)| *name == label.name) {
-                            waits.extend(id_at(&found).map(|id| (statement.id, OrderTo::Statement(id))));
-                        }
-                    }
-                    OrderRef::Value(found) => {
-                        let mut names = Vec::new();
-                        names_in(found, &mut names);
-                        for name in names {
-                            if let Some(value) = resolve(&function, &named_before, name, &loc.body).as_ref().and_then(key_of) {
-                                waits.push((statement.id, OrderTo::Value(name, value)));
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if let Some(label) = statement.label {
-            for reader in label_readers(&function, label.name) {
-                if let Reader::After(found) = reader
-                    && !locs.contains(&found)
-                    && let Some(id) = id_at(&found)
-                {
-                    waits.push((id, OrderTo::Statement(statement.id)));
-                }
-            }
-        }
-    }
-
-    // An order wire from a value that a node moved makes, to a node that stays.
-    for (found, name) in &held {
-        for place in held_readers.get(found).map(Vec::as_slice).unwrap_or_default() {
-            if let Place::After(waiter) = place {
-                waits.push((*waiter, OrderTo::Value(*name, *found)));
-            }
-        }
-    }
+    let lines = || locs.iter().filter_map(|loc| scope::statement(&function, loc));
+    let near: HashSet<Name> = held.iter().map(|(_, name)| *name).chain(lines().flat_map(deep_reads)).collect();
+    let (reads, waits) = reads_of(edit, judge, &function, &before, &near, &ids);
+    let moved = Moved {
+        ids,
+        held: held.iter().map(|(found, _)| *found).collect(),
+        named: held.iter().filter(|(found, name)| before.read(*name, &frame) == Some(*found)).map(|(found, name)| (*name, *found)).collect(),
+        names: lines().flat_map(names_of_line).collect(),
+    };
+    let entries = entries_named(edit, judge, &function, &before, &moved);
 
     // The output of an input takes its name inside before the move: in the new frame, a line of its name would hide the input (R-3).
-    let mut names_inside: HashMap<Name, Name> = HashMap::new();
     if !outputs_of_inputs.is_empty() {
         let mut chosen = taken_for_a_value(edit, judge);
         for value in outputs_of_inputs {
             let inner = node_name_of(edit, judge, &function, value, &chosen);
             let inner_name = edit.intern(&inner);
             rename_target(edit, value, inner_name)?;
-            names_inside.insert(value.name, inner_name);
             edited.renamed.push(Renamed { file: edit.path.clone(), from: edit.text(value.name).to_owned(), to: inner.clone() });
             chosen.insert(inner);
         }
     }
 
-    // The entries of `layout`: of the nodes moved, gone; the routes between them, kept and shifted with them when `at`
-    // places them; the routes that touch them otherwise, gone. A route from an input is not one of the output of its name (R-2).
-    let held_names: HashSet<Name> = held.iter().map(|(_, name)| *name).filter(|name| !names_inside.contains_key(name)).collect();
-    let moved_names: HashSet<(Name, bool)> = locs
-        .iter()
-        .filter_map(|loc| scope::statement(&function, loc))
-        .flat_map(|statement| {
-            statement.label.map(|label| (label.name, true)).into_iter().chain(scope::line_name(statement).map(|name| (name, false)))
-        })
-        .collect();
-    let entries: HashSet<usize> = locs.iter().filter_map(|loc| entry_of(edit, &function, loc)).collect();
-    let mut gone: HashSet<usize> = HashSet::new();
-    let mut shift: HashSet<usize> = HashSet::new();
-    if let Some(layout) = &edit.file.layout {
-        for (index, item) in layout.items.iter().enumerate() {
-            let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
-            // From a value a node moved makes, or from the label of one (an order wire).
-            let from_held = if from.node.is_label { moved_names.contains(&(from.node.name, true)) } else { held_names.contains(&from.node.name) };
-            let to_moved = moved_names.contains(&(to.node.name, to.node.is_label));
-            match (from_held, to_moved) {
-                (true, true) if at.is_some() => {
-                    shift.insert(index);
-                }
-                (false, false) => {}
-                _ => {
-                    gone.insert(index);
-                }
-            }
-        }
-    }
+    // The entries of `layout` wait outside the file until each name is known. The places of the nodes moved go; the routes between these
+    // nodes are kept and shifted with them when `at` places them; the routes that touch them otherwise go.
     let first_old = olds.first().copied().flatten();
     let landed = at.map(|at| Point { x: on_grid(at.x), y: on_grid(at.y) });
     let delta = first_old.zip(landed).map(|(old, new)| Point { x: new.x.saturating_sub(old.x), y: new.y.saturating_sub(old.y) });
-    // An entry of a node moved names that node as it is named inside.
-    let name_inside = |node: &mut NodeRef| {
-        if let Some(inner) = names_inside.get(&node.name).filter(|_| !node.is_label) {
-            node.name = *inner;
-        }
-    };
-    if let Some(mut layout) = edit.file.layout.take() {
-        let mut kept = Vec::with_capacity(layout.items.len());
-        for (index, mut item) in std::mem::take(&mut layout.items).into_iter().enumerate() {
-            if gone.contains(&index) {
+    let mut layout = edit.file.layout.take();
+    let mut kept: Vec<(LayoutItem, Entry)> = Vec::with_capacity(entries.len());
+    for (mut item, entry) in layout.iter_mut().flat_map(|layout| std::mem::take(&mut layout.items)).zip(entries) {
+        // The view in which a node moved is shown stays (spec 11); the size of a constant waits for the place that the node takes.
+        if let LayoutKind::Node { at, size, view, .. } = &mut item.kind
+            && entry.node.is_some_and(|node| moved.ids.contains(&node))
+        {
+            if size.is_none() && view.is_none() {
                 continue;
             }
-            // A node moved: its place goes, and the view it is shown in stays (spec 11); the size of a constant waits for
-            // the place that the node takes.
-            if entries.contains(&index) {
-                match &mut item.kind {
-                    LayoutKind::Node { node, at, size, view } if size.is_some() || view.is_some() => {
-                        *at = None;
-                        name_inside(node);
-                    }
-                    _ => continue,
-                }
-            }
-            if shift.contains(&index) {
-                let Some(delta) = delta else { continue };
-                crate::fragment::shift_wire(edit, &mut item.kind, delta, "at")?;
-                if let LayoutKind::Wire { to, .. } = &mut item.kind {
-                    name_inside(&mut to.node);
-                }
-            }
-            kept.push(item);
+            *at = None;
         }
-        layout.items = kept;
-        edit.file.layout = Some(layout);
+        match (entry.fate, delta) {
+            (Fate::Stays, _) => {}
+            (Fate::Shifts, Some(delta)) => crate::fragment::shift_wire(edit, &mut item.kind, delta, "at")?,
+            (Fate::Shifts, None) | (Fate::Goes, _) => continue,
+        }
+        kept.push((item, entry));
     }
 
     // The move: out of their frame, into the other, before what a loop body keeps last.
@@ -308,7 +228,7 @@ pub(crate) fn reframe(
             }
         }
     }
-    statements.sort_by_key(|statement| moved.iter().position(|id| *id == statement.id));
+    statements.sort_by_key(|statement| order.iter().position(|id| *id == statement.id));
     let to_now = match to_holder {
         None => Vec::new(),
         Some((holder, sub)) => {
@@ -324,19 +244,19 @@ pub(crate) fn reframe(
     }
 
     // A name of the new frame that a node moved would hide, or that hides what it reads.
-    let after_move = edit.body_function()?.clone();
-    let values_now = scope::values(&after_move);
-    for (found, name) in &held {
-        let twice = values_now.iter().any(|value| value.name == *name && value.seen_in == to_now && key(&after_move, value) != Some(*found));
-        let gives_an_output = to_now.is_empty() && !frame.is_empty() && after_move.signature.outputs.iter().any(|output| output.name == *name);
-        if gives_an_output {
+    let now = Values::of(edit.body_function()?);
+    let places = locs_by_id(edit.body_function()?);
+    let of_the_frame: HashSet<Name> =
+        now.all().filter(|(value, found)| value.seen_in == to_now && !moved.held.contains(found)).map(|(value, _)| value.name).collect();
+    for (_, name) in &held {
+        if to_now.is_empty() && outputs_named.contains(name) {
             return Err(EditError::new(
                 "name.taken",
                 format!("`{}` is an output of the function: in its body the node would give it (R-2); rename the value first", edit.text(*name)),
             )
             .of("nodes"));
         }
-        if twice {
+        if of_the_frame.contains(name) {
             return Err(EditError::new(
                 "name.taken",
                 format!("`{}` is a value of that frame already: rename one of them, then move the node", edit.text(*name)),
@@ -346,215 +266,87 @@ pub(crate) fn reframe(
     }
 
     // Lift what the nodes read and their new frame cannot see; then what they make and is read where it cannot be seen.
-    let mut levels_of: HashMap<Key, (Name, Vec<(BodyPath, Name)>)> = HashMap::new();
-    let mut used_through: BTreeSet<String> = BTreeSet::new();
-    let mut outputs: Vec<String> = Vec::new();
-    let mut lifted_reads: Vec<(Key, Name)> = Vec::new();
-    let function = edit.body_function()?;
-    let values = scope::values(function);
-    let named = by_name(&values);
-    for (place, name, found) in &reads_before {
-        let Place::Slot(id, _) = place else { continue };
-        if !moved_set.contains(id) || held_keys.contains(found) {
+    let mut lifts: Vec<(Key, Name, usize)> = Vec::new();
+    let mut lifted: HashSet<Key> = HashSet::new();
+    let mut depths: HashMap<Key, usize> = to_output.iter().map(|found| (*found, 0)).collect();
+    // An `after:` is an order wire, judged below: it lifts nothing.
+    for read in reads.iter().filter(|read| read.place != Place::After) {
+        if moved.held.contains(&read.value) {
+            let Some(body) = read.body(&places) else { continue };
+            let depth = depths.entry(read.value).or_insert(to_now.len());
+            *depth = scope::common_depth(&to_now, &body).min(*depth);
             continue;
         }
-        let Some(value) = values.iter().find(|value| key(function, value) == Some(*found)) else {
-            return Err(EditError::internal("a value read went away"));
-        };
-        let now = resolve(function, &named, *name, &to_now);
-        if now.as_ref().and_then(|now| key(function, now)) == Some(*found) {
+        if !moved.ids.contains(&read.id) || now.read(read.name, &to_now) == Some(read.value) {
             continue;
         }
-        // Seen there, or hidden on the way: another value of its name stands between (R-3).
-        if scope::sees(function, value, &to_now) || scope::common_depth(&value.seen_in, &to_now) >= value.seen_in.len() {
+        let value = now.get(read.value).ok_or_else(|| EditError::internal("a value read went away"))?;
+        let depth = scope::common_depth(&value.seen_in, &to_now);
+        // Hidden on the way: another value of its name stands between (R-3).
+        if depth >= value.seen_in.len() {
             return Err(EditError::new(
                 "wire.out_of_scope",
-                format!("in that frame, `{}` names another value (R-3): the node would read it in place of the one it reads", edit.text(*name)),
+                format!("in that frame, `{}` names another value (R-3): the node would read it in place of the one it reads", edit.text(read.name)),
             )
             .of("inside"));
         }
-        if !lifted_reads.iter().any(|(known, _)| known == found) {
-            lifted_reads.push((*found, *name));
+        if lifted.insert(read.value) {
+            lifts.push((read.value, read.name, depth));
         }
     }
-    for (found, name) in &lifted_reads {
-        let function = edit.body_function()?;
-        let values = scope::values(function);
-        let Some(value) = values.iter().find(|value| key(function, value) == Some(*found)).cloned() else {
-            return Err(EditError::internal("a value read went away"));
-        };
-        let depth = scope::common_depth(&value.seen_in, &to_now);
-        let given = through_of(edit, through, *name, &mut used_through);
-        let before = values_before.iter().find(|known| key_of(known) == Some(*found));
-        let levels = lift(edit, judge, &value, before, depth, given, false, edited)?;
+    lifts.extend(
+        held.iter().filter_map(|(found, name)| depths.get(found).filter(|depth| **depth < to_now.len()).map(|depth| (*found, *name, *depth))),
+    );
+    let mut levels_of: HashMap<Key, Levels> = HashMap::new();
+    let mut used_through: BTreeSet<String> = BTreeSet::new();
+    let mut outputs: Vec<String> = Vec::new();
+    for (found, name, depth) in lifts {
+        let value = now.get(found).ok_or_else(|| EditError::internal("a value lifted went away"))?;
+        let given = through_of(edit, through, name, &mut used_through);
+        let levels = lift(edit, judge, value, before.get(found), depth, given, to_output.contains(&found), edited)?;
         outputs.extend(levels.iter().skip(1).map(|(_, out)| edit.text(*out).to_owned()));
-        levels_of.insert(*found, (*name, levels));
-    }
-    for (found, name) in &held {
-        let function = edit.body_function()?;
-        let values = scope::values(function);
-        let Some(value) = values.iter().find(|value| key(function, value) == Some(*found)).cloned() else {
-            return Err(EditError::internal("a value moved went away"));
-        };
-        let mut depth = value.seen_in.len();
-        let at = locs_by_id(function);
-        for place in held_readers.get(found).map(Vec::as_slice).unwrap_or_default() {
-            // An `after:` is an order wire, judged below: it lifts nothing.
-            if let Place::After(_) = place {
-                continue;
-            }
-            let Some(seen_in) = seen_in_of(function, &at, place) else { continue };
-            if !scope::sees(function, &value, &seen_in) {
-                depth = depth.min(scope::common_depth(&value.seen_in, &seen_in));
-            }
-        }
-        let output = to_output.contains(found);
-        if output {
-            depth = 0;
-        }
-        if depth >= value.seen_in.len() {
-            continue;
-        }
-        let given = through_of(edit, through, *name, &mut used_through);
-        let before = values_before.iter().find(|known| key_of(known) == Some(*found));
-        let levels = lift(edit, judge, &value, before, depth, given, output, edited)?;
-        outputs.extend(levels.iter().skip(1).map(|(_, out)| edit.text(*out).to_owned()));
-        levels_of.insert(*found, (*name, levels));
+        levels_of.insert(found, levels);
     }
     if let Some(unused) = through.keys().find(|name| !used_through.contains(*name)) {
         return Err(EditError::invalid("through", format!("`{}` leaves no loop: `through` names a value that a loop holds", crate::cut(unused))));
     }
+    rename_places(edit, &reads, &places, &levels_of)?;
 
-    // Each place reads, of a value lifted, the name of the deepest body that holds it and that the place is in.
-    let at = locs_by_id(edit.body_function()?);
-    for (place, name, found) in &reads_before {
-        let Some((_, levels)) = levels_of.get(found) else { continue };
-        let reads_it = match place {
-            Place::Slot(id, _) => moved_set.contains(id) || held_readers.get(found).is_some_and(|places| places.contains(place)),
-            Place::After(_) | Place::Source(_) => false,
-        };
-        if !reads_it {
-            continue;
-        }
-        let function = edit.body_function()?;
-        let Some(seen_in) = seen_in_of(function, &at, place) else { continue };
-        let Some((_, wanted)) = levels.iter().filter(|(body, _)| seen_in.starts_with(body)).max_by_key(|(body, _)| body.len()) else {
-            return Err(EditError::internal("a reader outside every body of a value lifted"));
-        };
-        let Place::Slot(id, slot) = place else { continue };
-        let Some(loc) = at.get(id).cloned() else { continue };
-        let names_now: Vec<Name> = levels.iter().map(|(_, level)| *level).chain([*name]).collect();
-        let wanted = *wanted;
-        let function = edit.body_function_mut()?;
-        if let Some(found_operand) = scope::statement_mut(function, &loc).and_then(|statement| operand_mut(statement, *slot)) {
-            for from in names_now {
-                if from != wanted {
-                    rename_read(found_operand, from, wanted);
-                }
-            }
-        }
-    }
-
-    // Each read now finds what it found before; a value moved into a frame that names it hides nothing. Only the names
-    // that the move binds, lifts or reads can find another value.
     let function = edit.body_function()?.clone();
-    let values = scope::values(&function);
-    let named = by_name(&values);
-    let at = locs_by_id(&function);
-    let mut touched = near;
-    for (name, levels) in levels_of.values() {
-        touched.insert(*name);
-        touched.extend(levels.iter().map(|(_, level)| *level));
-    }
-    for (place, name, found) in &reads_before {
-        if !touched.contains(name) {
-            continue;
-        }
-        let Some(seen_in) = seen_in_of(&function, &at, place) else { continue };
-        let (id, slot) = match place {
-            Place::Slot(id, slot) => (id, Some(*slot)),
-            Place::Source(id) => (id, None),
-            Place::After(_) => continue,
-        };
-        let Some(loc) = at.get(id).cloned() else { continue };
-        let Some(statement) = scope::statement(&function, &loc) else { continue };
-        let mut names = Vec::new();
-        match slot {
-            Some(slot) => {
-                if let Some(read) = operand(statement, slot) {
-                    names_in(read, &mut names);
-                }
-            }
-            // The source as the move left it: renamed with the notifier when it took a name of its own there.
-            None => names.extend(sources(statement).into_iter().map(|(_, source)| source)),
-        }
-        let read_name =
-            levels_of.get(found).and_then(|(_, levels)| levels.iter().map(|(_, level)| *level).find(|level| names.contains(level))).unwrap_or(*name);
-        let now = resolve(&function, &named, read_name, &seen_in);
-        let expected = levels_of.contains_key(found);
-        let same = now.as_ref().and_then(|now| key(&function, now)) == Some(*found);
-        let lifted_here = expected && now.as_ref().is_some_and(|now| now.name == read_name);
-        if !same && !lifted_here {
-            let message = if held_keys.iter().any(|held| now.as_ref().and_then(|now| key(&function, now)) == Some(*held)) {
-                format!("in that frame, the node moved would hide `{}` from what reads it: rename one of them first", edit.text(*name))
-            } else {
-                format!("`{}` would no longer be seen where it is read", edit.text(*name))
-            };
-            return Err(EditError::new("wire.out_of_scope", message).of("inside"));
-        }
-        // A place that reads what its own node gives, or a structure around it.
-        if let Some(Bound::Line(made_by, _)) = now.as_ref().map(|now| &now.bound)
-            && inside(&loc, made_by)
-        {
-            return Err(EditError::new(
-                "wire.cycle",
-                format!("`{}` would be read by the node that makes it, or inside it: that node would read its own output", edit.text(read_name)),
-            )
-            .of("inside"));
-        }
-    }
-    // A structure around the frames, or that a value left, which would now read what it gives.
-    let mut holders: Vec<Id> = around.clone();
-    holders.extend(ancestors(&function, &to_now));
-    for (_, levels) in levels_of.values() {
-        for (body, _) in levels {
-            holders.extend(ancestors(&function, body));
-        }
-    }
-    holders.sort_unstable();
-    holders.dedup();
-    for holder in holders {
-        let Some(loc) = loc_of(&function, holder) else { continue };
-        if depends_on_itself(&function, &loc) {
-            return Err(EditError::new("wire.cycle", "the move would make a structure read what it gives").of("inside"));
-        }
+    let order_crosses = judge_reads(edit, &function, &reads, &places, &levels_of, &moved.held)?;
+    // A structure around the frames, which a value of the frames leaves too, that would now read what it gives.
+    around.sort_unstable();
+    around.dedup();
+    if around.iter().filter_map(|holder| places.get(holder)).any(|loc| depends_on_itself(&function, loc)) {
+        return Err(EditError::new("wire.cycle", "the move would make a structure read what it gives").of("inside"));
     }
     // An order wire does not leave a structure (R-17).
-    for (waiter, waited) in &waits {
-        let Some(waiter_loc) = at.get(waiter) else { continue };
-        let seen = match waited {
-            OrderTo::Statement(id) => at.get(id).is_some_and(|loc| {
-                waiter_loc.body.starts_with(&loc.body) && waiter_loc.body.get(loc.body.len()).is_none_or(|step| step.stmt != loc.index)
-            }),
-            OrderTo::Value(name, found) => {
-                resolve(&function, &named, *name, &waiter_loc.body).as_ref().and_then(|now| key(&function, now)) == Some(*found)
-            }
-        };
-        if !seen {
-            return Err(EditError::new(
-                "wire.out_of_scope",
-                "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)",
-            )
+    let mut order_wires = waits.iter().filter_map(|(waiter, waited)| places.get(waiter).zip(places.get(waited)));
+    if order_crosses
+        || order_wires.any(|(waiter, waited)| {
+            !waiter.body.starts_with(&waited.body) || waiter.body.get(waited.body.len()).is_some_and(|step| step.stmt == waited.index)
+        })
+    {
+        return Err(EditError::new("wire.out_of_scope", "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)")
             .of("inside"));
+    }
+
+    // The entries of `layout`, by the names of now.
+    if let Some(mut layout) = layout {
+        for (item, entry) in &mut kept {
+            let line = entry.node.and_then(|node| scope::statement(&function, places.get(&node)?));
+            entry.rename(&mut item.kind, line.and_then(scope::line_name), &levels_of);
         }
+        layout.items = kept.into_iter().map(|(item, _)| item).collect();
+        edit.file.layout = Some(layout);
     }
 
     // The places: the first node on the grid of its new frame at `at`, the others as far as they were from it.
     let mut labelled = Labelled::default();
-    let mut names = Vec::with_capacity(moved.len());
-    let mut new_locs = Vec::with_capacity(moved.len());
-    for id in &moved {
-        new_locs.push(loc_of(edit.body_function()?, *id).ok_or_else(|| EditError::internal("a node moved went away"))?);
+    let mut names = Vec::with_capacity(order.len());
+    let mut new_locs = Vec::with_capacity(order.len());
+    for id in &order {
+        new_locs.push(places.get(id).cloned().ok_or_else(|| EditError::internal("a node moved went away"))?);
     }
     for (rank, loc) in new_locs.iter().enumerate() {
         let loc = loc.clone();
@@ -588,13 +380,13 @@ pub(crate) fn reframe(
         let mut moves: HashMap<Name, Point> = HashMap::new();
         for (found, name) in held.iter().filter(|(_, name)| open.contains(name)) {
             let Key::Line(id, _) = found else { continue };
-            let Some(rank) = moved.iter().position(|moved| moved == id) else { continue };
+            let Some(rank) = order.iter().position(|moved| moved == id) else { continue };
             let Some(loc) = new_locs.get(rank) else { continue };
             let drawn = || names.get(rank).and_then(|name| places.iter().find(|place| &place.name == name)).map(|place| place.at);
             let now = fixed_at(edit, edit.body_function()?, loc).or_else(drawn);
             let Some((old, now)) = olds.get(rank).copied().flatten().zip(now) else { continue };
             // In its new frame, the value may have taken another name.
-            let name = levels_of.get(found).and_then(|(_, levels)| levels.first()).map_or(*name, |(_, inner)| *inner);
+            let name = levels_of.get(found).and_then(|levels| levels.first()).map_or(*name, |(_, inner)| *inner);
             moves.insert(name, Point { x: now.x.saturating_sub(old.x), y: now.y.saturating_sub(old.y) });
         }
         crate::open::shift(edit, &moves, "at")?;
@@ -602,13 +394,6 @@ pub(crate) fn reframe(
     edited.lists.insert("nodes", names);
     edited.lists.insert("outputs", outputs);
     Ok(())
-}
-
-/// What an order wire waits for: a node, by its label, or a value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OrderTo {
-    Statement(Id),
-    Value(Name, Key),
 }
 
 /// The passage that `through` gives the value `name`, which it then counts as used.
@@ -623,8 +408,8 @@ fn through_of<'t>(edit: &Edit, through: &'t BTreeMap<String, Through>, name: Nam
 /// `wire.connect` lifts a wire (commands.md 6.7), the arms of a `match` yielding it and a hole, a loop as `through` says.
 /// A value of a line takes a suffix inside, or the name its node would have had when it was bound to an output of the
 /// function; the caller may have given it that name already. The last output takes the name that the value had before the move
-/// (`before`), when the value was bound to an output of the function or nothing else bears that name. The name it has in each body,
-/// from its own.
+/// (`before`), when the value was bound to an output of the function or nothing else bears that name. The places that read the
+/// value are left to [`rename_places`]. The name it has in each body, from its own.
 #[allow(clippy::too_many_arguments)]
 fn lift(
     edit: &mut Edit,
@@ -635,7 +420,7 @@ fn lift(
     through: Option<&Through>,
     bound_to_output: bool,
     edited: &mut Edited,
-) -> Result<Vec<(BodyPath, Name)>, EditError> {
+) -> Result<Levels, EditError> {
     let original = before.map_or(value.name, |before| before.name);
     let shown_name = edit.text(original).to_owned();
     let function = edit.body_function()?.clone();
@@ -672,13 +457,13 @@ fn lift(
     } else {
         None
     };
-    // Inside, a value of a line takes another name, and the readers that see it there follow.
+    // Inside, a value of a line takes another name.
     let mut current = value.name;
     if matches!(value.bound, Bound::Line(..)) && current == original {
         let names = taken_for_a_value(edit, judge);
         let inner = if bound_to_output { node_name_of(edit, judge, &function, value, &names) } else { fresh(&shown_name, &names) };
         let inner_name = edit.intern(&inner);
-        rename(edit, judge, value, inner_name)?;
+        rename_target(edit, value, inner_name)?;
         edited.renamed.push(Renamed { file: edit.path.clone(), from: shown_name.clone(), to: inner });
         current = inner_name;
     }
@@ -720,7 +505,6 @@ fn lift(
                 }
             }
         }
-        rename_in_layout(edit, current, original, false);
         if let Some(last) = levels.last_mut() {
             last.1 = original;
         }
@@ -728,15 +512,312 @@ fn lift(
     Ok(levels)
 }
 
-/// The value that a name read in `seen_in` designates: the nearest one that sees it. Reading the name of an input that is
-/// also an output reads the input (R-2).
-fn resolve(function: &Function, values: &HashMap<Name, Vec<&Value>>, name: Name, seen_in: &[Step]) -> Option<Value> {
-    values
-        .get(&name)?
-        .iter()
-        .filter(|value| !scope::binds_the_output_of_an_input(function, value) && scope::sees(function, value, seen_in))
-        .max_by_key(|value| value.seen_in.len())
-        .map(|value| (*value).clone())
+/// The values of the function in one state of it.
+struct Values {
+    bindings: Bindings,
+    /// The key of each of the values of `bindings`, in their order.
+    keys: Vec<Option<Key>>,
+    by_key: HashMap<Key, usize>,
+}
+
+impl Values {
+    fn of(function: &Function) -> Values {
+        let bindings = Bindings::of(scope::values(function));
+        let keys: Vec<Option<Key>> = bindings.values.iter().map(|value| key(function, value)).collect();
+        let by_key = keys.iter().enumerate().filter_map(|(id, found)| Some(((*found)?, id))).collect();
+        Values { bindings, keys, by_key }
+    }
+
+    fn all(&self) -> impl Iterator<Item = (&Value, Key)> {
+        self.bindings.values.iter().zip(&self.keys).filter_map(|(value, found)| Some((value, (*found)?)))
+    }
+
+    fn get(&self, found: Key) -> Option<&Value> {
+        self.bindings.values.get(*self.by_key.get(&found)?)
+    }
+
+    /// The value that `name` reads in the body `frame` ([`Bindings::read`]).
+    fn read(&self, name: Name, frame: &[Step]) -> Option<Key> {
+        *self.keys.get(self.bindings.read(name, frame)?)?
+    }
+}
+
+/// Each place of the function that reads a value by one of the names `near`, and each node that waits for a label, with the node of
+/// that label, when one of the two is among `moved`.
+fn reads_of(
+    edit: &Edit,
+    judge: &dyn Judge,
+    function: &Function,
+    values: &Values,
+    near: &HashSet<Name>,
+    moved: &HashSet<Id>,
+) -> (Vec<Read>, Vec<(Id, Id)>) {
+    let label_of = |(label, loc): (Name, Loc)| Some((label, scope::statement(function, &loc)?.id));
+    let labels: HashMap<Name, Id> = scope::labels(function).into_iter().filter_map(label_of).collect();
+    let (mut reads, mut waits) = (Vec::new(), Vec::new());
+    for (loc, read) in value_places(edit, judge, function, |name, _| near.contains(&name)) {
+        let Some(statement) = scope::statement(function, &loc) else { continue };
+        let id = statement.id;
+        let mut add = |place: Place, names: Vec<Name>, seen_in: &[Step]| {
+            let arm = seen_in.get(loc.body.len()).map(|step| step.sub);
+            let wanted = names.into_iter().filter(|name| near.contains(name));
+            reads.extend(wanted.filter_map(|name| Some(Read { id, place, arm, name, value: values.read(name, seen_in)? })));
+        };
+        for (slot, seen_in) in &read {
+            add(Place::Slot(*slot), names_read(operand(statement, *slot)), seen_in);
+        }
+        for arg in args(statement).into_iter().flatten() {
+            let Arg::After { refs, .. } = arg else { continue };
+            for reference in refs {
+                match reference {
+                    OrderRef::Value(value) => add(Place::After, names_read(Some(value)), &loc.body),
+                    OrderRef::Label(label) => {
+                        let waited = labels.get(&label.name).filter(|waited| moved.contains(&id) || moved.contains(*waited));
+                        waits.extend(waited.map(|waited| (id, *waited)));
+                    }
+                }
+            }
+        }
+        // An element of the panel is no value, whatever value has its name (R-23).
+        let is_notifier = |name: &Name| near.contains(name) && crate::panel::exists(edit, edit.text(*name)).is_err();
+        add(Place::Source, sources(statement).into_iter().map(|(_, name)| name).filter(is_notifier).collect(), &loc.body);
+    }
+    (reads, waits)
+}
+
+fn names_read(read: Option<&Operand>) -> Vec<Name> {
+    let mut names = Vec::new();
+    if let Some(read) = read {
+        read_names(read, &mut names);
+    }
+    names
+}
+
+/// The body nearest to a place in `body` where a value lifted has a name, with that name.
+fn level_in<'l>(levels: &'l [(BodyPath, Name)], body: &[Step]) -> Option<&'l (BodyPath, Name)> {
+    levels.iter().find(|(home, _)| body.starts_with(home))
+}
+
+/// Each place that read a value lifted reads the name that the value has nearest to that place.
+fn rename_places(edit: &mut Edit, reads: &[Read], places: &HashMap<Id, Loc>, levels_of: &HashMap<Key, Levels>) -> Result<(), EditError> {
+    let function = edit.body_function_mut()?;
+    for read in reads {
+        let Some(levels) = levels_of.get(&read.value) else { continue };
+        let (Some(loc), Some(body)) = (places.get(&read.id), read.body(places)) else { continue };
+        let Some((_, to)) = level_in(levels, &body).filter(|(_, to)| *to != read.name) else { continue };
+        let Some(statement) = scope::statement_mut(function, loc) else { continue };
+        match read.place {
+            Place::Slot(slot) => {
+                if let Some(found) = operand_mut(statement, slot) {
+                    rename_read(found, read.name, *to);
+                }
+            }
+            Place::After => {
+                if let Some(args) = args_mut(statement) {
+                    rename_after(args, read.name, *to);
+                }
+            }
+            Place::Source => rename_sources(statement, read.name, *to),
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a move after which a place would read another value than before, or an argument what its own node gives. Whether an `after:`
+/// would wait across the edge of a structure (R-17), which `node.reframe` refuses after the cycles. `held`: the values of the nodes moved.
+fn judge_reads(
+    edit: &Edit,
+    function: &Function,
+    reads: &[Read],
+    places: &HashMap<Id, Loc>,
+    levels_of: &HashMap<Key, Levels>,
+    held: &HashSet<Key>,
+) -> Result<bool, EditError> {
+    let now = Values::of(function);
+    let mut order_crosses = false;
+    for read in reads {
+        let (Some(loc), Some(body)) = (places.get(&read.id), read.body(places)) else { continue };
+        let level = levels_of.get(&read.value).and_then(|levels| level_in(levels, &body));
+        let name = level.map_or(read.name, |(_, name)| *name);
+        let found = now.read(name, &body);
+        let value = found.and_then(|found| now.get(found));
+        let same = match level {
+            // A structure that a value leaves gives it as an output of its own; an order wire takes no such output (R-17).
+            Some((home, _)) if read.place != Place::After => value.is_some_and(|value| value.seen_in == *home),
+            _ => found == Some(read.value),
+        };
+        if !same {
+            let hidden = found.is_some_and(|found| held.contains(&found));
+            if read.place == Place::After && !hidden {
+                order_crosses = true;
+                continue;
+            }
+            let message = if hidden {
+                format!("in that frame, the node moved would hide `{}` from what reads it: rename one of them first", edit.text(read.name))
+            } else {
+                format!("`{}` would no longer be seen where it is read", edit.text(read.name))
+            };
+            return Err(EditError::new("wire.out_of_scope", message).of("inside"));
+        }
+        // A place that reads what its own node gives, or a structure around it.
+        if read.place != Place::After
+            && let Some(Bound::Line(made_by, _)) = value.map(|value| &value.bound)
+            && inside(loc, made_by)
+        {
+            return Err(EditError::new(
+                "wire.cycle",
+                format!("`{}` would be read by the node that makes it, or inside it: that node would read its own output", edit.text(name)),
+            )
+            .of("inside"));
+        }
+    }
+    Ok(order_crosses)
+}
+
+/// What the move does to an entry of `layout`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Fate {
+    #[default]
+    Stays,
+    /// The route of a wire between two of the nodes moved, which goes as far as they do.
+    Shifts,
+    /// The route of a wire that crosses an edge after the move.
+    Goes,
+}
+
+/// What an entry of `layout` names before the move.
+#[derive(Default)]
+struct Entry {
+    fate: Fate,
+    /// The node that the entry places or sizes, or where its wire ends.
+    node: Option<Id>,
+    /// The value where its wire starts.
+    start: Option<Key>,
+    /// The value whose name is that of the input, where a wire enters a structure (spec 11).
+    input: Option<Key>,
+}
+
+impl Entry {
+    /// Gives `kind`, the entry, the names of after the move: `line` is that of the line of its node. A value lifted has its inner name for
+    /// each reader whose entry stays, since that reader is in the frame of the value.
+    fn rename(&self, kind: &mut LayoutKind, line: Option<Name>, levels_of: &HashMap<Key, Levels>) {
+        let inner = |value: Option<Key>| levels_of.get(&value?)?.first().map(|(_, name)| *name);
+        let of_node = |node: &mut NodeRef| {
+            if let Some(name) = line.filter(|_| !node.is_label) {
+                node.name = name;
+            }
+        };
+        match kind {
+            LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => of_node(node),
+            LayoutKind::OpenWire { from, .. } => *from = inner(self.start).unwrap_or(*from),
+            LayoutKind::Wire { from, to, .. } => {
+                from.node.name = inner(self.start).unwrap_or(from.node.name);
+                of_node(&mut to.node);
+                to.terminal = inner(self.input).map(Terminal::Name).or(to.terminal);
+            }
+            LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => {}
+        }
+    }
+}
+
+/// What each entry of `layout` names, in their order, and what the move does to it.
+fn entries_named(edit: &Edit, judge: &dyn Judge, function: &Function, values: &Values, moved: &Moved) -> Vec<Entry> {
+    let items = edit.file.layout.as_ref().map(|layout| layout.items.as_slice()).unwrap_or_default();
+    let nodes_of = entry_index(function, &index(function));
+    let owners = crate::open::owners(edit, function);
+    let outputs = OutputWires::of(edit, judge, function, items);
+    let mut routes = Routes { function, values, moved, nodes_of: &nodes_of, outputs: &outputs, namesakes: HashMap::new(), on: HashMap::new() };
+    if items.iter().any(|item| matches!(item.kind, LayoutKind::Wire { .. })) {
+        routes.find_wires();
+    }
+    let named = |item: &LayoutItem| match &item.kind {
+        LayoutKind::Frame { node: Some(node), .. } | LayoutKind::Node { node, .. } => {
+            let line = named_by(&nodes_of, node).and_then(|loc| scope::statement(function, loc));
+            Entry { node: line.map(|line| line.id), ..Entry::default() }
+        }
+        LayoutKind::OpenWire { from, .. } => Entry { start: owners.get(from).and_then(|value| key(function, value)), ..Entry::default() },
+        LayoutKind::Wire { from, to, .. } => routes.entry(from, to),
+        LayoutKind::Frame { node: None, .. } | LayoutKind::Terminal { .. } | LayoutKind::Element { .. } | LayoutKind::Container { .. } => {
+            Entry::default()
+        }
+    };
+    items.iter().map(named).collect()
+}
+
+/// The `wire` entries of the function before the move, asked for the value where each starts and the node where each ends.
+struct Routes<'a, 'o, 'e> {
+    function: &'a Function,
+    values: &'a Values,
+    moved: &'a Moved,
+    /// The nodes that an entry can mean by each name.
+    nodes_of: &'a Index,
+    outputs: &'o OutputWires<'e>,
+    /// What the nodes of each name read, found once for all the entries that end there.
+    namesakes: HashMap<(bool, Name), Namesakes<'o, 'e, 'a>>,
+    /// The value that has each name on each wire: a line `x = y` puts two names on one wire (spec 5.1).
+    on: HashMap<(Name, usize), Key>,
+}
+
+impl Routes<'_, '_, '_> {
+    /// Fills `on`.
+    fn find_wires(&mut self) {
+        for value in &self.values.bindings.values {
+            // Under the name of an input, this is the input: the output of that name is read by no name (R-2).
+            let found = self.values.read(value.name, &value.seen_in).zip(self.outputs.wire_read(value.name, &value.seen_in));
+            self.on.extend(found.map(|(found, wire)| ((value.name, wire), found)));
+        }
+    }
+
+    /// What the entry `from -> to` names.
+    fn entry(&mut self, from: &TerminalRef, to: &TerminalRef) -> Entry {
+        let (values, moved, outputs) = (self.values, self.moved, self.outputs);
+        let (start, end) = (from.node, (to.node.is_label, to.node.name));
+        let nodes = self.nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
+        let namesakes = self.namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
+        let told = namesakes.end(from, to);
+        let found = namesakes.designated(from, to);
+        let node = if let [one] = nodes { Some(one) } else { told };
+        let fate = fate_of(moved.has_start(start), moved.names.contains(&end), true);
+        let line = |node: &Loc| scope::statement(self.function, node);
+        let Some(found) = found else {
+            // Past the budget of [`Namesakes`], the names decide.
+            let by_name = || moved.named.get(&start.name).copied().or_else(|| values.read(start.name, &node?.body));
+            let value = if start.is_label { None } else { by_name() };
+            return Entry { fate, node: node.and_then(line).map(|line| line.id), start: value, input: None };
+        };
+        let to_output = outputs.takes_by_name(from, to).unwrap_or_else(|| node.is_none_or(|node| outputs.takes(from, to, Some(node))));
+        let node = node.filter(|_| !to_output);
+        let line = node.and_then(line);
+        let body = node.map_or(&[][..], |node| node.body.as_slice());
+        // The value that has the name `name` on the wire of the entry. The body of the node can see another value of that name: the wire can
+        // end at a structure from inside, or have that name in another body.
+        let on_the_wire = |name: Name| match found.wire.filter(|wire| !to_output && outputs.wire_read(name, body) != Some(*wire)) {
+            Some(wire) => self.on.get(&(name, wire)).copied(),
+            None => values.read(name, body),
+        };
+        let input = to.terminal.and_then(Terminal::name).filter(|name| line.is_some_and(|line| enters_by_its_name(line, *name)));
+        Entry {
+            fate,
+            node: line.map(|line| line.id),
+            start: if start.is_label { None } else { on_the_wire(start.name) },
+            input: input.and_then(on_the_wire),
+        }
+    }
+}
+
+/// What the move does to the route of a wire that starts, or ends, at one of the nodes moved; `between`: whether a wire that does both joins
+/// two of them.
+fn fate_of(starts: bool, ends: bool, between: bool) -> Fate {
+    match (starts, ends) {
+        (false, false) => Fate::Stays,
+        (true, true) if between => Fate::Shifts,
+        _ => Fate::Goes,
+    }
+}
+
+/// The label of a line and its name, each with whether it is the label: what an entry of `layout` can call the line.
+fn names_of_line(line: &Statement) -> Vec<(bool, Name)> {
+    line.label.map(|label| (true, label.name)).into_iter().chain(scope::line_name(line).map(|name| (false, name))).collect()
 }
 
 fn key(function: &Function, value: &Value) -> Option<Key> {
@@ -752,30 +833,9 @@ fn loc_of(function: &Function, id: Id) -> Option<Loc> {
     scope::all(function).into_iter().find(|loc| scope::statement(function, loc).is_some_and(|statement| statement.id == id))
 }
 
-/// The values of each name, so that a name is resolved among its own values only.
-fn by_name(values: &[Value]) -> HashMap<Name, Vec<&Value>> {
-    let mut found: HashMap<Name, Vec<&Value>> = HashMap::new();
-    for value in values {
-        found.entry(value.name).or_default().push(value);
-    }
-    found
-}
-
 /// Where each statement of the function is, by its id: for a state of it that no statement leaves.
 fn locs_by_id(function: &Function) -> HashMap<Id, Loc> {
     scope::all(function).into_iter().filter_map(|loc| scope::statement(function, &loc).map(|statement| (statement.id, loc))).collect()
-}
-
-/// The body where a place reads, its statement found in `at`.
-fn seen_in_of(function: &Function, at: &HashMap<Id, Loc>, place: &Place) -> Option<BodyPath> {
-    match place {
-        Place::Slot(id, slot) => {
-            let loc = at.get(id)?;
-            let statement = scope::statement(function, loc)?;
-            slots(statement, loc).into_iter().find(|(found, _)| found == slot).map(|(_, seen_in)| seen_in)
-        }
-        Place::After(id) | Place::Source(id) => at.get(id).map(|loc| loc.body.clone()),
-    }
 }
 
 /// The structures that hold the body at `path`, by their ids.
