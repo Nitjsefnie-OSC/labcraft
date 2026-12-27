@@ -1638,6 +1638,22 @@ fn a_constant_whose_name_a_line_gives_to_a_wire_keeps_its_entry_when_it_moves() 
     }
 }
 
+/// The same for a line that gives the output `e` a constant: binding an output creates no node (spec 5.1, R-4), and the line `e = 1.5` of
+/// the arm binds a value of its own (R-3). So `node e` is the entry of the constant of the arm (spec 11). Placed, the constant takes a
+/// label, since two lines have its name (commands.md 9.2), and its one entry (spec 11, "at most one entry") goes along: a `node e` left
+/// behind would name nothing (`LC5004`).
+#[test]
+fn a_constant_that_has_the_name_of_an_output_keeps_its_entry_when_it_is_placed() {
+    let program = |label: &str, entry: &str| {
+        format!(
+            "fn f(x: f64, on: bool) -> (y: f64, e: f64) {{\n    y = match on {{\n        true => {{\n            {label}e = 1.5\n            \
+             yield e\n        }}\n        false => yield x\n    }}\n    e = 2.5\n}}\n\nlayout {{\n    {entry}\n}}\n"
+        )
+    };
+    // `labcraft 1`, a blank, the header, the `match`, its first arm: the constant of the arm is on line 6.
+    moves(&program("", "node e at (24, 40)"), placing("@6", 32, 56), vec![], &program("#e: ", "node #e at (32, 56)"));
+}
+
 /// Spec 11: `d = x`, in an arm, only gives a wire a second name, so `wire x -> d` ends at the call. The call placed takes a label,
 /// since two lines have its name (commands.md 9.2), and is designated by it from then on: the wire keeps its route.
 #[test]
