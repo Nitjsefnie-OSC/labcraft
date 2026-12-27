@@ -4809,9 +4809,10 @@ fn a_copy_keeps_an_arm_on_the_input_apart_from_the_line_of_the_output_of_its_nam
         format!("{head}{lines}    y = e\n}}\n{}", layout(entries))
     };
     let program = function(
-        &format!("    k = core.not(c)\n    q = notifier.new(k)\n{}", event("e")),
+        &format!("{}    k = core.not(c)\n    q = notifier.new(k)\n", event("e")),
         "    node e at (320, 80)\n    node k at (40, 80)\n    node q at (200, 80)\n    wire k -> q via (160, 96)\n    wire q -> e via (240, 160)\n",
     );
+    // The arm reads the input, so its line comes before that of `q` (spec 5.2).
     memory.put("/p/h.lcf", program.as_str());
     assert_eq!((is_canonical(&program), found_in(&mut session, "h.lcf")), (true, Vec::new()));
     let result = ok(&mut session, "fragment.copy", json!({ "file": "h.lcf", "nodes": ["e", "k", "q"] }));
@@ -4821,7 +4822,7 @@ fn a_copy_keeps_an_arm_on_the_input_apart_from_the_line_of_the_output_of_its_nam
     ok(&mut session, "fragment.paste", json!({ "file": "h.lcf", "text": copied, "at": [40, 400] }));
     ok(&mut session, "fragment.paste", json!({ "file": "f.lcf", "text": copied, "at": [0, 0] }));
     let twice = function(
-        &format!("    k = core.not(c)\n    k2 = core.not()\n    q = notifier.new(k)\n{}{}    q2 = notifier.new(k2)\n", event("e"), event("e2")),
+        &format!("{}{}    k = core.not(c)\n    k2 = core.not()\n    q = notifier.new(k)\n    q2 = notifier.new(k2)\n", event("e"), event("e2")),
         "    node e at (320, 80)\n    node e2 at (320, 400)\n    node k at (40, 80)\n    node k2 at (40, 400)\n    node q at (200, 80)\n    \
          node q2 at (200, 400)\n    wire k -> q via (160, 96)\n    wire k2 -> q2 via (160, 416)\n    wire q -> e via (240, 160)\n",
     );
@@ -4847,11 +4848,12 @@ fn a_copy_renames_only_the_line_that_an_arm_would_wait_on() {
     let own = "    #w: _ = loop {\n        q = notifier.new(initial: true)\n        stop = events {\n            q(v) => yield v\n        }\n        until stop\n    }\n";
     let mut wrong = Vec::new();
     for (case, lines, nodes, copied) in [
-        ("an arm on `q2` beside it", format!("{}{}", made("q"), on(&["q", "q2"])), &["e", "q"][..], format!("{}{}", on(&["q", "q2"]), made("q3"))),
+        ("an arm on `q2` beside it", format!("{}{}", on(&["q", "q2"]), made("q")), &["e", "q"][..], format!("{}{}", on(&["q", "q2"]), made("q3"))),
         // Controls: the text has the names of the function.
-        ("the line stays behind", format!("{}{}", made("q"), on(&["q"])), &["e"], on(&["q"])),
+        ("the line stays behind", format!("{}{}", on(&["q"]), made("q")), &["e"], on(&["q"])),
+        // Two lines have the name `q`: `@6` is the first line of the function.
         ("the arm reads a line of its loop", format!("{}{own}", made("q")), &["@6", "#w"], format!("{}{own}", made("q"))),
-        ("a loop of the copy binds the name too", format!("{}{}{own}", made("q"), on(&["q"])), &["e", "#w"], format!("{}{own}", on(&["q"]))),
+        ("a loop of the copy binds the name too", format!("{}{}{own}", on(&["q"]), made("q")), &["e", "#w"], format!("{}{own}", on(&["q"]))),
     ] {
         let (mut session, memory) = session();
         let head = "fn h(q: notifier<bool>, q2: notifier<bool>) -> (q: notifier<bool>)";
