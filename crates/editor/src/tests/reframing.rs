@@ -185,6 +185,47 @@ fn main(xs: [f64], g: f64) -> (t: [f64], p: f64) {
     assert!(matches!(intents.as_slice(), [Intent::Reframe { through, .. }] if through == &[("p".to_owned(), vec!["collect"])]), "{intents:?}");
 }
 
+/// Notation 2.4: "a value that leaves a loop keeps its type". An input that takes a value of any type read the value before the move, and so did an
+/// input of another number type; a value of an unknown type keeps it as well. So a `last` takes the value out, or a carry for an `error` where the
+/// loop has one, and Alt takes the other passage. `y` is the loop: `a` goes into it, or `b` goes out of it, to its header, which is in the frame
+/// around.
+#[test]
+fn a_value_that_leaves_a_loop_when_nodes_move_keeps_its_type() {
+    let into = |looped: &str, line: &str, reader: &str| {
+        format!(
+            "labcraft 1\n\nuse core\nuse time\n\nfn main(x: f64, k: f32, on: bool) -> (y: f64) {{\n    a = {line}\n    y = {looped} i in 0..3 {{\n        last x\n    }}\n    z = {reader}\n}}\n"
+        )
+    };
+    let out = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    y = for i in 0..3 {\n        a = core.abs(x)\n        b = core.neg(a)\n        last a\n    }\n}\n";
+    let mut wrong = Vec::new();
+    for (text, moved, plain, with_alt) in [
+        (into("for", "core.abs(x)", "core.neg(a)"), "a", "last", "collect"),
+        (out.to_owned(), "b", "last", "collect"),
+        (into("for", "core.abs(k)", "core.to_i32(a)"), "a", "last", "collect"),
+        (into("for", "core.abs(?)", "core.neg(a)"), "a", "last", "collect"),
+        (into("for", "time.wait(1 s)", "core.select(on, a, a)"), "a", "carry", "last"),
+        (into("for parallel", "time.wait(1 s)", "core.select(on, a, a)"), "a", "last", "collect"),
+    ] {
+        for (modifiers, passage) in [(egui::Modifiers::NONE, plain), (egui::Modifiers::ALT, with_alt)] {
+            let (ctx, mut canvas, drawn) = setup(&text);
+            let owner = drawn.placed.iter().position(|placed| placed.name == "y").unwrap();
+            let to = if moved == "a" {
+                body_centre(&drawn, drawn.bodies.iter().position(|body| body.owner == Some(owner)).unwrap())
+            } else {
+                let structure = &drawn.placed[owner];
+                Pos2::new((structure.x + structure.width / 2) as f32 / 100.0, structure.y as f32 / 100.0 + 2.0)
+            };
+            let shown = showing(&selecting(&[moved], &[], &[]));
+            let (_, intents) = drag_held(&ctx, &mut canvas, (centre_of(&drawn, moved), to), 0.2, modifiers, &shown);
+            let expected = [("a".to_owned(), vec![passage])];
+            if !matches!(intents.as_slice(), [Intent::Reframe { through, .. }] if *through == expected) {
+                wrong.push(format!("{text}`{moved}`, {modifiers:?}, not {expected:?}: {intents:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Shift pressed only at the drop, the drag started without it, keeps the node in its frame (notation 2.4: "Shift held at
 /// the drop").
 #[test]
