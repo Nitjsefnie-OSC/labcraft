@@ -926,9 +926,9 @@ struct Asked<'p> {
 /// Each of the entries `asked` designated one wire before the move, to its `node`.
 ///
 /// - An entry stays when it matches one wire, and that wire ends at the same node.
-/// - Another entry takes the input that its wire had before the move, when the entry then matches one wire to that node. A structure that the
-///   value enters now, or that takes the name of the node, makes this happen, and so does a node moved. One value given to several places has
-///   one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
+/// - An entry stops naming its wire when its value enters or leaves a structure that has the name of the node, or when a structure takes that
+///   name. The entry then takes the input that its wire had before the move, if with it the entry matches one wire to that node. One value given
+///   to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
 /// - An entry that no input helps goes (commands.md 9.1). Either no entry can name its wire, or the wire is gone: the last node that reads a
 ///   value inside has left the structure. The entry goes too when the value is also the selector, whose wire still joins the two.
 /// - The exception: an entry that matches several inputs of its node and no other node stays, and [`crate::keep`] judges it.
