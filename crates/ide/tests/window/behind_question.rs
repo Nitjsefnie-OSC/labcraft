@@ -1333,6 +1333,124 @@ fn the_documentation_of_a_type_is_written_in_a_file_that_the_window_has_not_read
     }
 }
 
+/// [`STEP`] with another documentation than `A step.`, the one half typed.
+const OTHER: &str = "labcraft 1\n\n/// Another step.\ntype Step = struct { low: f64, high: f64 }\n";
+/// What the status bar says of a documentation typed when another one was written meanwhile.
+const OVERTAKEN: &str = "the documentation typed is not written, since that of the file changed meanwhile";
+
+/// How [`OTHER`] is written while `A step.` is half typed, and the window then.
+type Meanwhile = (&'static str, fn() -> Harness<'static, State>);
+
+const MEANWHILE: [Meanwhile; 3] = [
+    ("by an agent", || {
+        let mut harness = half_documented();
+        agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "Another step." }));
+        harness
+    }),
+    ("by an agent, and the window has not read it", || {
+        let harness = half_documented();
+        runs_unseen(&harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "Another step." }));
+        harness
+    }),
+    ("in the view `Text`, where the user repairs a file saved half changed", || {
+        let mut harness = half_documented();
+        saved_elsewhere(&mut harness, HALF_SAVED);
+        assert!(says(&harness, "This file does not read"), "CONTROL: the form is not shown");
+        harness.input_mut().focused = true;
+        steps(&mut harness, 2);
+        harness.get_by_label("Show the text").click();
+        steps(&mut harness, 4);
+        assert!(!says(&harness, "This file does not read"), "CONTROL: the view `Text` is shown");
+        agent_does(&mut harness, "text.save", &json!({ "path": "Step.lct", "text": OTHER }));
+        harness
+    }),
+];
+
+/// Another documentation was written since the user started to type: the tab closes, and that one stays. The session refuses the one
+/// typed, which is then in the journal, and the status bar says that it is not written.
+#[test]
+fn a_documentation_written_meanwhile_stays_when_the_tab_of_its_type_closes() {
+    let mut wrong = Vec::new();
+    for (case, open) in MEANWHILE {
+        let mut harness = open();
+        assert_eq!(text_of(&harness, "/p/Step.lct"), OTHER, "CONTROL, {case}");
+        runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
+        let (found, times) = (text_of(&harness, "/p/Step.lct"), sent(&harness, "type.set_doc"));
+        let said = says(&harness, &format!("Step.lct: {OVERTAKEN}"));
+        if found != OTHER || times != 1 || !said {
+            wrong.push(format!("{case}: the file holds {found:?}, sent {times} times, the status bar says it: {said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The same when LabCraft closes, with no window left to say it.
+#[test]
+fn a_documentation_written_meanwhile_stays_when_the_app_ends() {
+    let mut wrong = Vec::new();
+    for (case, open) in MEANWHILE {
+        let mut harness = open();
+        let State { ide, host, .. } = harness.state_mut();
+        ide.before_exit(host);
+        let (found, times) = (text_of(&harness, "/p/Step.lct"), sent(&harness, "type.set_doc"));
+        if found != OTHER || times != 1 {
+            wrong.push(format!("{case}: the file holds {found:?}, sent {times} times"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// [`OTHER`] stays, its form shows it, and the status bar says that `A step.` is not written.
+fn assert_other_stays(harness: &Harness<'_, State>) {
+    assert_sent_once(harness, OTHER);
+    assert!(holds(harness, "Another step."), "the field shows the documentation of the file");
+    assert!(says(harness, OVERTAKEN), "the status bar says that the one typed is not written");
+}
+
+/// The file is saved half changed, then whole with another documentation: the form is drawn again, and that documentation stays.
+#[test]
+fn a_documentation_written_meanwhile_stays_once_its_file_reads_again() {
+    let mut harness = half_documented();
+    saved_elsewhere(&mut harness, HALF_SAVED);
+    assert!(says(&harness, "This file does not read"), "CONTROL: the form is not shown");
+    saved_elsewhere(&mut harness, OTHER);
+    assert_other_stays(&harness);
+}
+
+/// An agent writes another documentation while the tab of the type is behind another one: the tab is shown again, and it stays.
+#[test]
+fn a_documentation_written_meanwhile_stays_once_its_tab_is_shown_again() {
+    let mut harness = half_documented();
+    runs(&mut harness, "view.show_function", &json!({ "function": "main" }));
+    agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "Another step." }));
+    runs(&mut harness, "view.show_file", &json!({ "file": "Step.lct" }));
+    assert_other_stays(&harness);
+}
+
+/// The user comes back to the field, over which an agent wrote another documentation, and clicks elsewhere: theirs is written.
+#[test]
+fn a_click_elsewhere_writes_the_documentation_typed_over_that_of_an_agent() {
+    let mut harness = half_documented();
+    agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "Another step." }));
+    harness.input_mut().focused = true;
+    steps(&mut harness, 3);
+    assert_eq!(text_of(&harness, "/p/Step.lct"), OTHER, "CONTROL: nothing is written before the click");
+    (outside_named("the documentation of a type").end)(&mut harness);
+    assert_sent_once(&harness, DOCUMENTED);
+}
+
+/// The file got the very documentation that the user has typed: the tab closes, nothing is sent, and nothing is said.
+#[test]
+fn a_documentation_typed_that_the_file_holds_already_is_not_sent() {
+    let mut harness = documentation_of_a_type();
+    typed(&mut harness, "A step.");
+    agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "A step." }));
+    runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
+    assert_eq!(text_of(&harness, "/p/Step.lct"), DOCUMENTED);
+    assert_eq!(sent(&harness, "type.set_doc"), 0);
+    assert!(!says(&harness, "documentation typed"), "nothing is lost");
+}
+
 /// What the status bar says of a documentation typed whose file is gone.
 const NOT_WRITTEN: &str = "Step.lct: the documentation typed is not written, since the file is no longer in the project";
 

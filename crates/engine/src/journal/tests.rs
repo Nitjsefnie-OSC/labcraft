@@ -227,6 +227,18 @@ fn a_journal_that_cannot_be_written_never_fails_a_command() {
     assert_eq!(memory.get("/p/.labcraft/.gitignore"), None);
 }
 
+/// A documentation refused, since its file changed meanwhile, is whole in its line: the text typed is not lost.
+#[test]
+fn a_documentation_refused_is_in_its_line() {
+    let memory = project();
+    memory.put("/p/Step.lct", "labcraft 1\n\ntype Step = struct { low: f64 }\n");
+    let mut session = session(&memory, 7);
+    let params = json!({ "file": "Step.lct", "doc": "A step.", "expected_revision": { "Step.lct": sha("before") } });
+    assert!(session.execute("type.set_doc", &params).is_err());
+    let line = lines(&memory).pop().unwrap_or_default();
+    assert_eq!([&line["id"], &line["params"], &line["result"]], [&json!("type.set_doc"), &params, &json!("file.stale")]);
+}
+
 /// What a window reads to draw itself is no line; what changes something is (decision of the owner, 2026-11-16).
 #[test]
 fn a_read_is_no_line_and_what_changes_is() {
