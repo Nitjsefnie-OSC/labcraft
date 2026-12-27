@@ -173,3 +173,20 @@ fn a_type_of_the_root_is_offered_in_a_file_of_the_root_alone() {
     found.extend(wrong(&mut harness, title, ("plan", "Plan"), ("/p/start.lcf", "labcraft 1\n\nfn start(x: Plan) -> () {}\n"), &[]));
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
+
+/// A folder `tool` of the project replaces the shipped library `tool` (cli.md 3): its type `Unit`, which the folder has not, is no
+/// type of the project.
+#[test]
+fn a_type_of_a_shipped_library_that_a_folder_replaces_is_not_offered() {
+    let own = ("/p/tool/scale.lcf", "labcraft 1\n\nfn scale(x: f64) -> () {}\n");
+    let mut found = Vec::new();
+    for function in ["start", "tool.scale"] {
+        let mut harness = bench(&[&LIBRARIES[..], &[own]].concat());
+        open_types_of_x(&mut harness, function);
+        let rows = offered(&mut harness, "A new type for input x", "unit");
+        if rows != ["unit"] {
+            found.push(format!("{function}: `unit` offers {rows:?}"));
+        }
+    }
+    assert!(found.is_empty(), "{}", found.join("\n"));
+}
