@@ -177,16 +177,17 @@ floating one included; one that was hidden stands behind the others, and an area
   the focus ends no edit of these fields either: a text half typed stays there, not written. An edit of an agent waits
   meanwhile for a field in place of the canvas, the name of an element on the panel, a field of the `Inspector` or of
   `Project`, and a size of a block, as it does while this window has the focus ([commands.md](commands.md) 9.1); the
-  fields of a type and the controls of the view `Panel` make no agent wait. The documentation of a type is written when
-  its tab or LabCraft closes. A list opened in front of the dialog, and in use when the dialog is closed, keeps the
-  keyboard, and the edit of the field ends as on a click elsewhere; a field in place of the canvas, or that of a name in
-  `Project` or on the panel, when what it wrote is then refused, and that of the definition of a new type, which opens
-  after its name, have the keyboard once the list is closed. Out of the canvas, a text left as it was takes the value
-  that an agent writes meanwhile, one that the user changed stays, and a field goes away with what it names or
-  describes. A size typed or a colour picked for the block goes away with its view: it is dropped, not written, once
-  another view or another function is shown in its place; a click of the user that shows one is a click elsewhere, and
-  writes it first. Meanwhile, `Save`, with the palette in front, enters the fields that it always enters. A click that
-  opens a dialog is a click elsewhere too, and writes the field first. A structure held as the tool
+  fields of a type and the controls of the view `Panel` make no agent wait. The documentation of a type half typed is
+  written when its tab closes, or LabCraft on the desktop. If the type is renamed meanwhile, or its file moved or
+  deleted, the status bar says that it is not written. A list opened in front of the dialog, and in use when the dialog
+  is closed, keeps the keyboard, and the edit of the field ends as on a click elsewhere; a field in place of the canvas,
+  or that of a name in `Project` or on the panel, when what it wrote is then refused, and that of the definition of a
+  new type, which opens after its name, have the keyboard once the list is closed. Out of the canvas, a text left as it
+  was takes the value that an agent writes meanwhile, one that the user changed stays, and a field goes away with what
+  it names or describes. A size typed or a colour picked for the block goes away with its view: it is dropped, not
+  written, once another view or another function is shown in its place; a click of the user that shows one is a click
+  elsewhere, and writes it first. Meanwhile, `Save`, with the palette in front, enters the fields that it always enters.
+  A click that opens a dialog is a click elsewhere too, and writes the field first. A structure held as the tool
   ([diagram-editing.md](diagram-editing.md) 2.7) stays held, but Tab to a button of the dialog gives it up; Enter places
   it once the dialog is closed. A field of a dialog has the keys of a text field, Ctrl+Z included. A detached window of
   the system (section 9) keeps its keys.
