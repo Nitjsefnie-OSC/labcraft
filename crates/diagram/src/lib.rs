@@ -58,7 +58,9 @@ pub use labcraft_graph::{BlockSide, MAX_PLACES, Rgb};
 pub use labcraft_trace::Trace;
 pub use marks::{MAX_LINES, mark, undrawn};
 pub use own::{BlockFields, CallBlock, Insertion, OutlineChoice, OwnBlock, hole_to_come, written_rgb};
-pub use ports::{FieldFit, Refusal, Verdict, constant_wiring, field_wiring, fields_for, occupied, passage_refusal, refusal_of, takes_field, wiring};
+pub use ports::{
+    FieldFit, Refusal, Verdict, constant_wiring, field_wiring, fields_for, occupied, passage_refusal, refusal_of, takes_field, value_of, wiring,
+};
 pub use preview::{PREVIEW_WORK, Preview, preview, square};
 pub use reframing::{Leaving, Reframing, reframing};
 pub use route::{Walls, leaving, on_segment, prefix_to, simplify, simplify_keeping, through_points};

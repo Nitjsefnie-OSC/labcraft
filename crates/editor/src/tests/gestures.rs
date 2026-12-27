@@ -740,6 +740,213 @@ fn a_carry_that_cannot_be_a_notch_says_why() {
     }
 }
 
+/// Why "Make it a notch" of the carry `carry` of the loop `out` is greyed, in the function of the lines `lines`; none when the entry asks for
+/// `structure.inline_carry`.
+fn why_no_notch(lines: &str, carry: &str) -> Option<String> {
+    let text = format!(
+        "labcraft 1\n\nuse array\nuse core\nuse notifier\n\nfn main(xs: [f64], k: f64, n: i32, step: Limits, spare: Limits, on: bool) -> (y: f64) {{\n{lines}}}\n"
+    );
+    let files = [("main.lcf", text.as_str()), ("Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64 }\n")];
+    let (checked, _) = checked_of(&files);
+    assert!(checked.report.diagnostics().is_empty(), "{text}{:?}", checked.report.diagnostics());
+    let (menu, chosen) = terminal_menu(&drawing_of(&files, &ViewState::default()), "out", carry, "MakeNotch");
+    let (hovered, intents) = chosen.unwrap_or_else(|| panic!("no entry:\n{text}{menu:?}"));
+    if intents == [Intent::InlineCarry { structure: "out".to_owned(), carry: carry.to_owned() }] {
+        return None;
+    }
+    assert_eq!(intents, Vec::new(), "{text}");
+    Some(hovered.into_iter().find(|said| said.starts_with("A reader")).unwrap_or_else(|| "greyed with no reason".to_owned()))
+}
+
+/// The reason that commands.md 6.7 gives for `structure.inline_carry`: a reader of `acc` would read the `hidden` of its body (R-3).
+fn reads_another(hidden: &str) -> Option<String> {
+    Some(format!("A reader of the carry `acc` stands where the body binds another `{hidden}` (R-3): it would read that one"))
+}
+
+/// The loop `out`, whose carry `acc` starts from `initial`; `body` ends with its `next` and its `last`.
+fn carried(initial: &str, body: &str) -> String {
+    format!("    out, y = for x in xs, carry acc = {initial} {{\n{body}    }}\n")
+}
+
+/// A `match` of the body of that loop, whose arm `true` holds `lines`, its `yield` last.
+fn in_an_arm(lines: &str) -> String {
+    format!("        m = match on {{\n            true => {{\n{lines}            }}\n            false => yield x\n        }}\n")
+}
+
+/// The end of the body of a loop that gives nothing its readers wait for.
+const NEXT_AND_LAST: &str = "        next acc = x\n        last x\n";
+
+/// Spec R-3 and commands.md 6.7: a line that gives a wire a second name (`k = x`) binds that name in its body, and hides the outer value
+/// there though the line draws no node. A reader of the carry there, or in a structure of that body, would read the line in place of the
+/// initial value: the entry is greyed with the reason of the command, whatever reads the carry, a `yield`, a `next` or a `last` too.
+#[test]
+fn a_carry_read_where_a_line_names_a_wire_as_its_initial_value_says_why() {
+    let line = "        k = x\n";
+    let reads_in_the_arm = "                u = core.add(acc, k)\n                yield u\n";
+    let rows = [
+        (carried("k", "        k = x\n        t = core.add(acc, k)\n        next acc = x\n        last t\n"), "k"),
+        (carried("k", &format!("{}{NEXT_AND_LAST}", in_an_arm(&format!("                k = x\n{reads_in_the_arm}")))), "k"),
+        (carried("k", &format!("{line}{}{NEXT_AND_LAST}", in_an_arm(reads_in_the_arm))), "k"),
+        (
+            carried(
+                "k",
+                &format!(
+                    "{}{NEXT_AND_LAST}",
+                    in_an_arm(
+                        "                k = x\n                ts = for i in xs {\n                    u = core.add(acc, i)\n                    last u\n                }\n                yield ts\n"
+                    )
+                ),
+            ),
+            "k",
+        ),
+        (carried("k", &format!("{}{NEXT_AND_LAST}", in_an_arm("                k = x\n                yield acc\n"))), "k"),
+        (
+            format!(
+                "    out, held, y = for x in xs, carry acc = k, carry prev = 0.0 {{\n{line}        next acc = x\n        next prev = acc\n        last x\n    }}\n"
+            ),
+            "k",
+        ),
+        (carried("k", &format!("{line}        next acc = x\n        last acc\n")), "k"),
+        (carried("step.low", "        step = spare\n        t = core.add(acc, step.low)\n        next acc = x\n        last t\n"), "step"),
+        // The carry is the second element of an array that a `last` or a `yield` reads.
+        (format!("    out, _, y = for x in xs, carry acc = k {{\n{line}        next acc = x\n        last [k, acc]\n        last x\n    }}\n"), "k"),
+        (
+            carried(
+                "k",
+                &format!(
+                    "        all = match on {{\n            true => {{\n                k = x\n                yield [k, acc]\n            }}\n            false => yield [x]\n        }}\n{NEXT_AND_LAST}"
+                ),
+            ),
+            "k",
+        ),
+        // The carry is a notifier, the source of an arm of an `events`, which the `events` reads in the body of the loop (spec 6.5).
+        (
+            format!(
+                "    other = notifier.new(initial: false)\n    quit = notifier.new(initial: false)\n{}",
+                carried(
+                    "quit",
+                    "        h = events {\n            acc(v) => yield v\n        }\n        quit = other\n        next acc = other\n        last x\n"
+                )
+            ),
+            "quit",
+        ),
+        // The initial value is itself a second name, outside the loop.
+        (format!("    j = k\n{}", carried("j", &format!("        j = x\n        t = core.add(acc, j)\n{NEXT_AND_LAST}"))), "j"),
+    ];
+    let mut wrong = Vec::new();
+    for (lines, hidden) in &rows {
+        let said = why_no_notch(lines, "acc");
+        if said != reads_another(hidden) {
+            wrong.push(format!("{lines}{said:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 6.7: what reads the carry reads its initial value, whatever that reader is. A line that gives the carry, or a field of it, a
+/// second name (`m = acc`) reads it, and so do an `after:` (R-15), the end of a range and each element of an array. Where the body binds
+/// another value of the name of the initial value, by a node or by a line, that reader would read it (R-3).
+#[test]
+fn a_carry_read_by_a_second_name_an_order_or_a_part_of_an_input_says_why() {
+    let mut rows = vec![
+        (
+            carried("step", "        m = acc.low\n        step = spare\n        t = core.add(m, x)\n        next acc = step\n        last t\n"),
+            "step",
+        ),
+        (
+            carried("n", "        n = 2\n        z = for i in 0..acc {\n            last i\n        }\n        next acc = n\n        last x\n"),
+            "n",
+        ),
+        (
+            "    j = core.quotient(n, 2)\n    out, y = for x in xs, carry acc = n {\n        n = j\n        z = for i in n..acc {\n            last i\n        }\n        next acc = n\n        last x\n    }\n"
+                .to_owned(),
+            "n",
+        ),
+    ];
+    for body in [
+        "        k = core.abs(x)\n        m = acc\n",
+        &in_an_arm("                j = acc\n                k = core.abs(x)\n                u = core.add(j, k)\n                yield u\n"),
+        "        k = core.abs(x)\n        t = core.abs(k, after: acc)\n",
+        "        k = core.abs(x)\n        t = core.abs(x, after: (k, acc))\n",
+        "        core.abs(x, after: acc)\n        k = core.abs(x)\n",
+        &in_an_arm("                k = core.abs(x)\n                u = core.abs(k, after: acc)\n                yield u\n"),
+        "        k = core.abs(x)\n        t = array.sum([k, acc])\n",
+    ] {
+        rows.push((carried("k", &format!("{body}{NEXT_AND_LAST}")), "k"));
+    }
+    let mut wrong = Vec::new();
+    for (lines, hidden) in &rows {
+        let said = why_no_notch(lines, "acc");
+        if said != reads_another(hidden) {
+            wrong.push(format!("{lines}{said:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec R-3 and commands.md 6.7: the entry asks for its command where no reader of the carry sees another `k`. The line `k = x` stands in an
+/// arm that reads no carry, or outside the loop; a line in an arm gives the name of the carry itself, which the readers there read; the
+/// carry is read by a second name, or waited for, where no other `k` is.
+#[test]
+fn a_carry_whose_readers_all_see_its_initial_value_can_be_a_notch() {
+    let two_arms = |reads: &str| {
+        format!(
+            "        m = match on {{\n            true => {{\n                k = x\n                yield k\n            }}\n            false => {{\n{reads}            }}\n        }}\n{NEXT_AND_LAST}"
+        )
+    };
+    let alone = in_an_arm("                k = x\n                yield k\n");
+    let own = |lines: &str| format!("{}{NEXT_AND_LAST}", in_an_arm(&format!("                acc = x\n{lines}                yield u\n")));
+    let rows = [
+        (carried("k", &format!("{alone}        t = core.add(acc, m)\n{NEXT_AND_LAST}")), "acc"),
+        (carried("k", &own("                k = x\n                u = core.add(acc, k)\n")), "acc"),
+        (carried("k", &own("                k = core.abs(x)\n                u = core.add(acc, k)\n")), "acc"),
+        (carried("k", &own("                k = x\n                m2 = acc\n                u = core.add(k, m2)\n")), "acc"),
+        (carried("k", &own("                k = x\n                u = core.abs(k, after: acc)\n")), "acc"),
+        (format!("    j = k\n{}", carried("j", &format!("        t = core.add(acc, x)\n{NEXT_AND_LAST}"))), "acc"),
+        (
+            format!(
+                "    b = match on {{\n        true => {{\n            k = step.low\n            yield k\n        }}\n        false => yield 0.0\n    }}\n{}",
+                carried("k", &format!("        t = core.add(acc, b)\n{NEXT_AND_LAST}"))
+            ),
+            "acc",
+        ),
+        (carried("k", &format!("        m = acc\n        t = core.add(m, x)\n{NEXT_AND_LAST}")), "acc"),
+        (carried("k", &two_arms("                j = acc\n                yield j\n")), "acc"),
+        (carried("k", &format!("        t = core.abs(x, after: acc)\n{NEXT_AND_LAST}")), "acc"),
+        (carried("k", &two_arms("                u = core.abs(x, after: acc)\n                yield u\n")), "acc"),
+        // `h` reads the carry where no other `k` is, and what reads `h` in the arm reads no carry.
+        (
+            carried(
+                "k",
+                &format!(
+                    "        h = acc\n{}{NEXT_AND_LAST}",
+                    in_an_arm(
+                        "                k = x\n                ts = for i in xs {\n                    u = core.add(h, i)\n                    last u\n                }\n                yield ts\n"
+                    )
+                ),
+            ),
+            "acc",
+        ),
+        // A node that binds the `next` of the carry does not read the carry.
+        (carried("k", "        k = core.abs(x)\n        next acc = core.add(x, k)\n        last x\n"), "acc"),
+        // The carry has the name of its initial value: what reads the `k` of the arm reads no carry.
+        (
+            format!(
+                "    out, y = for x in xs, carry k = k {{\n{}        next k = x\n        last x\n    }}\n",
+                in_an_arm("                k = x\n                u = core.abs(k)\n                yield u\n")
+            ),
+            "k",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (lines, carry) in &rows {
+        if let Some(said) = why_no_notch(lines, carry) {
+            wrong.push(format!("{lines}{said}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A carry of an `error` stops a `loop` on the first one (spec 6.3): its tooltip says that the loop no longer stops, as
 /// "Make it a collect" says it (decision of the owner, 2026-12-20).
 #[test]

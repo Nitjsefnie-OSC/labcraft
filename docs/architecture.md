@@ -2325,7 +2325,8 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   `structure.inline_carry` (#808, `edit/parts/inline.rs`) gives a carry up for its initial value: its readers read that
   value, by the same places that `node.delete` takes a value out of, and the routes of the carry move to that value. The
   menu greys it from the drawing alone (`parts::why_not_inline`): the initial value that the terminal holds, whether the carry writes its type
-  (`Port::typed`), and the values that each body binds, by the outputs of its nodes and the terminals at its head; the command says the same reason.
+  (`Port::typed`), and the values that each body binds, by the outputs of its nodes, the terminals at its head and the
+  lines that give a wire a second name; the command says the same reason.
   `structure.set_carry_type` (#829, `edit/parts/carry_type.rs`) changes the type on the line of a carry alone: no name
   changes, so no wire nor entry moves, and `check` judges the rest. The menu offers "No type" from the same
   `Port::typed`, and not where `Port::untyped_start` says that the initial value gives no type (`Operand::gives_no_type`,

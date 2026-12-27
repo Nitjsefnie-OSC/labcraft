@@ -711,7 +711,7 @@ fn pill_of(graph: &Graph<'_>, (node, terminal): (usize, usize), wire: &graph::Wi
 }
 
 /// The value that a wire bears, without the field it reads: `step` for `step.low`.
-pub(crate) fn value_of(name: &str) -> &str {
+pub fn value_of(name: &str) -> &str {
     name.split('.').next().unwrap_or_default()
 }
 

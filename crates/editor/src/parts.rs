@@ -5,7 +5,7 @@
 use std::collections::HashSet;
 
 use egui::Pos2;
-use labcraft_diagram::{Drawing, Holds, Port};
+use labcraft_diagram::{Drawing, Holds, Port, value_of};
 
 use crate::Intent;
 use crate::fields::FieldKind;
@@ -128,13 +128,11 @@ pub(crate) fn why_not_inline(drawing: &Drawing, placed: usize, carry: &Port) -> 
         }
         _ => return None,
     }
-    // Compared by the first segment of a path (`step` of `step.low`), as the scopes name values.
-    let first = |value: &str| value.split('.').next().unwrap_or_default().to_owned();
-    let outer = first(&initial.value);
-    let outer = outer.as_str();
+    let outer = value_of(&initial.value);
     let body = *drawing.placed.get(placed)?.holds.first()?;
     // The bodies that bind the name of the carry, and that of the value, for themselves: by an output of one of their
-    // nodes, a value given at their head; not an outer value read there, nor the carry itself. One pass over the ports.
+    // nodes, a value given at their head, a line that gives a wire a second name (`k = x`); not an outer value read there, nor
+    // the carry itself. One pass over the ports, and one over the bodies.
     let (mut own, mut other) = (HashSet::new(), HashSet::new());
     for port in drawing.ports.iter().filter(|port| !port.input && !port.notch && !(port.body == body && port.part == carry.part)) {
         if port.name == name {
@@ -144,10 +142,18 @@ pub(crate) fn why_not_inline(drawing: &Drawing, placed: usize, carry: &Port) -> 
             other.insert(port.body);
         }
     }
+    for (at, found) in drawing.bodies.iter().enumerate() {
+        if found.undrawn_names.contains_key(name) {
+            own.insert(at);
+        }
+        if found.undrawn_names.contains_key(outer) {
+            other.insert(at);
+        }
+    }
     // A reader of that name in the body of the loop or in a structure in it, up to the body of the loop, a body at a time
     // (as many as there are bodies at most): one outside reads the output, not the carry.
-    let hidden = drawing.ports.iter().filter(|port| port.input && first(&port.value) == name).any(|reader| {
-        let (mut at, mut hides) = (reader.body, false);
+    let hidden = bodies_that_read(drawing, name).into_iter().any(|reader| {
+        let (mut at, mut hides) = (reader, false);
         for _ in 0..=drawing.bodies.len() {
             // A body that binds the name of the carry for itself: the reader reads that one, not the carry.
             if at != body && own.contains(&at) {
@@ -165,6 +171,23 @@ pub(crate) fn why_not_inline(drawing: &Drawing, placed: usize, carry: &Port) -> 
         false
     });
     hidden.then(|| format!("A reader of the carry `{name}` stands where the body binds another `{outer}` (R-3): it would read that one"))
+}
+
+/// The bodies where the text reads a carry named `name`, or another value of that name that no node makes: by each of its wires, one for
+/// each element of an array, each bound of a range and each `after:`, and by the line that gives the value a second name (`m = acc`).
+fn bodies_that_read(drawing: &Drawing, name: &str) -> HashSet<usize> {
+    // A node that binds `next acc` has a wire of that name too, which leaves the node and reads no carry.
+    let wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).filter(|wire| wire.from_node.is_none());
+    let by_wire = wires.filter(|wire| {
+        wire.entries.iter().zip(&wire.branches).zip(&wire.arm_sources).any(|((entry, branch), source)| {
+            let Some((value, end)) = entry.as_deref().and_then(|entry| entry.split_once(" -> ")) else { return false };
+            // The wire that takes an outer value into a structure (`acc -> m.acc`) reads nothing itself: no command names that wire,
+            // which bears what the line of a second name reads (`acc` for `m = acc`) in bodies that read `m`.
+            value == name && (branch.is_some() || source.is_some() || !end.contains('.'))
+        })
+    });
+    let by_line = drawing.bodies.iter().enumerate().filter(|(_, found)| found.undrawn_names.values().any(|(shown, _)| value_of(shown) == name));
+    by_wire.map(|wire| wire.body).chain(by_line.map(|(body, _)| body)).collect()
 }
 
 /// The name that the body of the loop `placed` reads the value of its `notch` under: that of the value, or one that a line
