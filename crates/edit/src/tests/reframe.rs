@@ -1392,8 +1392,9 @@ fn past_the_budget_a_route_that_would_name_its_input_stays_as_written() {
         let count = |entry: &dyn Fn(usize) -> String| (0..NAMES).filter(|at| lines.contains(entry(*at).as_str())).count();
         let named = count(&|at| format!("    wire a{at:04} -> t.a{at:04} via (8, 8)"));
         let as_written = count(&|at| format!("    wire a{at:04} -> t via (8, 8)"));
-        if named == 0 || as_written == 0 || named + as_written != NAMES {
-            wrong.push(format!("{more} more: {named} name their input, {as_written} are as written, of {NAMES}"));
+        let entries = lines.iter().filter(|line| line.starts_with("    wire ")).count();
+        if named == 0 || as_written == 0 || named + as_written != NAMES || entries != NAMES {
+            wrong.push(format!("{more} more: {named} name their input, {as_written} are as written, of {NAMES}, in {entries} entries"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -1547,8 +1548,10 @@ fn a_route_names_the_input_of_its_wire_when_its_value_leaves_a_structure_of_the_
         (before, after)
     };
     let many = format!("[{}]", ["%"; 65].join(", "));
-    let rows: [(&str, &str, &[&str]); 9] = [
+    let rows: [(&str, &str, &[&str]); 10] = [
         ("an argument", "core.add(%, 1.0)", &["t.a"]),
+        // An error of `check`, in a file under repair: one input, so one entry.
+        ("an argument given twice", "core.add(a: %, a: %)", &["t.a"]),
         ("the selector", "match % {\n                true => yield 1.0\n                false => yield 2.0\n            }", &["t.0"]),
         (
             "a structure that the value enters",
@@ -1632,7 +1635,8 @@ fn a_route_keeps_its_input_beside_a_structure_that_the_value_enters_now() {
 
 /// Commands.md 9.1, spec 5.1 and 11: `b = x` gives the wire of `x` a second name, and `wire b -> t` is the route of `x` into `t`. The node `b` of
 /// `t`, on line 11, goes beside `t`: its value enters `t` now, and is another one of that name. When no node of `t` reads `x` any more, the wire
-/// of the entry is gone, and the entry goes. When one still does, the entry stays.
+/// of the entry is gone, and the entry goes. When one still does, the entry stays. When a node of `t` reads the new `b` too, both wires enter by
+/// the name `b`, and the entry names its own one by `x`, the other name of that value.
 #[test]
 fn a_route_by_a_second_name_does_not_go_to_another_value_of_that_name() {
     let program = |beside: &str, inside: &str, entry: &str| {
@@ -1643,6 +1647,7 @@ fn a_route_by_a_second_name_does_not_go_to_another_value_of_that_name() {
     };
     let (b, labelled) = ("                    b = core.abs(x)\n", "            #b: b = core.abs(x)\n");
     let (of_b, of_x) = ("                    u = core.neg(b)\n", "                    u = core.neg(x)\n");
+    let of_both = "                    u = core.add(b, x)\n";
     let out = || reframe(&["@11"], Some("y"), Some("true"));
     // The variable of a loop is bound by the head of its body, not by a line. `n` leaves `t` for that body.
     let looped = |beside: &str, inside: &str| {
@@ -1653,6 +1658,13 @@ fn a_route_by_a_second_name_does_not_go_to_another_value_of_that_name() {
     each_gives(vec![
         ("without an input", program("", &format!("{b}{of_b}"), "wire b -> t"), out(), program(labelled, of_b, "")),
         ("with its input", program("", &format!("{b}{of_b}"), "wire b -> t.b"), out(), program(labelled, of_b, "")),
+        ("beside a reader of each", program("", &format!("{b}{of_both}"), "wire b -> t"), out(), program(labelled, of_both, "wire b -> t.x")),
+        (
+            "beside a reader of each, with its input",
+            program("", &format!("{b}{of_both}"), "wire b -> t.b"),
+            out(),
+            program(labelled, of_both, "wire b -> t.x"),
+        ),
         ("beside another reader", program("", &format!("{b}{of_x}"), "wire b -> t"), out(), program(labelled, of_x, "wire b -> t")),
         (
             "from the variable of a loop",
