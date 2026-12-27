@@ -13,7 +13,7 @@ use labcraft_graph::{
 };
 use labcraft_types::Name;
 
-use crate::bindings::{Bindings, InsideEnds, Namesakes, OutputWires, elements};
+use crate::bindings::{Bindings, InsideEnds, Namesakes, OutputWires, WiresLeft, elements};
 use crate::delete::{inside, label_readers};
 use crate::fragment::{self, EntryEnd};
 use crate::frame::{Within, target};
@@ -170,7 +170,15 @@ impl<'a, 'o, 'e> Ends<'a, 'o, 'e> {
         Ends { inside: nodes(inside), outside: nodes(outside), both: None, known: HashMap::new() }
     }
 
-    fn end(&mut self, before: &Before<'a>, outputs: &'o OutputWires<'e>, from: &TerminalRef, to: &TerminalRef) -> End<'a> {
+    /// `left`: the wires once the nodes are in the structure, found for the first entry that needs them.
+    fn end(
+        &mut self,
+        before: &Before<'a>,
+        outputs: &'o OutputWires<'e>,
+        left: &mut Option<WiresLeft<'o, 'e, 'a>>,
+        from: &TerminalRef,
+        to: &TerminalRef,
+    ) -> End<'a> {
         let entry = (from.node.is_label, from.node.name, to.terminal);
         if let Some(known) = self.known.get(&entry) {
             return *known;
@@ -199,7 +207,16 @@ impl<'a, 'o, 'e> Ends<'a, 'o, 'e> {
             None => {
                 let mut inside = self.inside.ends(outputs, from, to);
                 let of_several = self.inside.nodes.len() + self.outside.nodes.len() > 1;
+                let giver_goes = outputs.given_by(to.node.name).is_some_and(|(line, _)| (before.in_selection)(line));
                 match (inside.next(), inside.next()) {
+                    // At the output, whose line is surrounded: the structure gives the output, and the name can be one of what the line read.
+                    (None, _)
+                        if giver_goes
+                            && self.outside.ends(outputs, from, to).next().is_none()
+                            && left.get_or_insert_with(|| outputs.once_gone(before.in_selection)).names(from, to) == Some(false) =>
+                    {
+                        End::Inside
+                    }
                     // Not inside. The body of the one node outside that reads the name tells which value of that name the entry means.
                     (None, _) => match self.outside.reading(outputs, from) {
                         [node] => End::Node(node),
@@ -1175,6 +1192,7 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
     let Some(mut layout) = edit.file.layout.take() else { return Ok(held) };
     let outputs = OutputWires::of(edit, judge, function, &layout.items);
     let mut ends: HashMap<(bool, Name), Ends> = HashMap::new();
+    let mut left = None;
     let mut kept = Vec::with_capacity(layout.items.len());
     for (index, mut item) in std::mem::take(&mut layout.items).into_iter().enumerate() {
         if gone.contains(&index) {
@@ -1196,7 +1214,7 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
             }
             LayoutKind::Wire { from, to, .. } => {
                 let name = (to.node.is_label, to.node.name);
-                let node = match ends.entry(name).or_insert_with(|| Ends::of(before, name)).end(before, &outputs, from, to) {
+                let node = match ends.entry(name).or_insert_with(|| Ends::of(before, name)).end(before, &outputs, &mut left, from, to) {
                     End::Node(node) => Some(node),
                     End::Elsewhere => None,
                     End::Inside => continue,

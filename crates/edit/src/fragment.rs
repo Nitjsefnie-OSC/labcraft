@@ -19,7 +19,7 @@ use labcraft_graph::{
 use labcraft_types::{Name, Report};
 
 use crate::add::{add_use, coordinate, in_range};
-use crate::bindings::{Bindings, Designated, InsideEnds, Namesakes, OutputWires, elements};
+use crate::bindings::{Bindings, Designated, InsideEnds, Namesakes, OutputWires, WiresLeft, elements};
 use crate::delete::{label_readers, readers, sources, take_out};
 use crate::layout::{Designation, Look, node_item, point_of, shown, value_of};
 use crate::model::Edit;
@@ -486,7 +486,7 @@ fn given_to_outputs(function: &Function, bindings: &Bindings) -> HashMap<Name, u
 
 /// The names that the lines at `outer` give a wire a second time (`x = y`, spec 11): a call in their place gives a value of its own under each.
 /// They decide when the name is that of an input too: a reader of the name then sees the input, not the line (R-2). They are asked by name
-/// alone, so an entry from a value of that name in another body goes as well.
+/// alone, for an entry that ends at a node, so one from a value of that name in another body goes as well.
 fn second_names(function: &Function, outer: &[Loc]) -> HashSet<Name> {
     let lines = outer.iter().filter_map(|loc| scope::statement(function, loc));
     let only_name = lines.filter(|line| matches!(&line.kind, StatementKind::Binding { value: Rhs::Operand(Operand::Path(_)), .. }));
@@ -516,6 +516,10 @@ struct Carried<'a, 'o, 'e> {
     /// [`second_names`].
     second_names: HashSet<Name>,
     namesakes: HashMap<Name, Namesakes<'o, 'e, 'a>>,
+    /// Whether a line is one of the nodes at `outer`, or inside one.
+    is_held: &'a dyn Fn(&Loc) -> bool,
+    /// The wires once the nodes have left, found for the first entry that ends at an output.
+    left: Option<WiresLeft<'o, 'e, 'a>>,
     /// The line of each node where a wire ends.
     lines: HashMap<&'a Loc, Option<&'a Statement>>,
 }
@@ -524,23 +528,27 @@ impl Carried<'_, '_, '_> {
     /// Whether the entry `item`, `from -> to`, leaves the function with the nodes, and the entry as it goes with them.
     fn wire(&mut self, item: &LayoutItem, from: &TerminalRef, to: &TerminalRef) -> (bool, Option<Kept>) {
         let (function, outputs, entries_of, moves) = (self.function, self.outputs, self.entries_of, self.moves);
-        let is_held = |loc: &&Loc| holds(self.outer, loc);
+        let is_held = |loc: &&Loc| (self.is_held)(loc);
+        let is_inside = |id: usize| self.inside.get(id).is_some_and(|inside| *inside);
         let name = from.node.name;
         let ended = end_of(outputs, entries_of, from, to);
-        // An output goes to a new function with the line that gives it, and not to a copy.
-        let one = match ended {
-            Some(EntryEnd::Given(line)) if moves => Some(line),
-            // By the name that the line reads or gives: once that line is gone, a second name of the value outside can still name the wire.
-            Some(EntryEnd::Output(_)) if moves && outputs.takes_by_name(from, to) == Some(true) => {
-                let given = outputs.given_by(to.node.name).and_then(|(line, _)| self.outer.binary_search(line).ok());
-                given.and_then(|at| self.outer.get(at))
-            }
-            ended => ended.and_then(EntryEnd::node),
-        };
         // Of several nodes of one name, the one where the entry ends, which a copy does not look for.
         let several = entries_of.get(&(false, to.node.name)).filter(|nodes| moves && ended.is_none() && !to.node.is_label && nodes.len() > 1);
         let told = several.and_then(|nodes| self.namesakes.entry(to.node.name).or_insert_with(|| outputs.namesakes(nodes)).end(from, to));
-        let node = one.or(told);
+        // An entry that ends at an output goes to a new function with the line that gives the output, and not to a copy. An array that gives the
+        // output is a node for `end_of`, which finds no end beside several nodes of the name of the output.
+        let giver = outputs.given_by(to.node.name).map(|(line, _)| line);
+        let can_take = moves && outputs.takes_by_name(from, to) != Some(false);
+        let at_output = can_take
+            && match ended {
+                Some(EntryEnd::Given(_) | EntryEnd::Output(_)) => true,
+                Some(EntryEnd::Node(node)) => giver == Some(node),
+                None => told.is_none(),
+            };
+        let node = match giver.filter(|_| at_output) {
+            Some(line) => self.outer.binary_search(line).ok().and_then(|at| self.outer.get(at)),
+            None => ended.and_then(EntryEnd::node).or(told),
+        };
         let end = node.filter(is_held);
         if !moves && end.is_none() {
             return (false, None);
@@ -548,13 +556,13 @@ impl Carried<'_, '_, '_> {
         let line = node.and_then(|loc| *self.lines.entry(loc).or_insert_with(|| scope::statement(function, loc)));
         // The value that the wire carries: at the end of a structure from inside, the one that is read there; to an output of the function,
         // the one that its line gives, or that the output takes by the name; else the one that the node sees (R-3).
-        let inside_of = line.filter(|_| !matches!(ended, Some(EntryEnd::Output(_))));
+        let inside_of = line.filter(|_| !at_output || matches!(ended, Some(EntryEnd::Given(_))));
         let from_inside = inside_of.and_then(|line| self.inside_ends.end(line.id, from, to)).map(|end| end.value);
         let seen = || {
             let beside = match ended {
                 Some(EntryEnd::Output(node)) => node,
-                Some(EntryEnd::Given(_)) => None,
-                Some(EntryEnd::Node(_)) | None => return self.bindings.read(name, &node?.body),
+                _ if at_output => None,
+                _ => return self.bindings.read(name, &node?.body),
             };
             let of_its_line = self.to_outputs.get(&name).copied();
             if name == to.node.name {
@@ -569,13 +577,22 @@ impl Carried<'_, '_, '_> {
         let start = from_inside.or_else(seen).filter(|_| !from.node.is_label);
         let label = named_by(self.nodes_of, &from.node).filter(|_| from.node.is_label).filter(is_held);
         let by_name = self.bound_inside.contains(&name);
+        // An output that a node gives, or a second name of the wire, given in a body that its end does not see.
+        let by_name_alone = by_name && (self.top.contains(&name) || !self.bound_outside.contains(&name));
         let made = match start {
             _ if from.node.is_label => label.is_some(),
-            Some(id) => self.inside.get(id).is_some_and(|inside| *inside),
-            // An output that a node gives, or a second name of the wire, given in a body that its end does not see.
-            None => by_name && (self.top.contains(&name) || !self.bound_outside.contains(&name)),
+            Some(id) => is_inside(id),
+            None => by_name_alone,
         };
-        let leaves = made || end.is_some() || (self.second_names.contains(&name) && !from.node.is_label);
+        let leaves = if at_output {
+            // The value that the body of the function reads by the name goes first. Else the entry stays while a value that stays names its wire.
+            let read = self.bindings.read(name, &[]).filter(|id| outputs.is_taken(*id, to.node.name));
+            let is_held = self.is_held;
+            let left = self.left.get_or_insert_with(|| outputs.once_gone(is_held));
+            read.is_some_and(is_inside) || left.names(from, to).map_or(end.is_some() || by_name_alone, |is_named| !is_named)
+        } else {
+            made || end.is_some() || (self.second_names.contains(&name) && !from.node.is_label)
+        };
         let Some(end) = end else { return (leaves, None) };
         let frame = self.outer.first().map_or(0, |loc| loc.body.len());
         let in_a_structure = from_inside.is_some() || end.body.len() > frame || label.is_some_and(|loc| loc.body.len() > frame);
@@ -585,7 +602,7 @@ impl Carried<'_, '_, '_> {
             Some(_) if moves => made || in_a_structure,
             _ => by_name,
         };
-        let sure = one.is_some() && made && (from.node.is_label || start.is_some());
+        let sure = told.is_none() && made && (from.node.is_label || start.is_some());
         let kept = || Kept {
             item: item.clone(),
             in_frame: !in_a_structure,
@@ -594,7 +611,7 @@ impl Carried<'_, '_, '_> {
             crosses: to.terminal == Some(Terminal::Name(name)) && line.is_some_and(|line| enters_by_its_name(line, name)),
             unsure: !sure,
             renamed: false,
-            to_output: matches!(ended, Some(EntryEnd::Given(_) | EntryEnd::Output(_))),
+            to_output: at_output,
         };
         (leaves, goes.then(kept))
     }
@@ -686,6 +703,8 @@ pub(crate) fn clip(edit: &Edit, judge: &dyn Judge, nodes: &[String], becomes: Be
         to_outputs: if wired { given_to_outputs(function, &bindings) } else { HashMap::new() },
         second_names: second_names(function, &outer),
         namesakes: HashMap::new(),
+        is_held: &is_held,
+        left: None,
         lines: HashMap::new(),
     };
     // The entries of `layout` of what is copied, each read once: the place and the view of a node, the route of a wire

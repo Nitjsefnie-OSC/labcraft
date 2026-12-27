@@ -5211,7 +5211,58 @@ fn the_route_to_an_output_stays_while_a_value_that_stays_names_its_wire() {
             "w -> z",
             false,
         ),
+        // `w` stays on the wire that starts at the call now, and `z` on that of `m`.
+        (
+            "the line between the name and the value",
+            inside,
+            "    m = core.abs(x)\n    k = m\n    w = k\n    y = core.neg(w)\n    z = m\n".to_owned(),
+            "k = m",
+            "w -> z",
+            false,
+        ),
+        (
+            "an array gives `z`, by the place of the value",
+            "(c: bool, rec: f64, x: f64) -> (y: f64, z: [f64])",
+            format!("{names}{constant}    z = [rec, 1.0]\n"),
+            "q = 1.5",
+            "q -> z.0",
+            true,
+        ),
         // Controls.
+        (
+            "the array that gives `z`, by the place of the value",
+            "(c: bool, rec: f64, x: f64) -> (y: f64, z: [f64])",
+            format!("{names}{constant}    z = [rec, 1.0]\n"),
+            "z = [rec, 1.0]",
+            "q -> z.0",
+            false,
+        ),
+        // The name that the body of the function reads goes first.
+        (
+            "the line of the body that gives the name, which a loop gives too",
+            inside,
+            format!("    m = core.abs(x)\n{}    w = m\n    y = core.neg(w)\n    z = m\n", a_loop("        w = m\n", "w")),
+            "w = m",
+            "w -> z",
+            false,
+        ),
+        // The entry ends at the node, which reads the value by the name.
+        (
+            "a node `z` that reads the value by the name, and the line of the output",
+            inside,
+            format!("    m = core.abs(x)\n    w = m\n{}    y = core.neg(w)\n    z = m\n", of_the_name.replace("1.0", "w")),
+            "z = m",
+            "w -> z",
+            true,
+        ),
+        (
+            "one of two nodes `z` reads the value by the name, and the line of the output",
+            inside,
+            format!("    m = core.abs(x)\n    w = m\n{}    y = core.neg(w)\n    z = m\n", in_two_arms.replace("core.neg(1.0)", "core.neg(w)")),
+            "z = m",
+            "w -> z",
+            true,
+        ),
         (
             "the body of the function gives the name to the wire too",
             given,
@@ -5291,7 +5342,7 @@ fn the_route_to_an_output_stays_while_a_value_that_stays_names_its_wire() {
             ));
         }
     }
-    assert!(wrong.is_empty(), "{} of 26 rows\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} of 32 rows\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// Commands.md 9.6: the route of a wire inside a structure stays as it is written, whether the structure is beside the nodes surrounded or among
@@ -5325,20 +5376,33 @@ fn a_structure_leaves_the_route_inside_another_that_holds_a_value_of_the_name_of
 
 /// Commands.md 9.6: "the route of a wire that now crosses the edge of the frame goes". The line `y = m` in a new `match`, the output `y` takes the
 /// wire of that `match`, and `w` names that of `m`: `wire w -> y` names no wire, whether or not a node of an arm is named `y` too.
+/// Where `w` still names a wire that goes to a `y`, the entry stays.
 #[test]
 fn a_route_by_a_second_name_goes_when_the_line_that_gives_the_output_is_surrounded() {
+    let beside_a_node = beside_a_second_name_of_an_output("y");
+    // The arm reads `w`, so the entry names the wire into its node `y` once the output takes another wire.
+    let read_by_the_node = beside_a_node.replace("y = core.neg(1.0)", "y = core.neg(w)");
+    // `w` is a second name of the output.
+    let of_the_output =
+        beside_a_node.replace("    w = m\n    q = core.neg(w)\n", "").replace("    y = m\n", "    y = m\n    w = y\n    q = core.neg(w)\n");
     let mut wrong = Vec::new();
-    for (case, node) in [("a node `y` in an arm", "y"), ("no such node", "a")] {
+    for (case, program, stays) in [
+        ("a node `y` in an arm", beside_a_node, false),
+        ("no such node", beside_a_second_name_of_an_output("a"), false),
+        ("a node `y` that reads the value by the name", read_by_the_node, true),
+        ("a second name of the output", of_the_output, true),
+    ] {
         let (mut session, memory) = session();
-        memory.put("/p/h.lcf", beside_a_second_name_of_an_output(node));
-        let before = found_in(&mut session, "h.lcf");
-        ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "nodes": ["@16"], "kind": "match", "selector": "c" }));
+        memory.put("/p/h.lcf", program.as_str());
+        let (canonical, before) = (is_canonical(&program), found_in(&mut session, "h.lcf"));
+        let nodes = [at_line(&program, "y = m")];
+        ok(&mut session, "structure.surround", json!({ "file": "h.lcf", "nodes": nodes, "kind": "match", "selector": "c" }));
         let after = text(&memory, "/p/h.lcf");
-        if !before.is_empty() || after.contains("    wire ") {
-            wrong.push(format!("=== {case}: before {before:?}\n{after}"));
+        if !canonical || !before.is_empty() || after.contains("    wire w -> y via (304, 416)\n") != stays {
+            wrong.push(format!("=== {case}: canonical {canonical}, before {before:?}\n{after}"));
         }
     }
-    assert!(wrong.is_empty(), "{} of 2 rows\n{}", wrong.len(), wrong.join("\n"));
+    assert!(wrong.is_empty(), "{} of 4 rows\n{}", wrong.len(), wrong.join("\n"));
 }
 
 /// A constant that stays outside enters the new function by a wire, so the array that names it has no size there (spec 11).
@@ -5591,6 +5655,7 @@ fn the_route_to_an_output_goes_with_the_line_that_gives_it() {
     let read_back = second_output.replace("    y = match", "    w = e\n    y = match");
     let of_an_input = "use core\nuse time\n\nfn h(e1: error, c: bool) -> (y: f64, e1: error, e2: error) {\n    e1 = time.wait(1 ms, err: e1)\n    y = match c {\n        true => {\n            e2 = core.abs(1.0)\n            yield e2\n        }\n        false => yield 0.0\n    }\n    e2 = e1\n}\n";
     let of_a_node = "use core\n\nfn h(x: f64, c: bool) -> (y: f64, z: f64) {\n    m = core.abs(x)\n    z = match c {\n        true => {\n            y = core.neg(x)\n            yield y\n        }\n        false => yield 0.0\n    }\n    y = m\n}\n";
+    let by_a_second_name = of_a_node.replace("    z = match", "    w = m\n    z = match");
     let of_a_structure = "use time\n\nfn h(e: error) -> (y: f64, e: error) {\n    y, e = handle e {\n        ok => {\n            e = time.wait(1 ms)\n            yield (1.0, e)\n        }\n        _(other) => yield (0.0, other)\n    }\n}\n";
     let of_an_error = "use time\n\nfn h(e0: error, c: bool) -> (y: f64, e: error) {\n    e = time.wait(1 ms, err: e0)\n    w = e\n    y = match c {\n        true => {\n            e = time.wait(2 ms, err: w)\n            s = handle e {\n                ok => yield 1.0\n                _(other) => yield 2.0\n            }\n            yield s\n        }\n        false => yield 0.0\n    }\n}\n";
     let by_an_input_name = "use core\n\nfn h(go: f64, v: f64, c: bool) -> (y: f64, v: f64, go: f64) {\n    y = match c {\n        true => {\n            go = core.abs(1.0)\n            yield go\n        }\n        false => yield 0.0\n    }\n    v = v\n    go = v\n}\n";
@@ -5604,6 +5669,7 @@ fn the_route_to_an_output_goes_with_the_line_that_gives_it() {
         ("a line that reads a node, with the arm", of_a_node, &["m -> y", "x -> y"], json!(["m", "z", "@14"]), &[], &["m -> y", "x -> y"]),
         ("the second output of a structure", of_a_structure, &["e -> e"], json!(["y"]), &[], &["err -> err"]),
         ("an error that the nodes read too", of_an_error, &["e -> e", "w -> e.err"], json!(["@6", "w", "y"]), &[], &["e -> err", "w -> e.err"]),
+        ("a second name of it, with the arm", by_a_second_name.as_str(), &["w -> y"], json!(["m", "w", "z", "@15"]), &[], &["w -> y"]),
         // `w = e`, which stays, still gives that name to the wire, from the call now.
         ("a second name that stays", read_back.as_str(), &["w -> e"], json!(["v"]), &["w -> e"], &[]),
         ("a line that stays", by_an_input_name, &["go -> v"], json!(["@8"]), &["go -> v"], &[]),
