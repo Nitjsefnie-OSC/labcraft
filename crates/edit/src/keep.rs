@@ -26,6 +26,22 @@ use crate::{EditError, Judge, Renamed, WireDrawn};
 /// take an entry of its own.
 pub(crate) const MOST_NAMED: usize = 64;
 
+/// The points that one command copies at most *(proposed)*, when an entry becomes one for each of the places that it names, as many as the
+/// drawing gives to such places. An entry that would copy more stays whole.
+const MOST_COPIED: usize = 100_000;
+
+/// Whether an entry of `points` points can become `entries` of them, all but the first a copy. `copied`: the points that the command copied
+/// before, and then these too ([`Edit::points_copied`]).
+pub(crate) fn copies(copied: &mut usize, points: usize, entries: usize) -> bool {
+    // An entry without a point still takes a line.
+    let total = copied.saturating_add(points.max(1).saturating_mul(entries.saturating_sub(1)));
+    let fits = total <= MOST_COPIED;
+    if fits {
+        *copied = total;
+    }
+    fits
+}
+
 /// What a wire reaches of the node that an entry names, or the input that the entry writes.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Input {
@@ -94,6 +110,8 @@ struct Entry {
     value: (String, String),
     /// Its input as the file writes it now.
     written: Option<Input>,
+    /// How many points its route has.
+    points: usize,
     node: Rc<Loc>,
     /// What its value reached before the command.
     reached: Rc<Inputs>,
@@ -113,10 +131,10 @@ struct Ends<'e> {
     entries: Vec<&'e Entry>,
 }
 
-/// The `wire` entries of a file, each by its id.
-fn entries(edit: &Edit) -> impl Iterator<Item = (Id, &TerminalRef, &TerminalRef)> {
+/// The `wire` entries of a file, each by its id, with the number of its points.
+fn entries(edit: &Edit) -> impl Iterator<Item = (Id, &TerminalRef, &TerminalRef, usize)> {
     edit.file.layout.iter().flat_map(|layout| &layout.items).filter_map(|item| match &item.kind {
-        LayoutKind::Wire { from, to, .. } => Some((item.id, from, to)),
+        LayoutKind::Wire { from, to, via } => Some((item.id, from, to, via.len())),
         _ => None,
     })
 }
@@ -480,8 +498,8 @@ impl Ends<'_> {
     }
 
     /// The entries that the command would make name another wire, each with the inputs of those that take its place, none when it
-    /// goes.
-    fn rewritten(&self, names: &Names, renamed: &HashMap<&str, &str>) -> Vec<(Id, Vec<Option<String>>)> {
+    /// goes. `copied`: as for [`copies`].
+    fn rewritten(&self, names: &Names, renamed: &HashMap<&str, &str>, copied: &mut usize) -> Vec<(Id, Vec<Option<String>>)> {
         let now = &self.now;
         if now.list.is_empty() {
             // Replacing the last read drops its route. Other commands decide which disconnected entries to keep.
@@ -524,8 +542,10 @@ impl Ends<'_> {
         let mut to = Vec::new();
         for entry in &self.entries {
             let Some(Some((wires, _))) = wanted.get(&entry.written.as_ref()) else { continue };
-            let input = |at: &usize| now.input_of(*at, entry.written.is_none(), &entry.value.1, names);
-            to.push((entry.id, wires.iter().filter_map(input).collect()));
+            if copies(copied, entry.points, wires.len()) {
+                let input = |at: &usize| now.input_of(*at, entry.written.is_none(), &entry.value.1, names);
+                to.push((entry.id, wires.iter().filter_map(input).collect()));
+            }
         }
         to
     }
@@ -572,11 +592,11 @@ fn touched(edit: &Edit, judge: &dyn Judge) -> Result<(Vec<Entry>, Option<Vec<Wir
         }
         scope::all(old).into_iter().find(|at| scope::statement(old, at).is_some_and(|statement| statement.id == id))
     });
-    let was: HashMap<Id, (&TerminalRef, &TerminalRef)> = entries(&before).map(|(id, from, to)| (id, (from, to))).collect();
+    let was: HashMap<Id, (&TerminalRef, &TerminalRef)> = entries(&before).map(|(id, from, to, _)| (id, (from, to))).collect();
     // Whether the command changed a node, asked once: a structure is compared whole.
     let mut changed: HashMap<(&Loc, &Loc), bool> = HashMap::new();
-    let mut found: Vec<(Id, Texts, Texts, &Loc, &Loc)> = Vec::new();
-    for (id, from, to) in entries(edit) {
+    let mut found: Vec<((Id, usize), Texts, Texts, &Loc, &Loc)> = Vec::new();
+    for (id, from, to, points) in entries(edit) {
         let Some(&(old_from, old_to)) = was.get(&id) else { continue };
         let (Some(old_loc), Some(loc)) = (destination(old, &old_index, old_to, old_replaced.as_ref()), destination(new, &new_index, to, replaced))
         else {
@@ -585,7 +605,7 @@ fn touched(edit: &Edit, judge: &dyn Judge) -> Result<(Vec<Entry>, Option<Vec<Wir
         let (old_texts, texts) = (texts_of(&before, old_from, old_to), texts_of(edit, from, to));
         // An input that the command wrote, the place of an element that moved up, is as the command wrote it.
         if old_texts.2 == texts.2 && *changed.entry((old_loc, loc)).or_insert_with(|| scope::statement(old, old_loc) != scope::statement(new, loc)) {
-            found.push((id, old_texts, texts, old_loc, loc));
+            found.push(((id, points), old_texts, texts, old_loc, loc));
         }
     }
     if found.is_empty() {
@@ -603,7 +623,7 @@ fn touched(edit: &Edit, judge: &dyn Judge) -> Result<(Vec<Entry>, Option<Vec<Wir
     let mut nodes: HashMap<&Loc, Rc<Loc>> = HashMap::new();
     // What the entries that write one input name among the same wires, found once for them all.
     let mut known: HashMap<(*const Inputs, Option<Input>), Rc<[usize]>> = HashMap::new();
-    for (id, (old_value, ..), (value, _, input), old_loc, loc) in &found {
+    for ((id, points), (old_value, ..), (value, _, input), old_loc, loc) in &found {
         let inputs = reached.inputs(old_value, old_loc);
         let written = input.as_deref().map(Input::read);
         let named = known
@@ -618,6 +638,7 @@ fn touched(edit: &Edit, judge: &dyn Judge) -> Result<(Vec<Entry>, Option<Vec<Wir
             id: *id,
             value: (old_value.clone(), value.clone()),
             written,
+            points: *points,
             node: Rc::clone(nodes.entry(loc).or_insert_with(|| Rc::new((*loc).clone()))),
             reached: inputs,
             named,
@@ -687,7 +708,9 @@ pub(crate) fn routes(edit: &mut Edit, judge: &dyn Judge, renamed: &[Renamed]) ->
             of.entries.push(entry);
         }
     }
-    let to: HashMap<Id, Vec<Option<String>>> = ends.iter().flat_map(|of| of.rewritten(&reached.names, &renamed)).collect();
+    let mut copied = edit.points_copied;
+    let to: HashMap<Id, Vec<Option<String>>> = ends.iter().flat_map(|of| of.rewritten(&reached.names, &renamed, &mut copied)).collect();
+    edit.points_copied = copied;
     if !to.is_empty() {
         rewrite(edit, &to);
         crate::layout::drop_empty(edit);
