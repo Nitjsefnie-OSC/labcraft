@@ -4537,6 +4537,35 @@ fn a_node_moved_to_another_frame_keeps_its_open_wire_and_its_size() {
     assert_eq!(text(&memory, "/p/h.lcf"), before);
 }
 
+/// What the canvas says of nodes dragged into another frame is what `node.reframe` does at the drop (notation 2.4). A value that a line of a
+/// second name takes through the edge of a loop leaves this loop: `k`, which `b` reads, when `b` goes out of the `for`; `a`, which `k = a` reads,
+/// when `a` goes into the `for`. The command refuses a move that does not say how (commands.md 6.7, `through`), so the canvas does not take
+/// the nodes as if no value left a loop.
+#[test]
+fn a_value_that_leaves_a_loop_by_a_line_is_not_passed_over() {
+    let out_of_the_loop = "labcraft 1\n\nuse core\n\nfn h(step: f64) -> (y: f64) {\n    y = for i in 0..3 {\n        k = step\n        b = core.abs(k)\n        last k\n    }\n}\n";
+    let into_the_loop = "labcraft 1\n\nuse core\n\nfn h(x: f64) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    k = a\n    y = for i in 0..3 {\n        last x\n    }\n    z = core.neg(k)\n}\n";
+    let mut passed_over = Vec::new();
+    for (text, moved, into) in [(out_of_the_loop, "b", None), (into_the_loop, "a", Some("y"))] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", text);
+        let drawing = drawn(&mut session, "h.lcf", text);
+        let mut params = json!({ "file": "h.lcf", "nodes": [moved] });
+        if let Some(structure) = into {
+            params["inside"] = json!(structure);
+        }
+        let error = refused(&mut session, &Author::User, "node.reframe", params);
+        assert_eq!((error.code, error.parameter.as_deref()), ("wire.out_of_scope", Some("through")), "the command: {}\n{text}", error.message);
+        let node = |name: &str| drawing.placed.iter().position(|placed| placed.name == name).unwrap();
+        let body = into.map_or(0, |structure| drawing.bodies.iter().position(|body| body.owner == Some(node(structure))).unwrap());
+        let verdict = labcraft_diagram::reframing(&drawing, &[node(moved)], body);
+        if verdict == (labcraft_diagram::Reframing::Takes { leaving: Vec::new() }) {
+            passed_over.push(format!("{text}`{moved}`: {verdict:?}"));
+        }
+    }
+    assert!(passed_over.is_empty(), "the canvas:\n{}", passed_over.join("\n"));
+}
+
 /// The `Step` of `examples/Step.lct`: its fields are worked out by hand from it, in the order of their declaration.
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
