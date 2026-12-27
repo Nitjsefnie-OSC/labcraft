@@ -284,15 +284,25 @@ fn work_here_attaches_the_agent_to_the_window_and_tells_it_its_project() {
 }
 
 /// Two windows (#303): the first Work here takes the agent; the other window's question goes, as `mcp` closes its
-/// connection.
+/// connection. The user of `b` answers once the user of `a` has seen the question: `mcp` takes it back at that answer.
 #[test]
 fn of_two_windows_the_first_work_here_takes_the_agent_and_the_other_question_goes() {
     let (scratch, _turn) = scratch("two");
-    let window_a = Window::open(&scratch, "a", ANSWER_WAIT, silent);
-    let window_b = Window::open(&scratch, "b", ANSWER_WAIT, here);
+    let seen = Arc::new(AtomicBool::new(false));
+    let (seeing, saw) = (seen.clone(), seen.clone());
+    let window_a = Window::open(&scratch, "a", ANSWER_WAIT, move |asks| {
+        seeing.fetch_or(matches!(asks, Asks::Project { .. }), Ordering::SeqCst);
+        None
+    });
+    let window_b = Window::open(&scratch, "b", ANSWER_WAIT, move |asks| if saw.load(Ordering::SeqCst) { here(asks) } else { None });
     let mut mcp = Mcp::start(&scratch, &[&window_a, &window_b], json!({}), ANSWER_WAIT);
     mcp.initialize("Codex");
     mcp.call(2, "file_read", json!({ "path": "check_voltage.lcf" }));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !seen.load(Ordering::SeqCst) {
+        assert!(Instant::now() < deadline, "the window of `a` was never asked");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let (text, _) = told(&mcp.answer(2));
     assert_eq!(text, chosen(&scratch.folder("b"), &scratch.folder("thread")));
     until_unasked(&window_a, "the other window");
