@@ -36,17 +36,6 @@ enum Key {
     Head(Id, usize, Name),
 }
 
-impl Key {
-    /// The body that binds the value, its statement found in `at`.
-    fn body(self, at: &HashMap<Id, Loc>) -> Option<BodyPath> {
-        match self {
-            Key::Input(_) => Some(Vec::new()),
-            Key::Line(id, _) => at.get(&id).map(|loc| loc.body.clone()),
-            Key::Head(id, sub, _) => at.get(&id).map(|loc| loc.sub(sub)),
-        }
-    }
-}
-
 /// Where a statement reads: a slot, its `after:`, or the source of an arm of an `events` (spec 6.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Place {
@@ -365,13 +354,14 @@ pub(crate) fn reframe(
                 && structures.contains(&(to.node.is_label, to.node.name))
                 && let Some(node) = entry.node.and_then(|node| places.get(&node))
             {
-                asked.push(Asked { id: item.id, ends: (*from, *to), start: entry.start, node, inputs: entry.inputs_now(&levels_of) });
+                let start = entry.start.and_then(|start| now.get(start)).map(|value| value.seen_in.as_slice());
+                asked.push(Asked { id: item.id, ends: (*from, *to), start, node, inputs: entry.inputs_now(&levels_of) });
             }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
         edit.file.layout = Some(layout);
     }
-    forget_lost(edit, judge, &asked, &places)?;
+    forget_lost(edit, judge, &asked)?;
 
     // The places: the first node on the grid of its new frame at `at`, the others as far as they were from it.
     let mut labelled = Labelled::default();
@@ -928,8 +918,8 @@ struct Asked<'p> {
     id: Id,
     /// The start and the end that the entry writes now.
     ends: (TerminalRef, TerminalRef),
-    /// [`Entry::start`]. None for an entry that starts at a label.
-    start: Option<Key>,
+    /// The body that binds the value where the wire starts ([`Entry::start`]). None for an entry that starts at a label.
+    start: Option<&'p [Step]>,
     /// Where the node of its wire is now.
     node: &'p Loc,
     /// [`Entry::inputs`], with the names of now.
@@ -952,9 +942,9 @@ struct Asked<'p> {
 ///
 /// Only an entry whose end has the name of a structure around one of the frames is asked. No other node gains or loses a wire, or gains a name
 /// that an entry has.
-fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked], places: &HashMap<Id, Loc>) -> Result<(), EditError> {
+fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<(), EditError> {
     let as_written: Vec<_> = asked.iter().map(|entry| (entry.ends, entry)).collect();
-    let now = matches_of(edit, judge, &as_written, places)?;
+    let now = matches_of(edit, judge, &as_written)?;
     let lost: Vec<(&Asked, (usize, bool))> =
         asked.iter().zip(now).filter_map(|(entry, now)| Some((entry, now?))).filter(|(_, now)| *now != (1, true)).collect();
     // The file takes the names of the inputs before the entries are read again: an input is known by its name.
@@ -969,7 +959,7 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked], places: &Has
         tried.extend(inputs.iter().map(|input| ((from, TerminalRef { terminal: Some(*input), ..to }), *entry)));
         inputs_of.push(inputs);
     }
-    let mut found = matches_of(edit, judge, &tried, places)?.into_iter();
+    let mut found = matches_of(edit, judge, &tried)?.into_iter();
     let mut named: HashMap<Id, Vec<Option<String>>> = HashMap::new();
     for ((entry, (count, joins)), inputs) in lost.into_iter().zip(inputs_of) {
         let found: Vec<Option<(usize, bool)>> = found.by_ref().take(inputs.len()).collect();
@@ -993,12 +983,7 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked], places: &Has
 
 /// How many wires each of these entries matches, with the start and the end beside it, and whether it joins the value and the node that it
 /// joined before the move. Of an entry that matches several wires, only the node is judged. None for an entry past the budget of [`Namesakes`].
-fn matches_of(
-    edit: &Edit,
-    judge: &dyn Judge,
-    entries: &[((TerminalRef, TerminalRef), &Asked)],
-    places: &HashMap<Id, Loc>,
-) -> Result<Vec<Option<(usize, bool)>>, EditError> {
+fn matches_of(edit: &Edit, judge: &dyn Judge, entries: &[((TerminalRef, TerminalRef), &Asked)]) -> Result<Vec<Option<(usize, bool)>>, EditError> {
     if entries.is_empty() {
         return Ok(Vec::new());
     }
@@ -1016,7 +1001,7 @@ fn matches_of(
         let ends_there = namesakes.end(from, to) == Some(entry.node);
         let designated = namesakes.designated(from, to);
         let starts_there = match (entry.start, designated.as_ref().and_then(|found| found.wire)) {
-            (Some(start), Some(wire)) => start.body(places).and_then(|body| outputs.wire_read(from.node.name, &body)) == Some(wire),
+            (Some(body), Some(wire)) => outputs.wire_read(from.node.name, body) == Some(wire),
             _ => true,
         };
         found.push(designated.map(|found| (found.count, ends_there && starts_there)));
