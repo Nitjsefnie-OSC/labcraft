@@ -383,6 +383,26 @@ layout {
 }
 ";
 
+/// `c` is an input, which selects the arm of `#m`, and an output, which a node gives.
+const SELECTOR_OF_ITS_OUTPUT: &str = "labcraft 1
+
+use core
+
+fn h(c: bool) -> (c: bool) {
+    c = core.not(true)
+    #m: _ = match c {
+        true => {
+        }
+        false => {
+        }
+    }
+}
+
+layout {
+    wire c -> #m.0 via (8, 8) (8, 40)
+}
+";
+
 /// The input `n` has a second name, `b`, and so has `w`: the output `n`.
 const OUTPUT_AT_THE_EDGE: &str = "labcraft 1
 
@@ -564,6 +584,7 @@ fn the_programs_are_right() {
         ("BEFORE_ITS_SOURCE", BEFORE_ITS_SOURCE.to_owned()),
         ("CARRIED", CARRIED.to_owned()),
         ("OUTPUT_OF_AN_INPUT", OUTPUT_OF_AN_INPUT.to_owned()),
+        ("SELECTOR_OF_ITS_OUTPUT", SELECTOR_OF_ITS_OUTPUT.to_owned()),
         ("OUTPUT_AT_THE_EDGE", OUTPUT_AT_THE_EDGE.to_owned()),
         ("one_route(3)", one_route(3)),
         ("one_route(MANY)", one_route(MANY)),
@@ -686,6 +707,15 @@ fn an_entry_keeps_its_wire_when_a_structure_moves_in_the_text() {
 fn an_entry_goes_though_the_node_gives_an_output_with_the_name_of_its_value() {
     let done = run(OUTPUT_OF_AN_INPUT, "wire.connect", json!({ "from": "other", "to": "err.err", "replace": true }));
     assert!(done.leaves(&[]), "{}", done.shown());
+}
+
+/// Once the node is in an arm, `#m` gives the output `c`: the wire that leaves it for the output is not a second selector.
+#[test]
+fn an_entry_keeps_the_selector_of_a_structure_that_gives_an_output_with_its_name() {
+    let done = run(SELECTOR_OF_ITS_OUTPUT, "node.reframe", json!({ "nodes": ["c"], "inside": "#m", "arm": "true" }));
+    assert!(done.refused.is_none() && done.after.contains("#m: c = match c {"), "{}", done.shown());
+    assert_eq!(entries(&done.after), ["wire c -> #m.0 via (8, 8) (8, 40)"], "{}", done.shown());
+    assert_eq!(check(&done.after.replace('?', "false")), Vec::<String>::new(), "{}", done.shown());
 }
 
 /// `w`, which is the output `n` too, enters `t` beside the input `n`: `n` names both there, and `b` the input alone.
