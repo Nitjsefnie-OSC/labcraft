@@ -93,6 +93,9 @@ pub struct Seldom {
     /// For the input where a carry that writes its type starts from a constant: the type of that constant where nothing is
     /// expected (spec 3.4, [`labcraft_check::literal_type`]), the one the carry would have without its written type.
     pub literal_type: Option<String>,
+    /// For an input that takes a range or an array written there: the values that the bounds or the elements read, each once, in the order of the
+    /// text, for [`crate::Port::in_parts`].
+    pub in_parts: Vec<String>,
 }
 
 impl labcraft_check::places::Slot for Terminal {
@@ -270,6 +273,7 @@ impl Terminal {
             typed: false,
             untyped_start: false,
             literal_type: None,
+            in_parts: Vec::new(),
         };
         self.seldom.as_deref().unwrap_or(&NONE)
     }
@@ -281,6 +285,12 @@ impl Terminal {
     fn set_literal(&mut self, literal: Option<String>) {
         if literal.is_some() || self.seldom.is_some() {
             self.seldom_mut().literal = literal;
+        }
+    }
+
+    fn set_in_parts(&mut self, values: Vec<String>) {
+        if !values.is_empty() {
+            self.seldom_mut().in_parts = values;
         }
     }
 
@@ -469,6 +479,12 @@ impl Way {
             conversion: ends.map(|((from, _), (_, to))| (from, to)).filter(|(from, to)| from != to),
         }
     }
+}
+
+/// The values of the paths `reads` ([`Terminal::reads`]), each once: `s` for `s.low` and `s.high`.
+fn values_of(reads: &[(Id, String)]) -> Vec<String> {
+    let mut seen = HashSet::new();
+    reads.iter().map(|(_, path)| crate::value_of(path)).filter(|value| seen.insert(*value)).map(str::to_owned).collect()
 }
 
 /// The glyph of a primitive drawn as a D (notation 3.2, closed list).
@@ -2311,6 +2327,7 @@ impl<'a> Builder<'a> {
         let mut terminal = self.terminal(name, ty, constant, false);
         terminal.set_literal(literal);
         terminal.reads = self.reads(operand);
+        terminal.set_in_parts(self.values_in(operand));
         // What the call settles is what it receives, not what it takes.
         if !declared.is_some_and(|ty| !self.types().has_error(ty)) {
             terminal.expects = Expects::Any;
@@ -2336,6 +2353,11 @@ impl<'a> Builder<'a> {
             }
         }
         found
+    }
+
+    /// The values that the elements of the array `operand` read, for [`Seldom::in_parts`]. None for a path, which reads one value.
+    fn values_in(&self, operand: &Operand) -> Vec<String> {
+        if matches!(operand, Operand::Path(_)) { Vec::new() } else { values_of(&self.reads(operand)) }
     }
 
     /// A constant as the file writes it, escapes kept, for a field in place (notation 2.6), as [`whole`] says.

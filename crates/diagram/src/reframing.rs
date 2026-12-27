@@ -23,8 +23,8 @@ pub enum Reframing {
 pub struct Leaving {
     /// Its name, as `through` names it.
     pub value: String,
-    /// The port that gives it and one that reads it outside the loops, by their index in [`Drawing::ports`]: their types
-    /// choose the passages (notation 2.5).
+    /// The port that gives it and one that reads it whole outside the loops, the port that gives it again without one, by their
+    /// index in [`Drawing::ports`]: their types choose the passages (notation 2.5).
     pub source: usize,
     pub reader: usize,
     /// The bodies of the loops it leaves, from the inside out.
@@ -56,11 +56,14 @@ pub(crate) enum Reader<'d> {
     Line((usize, &'d str)),
 }
 
-/// A read: what reads, the name that it reads (`a` for the line `k = a`, `s` for `m = s.low`), and what that name names.
+/// A read: what reads, the name that it reads (`a` for the line `k = a`, `s` for `m = s.low`), and what that name names. An array or a range has a
+/// read for each value.
 pub(crate) struct Read<'d> {
     pub reader: Reader<'d>,
     pub name: &'d str,
     pub source: Source,
+    /// Whether the reader takes the value whole, neither a field of the value nor the value among others ([`Port::in_parts`]).
+    pub whole: bool,
     pub order: bool,
 }
 
@@ -189,6 +192,9 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
                 if let Source::Port(source) = read.source
                     && leaving.get(read.name).map_or(0, |known| known.exits.len()) < exits.len()
                 {
+                    // The type of an array, of a range or of a field says nothing of the value: the port that gives it, named twice, asks for
+                    // the type that the value has.
+                    let reader = if read.whole { reader } else { source };
                     leaving.insert(read.name, Leaving { value: read.name.to_owned(), source, reader, exits: exits.to_vec() });
                 }
             }
@@ -366,19 +372,25 @@ impl<'a> Bound<'a> {
     }
 }
 
-/// Every read of the drawing: each input that a wire reaches, by the value or the line of the second name that the input reads; each line of a
+/// Every read of the drawing: each input that a wire reaches, by each value or line of a second name that the input reads; each line of a
 /// second name whose value is known; then each order wire, by the node it waits for, the value when no node makes it, or the line of the second
 /// name it waits for.
 pub(crate) fn reads<'d>(drawing: &'d Drawing, bound: &Bound<'d>) -> Vec<Read<'d>> {
     let by_ports =
         drawing.ports.iter().enumerate().filter(|(_, port)| port.input && !port.order && port.holds == Holds::Wire && !port.value.is_empty());
-    let by_ports = by_ports.map(|(at, port)| (Reader::Port(at), port.body, port.value.as_str()));
+    let by_ports = by_ports.flat_map(|(at, port)| {
+        let whole = port.in_parts.is_empty().then_some(&port.value);
+        whole.into_iter().chain(&port.in_parts).map(move |value| (Reader::Port(at), port.body, value.as_str(), whole.is_some()))
+    });
     let by_lines = drawing.bodies.iter().enumerate().flat_map(|(body, found)| found.undrawn_names.iter().map(move |line| (body, line)));
-    let by_lines = by_lines.map(|(body, (name, (shown, _)))| (Reader::Line((body, name.as_str())), body, value_of(shown)));
-    let asked: Vec<(Reader<'d>, usize, &'d str)> = by_ports.chain(by_lines).collect();
-    let sources = bound.sources(drawing, asked.iter().map(|&(_, body, name)| (body, name)));
-    let mut found: Vec<Read<'d>> =
-        asked.into_iter().zip(sources).filter_map(|((reader, _, name), source)| Some(Read { reader, name, source: source?, order: false })).collect();
+    let by_lines = by_lines.map(|(body, (name, (shown, _)))| (Reader::Line((body, name.as_str())), body, value_of(shown), !shown.contains('.')));
+    let asked: Vec<(Reader<'d>, usize, &'d str, bool)> = by_ports.chain(by_lines).collect();
+    let sources = bound.sources(drawing, asked.iter().map(|&(_, body, name, _)| (body, name)));
+    let mut found: Vec<Read<'d>> = asked
+        .into_iter()
+        .zip(sources)
+        .filter_map(|((reader, _, name, whole), source)| Some(Read { reader, name, source: source?, whole, order: false }))
+        .collect();
     let keys: HashMap<&str, usize> = drawing.placed.iter().enumerate().map(|(at, placed)| (placed.key.as_str(), at)).collect();
     // The `after:` of each node, by its name, at which the entry of an order wire ends: `z.after`, `@6.after` (`command_names`).
     let orders: HashMap<&str, usize> =
@@ -401,7 +413,7 @@ pub(crate) fn reads<'d>(drawing: &'d Drawing, bound: &Bound<'d>) -> Vec<Read<'d>
             (None, _) if wire.starts => Source::Line(wire.body),
             (None, _) => continue,
         };
-        found.push(Read { reader: Reader::Port(reader), name, source, order: true });
+        found.push(Read { reader: Reader::Port(reader), name, source, whole: true, order: true });
     }
     found
 }

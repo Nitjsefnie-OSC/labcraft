@@ -553,7 +553,7 @@ fn main(x: f64, xs: [f64], on: bool) -> (y: f64) {
 
 /// The drawing of the function of the signature `signature` and the lines `lines`.
 fn drawing_of_lines(signature: &str, lines: &str) -> Drawing {
-    let main = format!("labcraft 1\n\nuse core\nuse time\n\nfn main{signature} {{\n{lines}}}\n");
+    let main = format!("labcraft 1\n\nuse array\nuse core\nuse time\n\nfn main{signature} {{\n{lines}}}\n");
     drawing_with(&[("main.lcf", main.as_str()), ("Limits.lct", LIMITS)])
 }
 
@@ -757,6 +757,81 @@ fn a_node_goes_where_a_line_takes_part_in_no_cycle() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 6.7: each value of an array and each bound of a range is a read of its own, on a node, at the head of a loop and in what a body gives
+/// its structure. The first value of each row takes part in nothing: the second one alone decides.
+#[test]
+fn a_value_read_second_counts_as_the_first_one() {
+    let arrays = |arm: &str| format!("    y = match on {{\n        true => {{\n{arm}        }}\n        false => yield [x, x]\n    }}\n");
+    let rows = [
+        // Into the arm, `n` leaves it for the end of the range, and `y` reads what that loop gives.
+        (
+            "(x: f64, on: bool, k: i32) -> (y: f64)",
+            format!(
+                "    n = core.abs(k)\n    w = for i in k..n {{\n        last x\n    }}\n{}",
+                matched("y", "            t = core.abs(w)\n            yield t\n")
+            ),
+            "n",
+            "y true",
+            "wire.cycle",
+        ),
+        // The arm, then the loop, reads `b`, which reads what they give.
+        (
+            "(x: f64, on: bool) -> (y: [f64])",
+            arrays("            a = core.neg(x)\n            b = core.abs(a)\n            yield [x, b]\n"),
+            "b",
+            "",
+            "wire.cycle",
+        ),
+        (
+            "(x: f64) -> (y: [f64])",
+            "    y = for i in 0..3 {\n        a = core.neg(x)\n        b = core.abs(a)\n        last [x, b]\n    }\n".to_owned(),
+            "b",
+            "",
+            "wire.cycle",
+        ),
+        // The arm gives `a`, and not `b`.
+        (ONE, matched("y", "            a = core.neg(x)\n            b = array.sum([x, a])\n            yield a\n"), "b", "", "takes"),
+        // The node `k` would hide the input `k` from `s` (R-3), and the carry `e` hides the input `e` from `w`.
+        (
+            "(x: f64, on: bool, k: f64) -> (y: f64)",
+            "    y = match on {\n        true => {\n            k = core.neg(x)\n            yield x\n        }\n        false => {\n            s = array.sum([x, k])\n            yield s\n        }\n    }\n"
+                .to_owned(),
+            "k",
+            "y false",
+            "wire.out_of_scope",
+        ),
+        (
+            "(x: f64, e: f64) -> (y: f64, w: f64)",
+            "    w = array.sum([x, e])\n    y = loop carry e = 0.0 {\n        n = core.add(e, 1.0)\n        next e = n\n        until true\n    }\n".to_owned(),
+            "w",
+            "y ",
+            "wire.out_of_scope",
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (signature, lines, nodes, into, expected) in &rows {
+        let said = dragged(signature, lines, nodes, into);
+        if said != *expected {
+            wrong.push(format!("{lines}`{nodes}` into `{into}`: {said}, not {expected}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The values that an input reads otherwise than whole, each once: those of an array, of a range, and the one whose field a path or a line reads.
+#[test]
+fn an_input_lists_the_values_that_it_reads_in_parts() {
+    let drawing = drawing_of_lines(
+        "(x: f64, on: bool, step: Limits, n: i32) -> (y: [f64], z: f64)",
+        "    b = array.sum([x, step.low, x, step.low])\n    c = core.abs(step.low)\n    d = core.abs(x)\n    w = for i in 0..n {\n        last x\n    }\n    y = match on {\n        true => yield [x]\n        false => yield [x, b]\n    }\n    z = step.low\n",
+    );
+    let read = ["b.values", "c.x", "d.x", "w.i", "y", "output z"].map(|name| {
+        let port = drawing.ports.iter().find(|port| port.input && port.name == name).unwrap_or_else(|| panic!("no input {name}"));
+        port.in_parts.join(" ")
+    });
+    assert_eq!(read, ["x step", "step", "", "n", "x", "step"]);
 }
 
 /// `a` goes into the arm of `y`. 20,000 lines name `a`, `q` reads each of these names, and a chain of 20,000 names goes from `q` to `c`: `y` reads

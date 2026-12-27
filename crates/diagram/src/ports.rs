@@ -190,6 +190,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 opening: opening(terminal, settled_family),
                 enlarges: terminal.constant.as_ref().is_some_and(|constant| constant.form.enlarges()),
                 holds,
+                in_parts: in_parts(terminal, terminal.reads.first().map(|(_, read)| read.as_str())),
                 value,
                 group,
                 style: style(terminal.family, node.body),
@@ -252,6 +253,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 enlarges: false,
                 holds: Holds::Nothing,
                 value: bound.unwrap_or_default(),
+                in_parts: Vec::new(),
                 group,
                 style: style(terminal.family, node.body),
                 arm: String::new(),
@@ -303,6 +305,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 enlarges: false,
                 holds: Holds::Nothing,
                 value: String::new(),
+                in_parts: Vec::new(),
                 group: None,
                 style: style(graph::Family::ORDER, node.body),
                 arm: String::new(),
@@ -460,6 +463,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     },
                     enlarges: false,
                     holds,
+                    in_parts: in_parts(&terminal.terminal, wire.filter(|_| input).map(|wire| wire.name.as_str())),
                     value,
                     // A notch has the wire of the value that it shows, where that value starts; not a field (`s.low`), whose wire is of all `s`.
                     group: match terminal.shows {
@@ -618,6 +622,15 @@ fn held(terminal: &graph::Terminal) -> Holds {
         (Some(constant), _) => Holds::Constant(constant.text.clone()),
         (None, Some(default)) => Holds::Default(default.clone()),
         (None, None) => Holds::Missing,
+    }
+}
+
+/// [`Port::in_parts`] of the input `terminal`; `read`: the first path that a wire brings to it.
+fn in_parts(terminal: &graph::Terminal, read: Option<&str>) -> Vec<String> {
+    let values = &terminal.seldom().in_parts;
+    match read.filter(|read| values.is_empty() && read.contains('.')) {
+        Some(field) => vec![value_of(field).to_owned()],
+        None => values.clone(),
     }
 }
 

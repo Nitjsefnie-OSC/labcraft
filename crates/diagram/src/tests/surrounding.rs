@@ -27,3 +27,18 @@ fn a_structure_around_a_node_has_a_notch_for_a_second_name() {
     let found = ["", "    k = core.neg(x)\n"].map(|outer| around(outer, named));
     assert_eq!(found, [around("", alone); 2], "with no outer `k`, and with one");
 }
+
+/// A `for` around `b` alone, which nothing reads: the terminals of its edges are those of its clause and of the values that enter. Notation 10: the
+/// title takes 24 and the pads 16 above and 16 below, and each terminal takes a place of 24, with one place more beside a node. So the
+/// `for` is 56 + 24 × 3 = 128 high for one value, and 56 + 24 × 4 = 152 for two, the second one read by an array too.
+#[test]
+fn a_structure_around_a_node_has_a_notch_for_each_value_of_an_array() {
+    let high = |values: &str| {
+        let drawing =
+            drawing_of(&format!("labcraft 1\n\nuse array\n\nfn main(x: f64, k: f64) -> (y: f64) {{\n    b = array.sum([{values}])\n    y = k\n}}\n"));
+        let node = drawing.placed.iter().find(|placed| placed.name == "b").unwrap();
+        let head = Head::of_a_hole(StructureKind::For, &BTreeSet::new());
+        surrounding(&drawing, &head, 0, (node.x, node.y), (node.x + node.width, node.y + node.height)).unwrap().size().1
+    };
+    assert_eq!(["x, 2.0", "x, x", "x, k"].map(high), [128, 128, 152]);
+}

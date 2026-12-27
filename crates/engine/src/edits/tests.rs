@@ -4929,6 +4929,71 @@ fn a_node_does_not_go_where_it_would_hide_what_a_line_reads() {
     assert!(matches!(&verdict, labcraft_diagram::Reframing::Refused(refusal) if refusal.code == "wire.out_of_scope"), "the canvas: {verdict:?}");
 }
 
+/// The canvas judges `moved` over the loop `into`, or over the body of the function when `into` is empty, then `node.reframe` moves it with
+/// `through`. What comes back: each value that leaves loops, as `a: f64, [f64], 1`, with the types of the port that gives it and of the one that reads
+/// it, which choose the passages (notation 2.5), and how many loops it leaves; the text written; how many errors `check` finds.
+fn taken_out(program: &str, moved: &str, into: &str, through: Value) -> (Vec<String>, String, Value) {
+    let (mut session, memory) = session();
+    memory.put("/p/Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64 }\n");
+    memory.put("/p/h.lcf", program);
+    let drawing = drawn(&mut session, "h.lcf", program);
+    let node = |name: &str| drawing.placed.iter().position(|placed| placed.name == name).unwrap_or_else(|| panic!("no node {name}: {program}"));
+    let mut params = json!({ "file": "h.lcf", "nodes": [moved], "through": through });
+    let mut body = 0;
+    if !into.is_empty() {
+        params["inside"] = json!(into);
+        body = drawing.bodies.iter().position(|body| body.owner == Some(node(into))).unwrap();
+    }
+    let verdict = labcraft_diagram::reframing(&drawing, &[node(moved)], body);
+    let labcraft_diagram::Reframing::Takes { leaving } = verdict else { panic!("{program}`{moved}`: {verdict:?}") };
+    let ty = |port: usize| drawing.ports[port].ty.map(|ty| drawing.types[ty].clone()).unwrap_or_default();
+    let leaving = leaving.iter().map(|one| format!("{}: {}, {}, {}", one.value, ty(one.source), ty(one.reader), one.exits.len())).collect();
+    ok(&mut session, "node.reframe", params);
+    let checked = ok(&mut session, "library.check", json!({}));
+    (leaving, text(&memory, "/p/h.lcf"), checked["summary"]["errors"].clone())
+}
+
+/// Notation 2.5: "the value's type, a `last`". An array, a range and a field have a type of their own, which says nothing of the value read there, so
+/// the port of the value is named twice and a `last` keeps the type. The reader then reads the value as before, and `check` finds no error.
+#[test]
+fn a_value_read_in_an_array_a_range_or_by_a_field_leaves_a_loop_by_its_last_value() {
+    let into_y = |signature: &str, line: &str, reader: &str| {
+        format!("labcraft 1\n\nuse core\n\nfn h{signature} {{\n    {line}\n    y = for i in 0..3 {{\n        last x\n    }}\n{reader}}}\n")
+    };
+    let array = |values: &str| {
+        let reader = format!("    z = match on {{\n        true => yield [{values}]\n        false => yield [x, x]\n    }}\n");
+        into_y("(x: f64, on: bool) -> (y: f64, z: [f64])", "a = core.abs(x)", &reader)
+    };
+    let range = |bounds: &str| {
+        let reader = format!("    z = for i in {bounds} {{\n        last x\n    }}\n");
+        into_y("(k: i32, x: f64) -> (y: f64, z: f64)", "n = core.abs(k)", &reader)
+    };
+    let field = into_y("(on: bool, step: Limits, x: f64) -> (y: f64, z: f64)", "s = core.select(on, step, step)", "    z = core.abs(s.low)\n");
+    let mut wrong = Vec::new();
+    for (program, moved, ty, call) in [
+        (array("x, a"), "a", "f64", "core.abs(x)"),
+        (array("a, x"), "a", "f64", "core.abs(x)"),
+        (range("0..n"), "n", "i32", "core.abs(k)"),
+        (range("n..9"), "n", "i32", "core.abs(k)"),
+        (range("k..n"), "n", "i32", "core.abs(k)"),
+        (field, "s", "Limits", "core.select(on, step, step)"),
+    ] {
+        let (leaving, after, errors) = taken_out(&program, moved, "y", json!({ moved: "last" }));
+        let expected = format!("    y, {moved} = for i in 0..3 {{\n        {moved}2 = {call}\n        last x\n        last {moved}2\n    }}\n");
+        if leaving != [format!("{moved}: {ty}, {ty}, 1")] || !after.contains(&expected) || errors != 0 {
+            wrong.push(format!("{program}{leaving:?}, {errors} errors\n{after}"));
+        }
+    }
+    // The node that goes out reads the value second in its array.
+    let out = "labcraft 1\n\nuse array\nuse core\n\nfn h(x: f64) -> (y: f64) {\n    y = for i in 0..3 {\n        a = core.abs(x)\n        b = array.sum([x, a])\n        last a\n    }\n}\n";
+    let (leaving, after, errors) = taken_out(out, "b", "", json!({ "a": "last" }));
+    let expected = "    y, a = for i in 0..3 {\n        a2 = core.abs(x)\n        last a2\n        last a2\n    }\n    b = array.sum([x, a])\n";
+    if leaving != ["a: f64, f64, 1"] || !after.contains(expected) || errors != 0 {
+        wrong.push(format!("{out}{leaving:?}, {errors} errors\n{after}"));
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The `Step` of `examples/Step.lct`: its fields are worked out by hand from it, in the order of their declaration.
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";

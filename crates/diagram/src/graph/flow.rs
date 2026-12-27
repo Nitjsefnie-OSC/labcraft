@@ -229,6 +229,7 @@ impl<'a> Builder<'a> {
                                         range_ends.push((inputs.len(), read));
                                     }
                                     terminal.reads.extend(ends);
+                                    terminal.set_in_parts(super::values_of(&terminal.reads));
                                     format!("{}..{}", text(&clause.source), text(end))
                                 }
                                 None => text(&clause.source),
@@ -408,11 +409,12 @@ impl<'a> Builder<'a> {
                 for (index, target) in shown_targets(value, targets).iter().enumerate() {
                     let mut terminal = self.output_of(targets, index, &self.target_text(target));
                     terminal.ignored = false;
-                    if let Some(operand) = arm_of.yields.values.get(index)
-                        && super::is_constant(operand, self.resolved())
-                    {
-                        terminal.constant = Some(Box::new(self.constant(operand)));
-                        terminal.set_literal(self.literal(operand));
+                    if let Some(operand) = arm_of.yields.values.get(index) {
+                        terminal.set_in_parts(self.values_in(operand));
+                        if super::is_constant(operand, self.resolved()) {
+                            terminal.constant = Some(Box::new(self.constant(operand)));
+                            terminal.set_literal(self.literal(operand));
+                        }
                     }
                     frame.right.push(FrameTerminal::new(terminal, Edge::Yield));
                 }
@@ -426,6 +428,7 @@ impl<'a> Builder<'a> {
     /// beside its name, a hole in the pill `?` (notation 2.5).
     fn filled_by(&self, name: String, operand: &Operand, edge: Edge) -> FrameTerminal {
         let mut terminal = self.frame_terminal(name, self.resolved().ty(operand.id()), edge);
+        terminal.terminal.set_in_parts(self.values_in(operand));
         if super::is_constant(operand, self.resolved()) {
             terminal.terminal.constant = Some(Box::new(self.constant(operand)));
             terminal.terminal.set_literal(self.literal(operand));
