@@ -252,8 +252,8 @@ pub(crate) struct InsideEnds {
 
 impl InsideEnds {
     /// `wires`: [`Bindings::wires`]. Several values of one name can reach the ends of one structure, and an entry has one of them. For a name that
-    /// an end reads, that is the last value read there that `goes_first` takes, else the first one read. For another name of a wire, it is the first
-    /// value of the function that `goes_first` takes, else the first one.
+    /// an end reads, that is the last value read there that `goes_first` takes, else the first one read. For another name, it is the
+    /// first of the values of that name on a wire that ends there that `goes_first` takes, else the first of them.
     pub fn of(function: &Function, bindings: &Bindings, wires: &HashMap<usize, usize>, goes_first: impl Fn(usize) -> bool) -> InsideEnds {
         let mut found: HashMap<AtStructure, Option<InsideEnd>> = HashMap::new();
         let mut ends: HashMap<(Id, Option<Name>), HashMap<usize, usize>> = HashMap::new();

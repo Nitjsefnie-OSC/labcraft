@@ -1237,20 +1237,21 @@ both files.
 - **Places.** In the caller, the entries of `layout` of the nodes and of the wires between them leave, and the call
   gets a `node … at` entry at the top-left corner of the box of the nodes as drawn, so that it stands where they were;
   the route of a wire that crossed the edge of the selection goes, and the automatic routing draws it. The route to an
-  output of the function stays while a value outside the selection still gives its wire the name in the entry, as `w = z`
-  does for `wire w -> z` when the node `z` is selected. In the new function, each node gets an entry,
-  the nodes keeping their places relative to one another, the top-left corner of
-  their box where the automatic placement of that function puts the top-left corner of its nodes, and the wires
-  between them keep their `via` points, as for `fragment.paste`. Inside a structure of the nodes, so does the wire of a
-  value from outside, which an input gives there: its points stay as written, in the frame of the arm or of the loop
-  (spec 11), and its entry starts at the name that the value has in the new function, `err` in the error chain. The
-  entry of a value from outside goes when it names no wire there, or several: by a second name that the caller alone
-  gives the value, for example. The same holds for an entry to one of several nodes of one name. Of two entries of one
-  wire, one goes, unless only one of them numbers the input. An entry whose name is now that of an output too goes when
-  it can mean the wire to that output or another, as `wire k -> k` for `k = for k in xs { … }`. Any entry to a node goes
-  when no wire of its name reaches that node. Where many nodes are inside one another, many bodies bind one name, or one
-  wire has many names, the command reads only so much (architecture 12.7). Past that, the route to one of several nodes
-  of one name can be lost, and the other entries that the new function takes are not judged.
+  output of the function stays while a value outside the selection still gives its wire the name in the entry, as
+  `w = z` does for `wire w -> z` when the node `z` is selected, unless the body of the function reads that name from a
+  selected line. In the new function, each node gets an entry, the nodes keeping their places relative to one another,
+  the top-left corner of their box where the automatic placement of that function puts the top-left corner of its
+  nodes, and the wires between them keep their `via` points, as for `fragment.paste`. Inside a structure of the nodes,
+  so does the wire of a value from outside, which an input gives there: its points stay as written, in the frame of
+  the arm or of the loop (spec 11), and its entry starts at the name that the value has in the new function, `err` in
+  the error chain. The entry of a value from outside goes when it names no wire there, or several: by a second name
+  that the caller alone gives the value, for example. The same holds for an entry to one of several nodes of one name.
+  Of two entries of one wire, one goes, unless only one of them numbers the input. An entry whose name is now that of
+  an output too goes when it can mean the wire to that output or another, as `wire k -> k` for
+  `k = for k in xs { … }`. Any entry to a node goes when no wire of its name reaches that node. Where many nodes are
+  inside one another, many bodies bind one name, or one wire has many names, the command reads only so much
+  (architecture 12.7). Past that, the route to one of several nodes of one name can be lost, and the other entries
+  that the new function takes are not judged.
 - **What stays.** The `use` lines of the caller stay, as after `node.delete`. The callers of the caller do not
   change: its signature does not.
 - `names.function` gives the name of the new function, `names.file` its file, and `names.node` the call, as a command
