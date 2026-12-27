@@ -16,7 +16,7 @@ use crate::bindings::{Bindings, Designated, EntryInput, Namesakes, OutputWires, 
 use crate::delete::{inside, sources};
 use crate::fragment::{Index, entry_index, index, loop_only, named_by, once};
 use crate::frame::{Within, target};
-use crate::keep::MOST_NAMED;
+use crate::keep::{MOST_NAMED, copies};
 use crate::layout::{Labelled, designate, designation, drawn_at, fix, fixed_at, on_grid, shown};
 use crate::model::Edit;
 use crate::names::{fresh, rename_after, rename_sources, rename_target, taken, taken_for_a_value};
@@ -349,14 +349,14 @@ pub(crate) fn reframe(
         for (item, entry) in &mut kept {
             let name = entry.node.and_then(|node| *names.entry(node).or_insert_with(|| line(&node).and_then(scope::line_name)));
             entry.rename(&mut item.kind, name, &levels_of);
-            if let LayoutKind::Wire { from, to, .. } = &item.kind
+            if let LayoutKind::Wire { from, to, via } = &item.kind
                 && entry.designates
                 && structures.contains(&(to.node.is_label, to.node.name))
                 && let Some(node) = entry.node.and_then(|node| places.get(&node))
             {
                 let start = entry.start.and_then(|start| now.get(start)).map(|value| value.seen_in.as_slice());
-                let inputs = entry.inputs_now(&levels_of);
-                asked.push(Asked { id: item.id, ends: (*from, *to), start, node, unnamed: entry.unnamed, inputs });
+                let (points, inputs) = (via.len(), entry.inputs_now(&levels_of));
+                asked.push(Asked { id: item.id, ends: (*from, *to), points, start, node, unnamed: entry.unnamed, inputs });
             }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
@@ -925,6 +925,8 @@ struct Asked<'p> {
     id: Id,
     /// The start and the end that the entry writes now.
     ends: (TerminalRef, TerminalRef),
+    /// How many points its route has.
+    points: usize,
     /// The body that binds the value where the wire starts ([`Entry::start`]). None for an entry that starts at a label.
     start: Option<&'p [Step]>,
     /// Where the node of its wire is now.
@@ -943,7 +945,8 @@ struct Asked<'p> {
 ///   value, by any of its names, takes an entry without an input from the wire that enters.
 /// - An entry stops naming its wire when its value enters or leaves a structure that has the name of the node, or when a structure takes that
 ///   name. An entry without an input then takes the one that its wire had before the move, if with it the entry matches one wire, from that value
-///   to that node. One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
+///   to that node. One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is,
+///   and so does one whose copies would pass the bound on the points ([`copies`]).
 /// - The edge of a structure is one input with each name of its value. An entry to that edge that no longer tells its wire takes the first name
 ///   that does, also when it wrote another one.
 /// - An entry that no input helps goes (commands.md 9.1). Either no entry can name its wire, or the wire is gone: the last node that reads a
@@ -982,7 +985,7 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<()
             fits.truncate(1);
         }
         let left_to_keep = fits.is_empty() && count > 1 && joins;
-        if left_to_keep || fits.len() > MOST_NAMED || found.contains(&None) {
+        if left_to_keep || fits.len() > MOST_NAMED || found.contains(&None) || !copies(&mut edit.points_copied, entry.points, fits.len()) {
             continue;
         }
         named.insert(entry.id, fits.into_iter().map(|input| Some(input.text(&edit.names))).collect());
