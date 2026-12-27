@@ -10,7 +10,7 @@ use labcraft_check::{Content, LibrarySource, Origin, SourceFile, check};
 use labcraft_types::{Bound, Diagnostic, Interner, Limits, Severity, WireName};
 
 use super::{FILE, Nothing, Table, text};
-use crate::{Callable, EditError, Edited, FieldList, FieldShape, Files, Judge, Kind, Lookup, Named, Op, apply, selectable};
+use crate::{Callable, EditError, Edited, FieldList, FieldShape, Files, Input, Judge, Kind, Lookup, Named, Op, apply, selectable};
 
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
@@ -68,6 +68,13 @@ impl Judge for Stepped {
             "make" => {
                 Lookup::Found(Callable { kind: Kind::Function, library: None, inputs: Vec::new(), outputs: vec!["result".to_owned()], generics: 0 })
             }
+            "tally" => Lookup::Found(Callable {
+                kind: Kind::Function,
+                library: None,
+                inputs: vec![Input { name: "source".to_owned(), required: false, variadic: true, named_only: false, element: false, literal: None }],
+                outputs: vec!["n".to_owned()],
+                generics: 0,
+            }),
             _ => Table.callable(file, call),
         }
     }
@@ -339,10 +346,13 @@ fn a_field_to_an_output_of_the_function_is_refused() {
     refused(to_output, &connect("step.high", "output top", false), "params.invalid");
 }
 
-/// The judge of the ranges below: `s` and `t` are each an `Ends`.
+/// The judge of the ranges below: `s` and `t` are each an `Ends`, and the variadic parameter of `tally` is named `source`.
 fn of_ends() -> Stepped {
     Stepped {
-        types: vec![("Ends.lct".to_owned(), "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n".to_owned())],
+        types: vec![
+            ("Ends.lct".to_owned(), "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n".to_owned()),
+            ("tally.lcf".to_owned(), "labcraft 1\n\nfn tally(source: i32...) -> (n: i32) {\n    n = 0\n}\n".to_owned()),
+        ],
         fields: |name| matches!(name, "s" | "t").then(|| listed(&[("n", "i32"), ("k", "i32")], true)),
     }
 }
@@ -351,6 +361,30 @@ fn of_ends() -> Stepped {
 fn ranged(lines: &str, bounds: &str, routes: &str) -> String {
     let layout = if routes.is_empty() { String::new() } else { format!("\nlayout {{\n{routes}}}\n") };
     format!("fn f(s: Ends, t: Ends, x: i32) -> (y: [i32]) {{\n{lines}    y = for i in {bounds} {{\n        collect i\n    }}\n}}\n{layout}")
+}
+
+/// [`ranged`] with no line nor entry, the variable of the loop named `source`.
+fn ranged_by_source(bounds: &str) -> String {
+    ranged("", bounds, "").replace("for i in", "for source in").replace("collect i\n", "collect source\n")
+}
+
+/// [`ranged`] with no entry, in a file that uses `core`.
+fn ranged_with_core(lines: &str, bounds: &str) -> String {
+    format!("use core\n\n{}", ranged(lines, bounds, ""))
+}
+
+/// `node.add` of `core.abs` into `wire`.
+fn abs_into(wire: &str) -> Op {
+    Op::NodeAdd { file: FILE.to_owned(), call: "core.abs".to_owned(), at: None, name: None, into: Some(wire.to_owned()), within: Default::default() }
+}
+
+fn cut(wire: &str) -> Op {
+    Op::WireDisconnect { file: FILE.to_owned(), wire: wire.to_owned(), arm: None, at: None }
+}
+
+/// `input.set_constant` of 7 in the place of what `to` holds.
+fn seven(to: &str) -> Op {
+    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), arm: None, value: "7".to_owned(), replace: true, accept_mismatch: false }
 }
 
 /// A `for` with a range `i`, an array walked `v` and a carry `c`.
@@ -432,8 +466,108 @@ fn a_place_that_is_no_bound_is_refused() {
     check_ranges(rows.map(|(to, code)| (clauses(), connect("s.n", to, true), Err(code))).to_vec());
 }
 
-/// Commands.md 6.7, 9.2: the end of a range takes a constant and loses it as an input does. It is no value to add or to remove, and a wire is
-/// named as its entry of `layout`, `x -> y.i`, whichever bound it reaches: `x -> y.i.1` names none, never that of the start.
+/// Commands.md 9.2: no wire is named by the place of a bound that another value gives, nor by a place on an array walked or on a carry.
+#[test]
+fn a_place_that_a_value_does_not_give_names_no_wire() {
+    let plain = |bounds: &str| ranged("", bounds, "");
+    check_ranges(vec![
+        (plain("x..2"), cut("x -> y.i.1"), Err("edit.unknown")),
+        (plain("2..x"), cut("x -> y.i.0"), Err("edit.unknown")),
+        (plain("2..x"), cut("t -> y.i.1"), Err("edit.unknown")),
+        (plain("2..x"), cut("x -> y.i.2"), Err("edit.unknown")),
+        (plain("x..2"), abs_into("x -> y.i.1"), Err("edit.unknown")),
+        (clauses(), cut("xs -> z.v.0"), Err("edit.unknown")),
+        (clauses(), cut("xs -> z.v.1"), Err("edit.unknown")),
+    ]);
+}
+
+/// Commands.md 9.2 and spec 14.1: a name starts with a letter, so a number after `source.` is a place, that of a bound of the range that the
+/// variable `source` walks, or of a value of the variadic parameter `source`.
+#[test]
+fn a_number_after_source_is_a_place() {
+    let tallied = |args: &str| format!("fn f(a: i32, b: i32) -> (n: i32) {{\n    n = tally({args})\n}}\n");
+    check_ranges(vec![
+        (ranged_by_source("0..s.n"), connect("s.k", "y.source.1", true), Ok(ranged_by_source("0..s.k"))),
+        (ranged_by_source("s.n..9"), connect("s.k", "y.source.0", true), Ok(ranged_by_source("s.k..9"))),
+        (ranged_by_source("2..x"), seven("y.source.1"), Ok(ranged_by_source("2..7"))),
+        (ranged_by_source("x..9"), seven("y.source.0"), Ok(ranged_by_source("7..9"))),
+        (tallied("a, b"), connect("b", "n.source.0", true), Ok(tallied("b, b"))),
+        (tallied("a, b"), connect("a", "n.source.2", false), Ok(tallied("a, b, a"))),
+        (tallied("a, b"), seven("n.source.1"), Ok(tallied("a, 7"))),
+    ]);
+}
+
+/// Commands.md 9.2: `y.source.quit` is the notifier that an arm of the `events` `y` names, which no wire changes, and `y.source` is the start of
+/// the range that `source` walks.
+#[test]
+fn a_name_after_source_is_a_notifier() {
+    let waiting = "fn f(quit: notifier<f64>, other: notifier<f64>) -> (y: f64) {\n    y = events {\n        quit(got) => yield got\n    }\n}\n";
+    check_ranges(vec![
+        (waiting.to_owned(), connect("other", "y.source.quit", true), Err("params.invalid")),
+        (waiting.to_owned(), cut("quit -> y.source.quit"), Err("params.invalid")),
+        (ranged_by_source("s.n..9"), connect("s.k", "y.source", true), Ok(ranged_by_source("s.k..9"))),
+    ]);
+}
+
+/// Commands.md 6.7 and 9.2: the node goes into the wire named, so its output takes the place of the value of that wire, here the end of the range.
+/// The start stays as it is written, a value or a constant.
+#[test]
+fn a_node_goes_into_the_wire_of_the_end_of_a_range() {
+    let lines = "    a = s.n\n    b = s.k\n";
+    let abs = "    abs = core.abs(x)\n";
+    check_ranges(vec![
+        (ranged("", "0..x", ""), abs_into("x -> y.i"), Ok(ranged_with_core(abs, "0..abs"))),
+        (ranged(lines, "a..b", ""), abs_into("b -> y.i"), Ok(ranged_with_core(&format!("{lines}    abs = core.abs(b)\n"), "a..abs"))),
+        (ranged("", "0..x", ""), abs_into("x -> y.i.1"), Ok(ranged_with_core(abs, "0..abs"))),
+        (ranged("", "x..x", ""), abs_into("x -> y.i.1"), Ok(ranged_with_core(abs, "x..abs"))),
+        (ranged("", "x..x", ""), abs_into("x -> y.i.0"), Ok(ranged_with_core(abs, "abs..x"))),
+        (
+            ranged_by_source("0..x"),
+            abs_into("x -> y.source"),
+            Ok(ranged_by_source("0..abs").replace("fn f", "use core\n\nfn f").replace("    y = for", &format!("{abs}    y = for"))),
+        ),
+    ]);
+}
+
+/// The wire of the start, which `y.i` names for `wire.connect` too: the end stays as it is written.
+#[test]
+fn a_node_goes_into_the_wire_of_the_start_of_a_range() {
+    let after = "    a = s.n\n    abs = core.abs(a)\n    b = s.k\n";
+    check_ranges(vec![
+        (ranged("", "x..9", ""), abs_into("x -> y.i"), Ok(ranged_with_core("    abs = core.abs(x)\n", "abs..9"))),
+        (ranged("    a = s.n\n    b = s.k\n", "a..b", ""), abs_into("a -> y.i"), Ok(ranged_with_core(after, "abs..b"))),
+    ]);
+}
+
+/// Commands.md 9.2: `expected` lists what an ambiguous name can mean, for a reader to choose from. One value that gives both bounds of a range is
+/// two wires, each with its own name, by which `wire.disconnect` takes out that wire alone. The entry of `layout` that names the wire taken out
+/// goes with it (6.7).
+#[test]
+fn the_wires_of_one_value_to_both_bounds_of_a_range_are_not_listed_by_one_name() {
+    let mut wrong = Vec::new();
+    for (value, bounds, without) in [("s", "s.n..s.k", ["?..s.k", "s.n..?"]), ("x", "x..x", ["?..x", "x..?"])] {
+        let names = [format!("{value} -> y.i.0"), format!("{value} -> y.i.1")];
+        for wire in [format!("{value} -> y.i"), format!("{value} -> y")] {
+            let found = run_with(&of_ends(), &ranged("", bounds, ""), &cut(&wire)).map_err(|error| (error.code, error.expected));
+            if found.as_ref().err() != Some(&("edit.ambiguous", names.to_vec())) {
+                wrong.push(format!("`{wire}` of `{bounds}`: {found:?}"));
+            }
+        }
+        let entry = format!("    wire {value} -> y.i via (40, 80)\n");
+        for (name, left) in names.iter().zip(without) {
+            for routes in ["", entry.as_str()] {
+                let found = run_with(&of_ends(), &ranged("", bounds, routes), &cut(name)).map(|edited| edited.texts.get(FILE).cloned());
+                if found.as_ref().ok() != Some(&Some(text(&ranged("", left, "")))) {
+                    wrong.push(format!("`{name}` of `{bounds}`, entries {routes:?}: {found:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Commands.md 6.7, 9.2: the end of a range takes a constant and loses it as an input does. It is no value to add or to remove. Its wire is named
+/// as its entry of `layout`, `x -> y.i`, or by the place of the end, `x -> y.i.1`.
 #[test]
 fn the_end_of_a_range_in_the_other_commands() {
     let plain = |bounds: &str| ranged("", bounds, "");
@@ -447,7 +581,6 @@ fn the_end_of_a_range_in_the_other_commands() {
         accept_mismatch: false,
     };
     let of = "    wire x -> y.i via (40, 80)\n";
-    let cut = |wire: &str| Op::WireDisconnect { file: FILE.to_owned(), wire: wire.to_owned(), arm: None, at: None };
     check_ranges(vec![
         (ranged("", "s.n..x", of), set(true), Ok(plain("s.n..7"))),
         (plain("s.n..x"), set(false), Err("wire.occupied")),
@@ -462,15 +595,12 @@ fn the_end_of_a_range_in_the_other_commands() {
         (clauses(), Op::InputAddValue { file: file.clone(), to: "z.w".to_owned(), count: 1 }, Err("edit.unknown")),
         (plain("2..x"), Op::InputRemoveValue { file, to: end }, Err("params.invalid")),
         (plain("2..x"), cut("x -> y.i"), Ok(plain("2..?"))),
-        (plain("2..x"), cut("x -> y.i.1"), Err("edit.unknown")),
-        (plain("x..2"), cut("x -> y.i.1"), Err("edit.unknown")),
+        (plain("2..x"), cut("x -> y.i.1"), Ok(plain("2..?"))),
+        (ranged("", "2..x", of), cut("x -> y.i.01"), Ok(plain("2..?"))),
+        (plain("x..2"), cut("x -> y.i.0"), Ok(plain("?..2"))),
+        (ranged_by_source("2..x"), cut("x -> y.source.1"), Ok(ranged_by_source("2..?"))),
     ]);
-    // The refusal gives the name of the wire where one name is enough: `s` that gives both bounds, or `t` that gives none, has no such name.
-    for (bounds, wire, named) in [("2..x", "x -> y.i.1", true), ("s.n..s.k", "s -> y.i.1", false), ("2..x", "t -> y.i.1", false)] {
-        let error = run_with(&of_ends(), &plain(bounds), &cut(wire)).expect_err("no wire has that name");
-        assert_eq!((error.code, error.message.contains(" -> y.i`")), ("edit.unknown", named), "{error:?}");
-    }
-    // Nor does `view.select` take it.
+    // `view.select` names the wire as the drawing does, by the range alone.
     let source = text(&plain("2..x"));
     let mut files = Files::new();
     files.insert(FILE, &source);
