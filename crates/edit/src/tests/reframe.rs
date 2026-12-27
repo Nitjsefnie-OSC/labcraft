@@ -1163,11 +1163,12 @@ fn a_node_moved_where_it_hides_a_value_from_an_argument_or_an_order_wire_is_refu
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Commands.md 6.7: "a move that would make a structure read its own output" is `wire.cycle`. The name in an `after:` is an input of its line,
-/// and of each structure that holds the line (spec 5.2): in an arm of the `match` that gives `on`, or deeper in that arm, the node `n` would
-/// make that `match` wait for itself.
+/// Commands.md 6.7: "a move that would make a structure read its own output" is `wire.cycle`. The name in an `after:`, a value or a label, is
+/// an input of its line, and of each structure that holds the line (spec 5.2): in an arm of the `match` that gives `on`, or deeper in that arm,
+/// the node `n` would make that `match` wait for itself. That cycle is refused before the order wire from `n` to `s`, which would leave the arm
+/// (R-17).
 #[test]
-fn a_node_that_waits_for_an_output_of_a_structure_does_not_move_into_that_structure() {
+fn a_node_that_waits_for_a_structure_does_not_move_into_that_structure() {
     let mut wrong = Vec::new();
     for (inside, arm) in [
         ("y", "true => yield (x, ok)"),
@@ -1176,12 +1177,14 @@ fn a_node_that_waits_for_an_output_of_a_structure_does_not_move_into_that_struct
             "true => {\n            t = match ok {\n                true => yield x\n                false => yield w\n            }\n            yield (t, ok)\n        }",
         ),
     ] {
-        let before = format!(
-            "use core\n\nfn h(x: f64, w: f64, ok: bool) -> (y: f64) {{\n    y, on = match ok {{\n        {arm}\n        false => yield (w, ok)\n    }}\n    n = core.abs(x, after: on)\n}}\n"
-        );
-        match run(&text(&before), reframe(&["n"], Some(inside), Some("true"))) {
-            Err(error) if error.code == "wire.cycle" => {}
-            other => wrong.push(format!("{inside}: {other:?}")),
+        for (label, waited) in [("", "on"), ("#m: ", "#m")] {
+            let before = format!(
+                "use core\n\nfn h(x: f64, w: f64, ok: bool) -> (y: f64) {{\n    {label}y, on = match ok {{\n        {arm}\n        false => yield (w, ok)\n    }}\n    n = core.abs(x, after: {waited})\n    s = core.abs(w, after: n)\n}}\n"
+            );
+            match run(&text(&before), reframe(&["n"], Some(inside), Some("true"))) {
+                Err(error) if error.code == "wire.cycle" => {}
+                other => wrong.push(format!("{inside}, after: {waited}: {other:?}")),
+            }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

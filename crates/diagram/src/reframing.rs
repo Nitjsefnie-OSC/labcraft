@@ -135,7 +135,7 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     // The line has no port, so `Leaving` cannot name the line as a reader: the loops that the value leaves are left to the command.
     let mut edges: Vec<(usize, usize, bool)> =
         lines.iter().filter_map(|line| edge(spot_of_source(line.source, line.value)?, spot_of_line(line.body, line.name))).collect();
-    // `node.reframe` judges the order wires last, after the cycles.
+    // As in `node.reframe`, an order wire that would cross an edge is refused last, after the cycles.
     let mut order_refused = None;
     for read in &reads {
         let Some(reader) = drawing.ports.get(read.reader) else { continue };
@@ -148,11 +148,13 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
             Source::Node(_) => None,
         };
         if crossing && read.order {
-            // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter, not
-            // around it.
-            let seen = chain(drawing, target.body).contains(&source.body)
-                && source.node.is_none_or(|node| lifted(drawing, &at, target, source.body) != Some(node));
-            if !seen && order_refused.is_none() {
+            if let Some(node) = source.node
+                && lifted(drawing, &at, target, source.body) == Some(node)
+            {
+                // In the structure that it waits for, a node makes that structure wait for itself (spec 5.2).
+                edges.push((node, node, true));
+            } else if !chain(drawing, target.body).contains(&source.body) && order_refused.is_none() {
+                // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter.
                 order_refused = Some(refused(
                     "wire.out_of_scope",
                     "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)".to_owned(),

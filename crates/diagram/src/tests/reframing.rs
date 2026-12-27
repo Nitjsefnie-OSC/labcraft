@@ -175,6 +175,38 @@ fn what_waits_for_a_node_keeps_it_out_of_an_arm_with_no_name_of_its_own() {
     }
 }
 
+/// The node `n` waits for the `match`, by the value `on` that the `match` gives or by its label `#m`: in an arm of the `match`, or deeper, `n`
+/// would make the `match` wait for itself (spec 5.2). That cycle is refused before the order wire from `n` to `s`, which would leave the arm
+/// (R-17).
+#[test]
+fn a_node_that_waits_for_a_structure_does_not_go_into_that_structure() {
+    let main = "labcraft 1
+
+use core
+
+fn main(x: f64, w: f64, ok: bool) -> (y: f64) {
+    #m: y, on = match ok {
+        true => {
+            t = match ok {
+                true => yield x
+                false => yield w
+            }
+            yield (t, ok)
+        }
+        false => yield (w, ok)
+    }
+    n = core.abs(x, after: on)
+    s = core.abs(w, after: n)
+}
+";
+    for main in [main.to_owned(), main.replace("after: on", "after: #m")] {
+        for structure in ["y", "t"] {
+            let (_, verdict) = judged(&main, &["n"], |drawing| body_of(drawing, structure, "true"));
+            assert_eq!(code(&verdict), "wire.cycle", "into {structure}\n{main}\n{verdict:?}");
+        }
+    }
+}
+
 /// Case C: `p`, bound to the output `p` of the function, leaves the `for` it goes into: one loop, read by that output.
 #[test]
 fn a_value_that_would_leave_a_loop_is_named_with_its_loops() {

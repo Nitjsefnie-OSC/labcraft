@@ -1,0 +1,14 @@
+labcraft 1
+
+use core
+
+/// Two nodes that wait for a `match`, by the value that it gives and by its label: in one of its arms, each would make the
+/// `match` wait for itself (#1067).
+fn waits_for_a_match(x: f64, on: bool) -> (y: f64, z: f64) {
+    #m: b = match on {
+        true => yield x
+        false => yield 1.0
+    }
+    y = core.neg(x, after: b)
+    z = core.abs(x, after: #m)
+}

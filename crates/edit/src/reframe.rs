@@ -321,16 +321,16 @@ pub(crate) fn reframe(
     // A structure around the frames, which a value of the frames leaves too, that would now read what it gives.
     around.sort_unstable();
     around.dedup();
-    if around.iter().filter_map(|holder| places.get(holder)).any(|loc| depends_on_itself(&function, loc)) {
-        return Err(EditError::new("wire.cycle", "the move would make a structure read what it gives").of("inside"));
+    // A node that waits for the label of a structure around it makes that structure wait for itself.
+    let order_wires: Vec<(&Loc, &Loc)> =
+        waits.iter().filter_map(|(waiter, waited)| places.get(waiter).zip(places.get(waited))).filter(|(waiter, waited)| waiter != waited).collect();
+    if around.iter().filter_map(|holder| places.get(holder)).any(|loc| depends_on_itself(&function, loc))
+        || order_wires.iter().any(|(waiter, waited)| inside(waiter, waited))
+    {
+        return Err(EditError::new("wire.cycle", "the move would make a structure read what it gives, or wait for itself").of("inside"));
     }
     // An order wire does not leave a structure (R-17).
-    let mut order_wires = waits.iter().filter_map(|(waiter, waited)| places.get(waiter).zip(places.get(waited)));
-    if order_crosses
-        || order_wires.any(|(waiter, waited)| {
-            !waiter.body.starts_with(&waited.body) || waiter.body.get(waited.body.len()).is_some_and(|step| step.stmt == waited.index)
-        })
-    {
+    if order_crosses || order_wires.iter().any(|(waiter, waited)| !waiter.body.starts_with(&waited.body)) {
         return Err(EditError::new("wire.out_of_scope", "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)")
             .of("inside"));
     }
