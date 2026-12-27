@@ -260,6 +260,9 @@ fn labels_read(statement: &Statement) -> Vec<(Name, NodeInput)> {
     found
 }
 
+/// The name of a value and that of an output, with the place of an element of the array that gives that output, when an entry numbers one.
+type ToOutput = (Name, Name, Option<u32>);
+
 /// Which `wire` entries end at an output of the function that has the name of a node too. The wires of the outputs are found once, for
 /// the first entry that needs them, and what a node reads once, for the first entry that asks about that node. What is found for a pair of
 /// names, or for a name and a node, is kept, so that many entries stay near linear. [`Namesakes`] walks its nodes apart.
@@ -273,8 +276,10 @@ pub(crate) struct OutputWires<'e> {
     found: OnceCell<Found>,
     /// [`OutputWires::wires_with_terminal`].
     wires_with_terminal: OnceCell<HashMap<Name, HashSet<usize>>>,
-    /// Whether a value, by its name, is on the wire of an output.
-    on_the_wire: RefCell<HashMap<(Name, Name), bool>>,
+    /// What an element of the array of an output takes, by its place, found for the first entry that numbers it.
+    elements: RefCell<HashMap<(Name, u32), Sources>>,
+    /// Whether a value, by its name, is on the wire of an output, or on that of an element of its array.
+    on_the_wire: RefCell<HashMap<ToOutput, bool>>,
     nodes: RefCell<HashMap<Loc, NodeReads<'e>>>,
     /// By the text of its call; none for a callee that the check does not resolve. The judge is asked once for each.
     callees: RefCell<HashMap<String, Option<Rc<Callee>>>>,
@@ -339,12 +344,26 @@ struct Found {
 struct Given {
     /// The line that gives it.
     line: Loc,
-    wires: HashSet<usize>,
-    /// The names by which its line takes them, one that nothing binds there included, in a file under repair: those that the line
-    /// reads, or that of the output when a node gives it.
-    names: HashSet<Name>,
+    /// What that line reads, or the output itself when a node gives it.
+    sources: Sources,
     /// Whether its line is an array, whose elements an entry can number.
     array: bool,
+}
+
+/// The wires that an operand reads, and the names by which it reads them, one that nothing binds there included, in a file under repair.
+#[derive(Default)]
+struct Sources {
+    wires: HashSet<usize>,
+    names: HashSet<Name>,
+}
+
+impl Sources {
+    fn of(operand: &Operand, seen_in: &[Step], bindings: &Bindings, wires: &HashMap<usize, usize>) -> Sources {
+        let mut read = Vec::new();
+        read_names(operand, false, &mut read);
+        let values = read.iter().filter_map(|name| bindings.read(*name, seen_in));
+        Sources { wires: values.filter_map(|value| wires.get(&value).copied()).collect(), names: read.into_iter().collect() }
+    }
 }
 
 /// What a node reads of the wires that end at it.
@@ -407,6 +426,7 @@ impl<'e> OutputWires<'e> {
             with_terminal,
             found: OnceCell::new(),
             wires_with_terminal: OnceCell::new(),
+            elements: RefCell::default(),
             on_the_wire: RefCell::default(),
             nodes: RefCell::default(),
             callees: RefCell::default(),
@@ -471,25 +491,38 @@ impl<'e> OutputWires<'e> {
     /// [`OutputWires::takes`] where it is the same for every line of the name of `to`; none where it depends on what the line reads.
     pub fn takes_by_name(&self, from: &TerminalRef, to: &TerminalRef) -> Option<bool> {
         let (value, output) = (from.node.name, to.node.name);
-        let numbered = match to.terminal {
-            None => false,
-            Some(Terminal::Place(_)) => true,
+        let place = match to.terminal {
+            None => None,
+            Some(Terminal::Place(place)) => Some(place),
             Some(Terminal::Name(_) | Terminal::Value { .. }) => return Some(false),
         };
         if from.node.is_label || to.node.is_label || !self.outputs.contains(&output) {
             return Some(false);
         }
         let found = self.found();
-        let Some(given) = found.given.get(&output) else { return Some(!numbered && value == output) };
-        if numbered && !given.array {
-            return Some(false);
-        }
-        if given.names.contains(&value) {
+        let Some(given) = found.given.get(&output) else { return Some(place.is_none() && value == output) };
+        let mut elements = self.elements.borrow_mut();
+        let sources: &Sources = match place {
+            None => &given.sources,
+            Some(place) => elements.entry((output, place)).or_insert_with(|| self.element(found, &given.line, place)),
+        };
+        if sources.names.contains(&value) {
             return Some(true);
         }
-        let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&given.wires));
-        let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output)).or_insert_with(shared);
-        (numbered || !on_the_wire).then_some(on_the_wire)
+        let shared = || found.named.get(&value).is_some_and(|wires| !wires.is_disjoint(&sources.wires));
+        let on_the_wire = *self.on_the_wire.borrow_mut().entry((value, output, place)).or_insert_with(shared);
+        (place.is_some() || !on_the_wire).then_some(on_the_wire)
+    }
+
+    /// What the element at `place` of the array at `line` reads, with the arrays in it; nothing for another line, and past its elements.
+    fn element(&self, found: &Found, line: &Loc, place: u32) -> Sources {
+        let Some(StatementKind::Binding { value: Rhs::Operand(Operand::Array(_, values)), .. }) =
+            scope::statement(self.function, line).map(|line| &line.kind)
+        else {
+            return Sources::default();
+        };
+        let element = usize::try_from(place).ok().and_then(|place| values.get(place));
+        element.map(|element| Sources::of(element, &line.body, &found.bindings, &found.wires)).unwrap_or_default()
     }
 
     /// The line that gives the output `output`, and whether it is an array; none for a name of no output, and for an output that no line gives.
@@ -501,7 +534,7 @@ impl<'e> OutputWires<'e> {
     /// Whether the value `id`, by its index among those of the function, is on a wire that the output `output` takes.
     pub fn is_taken(&self, id: usize, output: Name) -> bool {
         let found = self.found();
-        found.given.get(&output).zip(found.wires.get(&id)).is_some_and(|(given, wire)| given.wires.contains(wire))
+        found.given.get(&output).zip(found.wires.get(&id)).is_some_and(|(given, wire)| given.sources.wires.contains(wire))
     }
 
     /// Pays for the walk of `node` that [`OutputWires::takes`] makes for the first entry whose end depends on what the node reads. False past
@@ -957,23 +990,14 @@ impl Found {
             if !loc.body.is_empty() || !outputs.contains(&value.name) || given.contains_key(&value.name) {
                 continue;
             }
-            let mut taken = Given { line: loc.clone(), wires: HashSet::new(), names: HashSet::new(), array: false };
-            match scope::statement(function, loc).map(|line| &line.kind) {
+            let (sources, array) = match scope::statement(function, loc).map(|line| &line.kind) {
                 Some(StatementKind::Binding { value: Rhs::Operand(operand), .. }) => {
-                    taken.array = matches!(operand, Operand::Array(..));
-                    let mut read = Vec::new();
-                    read_names(operand, false, &mut read);
-                    let sources = read.iter().filter_map(|name| bindings.read(*name, &loc.body));
-                    taken.wires.extend(sources.filter_map(|source| wires.get(&source)));
-                    taken.names.extend(read);
+                    (Sources::of(operand, &loc.body, &bindings, &wires), matches!(operand, Operand::Array(..)))
                 }
                 // The output of a node: the value of this line, also when an input has its name (R-2).
-                _ => {
-                    taken.wires.extend(wires.get(&id));
-                    taken.names.insert(value.name);
-                }
-            }
-            given.insert(value.name, taken);
+                _ => (Sources { wires: wires.get(&id).copied().into_iter().collect(), names: HashSet::from([value.name]) }, false),
+            };
+            given.insert(value.name, Given { line: loc.clone(), sources, array });
         }
         let depths = scope::labels(function).into_iter().map(|(label, loc)| (label, loc.body.len()));
         let labels = (bindings.values.len()..).zip(depths).map(|(wire, (label, depth))| (label, (wire, depth))).collect();

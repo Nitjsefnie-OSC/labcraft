@@ -2270,11 +2270,12 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   name, and the value reaches one input of the node, or one input without a name. For an entry without a number, `check`
   counts one value given several times to an array, to a variant or to a variadic parameter as one wire; here only the elements of an
   array count as one input, so beside the other two the entry stays at the output. Any other entry of a value that goes to the
-  output stays there, unless it names an input that the output does not have. An array that has the name of an output is a node in
-  an arm or a loop, and none in the body of the function, where its line gives that output. `OutputWires` asks the judge once for
-  each callee, and only of a call that reads the value: whether an argument is a unit, a category or an element, and which input
-  one without a name fills. When an entry can mean several nodes of one name, `Namesakes` (`bindings.rs`) finds the one
-  where it ends, for a label, for `structure.surround` and for `function.extract`. It counts the wires of all these nodes,
+  output stays there, unless it names an input that the output does not have, or numbers an element that does not
+  read the value. An array that has the name of an output is a node in an arm or a loop, and none in the body of
+  the function, where its line gives that output. `OutputWires` asks the judge once for each callee, and only of a
+  call that reads the value: whether an argument is a unit, a category or an element, and which input one without a
+  name fills. When an entry can mean several nodes of one name, `Namesakes` (`bindings.rs`) finds the one where it
+  ends, for a label, for `structure.surround` and for `function.extract`. It counts the wires of all these nodes,
   as `wire_entry` of `check` does (`declare/body/sections.rs`), and the two change together. Outside the cases above, an
   entry ends at the only one of these nodes that reads its value, or else at the node of the one wire that it matches,
   and at none when it matches several. Nodes can hold one another, many bodies can bind one name, and one wire can have
