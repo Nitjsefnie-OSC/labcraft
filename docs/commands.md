@@ -1236,8 +1236,10 @@ both files.
   inputs, `err:` named, as the examples write it (`raw, dmm2, e2 = read_dmm(resource, err: err)`).
 - **Places.** In the caller, the entries of `layout` of the nodes and of the wires between them leave, and the call
   gets a `node … at` entry at the top-left corner of the box of the nodes as drawn, so that it stands where they were;
-  the route of a wire that crossed the edge of the selection goes, and the automatic routing draws it. In the new
-  function, each node gets an entry, the nodes keeping their places relative to one another, the top-left corner of
+  the route of a wire that crossed the edge of the selection goes, and the automatic routing draws it. The route to an
+  output of the function stays while a value outside the selection still gives its wire the name in the entry, as `w = z`
+  does for `wire w -> z` when the node `z` is selected. In the new function, each node gets an entry,
+  the nodes keeping their places relative to one another, the top-left corner of
   their box where the automatic placement of that function puts the top-left corner of its nodes, and the wires
   between them keep their `via` points, as for `fragment.paste`. Inside a structure of the nodes, so does the wire of a
   value from outside, which an input gives there: its points stay as written, in the frame of the arm or of the loop

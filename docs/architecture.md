@@ -2268,7 +2268,8 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   the function `clipboard` made of the statements selected, the values and labels read from outside taken out as
   `node.delete` takes them (9.1), a `node … at` entry for each node that has a name (its entry, or where the drawing
   places it), the `wire` entries between them (an order wire from a label too), and the `use` lines whose library the
-  text names; the paste reads the text into the names of the file, takes out what the fragment reads without binding it
+  text names; a line that gives an output takes a suffix there when an arm of the copy waits on the input of its name (R-2);
+  the paste reads the text into the names of the file, takes out what the fragment reads without binding it
   where it reads it (R-3), gives a suffix to each name of a line and each label already taken in the function, and to each
   value, bound by a line or by the head of a structure, whose name R-1 refuses to it (a library, a type, an element), free of
   every name of the fragment (N-14), in one pass, moves its `node` and `wire` entries so that the top-left corner of its
