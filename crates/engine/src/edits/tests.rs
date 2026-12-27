@@ -4864,6 +4864,42 @@ fn a_node_moved_to_another_frame_keeps_its_open_wire_and_its_size() {
     assert_eq!(text(&memory, "/p/h.lcf"), before);
 }
 
+/// Notation 2.4: a value that leaves a loop when nodes go into another frame takes its passage from the type of what reads the value. An input that
+/// takes any number (`core.neg`) reads an `f64` before the move, and reads the value still after it, so the text written has no error of `check`. Two
+/// moves: a node that such an input reads goes into a `for`, and a node that reads by such an input goes out of a `for`.
+#[test]
+fn the_passage_of_a_dragged_node_suits_a_generic_reader() {
+    let into_the_loop = "labcraft 1\n\nuse core\n\nfn h(x: f64) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    y = for i in 0..3 {\n        last x\n    }\n    z = core.neg(a)\n}\n";
+    let out_of_the_loop = "labcraft 1\n\nuse core\n\nfn h(x: f64) -> (y: f64) {\n    y = for i in 0..3 {\n        a = core.abs(x)\n        b = core.neg(a)\n        last a\n    }\n}\n";
+    let mut wrong = Vec::new();
+    for (program, moved, into) in [(into_the_loop, "a", Some("y")), (out_of_the_loop, "b", None)] {
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", program);
+        let drawing = drawn(&mut session, "h.lcf", program);
+        let node = |name: &str| drawing.placed.iter().position(|placed| placed.name == name).unwrap();
+        let body = into.map_or(0, |structure| drawing.bodies.iter().position(|body| body.owner == Some(node(structure))).unwrap());
+        let verdict = labcraft_diagram::reframing(&drawing, &[node(moved)], body);
+        let labcraft_diagram::Reframing::Takes { leaving } = &verdict else { panic!("{program}`{moved}`: {verdict:?}") };
+        let [value] = leaving.as_slice() else { panic!("{program}`{moved}`: {leaving:?}") };
+        // The rule of `passages` in the editor (notation 2.5), for the one `for` that a number leaves: two types alike give a `last`, and an array
+        // of the type of the value or a type that is not known gives a `collect`.
+        let ty = |port: usize| drawing.ports[port].ty.map(|ty| drawing.types[ty].as_str()).unwrap_or_default();
+        let (given, read) = (ty(value.source), ty(value.reader));
+        let passage = if !given.is_empty() && given == read { "last" } else { "collect" };
+        let mut params = json!({ "file": "h.lcf", "nodes": [moved], "through": { (value.value.as_str()): passage } });
+        if let Some(structure) = into {
+            params["inside"] = json!(structure);
+        }
+        ok(&mut session, "node.reframe", params);
+        let checked = ok(&mut session, "library.check", json!({}));
+        if checked["summary"]["errors"] != 0 {
+            let after = text(&memory, "/p/h.lcf");
+            wrong.push(format!("`{moved}`, by a `{passage}` (`{given}` read as `{read}`): {}\n{after}", checked["diagnostics"]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The `Step` of `examples/Step.lct`: its fields are worked out by hand from it, in the order of their declaration.
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
