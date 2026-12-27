@@ -466,11 +466,11 @@ fn node_reframe_refuses_what_it_does_not_do() {
 }
 
 /// An order wire from a value moved into an arm, to a node that stays outside it, would cross the edge (R-17): refused,
-/// and the value is not taken out instead.
+/// and the value is not taken out instead. When that node reads the value as an argument too, the value leaves the arm for the argument
+/// alone: the order wire still would cross the edge.
 #[test]
 fn a_node_moved_away_from_what_waits_for_it_is_refused() {
-    let error = refused(
-        "use core
+    let waits = "use core
 
 fn f(x: f64, on: bool) -> (y: f64, z: f64) {
     a = core.mul(x, 2)
@@ -480,11 +480,11 @@ fn f(x: f64, on: bool) -> (y: f64, z: f64) {
     }
     z = core.neg(x, after: a)
 }
-",
-        reframe(&["a"], Some("y"), Some("true")),
-        "wire.out_of_scope",
-    );
-    assert!(error.message.contains("R-17"), "{}", error.message);
+";
+    for before in [waits, &waits.replace("core.neg(x, after: a)", "core.add(a, 1, after: a)")] {
+        let error = refused(before, reframe(&["a"], Some("y"), Some("true")), "wire.out_of_scope");
+        assert!(error.message.contains("R-17"), "{}", error.message);
+    }
 }
 
 /// Places far apart that the file gives (a hostile file): the second node would go past the bounds of a coordinate
@@ -1130,6 +1130,13 @@ fn the_entries_of_a_value_renamed_inside_follow_it_and_those_of_the_input_of_its
             ),
         ),
         (
+            // `a` names the first input of `core.add` too, which is no value and keeps its name.
+            "a node with an input of the name of the value",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            a = core.abs(x)\n            v = core.mul(x, 2)\n            s = core.add(a, v)\n            w = core.add(a, 1)\n            yield s\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire a -> s.a via (24, 40)\n    wire v -> s.b via (24, 96)\n}\n".to_owned(),
+            reframe(&["w"], None, None),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y, a = match ok {\n        true => {\n            a2 = core.abs(x)\n            v = core.mul(x, 2)\n            s = core.add(a2, v)\n            yield (s, a2)\n        }\n        false => yield (x, ?)\n    }\n    w = core.add(a, 1)\n}\n\nlayout {\n    wire a2 -> s.a via (24, 40)\n    wire v -> s.b via (24, 96)\n}\n".to_owned(),
+        ),
+        (
             // The line `v` alone binds the name: the wire that `check` still calls open (`LC5025`) starts there.
             "an open wire",
             "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            v = core.abs(x)\n            s = core.add(v, 2)\n            w = core.add(v, 1)\n            yield s\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire v -> ? via (24, 40) at (100, 64)\n}\n".to_owned(),
@@ -1137,11 +1144,12 @@ fn the_entries_of_a_value_renamed_inside_follow_it_and_those_of_the_input_of_its
             "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y, v = match ok {\n        true => {\n            v2 = core.abs(x)\n            s = core.add(v2, 2)\n            yield (s, v2)\n        }\n        false => yield (x, ?)\n    }\n    w = core.add(v, 1)\n}\n\nlayout {\n    wire v2 -> ? via (24, 40) at (100, 64)\n}\n".to_owned(),
         ),
         (
-            // The value leaves as a carry, whose output goes before that of a `last` (spec 6.2) and names the line.
+            // The value leaves as a carry, whose output goes before that of a `last` (spec 6.2) and names the line. The output `n` of the
+            // function keeps its name, and so does the end of the route to that output.
             "a loop whose line takes another name",
-            "use core\n\nfn h(k: f64, x: f64) -> (y: f64, z: f64) {\n    n = loop {\n        b = core.add(k, 2)\n        last b\n        until true\n    }\n    v = core.abs(x)\n    y = core.add(v, 1)\n    z = core.abs(n)\n}\n\nlayout {\n    frame n size (320, 200)\n    node n at (40, 80)\n    wire k -> n.k via (24, 40)\n    wire n -> z.x via (24, 160)\n}\n".to_owned(),
+            "use core\n\nfn h(k: f64, x: f64) -> (n: f64, y: f64, z: f64) {\n    n = loop {\n        b = core.add(k, 2)\n        last b\n        until true\n    }\n    v = core.abs(x)\n    y = core.add(v, 1)\n    z = core.abs(n)\n}\n\nlayout {\n    frame n size (320, 200)\n    node n at (40, 80)\n    wire k -> n.k via (24, 40)\n    wire n -> n via (8, 8)\n    wire n -> z.x via (24, 160)\n}\n".to_owned(),
             with_through(reframe(&["v"], Some("n"), None), &[("v", Through::All(Passage::Carry))]),
-            "use core\n\nfn h(k: f64, x: f64) -> (y: f64, z: f64) {\n    v, n = loop carry v2_2 = ? {\n        b = core.add(k, 2)\n        v2 = core.abs(x)\n        next v2_2 = v2\n        last b\n        until true\n    }\n    y = core.add(v, 1)\n    z = core.abs(n)\n}\n\nlayout {\n    frame v size (320, 200)\n    node v at (40, 80)\n    wire k -> v.k via (24, 40)\n    wire n -> z.x via (24, 160)\n}\n".to_owned(),
+            "use core\n\nfn h(k: f64, x: f64) -> (n: f64, y: f64, z: f64) {\n    v, n = loop carry v2_2 = ? {\n        b = core.add(k, 2)\n        v2 = core.abs(x)\n        next v2_2 = v2\n        last b\n        until true\n    }\n    y = core.add(v, 1)\n    z = core.abs(n)\n}\n\nlayout {\n    frame v size (320, 200)\n    node v at (40, 80)\n    wire k -> v.k via (24, 40)\n    wire n -> n via (8, 8)\n    wire n -> z.x via (24, 160)\n}\n".to_owned(),
         ),
     ]);
 }
@@ -1294,8 +1302,8 @@ fn a_node_moved_leaves_the_route_of_another_node_of_its_name() {
             after("#w: ", &second("w", ""), &format!("    node #w at (48, 88)\n    wire w -> #t.a via (112, 104)\n{}", stays("w", "t"))),
         ),
         (
-            "without a place, beside a route to a node moved",
-            before("", &second("u", ""), &format!("{}    wire x -> w via (8, 8)\n", stays("u", "t"))),
+            "without a place, beside the routes of the nodes moved",
+            before("", &second("u", ""), &format!("{}    wire w -> t.a via (104, 96)\n    wire x -> w via (8, 8)\n", stays("u", "t"))),
             out(None),
             after("", &second("u", ""), &stays("u", "t")),
         ),
@@ -1369,6 +1377,40 @@ fn a_route_goes_with_its_own_wire_when_a_node_is_moved() {
             "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    a = core.abs(x)\n    b = a\n    y = match ok {\n        true => yield x\n        false => yield x\n    }\n    z = core.abs(b)\n}\n\nlayout {\n    wire b -> z.x via (24, 40)\n}\n".to_owned(),
             reframe(&["a"], Some("y"), Some("true")),
             "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {\n    y, a = match ok {\n        true => {\n            a2 = core.abs(x)\n            yield (x, a2)\n        }\n        false => yield (x, ?)\n    }\n    b = a\n    z = core.abs(b)\n}\n".to_owned(),
+        ),
+        (
+            // `b = a` gives the wire of `a` a second name, so the wire to `s` comes from outside the new frame.
+            "to a node moved, by a second name moved with it",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    a = core.abs(x)\n    b = a\n    s = core.abs(b)\n    y = match ok {\n        true => yield x\n        false => yield x\n    }\n}\n\nlayout {\n    node s at (40, 80)\n    wire b -> s.x via (24, 40)\n}\n".to_owned(),
+            with_at(reframe(&["s", "b"], Some("y"), Some("true")), Point { x: 48, y: 104 }),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    a = core.abs(x)\n    y = match ok {\n        true => {\n            b = a\n            s = core.abs(b)\n            yield x\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    node s at (48, 104)\n}\n".to_owned(),
+        ),
+        (
+            // `w` and `t` go 8 across and 24 down, with the route between them.
+            "from a node moved to one that stays, with a place",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            w = core.abs(x)\n            t = core.add(w, 1)\n            u = core.mul(w, 2)\n            yield u\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    node w at (40, 80)\n    wire w -> t.a via (104, 96)\n    wire w -> u.a via (24, 40)\n}\n".to_owned(),
+            with_at(reframe(&["w", "t"], None, None), Point { x: 48, y: 104 }),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    w = core.abs(x)\n    t = core.add(w, 1)\n    y = match ok {\n        true => {\n            u = core.mul(w, 2)\n            yield u\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    node w at (48, 104)\n    wire w -> t.a via (112, 120)\n}\n".to_owned(),
+        ),
+        (
+            "to the structure whose arm yields the value of a node moved out",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            s = core.abs(x)\n            yield s\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire s -> y via (24, 40)\n}\n".to_owned(),
+            reframe(&["s"], None, None),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    s = core.abs(x)\n    y = match ok {\n        true => yield s\n        false => yield x\n    }\n}\n".to_owned(),
+        ),
+        (
+            "from the label of a node moved, beside one from the label of a node that stays",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            #a: a = core.abs(x)\n            #k: k = core.mul(x, 2)\n            p = core.add(x, 1, after: #a)\n            q = core.add(x, 2, after: #k)\n            yield p\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire #a -> p.after via (24, 40)\n    wire #k -> q.after via (24, 96)\n}\n".to_owned(),
+            reframe(&["#a"], None, None),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    #a: a = core.abs(x)\n    y = match ok {\n        true => {\n            #k: k = core.mul(x, 2)\n            p = core.add(x, 1, after: #a)\n            q = core.add(x, 2, after: #k)\n            yield p\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire #k -> q.after via (24, 96)\n}\n".to_owned(),
+        ),
+        (
+            // The inner `match`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn h`, the outer one, its arm, `n`, then it.
+            // `x` goes to the `t` of the other arm alone, then into the `t` that takes `n` too, and the entry fits both (`LC5006`).
+            "to a node, when the value enters a structure of its name too",
+            "use core\n\nfn h(x: f64, k: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            n = core.abs(x)\n            t = match ok {\n                true => yield k\n                false => yield 0.0\n            }\n            yield t\n        }\n        false => {\n            t = core.abs(x)\n            yield t\n        }\n    }\n}\n\nlayout {\n    wire x -> t via (24, 40)\n}\n".to_owned(),
+            reframe(&["n"], Some("@9"), Some("true")),
+            "use core\n\nfn h(x: f64, k: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            t = match ok {\n                true => {\n                    n = core.abs(x)\n                    yield k\n                }\n                false => yield 0.0\n            }\n            yield t\n        }\n        false => {\n            t = core.abs(x)\n            yield t\n        }\n    }\n}\n".to_owned(),
         ),
         (
             "into a structure that the last reader leaves",
