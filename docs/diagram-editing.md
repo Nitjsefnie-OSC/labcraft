@@ -57,10 +57,10 @@ is level with it.
   their new frame sees is passed in (spec 6), and nothing is written for it; a value that leaves an arm, theirs or
   one they read, becomes an output of each structure it leaves, that arm yielding it and the others a hole, as a wire
   out of an arm does; a value that leaves a loop goes out as a wire drawn out of a loop does (2.5): the type of what
-  reads it, also by a second name (`k = a`), chooses a `last`, a `collect` or, for an `error`, a carry, and Alt held at
-  the drop takes the other one. A value that nothing reads whole (only a field of the value is read, or the value is an
-  element of an array or a bound of a range) keeps its type, by a `last` or that carry. The nodes keep their labels and
-  their values their names, but a value that leaves a structure: it keeps its name
+  reads it chooses a `last`, a `collect` or, for an `error`, a carry, and Alt held at the drop takes the other one; a
+  value that goes through a second name (`k = a`), or that is an element of an array or a bound of a range, keeps its
+  type, by a `last` or that carry. The nodes keep their labels and their values their names, but a value that leaves a
+  structure: it keeps its name
   outside and takes a suffix inside (N-14), as surrounding does (2.6). Refused, as a wire is: a move that closes a
   cycle (`wire.cycle`), a value that a name of the new frame would hide (R-3) or an order wire that would cross an edge
   (R-17) (`wire.out_of_scope`), a value named as an output of the function dropped into its body, which would give

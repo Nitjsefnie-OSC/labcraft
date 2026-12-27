@@ -1918,7 +1918,7 @@ fuzzing looks for (12.10).
   where a wire meets each, the node or the frame it belongs to, its body, whether it takes a wire, its name as
   `wire.connect` names it (commands.md 9.2: `sq.b`, `msg.parts.2`, `n.after`, `output y` for an end, a value or
   `node.output` for a start; empty for what no command wires yet), what it holds (a wire, a constant, a default, a hole,
-  nothing), each value that it reads in an array, in a range or by a field (`Port::in_parts`), and the style of a wire
+  nothing), each value that it reads in an array or in a range (`Port::in_parts`), and the style of a wire
   from it. Its types are listed once each (`Drawing::types`), with what the rule of
   fit reads of each (`Drawing::type_keys`, `labcraft_types::FitKey`: a number, its kind and its unit, `duration`, a
   type of no parts, or the shape that the table gives the others), so that the drawing judges a type without the table

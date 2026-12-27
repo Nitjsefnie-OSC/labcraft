@@ -820,18 +820,18 @@ fn a_value_read_second_counts_as_the_first_one() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// The values that an input reads otherwise than whole, each once: those of an array, of a range, and the one whose field a path or a line reads.
+/// The values that an input reads in an array or in a range, each once. None for a path, also when it takes a field.
 #[test]
 fn an_input_lists_the_values_that_it_reads_in_parts() {
     let drawing = drawing_of_lines(
-        "(x: f64, on: bool, step: Limits, n: i32) -> (y: [f64], z: f64)",
-        "    b = array.sum([x, step.low, x, step.low])\n    c = core.abs(step.low)\n    d = core.abs(x)\n    w = for i in 0..n {\n        last x\n    }\n    y = match on {\n        true => yield [x]\n        false => yield [x, b]\n    }\n    z = step.low\n",
+        "(x: f64, on: bool, step: Limits, n: i32) -> (y: [f64])",
+        "    b = array.sum([x, step.low, x, step.low])\n    c = core.abs(step.low)\n    d = core.abs(x)\n    w = for i in 0..n {\n        last x\n    }\n    y = match on {\n        true => yield [x]\n        false => yield [x, b]\n    }\n",
     );
-    let read = ["b.values", "c.x", "d.x", "w.i", "y", "output z"].map(|name| {
+    let read = ["b.values", "c.x", "d.x", "w.i", "y"].map(|name| {
         let port = drawing.ports.iter().find(|port| port.input && port.name == name).unwrap_or_else(|| panic!("no input {name}"));
         port.in_parts.join(" ")
     });
-    assert_eq!(read, ["x step", "step", "", "n", "x", "step"]);
+    assert_eq!(read, ["x step", "", "", "n", "x"]);
 }
 
 /// Spec 5.2 counts the names of an `after:` among the inputs of a line, so an order wire closes a cycle as a value does, by whatever name (a value,

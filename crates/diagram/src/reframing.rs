@@ -23,9 +23,9 @@ pub enum Reframing {
 pub struct Leaving {
     /// Its name, as `through` names it.
     pub value: String,
-    /// The port that gives it, through the lines of second names (`k = a`), and one that reads it whole outside the loops, by their index in
-    /// [`Drawing::ports`]: their types choose the passages (notation 2.5). Without such a reader, or where the lines take a field of what the
-    /// port gives, one port twice, whose type asks for the type that the value has.
+    /// The port that gives it and one that reads it outside the loops, by their index in [`Drawing::ports`]: their types choose the passages
+    /// (notation 2.5). One port twice where a line of a second name (`k = a`) stands between the two, or where the value is an element of an
+    /// array or a bound of a range: the value then keeps the type that its reader takes already.
     pub source: usize,
     pub reader: usize,
     /// The bodies of the loops it leaves, from the inside out.
@@ -63,7 +63,7 @@ pub(crate) struct Read<'d> {
     pub reader: Reader<'d>,
     pub name: &'d str,
     pub source: Source,
-    /// Whether the reader takes the value whole, neither a field of the value nor the value among others ([`Port::in_parts`]).
+    /// False for an input that takes the value among others ([`Port::in_parts`]), and for a line that takes a field of the value (`m = s.low`).
     pub whole: bool,
     pub order: bool,
 }
@@ -220,37 +220,21 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     Reframing::Takes { leaving: leaving(drawing, &reads, left) }
 }
 
-/// The values of `left`, each with the two ports whose types choose its passages. A line has no port: the port that gives its value is found
-/// through the lines, and so is a port that reads its value.
+/// The values of `left`, each with the two ports whose types choose its passages ([`Leaving::source`]).
 fn leaving(drawing: &Drawing, reads: &[Read<'_>], left: BTreeMap<&str, (usize, Vec<usize>)>) -> Vec<Leaving> {
     // The walk of the reads is as long as the drawing: none when no value leaves a loop.
     if left.is_empty() {
         return Vec::new();
     }
     let givers = givers(reads);
-    // By the port that gives a value, the first port that reads the whole value through lines.
-    let mut read_through: HashMap<usize, usize> = HashMap::new();
-    for (read, giver) in reads.iter().zip(&givers) {
-        if let (Reader::Port(reader), Source::Line(_), Some((giver, true))) = (read.reader, read.source, *giver)
-            && read.whole
-            && !read.order
-        {
-            read_through.entry(giver).or_insert(reader);
-        }
-    }
     let typed = |port: usize| drawing.ports.get(port).is_some_and(|port| port.ty.is_some());
     let of_value = |(value, (rank, exits)): (&str, (usize, Vec<usize>))| {
         let read = reads.get(rank)?;
         let (giver, whole) = givers.get(rank).copied().flatten()?;
-        let reader = match read.reader {
-            Reader::Port(port) => Some(port),
-            Reader::Line(_) => read_through.get(&giver).copied(),
-        };
-        let (source, reader) = match reader.filter(|_| read.whole) {
-            Some(reader) if whole => (giver, reader),
-            // The lines take a field, whose type only what reads the field can say.
-            Some(reader) if typed(reader) => (reader, reader),
-            // Nothing says a type that suits the value but the value itself.
+        let (source, reader) = match (read.source, read.reader) {
+            (Source::Port(source), Reader::Port(reader)) if read.whole => (source, reader),
+            // The lines take a field. Its type, which can be `error`, is that of the port that reads the field, not that of the giver.
+            (_, Reader::Port(reader)) if !whole && typed(reader) => (reader, reader),
             _ => (giver, giver),
         };
         Some(Leaving { value: value.to_owned(), source, reader, exits })
@@ -431,10 +415,17 @@ impl<'a> Bound<'a> {
 
 /// Every read of the drawing: each input that a wire reaches, by each value or line of a second name that the input reads; each line of a
 /// second name whose value is known; then each order wire, by the node it waits for, the value when no node makes it, or the line of the second
-/// name it waits for.
+/// name it waits for. An output of the function that a line gives (`n = a`) has no read beside that of the line.
 pub(crate) fn reads<'d>(drawing: &'d Drawing, bound: &Bound<'d>) -> Vec<Read<'d>> {
-    let by_ports =
-        drawing.ports.iter().enumerate().filter(|(_, port)| port.input && !port.order && port.holds == Holds::Wire && !port.value.is_empty());
+    let given_by_a_line = |port: &Port| {
+        let of_the_function = port.frame && port.placed.is_none();
+        of_the_function && drawing.bodies.get(port.body).is_some_and(|body| body.undrawn_names.contains_key(&port.caption))
+    };
+    let by_ports = drawing
+        .ports
+        .iter()
+        .enumerate()
+        .filter(|(_, port)| port.input && !port.order && port.holds == Holds::Wire && !port.value.is_empty() && !given_by_a_line(port));
     let by_ports = by_ports.flat_map(|(at, port)| {
         let whole = port.in_parts.is_empty().then_some(&port.value);
         whole.into_iter().chain(&port.in_parts).map(move |value| (Reader::Port(at), port.body, value.as_str(), whole.is_some()))

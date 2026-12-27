@@ -879,8 +879,8 @@ pub struct Port {
     pub holds: Holds,
     /// The value it gives, or that its wire carries; empty otherwise.
     pub value: String,
-    /// For an input that does not take one value whole: the value whose field it reads (`s` for `s.low`), or those of the elements of an array
-    /// written there and of the bounds of a range, each once, in the order of the text, [`Port::value`] first. Empty otherwise.
+    /// For an input that takes an array written there or a range: the values that the elements or the bounds read, each once, in the order of the
+    /// text, [`Port::value`] first. Empty otherwise.
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_parts: Vec<String>,
     /// The wire at it, by its group in [`Drawing::groups`]: the one that ends there, or the one of every wire that starts there, whatever
