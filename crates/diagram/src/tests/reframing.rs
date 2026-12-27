@@ -784,3 +784,66 @@ fn a_node_that_many_lines_name_goes_into_an_arm_or_closes_a_cycle_far_away() {
     });
     assert_eq!(said, ["takes", "wire.cycle"]);
 }
+
+/// How many times `asked` goes from a body to the one around. The drawing that it is asked of has `depth` arms, one in the other, `t` in the
+/// innermost one, and beside `t` `many` lines of a second name, or as many inputs, which read `value`. A `value` with a `#` stands for `many`
+/// values of the function, one for each reader.
+fn bodies_left(depth: usize, value: &str, (by_line, many): (bool, usize), asked: &dyn Fn(&Drawing)) -> usize {
+    let mut arm = "t = core.abs(x)\nyield t\n".to_owned();
+    for level in 1..depth {
+        arm = format!("w{level} = match on {{\ntrue => {{\n{arm}}}\nfalse => yield x\n}}\nyield w{level}\n");
+    }
+    let beside = matched("z", "            u = core.neg(x)\n            yield u\n");
+    let mut drawing = drawing_of_lines(TWO, &format!("    a = core.neg(x)\n{}{beside}", matched("y", &arm)));
+    let input = drawing.ports.iter().position(|port| port.input && port.name == "t.x").unwrap();
+    let outer = drawing.ports.iter().position(|port| !port.input && !port.notch && port.name == "x").unwrap();
+    let innermost = drawing.placed[node(&drawing, "t")].body;
+    for at in 0..many {
+        let read = value.replace('#', &at.to_string());
+        if read != value {
+            let port = crate::Port { name: read.clone(), ..drawing.ports[outer].clone() };
+            drawing.ports.push(port);
+        }
+        if by_line {
+            drawing.bodies[innermost].undrawn_names.insert(format!("k{at}"), (read, None));
+        } else {
+            let port = crate::Port { value: read, ..drawing.ports[input].clone() };
+            drawing.ports.push(port);
+        }
+    }
+    let count = || crate::ports::BODIES_LEFT.with(std::cell::Cell::get);
+    let before = count();
+    asked(&drawing);
+    count() - before
+}
+
+/// A line or an input more in a deep body asks for no further walk of the bodies around: each way from one body to another is worked out once,
+/// whatever number of values takes that way, and none for a value of the same body. Two callers read the drawing so: the drag of a node, and the
+/// preview of a structure put around a node.
+#[test]
+fn a_value_read_in_a_deep_body_costs_as_much_as_one_read_in_the_function() {
+    let dragged = |drawing: &Drawing| {
+        assert_eq!(reframing(drawing, &[node(drawing, "a")], body_of(drawing, "z", "true")), Reframing::Takes { leaving: Vec::new() });
+    };
+    let around = |drawing: &Drawing| {
+        let node = &drawing.placed[node(drawing, "a")];
+        let head = crate::Head::of_a_hole(crate::StructureKind::For, &std::collections::BTreeSet::new());
+        crate::surrounding(drawing, &head, 0, (node.x, node.y), (node.x + node.width, node.y + node.height)).unwrap();
+    };
+    let asked: [(&str, &dyn Fn(&Drawing)); 2] = [("a drag", &dragged), ("a structure", &around)];
+    let mut wrong = Vec::new();
+    // `x` is read in that body already, and `t` is made there; the first one that reads `a` asks for a way.
+    for (value, few) in [("x", 0), ("v#", 0), ("t", 0), ("a", 1)] {
+        for (question, asked) in asked {
+            for by_line in [true, false] {
+                for depth in [2, 20] {
+                    let costs = [few, 1_000].map(|many| bodies_left(depth, value, (by_line, many), asked));
+                    if costs[0] != costs[1] {
+                        wrong.push(format!("{question}, `{value}`, by a line: {by_line}, {depth} deep: {costs:?}"));
+                    }
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

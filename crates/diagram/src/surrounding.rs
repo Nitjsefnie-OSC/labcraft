@@ -10,7 +10,7 @@ use labcraft_format::fresh;
 use crate::Family;
 use crate::graph::StructureKind;
 use crate::place::{TerminalLabel, body_header, body_top, label_zone};
-use crate::reframing::{Bound, Source, Spot, lifted, line_reads, reads};
+use crate::reframing::{Bound, Reader, Source, Spot, Ways, reads};
 use crate::route::channel_width;
 use crate::routing::{Anchor, Routing, Standing};
 use crate::shape::{Drawing, Placed, Shape};
@@ -261,31 +261,38 @@ impl Crossing {
             return Crossing { entering: Vec::new(), leaving: Vec::new() };
         }
         let held: HashSet<usize> = nodes.iter().copied().collect();
-        let at = |placed: usize| drawing.placed.get(placed).map_or(0, |found| found.body);
         let spot = |port: usize| {
             let port = drawing.ports.get(port)?;
             Some(Spot { body: port.body, node: port.placed.filter(|_| !port.frame) })
         };
-        let holds = |spot: Spot| lifted(drawing, &at, spot, body).is_some_and(|node| held.contains(&node));
-        let bound = Bound::of(drawing);
-        let by_ports = reads(drawing, &bound).into_iter().filter(|read| !read.order).filter_map(|read| {
-            let reader = drawing.ports.get(read.reader)?;
-            Some((read.source, reader.value.as_str(), spot(read.reader)?))
-        });
-        // The line of a second name (`k = x`) reads a value too, with no port: `x` leaves a structure around its node, or enters one
-        // around the structure that holds the line.
-        let by_lines = line_reads(drawing, &bound).into_iter().map(|line| (line.source, line.value, Spot { body: line.body, node: None }));
+        let mut ways = Ways::of(drawing);
+        // Whether the new structure would hold `spot`: a node of `nodes`, or what one of them holds.
+        let mut holds = |spot: Spot| {
+            let node = if spot.body == body {
+                spot.node
+            } else {
+                let way = ways.between(spot.body, body);
+                way.out_of.filter(|_| way.into.is_none())
+            };
+            node.is_some_and(|node| held.contains(&node))
+        };
         let (mut entering, mut leaving) = (BTreeSet::new(), BTreeSet::new());
-        for (source, name, to) in by_ports.chain(by_lines) {
-            let from = match source {
+        for read in reads(drawing, &Bound::of(drawing, |port| port.body)).into_iter().filter(|read| !read.order) {
+            // The line of a second name (`k = x`) reads a value too, with no port: `x` leaves a structure around its node, or enters one
+            // around the structure that holds the line.
+            let to = match read.reader {
+                Reader::Port(port) => spot(port),
+                Reader::Line((line, _)) => Some(Spot { body: line, node: None }),
+            };
+            let from = match read.source {
                 Source::Port(source) => spot(source),
                 Source::Line(line) => Some(Spot { body: line, node: None }),
                 Source::Node(_) => None,
             };
-            let Some(from) = from else { continue };
+            let (Some(from), Some(to)) = (from, to) else { continue };
             match (holds(from), holds(to)) {
-                (false, true) => entering.insert((source, name)),
-                (true, false) => leaving.insert((source, name)),
+                (false, true) => entering.insert((read.source, read.name)),
+                (true, false) => leaving.insert((read.source, read.name)),
                 _ => false,
             };
         }

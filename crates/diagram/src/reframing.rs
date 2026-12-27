@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
-use crate::ports::{Refusal, Values, chain, is_plain, out_of_scope, value_of};
+use crate::ports::{Refusal, around, chain, is_plain, value_of};
 use crate::shape::{Drawing, Holds, Port};
 
 /// What a frame would do with nodes dropped into it.
@@ -48,9 +48,18 @@ pub(crate) enum Source {
     Line(usize),
 }
 
-/// A read: the port that reads (an input, the `after:` of a node, a part of a frame), and what it reads.
-pub(crate) struct Read {
-    pub reader: usize,
+/// What reads: a port (an input, the `after:` of a node, a part of a frame), or the line of a second name, by its body and the name that the line
+/// binds there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Reader<'d> {
+    Port(usize),
+    Line((usize, &'d str)),
+}
+
+/// A read: what reads, the name that it reads (`a` for the line `k = a`, `s` for `m = s.low`), and what that name names.
+pub(crate) struct Read<'d> {
+    pub reader: Reader<'d>,
+    pub name: &'d str,
     pub source: Source,
     pub order: bool,
 }
@@ -102,106 +111,94 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
         );
     }
     // A value of the same name in the new frame.
-    let bound = Bound::of(drawing);
+    let bound = Bound::of(drawing, |port| port.body);
     if let Some(port) = made.iter().find(|port| bound.binds(drawing, body, &port.name)) {
         return refused("name.taken", format!("`{}` is a value of that frame already: rename one of them, then move the node", port.name));
     }
     let reads = reads(drawing, &bound);
     // The lines of second names (`k = a`) are points of the search for a cycle, numbered after the nodes. None of them moves.
-    let lines = line_reads(drawing, &bound);
-    let count = drawing.placed.len();
-    let numbers: HashMap<(usize, &str), usize> = (count..).zip(&lines).map(|(number, line)| ((line.body, line.name), number)).collect();
-    let spot_of_line = |body: usize, name: &str| Spot { body, node: numbers.get(&(body, name)).copied() };
+    let lines = (drawing.placed.len()..).zip(&reads).filter_map(|(number, read)| match read.reader {
+        Reader::Line(line) => Some((line, number)),
+        Reader::Port(_) => None,
+    });
+    let numbers: HashMap<(usize, &str), usize> = lines.collect();
+    let spot_of_line = |(body, name): (usize, &str)| Spot { body, node: numbers.get(&(body, name)).copied() };
     let spot_of_port = |port: &Port| match port.placed {
         Some(placed) if !port.frame => Spot { body: at(placed), node: Some(placed) },
         _ => Spot { body: port.body, node: None },
     };
+    let spot_of_reader = |reader: Reader<'_>| match reader {
+        Reader::Port(port) => drawing.ports.get(port).map(spot_of_port),
+        Reader::Line(line) => Some(spot_of_line(line)),
+    };
     // `name`: the name that the reader reads, by which a line is found.
     let spot_of_source = |source: Source, name: &str| match source {
         Source::Node(node) => Some(Spot { body: at(node), node: Some(node) }),
-        Source::Line(body) => Some(spot_of_line(body, name)),
+        Source::Line(body) => Some(spot_of_line((body, name))),
         Source::Port(port) => drawing.ports.get(port).map(spot_of_port),
     };
     let moves = |spot: Spot| spot.node.is_some_and(|node| moved.contains(&node));
-    let others = Values::except(drawing, &of_moved);
-    let made_names: HashSet<&str> = made.iter().map(|port| port.name.as_str()).collect();
-    let mut leaving: BTreeMap<String, Leaving> = BTreeMap::new();
+    // What each name read names once the nodes moved, from where its reader then is.
+    let named = Bound::of(drawing, |port| if of_moved(port) { body } else { port.body })
+        .sources(drawing, reads.iter().map(|read| (spot_of_reader(read.reader).map_or(body, |spot| spot.body), read.name)));
+    let mut ways = Ways::of(drawing);
+    let mut leaving: BTreeMap<&str, Leaving> = BTreeMap::new();
     // What depends on what once the nodes moved, in the body that both ends see, and whether the move changes that edge.
-    let edge = |source: Spot, target: Spot| {
-        let around = chain(drawing, target.body);
-        let common = chain(drawing, source.body).into_iter().find(|found| around.contains(found))?;
-        Some((lifted(drawing, &at, source, common)?, lifted(drawing, &at, target, common)?, moves(source) || moves(target)))
-    };
-    // The line has no port, so `Leaving` cannot name the line as a reader: the loops that the value leaves are left to the command.
-    let mut edges: Vec<(usize, usize, bool)> =
-        lines.iter().filter_map(|line| edge(spot_of_source(line.source, line.value)?, spot_of_line(line.body, line.name))).collect();
+    let mut edges: Vec<(usize, usize, bool)> = Vec::new();
     // `node.reframe` judges the order wires last, after the cycles.
-    let mut order_refused = None;
-    for read in &reads {
-        let Some(reader) = drawing.ports.get(read.reader) else { continue };
-        let Some(source) = spot_of_source(read.source, &reader.value) else { continue };
-        let target = spot_of_port(reader);
-        let crossing = moves(source) != moves(target);
-        let name = match read.source {
-            Source::Port(given) => drawing.ports.get(given).map(|found| found.name.as_str()),
-            Source::Line(_) => Some(reader.value.as_str()),
-            Source::Node(_) => None,
-        };
-        if crossing && read.order {
-            if let Some(node) = source.node
-                && lifted(drawing, &at, target, source.body) == Some(node)
-            {
-                // In the structure that it waits for, a node makes that structure wait for itself (spec 5.2).
-                edges.push((node, node, true));
-            } else if !chain(drawing, target.body).contains(&source.body) && order_refused.is_none() {
-                // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter.
-                order_refused = Some(refused(
-                    "wire.out_of_scope",
-                    "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)".to_owned(),
-                ));
-            }
-        } else if crossing && let Source::Port(given) = read.source {
-            let Some(found) = drawing.ports.get(given) else { continue };
-            let (mut from_port, mut to_port) = (found.clone(), reader.clone());
-            (from_port.body, to_port.body) = (source.body, target.body);
-            match out_of_scope(drawing, &others, &from_port, &to_port) {
-                Err(refusal) => return Reframing::Refused(refusal),
-                Ok(exits) if !exits.is_empty() => {
-                    let longer = leaving.get(&found.name).is_none_or(|known| known.exits.len() < exits.len());
-                    if longer {
-                        leaving.insert(found.name.clone(), Leaving { value: found.name.clone(), source: given, reader: read.reader, exits });
-                    }
+    let mut order_crosses = false;
+    for (read, named) in reads.iter().zip(named) {
+        let (Some(source), Some(target)) = (spot_of_source(read.source, read.name), spot_of_reader(read.reader)) else { continue };
+        let changed = moves(source) || moves(target);
+        // The nodes that hold the two ends in the body that both see, and whether the value leaves a structure on its way, with the loops that
+        // it leaves.
+        let (mut ends, mut leaves, mut exits): (_, _, &[usize]) = ((source.node, target.node), false, &[]);
+        if source.body != target.body {
+            let way = ways.between(source.body, target.body);
+            ends = (way.out_of.or(source.node), way.into.or(target.node));
+            (leaves, exits) = (way.out_of.is_some(), way.exits.as_slice());
+        }
+        if let Reader::Port(reader) = read.reader {
+            let crossing = moves(source) != moves(target);
+            // Another value of that name, in a body between the source and the reader, hides the source from the reader (R-3).
+            let hiding = named.and_then(|named| spot_of_source(named, read.name)).filter(|named| !leaves && named.body != source.body);
+            if let Some(hiding) = hiding.filter(|_| !read.order || matches!(read.source, Source::Port(_))) {
+                if moves(hiding) {
+                    return refused(
+                        "wire.out_of_scope",
+                        format!("in that frame, the node moved would hide `{}` from what reads it: rename one of them first", read.name),
+                    );
                 }
-                Ok(_) => {}
+                if crossing && !read.order {
+                    return refused(
+                        "wire.out_of_scope",
+                        format!("`{}` cannot be seen from there: a value of the same name hides it (R-3)", read.name),
+                    );
+                }
             }
-        } else if crossing && let Source::Line(line) = read.source {
-            // The line of a second name (`k = x`) stays, and has no port: the reader looks for that name from the new place. The loops
-            // that the value then leaves are left to the command.
-            let from_port = Port { body: line, name: reader.value.clone(), ..reader.clone() };
-            let to_port = Port { body: target.body, ..reader.clone() };
-            if let Err(refusal) = out_of_scope(drawing, &others, &from_port, &to_port) {
-                return Reframing::Refused(refusal);
+            if crossing && leaves && read.order {
+                // An order wire does not leave a structure (R-17): the node waited for is in a body around the waiter.
+                order_crosses = true;
+            } else if crossing && leaves {
+                // The structure that gives the value reads the value, from another of its arms or by an input of its own.
+                if ends.0 == ends.1 {
+                    return refused("wire.cycle", CYCLE.to_owned());
+                }
+                // The line of a second name has no port, so `Leaving` cannot name the line: the loops that its value leaves are left to the
+                // command.
+                if let Source::Port(source) = read.source
+                    && leaving.get(read.name).map_or(0, |known| known.exits.len()) < exits.len()
+                {
+                    leaving.insert(read.name, Leaving { value: read.name.to_owned(), source, reader, exits: exits.to_vec() });
+                }
             }
-        } else if !crossing
-            && !moves(source)
-            && let Some(name) = name
-            && made_names.contains(name)
-        {
-            // A value that the nodes moved would hide from what reads it (R-3).
-            let bodies = chain(drawing, target.body);
-            let (new, old) = (bodies.iter().position(|&found| found == body), bodies.iter().position(|&found| found == source.body));
-            if let (Some(new), Some(old)) = (new, old)
-                && new < old
-            {
-                return refused(
-                    "wire.out_of_scope",
-                    format!("in that frame, the node moved would hide `{name}` from what reads it: rename one of them first"),
-                );
+            // An order wire counts where a node moved goes into the structure that the node waits for, which would wait for itself (spec 5.2).
+            if read.order && (leaves || !crossing || ends.0 != ends.1) {
+                continue;
             }
         }
-        // The cycles go by the values, as `node.reframe` judges them (an order wire that crosses an edge is refused after them).
-        if !read.order {
-            edges.extend(edge(source, target));
+        if let (Some(from_node), Some(to_node)) = ends {
+            edges.push((from_node, to_node, changed));
         }
     }
     // A move that makes a structure read what it gives, or closes a cycle otherwise: a changed edge goes from a node to itself, or to a node
@@ -215,30 +212,51 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
         }
     }
     if changed.into_iter().any(|(from_node, ends)| reaches(&next, ends, from_node)) {
-        return refused("wire.cycle", "the move would close a cycle: a structure would read what it gives (spec 6.2)".to_owned());
+        return refused("wire.cycle", CYCLE.to_owned());
     }
-    if let Some(refusal) = order_refused {
-        return refusal;
+    if order_crosses {
+        return refused("wire.out_of_scope", "an order wire (`after:`) would cross the edge of a structure, which it does not (R-17)".to_owned());
     }
     Reframing::Takes { leaving: leaving.into_values().collect() }
 }
 
-/// The node of `body` that holds `spot` once the nodes moved: its node, or the structure around it there; none for a
-/// terminal of the frame of `body` itself.
-pub(crate) fn lifted(drawing: &Drawing, at: &dyn Fn(usize) -> usize, spot: Spot, body: usize) -> Option<usize> {
-    if spot.body == body {
-        return spot.node;
+/// Why a move that closes a cycle is refused.
+const CYCLE: &str = "the move would close a cycle: a structure would read what it gives (spec 6.2)";
+
+/// How a value goes from the body where it is made to the body where it is read. Structures do not move, so a drag changes no way.
+pub(crate) struct Way {
+    /// In the body that both see, the structure that holds the maker, and the one that holds the reader; none for an end that stands in that body
+    /// itself.
+    pub out_of: Option<usize>,
+    pub into: Option<usize>,
+    /// The bodies of the loops that the value leaves, from the inside out.
+    exits: Vec<usize>,
+}
+
+/// The ways between bodies, each worked out once, however many values take it.
+pub(crate) struct Ways<'a> {
+    drawing: &'a Drawing,
+    known: HashMap<(usize, usize), Way>,
+}
+
+impl<'a> Ways<'a> {
+    pub(crate) fn of(drawing: &'a Drawing) -> Ways<'a> {
+        Ways { drawing, known: HashMap::new() }
     }
-    let mut inner = spot.body;
-    for _ in 0..=drawing.bodies.len() {
-        let owner = drawing.bodies.get(inner)?.owner?;
-        let outer = at(owner);
-        if outer == body {
-            return Some(owner);
-        }
-        inner = outer;
+
+    /// The way from the body `from` to the body `to`.
+    pub(crate) fn between(&mut self, from: usize, to: usize) -> &Way {
+        let drawing = self.drawing;
+        self.known.entry((from, to)).or_insert_with(|| {
+            let (from, to) = (chain(drawing, from), chain(drawing, to));
+            let shared = from.iter().rev().zip(to.iter().rev()).take_while(|(from, to)| from == to).count();
+            let left = from.get(..from.len() - shared).unwrap_or_default();
+            let entered = to.get(..to.len() - shared).unwrap_or_default();
+            let holder = |bodies: &[usize]| drawing.bodies.get(*bodies.last()?)?.owner;
+            let exits = left.iter().copied().filter(|&body| drawing.bodies.get(body).is_some_and(|found| found.looping)).collect();
+            Way { out_of: holder(left), into: holder(entered), exits }
+        })
     }
-    None
 }
 
 /// Whether `to` is one of `starts`, or is reached from one of them by `next`.
@@ -258,94 +276,132 @@ fn reaches(next: &HashMap<usize, Vec<usize>>, starts: Vec<usize>, to: usize) -> 
 
 /// The values that each body binds, by their ports: those where a wire starts, notches left out (they stand for a value
 /// of a body around). As `crate::ports::Values`, by the index of the port, which a read keeps. The names of the lines that draw no
-/// node have no port: `binds` and `resolve` ask the drawing for them.
+/// node have no port: `binds` and `sources` ask the drawing for them.
 pub(crate) struct Bound<'a> {
     by_name: HashMap<(usize, &'a str), usize>,
 }
 
+/// A body in the walk of [`Bound::sources`]: the names that it binds, the names asked there, each with its place among the answers, and the bodies
+/// of its structures.
+#[derive(Default)]
+struct Scope<'a> {
+    binds: Vec<(&'a str, Source)>,
+    asked: Vec<(usize, &'a str)>,
+    inside: Vec<usize>,
+}
+
 impl<'a> Bound<'a> {
-    pub(crate) fn of(drawing: &'a Drawing) -> Bound<'a> {
+    /// `body_of`: the body where each port stands, which a move can change.
+    pub(crate) fn of(drawing: &'a Drawing, body_of: impl Fn(&Port) -> usize) -> Bound<'a> {
         let mut by_name = HashMap::new();
         for (index, port) in drawing.ports.iter().enumerate().filter(|(_, port)| !port.input && !port.notch && !port.name.is_empty()) {
-            by_name.entry((port.body, port.name.as_str())).or_insert(index);
+            by_name.entry((body_of(port), port.name.as_str())).or_insert(index);
         }
         Bound { by_name }
     }
 
     /// Whether `body` binds `name`, by a port or by a line that draws no node.
     fn binds(&self, drawing: &Drawing, body: usize, name: &str) -> bool {
-        drawing.binds(body, name, self.port(drawing, body, name))
+        drawing.binds(body, name, self.by_name.get(&(body, name)).and_then(|&port| drawing.ports.get(port)))
     }
 
-    /// The port that gives `name` in `body`, when one does.
-    fn port<'d>(&self, drawing: &'d Drawing, body: usize, name: &str) -> Option<&'d Port> {
-        self.by_name.get(&(body, name)).and_then(|&port| drawing.ports.get(port))
-    }
-
-    /// What `name` names in `body`, in the nearest body around that binds the name: the port of a value, or the line of a second name
-    /// (`k = x`), which hides an outer value of that name (R-3). A port comes before a line: a name that is an input and an output of the
-    /// function reads the input, beside `err = e1` (R-2).
-    pub(crate) fn resolve(&self, drawing: &Drawing, body: usize, name: &str) -> Option<Source> {
-        chain(drawing, body).into_iter().find_map(|found| match self.by_name.get(&(found, name)) {
-            Some(&port) => Some(Source::Port(port)),
-            None => self.binds(drawing, found, name).then_some(Source::Line(found)),
-        })
+    /// What each name of `asked` names in its body, by the nearest body around that binds the name: the port of a value, or the line of a second
+    /// name (`k = x`), which hides an outer value of that name (R-3). A port comes before a line: a name that is an input and an output of the
+    /// function reads the input, beside `err = e1` (R-2). One walk of the bodies answers for all the names, so a name costs as much in a deep body
+    /// as in the body of the function.
+    pub(crate) fn sources(&self, drawing: &'a Drawing, asked: impl Iterator<Item = (usize, &'a str)>) -> Vec<Option<Source>> {
+        let mut scopes: Vec<Scope<'a>> = drawing.bodies.iter().map(|_| Scope::default()).collect();
+        for (&(body, name), &port) in &self.by_name {
+            if let Some(scope) = scopes.get_mut(body) {
+                scope.binds.push((name, Source::Port(port)));
+            }
+        }
+        // The bodies to walk, each with whether the walk leaves the body.
+        let mut pending: Vec<(usize, bool)> = Vec::new();
+        for (body, found) in drawing.bodies.iter().enumerate() {
+            let lines = found.undrawn_names.keys().map(String::as_str).filter(|&name| !self.by_name.contains_key(&(body, name)));
+            if let Some(scope) = scopes.get_mut(body) {
+                scope.binds.extend(lines.map(|name| (name, Source::Line(body))));
+            }
+            match around(drawing, body) {
+                Some(outer) => {
+                    if let Some(scope) = scopes.get_mut(outer) {
+                        scope.inside.push(body);
+                    }
+                }
+                None => pending.push((body, false)),
+            }
+        }
+        let mut answers = Vec::new();
+        for (at, (body, name)) in asked.enumerate() {
+            answers.push(None);
+            if let Some(scope) = scopes.get_mut(body) {
+                scope.asked.push((at, name));
+            }
+        }
+        // For each name, what the bodies around bind to that name, the nearest last.
+        let mut seen: HashMap<&str, Vec<Source>> = HashMap::new();
+        while let Some((body, left)) = pending.pop() {
+            let Some(scope) = scopes.get(body) else { continue };
+            if left {
+                for (name, _) in &scope.binds {
+                    if let Some(sources) = seen.get_mut(name) {
+                        sources.pop();
+                    }
+                }
+                continue;
+            }
+            for &(name, source) in &scope.binds {
+                seen.entry(name).or_default().push(source);
+            }
+            for &(at, name) in &scope.asked {
+                if let Some(answer) = answers.get_mut(at) {
+                    *answer = seen.get(name).and_then(|sources| sources.last().copied());
+                }
+            }
+            pending.push((body, true));
+            pending.extend(scope.inside.iter().map(|&inner| (inner, false)));
+        }
+        answers
     }
 }
 
-/// What the line of a second name reads: `a` for `k = a`, `s` for `m = s.low`.
-pub(crate) struct LineRead<'d> {
-    /// The body of the line, and the name that the line binds there.
-    pub body: usize,
-    pub name: &'d str,
-    pub value: &'d str,
-    pub source: Source,
-}
-
-/// Every read of the drawing that has no port: that of each line of a second name whose value is known.
-pub(crate) fn line_reads<'d>(drawing: &'d Drawing, bound: &Bound<'_>) -> Vec<LineRead<'d>> {
-    let lines = drawing.bodies.iter().enumerate().flat_map(|(body, found)| found.undrawn_names.iter().map(move |line| (body, line)));
-    lines
-        .filter_map(|(body, (name, (shown, _)))| {
-            let value = value_of(shown);
-            Some(LineRead { body, name, value, source: bound.resolve(drawing, body, value)? })
-        })
-        .collect()
-}
-
-/// Every read of the drawing by a port: each input that a wire reaches, by the value or the line of the second name that the input reads;
-/// each order wire, by the node it waits for, the value when no node makes it, or the line of the second name it waits for.
-pub(crate) fn reads(drawing: &Drawing, bound: &Bound<'_>) -> Vec<Read> {
-    let mut found: Vec<Read> = drawing
-        .ports
-        .iter()
-        .enumerate()
-        .filter(|(_, port)| port.input && !port.order && port.holds == Holds::Wire && !port.value.is_empty())
-        .filter_map(|(reader, port)| {
-            let source = bound.resolve(drawing, port.body, &port.value)?;
-            Some(Read { reader, source, order: false })
-        })
-        .collect();
+/// Every read of the drawing: each input that a wire reaches, by the value or the line of the second name that the input reads; each line of a
+/// second name whose value is known; then each order wire, by the node it waits for, the value when no node makes it, or the line of the second
+/// name it waits for.
+pub(crate) fn reads<'d>(drawing: &'d Drawing, bound: &Bound<'d>) -> Vec<Read<'d>> {
+    let by_ports =
+        drawing.ports.iter().enumerate().filter(|(_, port)| port.input && !port.order && port.holds == Holds::Wire && !port.value.is_empty());
+    let by_ports = by_ports.map(|(at, port)| (Reader::Port(at), port.body, port.value.as_str()));
+    let by_lines = drawing.bodies.iter().enumerate().flat_map(|(body, found)| found.undrawn_names.iter().map(move |line| (body, line)));
+    let by_lines = by_lines.map(|(body, (name, (shown, _)))| (Reader::Line((body, name.as_str())), body, value_of(shown)));
+    let asked: Vec<(Reader<'d>, usize, &'d str)> = by_ports.chain(by_lines).collect();
+    let sources = bound.sources(drawing, asked.iter().map(|&(_, body, name)| (body, name)));
+    let mut found: Vec<Read<'d>> =
+        asked.into_iter().zip(sources).filter_map(|((reader, _, name), source)| Some(Read { reader, name, source: source?, order: false })).collect();
     let keys: HashMap<&str, usize> = drawing.placed.iter().enumerate().map(|(at, placed)| (placed.key.as_str(), at)).collect();
     // The `after:` of each node, by its name, at which the entry of an order wire ends: `z.after`, `@6.after` (`command_names`).
     let orders: HashMap<&str, usize> =
         drawing.ports.iter().enumerate().filter(|(_, port)| port.order).map(|(index, port)| (port.name.as_str(), index)).collect();
+    let mut waits = Vec::new();
     for wire in drawing.groups.iter().filter_map(|group| group.wire.as_ref()) {
+        let ends = wire.entries.iter().flatten().filter_map(|entry| entry.split_once(" -> "));
+        waits.extend(ends.filter_map(|(name, end)| Some((*orders.get(end)?, name, wire))));
+    }
+    let sources = bound.sources(drawing, waits.iter().map(|&(_, name, wire)| (wire.body, name)));
+    for ((reader, name, wire), source) in waits.into_iter().zip(sources) {
         let node = wire.from_node.as_deref().and_then(|key| keys.get(key).copied());
-        for (value, end) in wire.entries.iter().flatten().filter_map(|entry| entry.split_once(" -> ")) {
-            let Some(&reader) = orders.get(end) else { continue };
-            let source = match (bound.resolve(drawing, wire.body, value), node) {
-                (Some(Source::Port(_)), Some(node)) => Source::Node(node),
-                // A label (`after: #mul`) names the node itself.
-                (None, Some(node)) if value.starts_with('#') => Source::Node(node),
-                // A value that no node makes, or a second name, whose line stays.
-                (Some(source), _) => source,
-                // A value whose port bears another name. When its wire leaves a notch, the value is further out, and is not judged here.
-                (None, _) if wire.starts => Source::Line(wire.body),
-                (None, _) => continue,
-            };
-            found.push(Read { reader, source, order: true });
-        }
+        let source = match (source, node) {
+            (Some(Source::Port(_)), Some(node)) => Source::Node(node),
+            // A label (`after: #mul`) names the node itself.
+            (None, Some(node)) if name.starts_with('#') => Source::Node(node),
+            // A value that no node makes, or a second name, whose line stays.
+            (Some(source), _) => source,
+            // A value whose port bears another name. When its wire leaves a notch, the value is further out, and is not judged here.
+            (None, _) if wire.starts => Source::Line(wire.body),
+            (None, _) => continue,
+        };
+        found.push(Read { reader: Reader::Port(reader), name, source, order: true });
     }
     found
 }
