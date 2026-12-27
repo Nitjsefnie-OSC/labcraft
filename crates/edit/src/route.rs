@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_graph::{Attached, Function, Layout, LayoutItem, LayoutKind, NodeRef, Numeral, Terminal, TerminalRef};
 use labcraft_types::Name;
@@ -442,6 +442,63 @@ pub(crate) fn route(edit: &mut Edit, judge: &dyn Judge, wire: &str, arm: Option<
     Ok(())
 }
 
+/// The wires that the trunk of a junction is looked for among: those of one value in one body.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+enum Net<'a> {
+    /// The body, and the point where the wires start. The wires of one value all leave one end there, by whatever names they are read, and the
+    /// wires of two values leave two, also when both have one name: an input and an output (R-2), or a value that hides another (R-3).
+    From(usize, (i64, i64)),
+    /// The body and the name of the value, where no wire tells the start: for an open wire, and for an entry that names no wire drawn.
+    Named(usize, &'a str),
+}
+
+impl<'a> Net<'a> {
+    fn of(wire: &'a WireDrawn) -> Net<'a> {
+        wire.path.first().map_or(Net::Named(wire.body, &wire.value), |start| Net::From(wire.body, *start))
+    }
+
+    /// Those that `wire` is in: by its start, and by the name by which its reader reads it.
+    fn all_of(wire: &'a WireDrawn) -> impl Iterator<Item = Net<'a>> {
+        std::iter::once(Net::of(wire)).chain(parts(&wire.name).map(|(value, _, _)| Net::Named(wire.body, value)))
+    }
+}
+
+/// A point of a net, in hundredths.
+type At<'a> = (Net<'a>, (i64, i64));
+
+/// Of each of `points`, the first wires of its net that go through it, up to two of different names: one of them is not the branch whose
+/// junction the point is. Each segment meets the points that lie on it alone, and a point that has its wires is met no more.
+fn through<'a>(wires: impl IntoIterator<Item = &'a WireDrawn>, points: &HashSet<At<'a>>) -> HashMap<At<'a>, Vec<&'a WireDrawn>> {
+    let mut across: BTreeSet<(Net, i64, i64)> = points.iter().map(|&(net, (x, y))| (net, y, x)).collect();
+    let mut down: BTreeSet<(Net, i64, i64)> = points.iter().map(|&(net, (x, y))| (net, x, y)).collect();
+    let mut found: HashMap<At, Vec<&WireDrawn>> = HashMap::new();
+    for wire in wires {
+        for net in Net::all_of(wire) {
+            for pair in wire.path.windows(2) {
+                let &[a, b] = pair else { continue };
+                let mut met: Vec<(i64, i64)> = Vec::new();
+                if a.1 == b.1 {
+                    met.extend(across.range((net, a.1, a.0.min(b.0))..=(net, a.1, a.0.max(b.0))).map(|&(_, y, x)| (x, y)));
+                }
+                if a.0 == b.0 {
+                    met.extend(down.range((net, a.0, a.1.min(b.1))..=(net, a.0, a.1.max(b.1))).map(|&(_, x, y)| (x, y)));
+                }
+                for (x, y) in met {
+                    let here = found.entry((net, (x, y))).or_default();
+                    if here.iter().all(|other| other.name != wire.name) {
+                        here.push(wire);
+                    }
+                    if here.len() == 2 {
+                        across.remove(&(net, y, x));
+                        down.remove(&(net, x, y));
+                    }
+                }
+            }
+        }
+    }
+    found
+}
+
 /// Where a junction lies on its trunk: the trunk by its names ([`Nodes::lasting`]), the index of its segment, the distance from
 /// the start of that segment, in hundredths, and how many segments the trunk has; and the branch, by its value, its name and its
 /// frame (`body`) before the command.
@@ -512,8 +569,8 @@ type Opened = (usize, String, (i64, i64), Vec<(i64, i64)>);
 type OpenedAt = (String, (i64, i64), Vec<(i64, i64)>);
 
 /// A junction to follow: its entry, the wire drawn that it branches from (none for an open wire, drawn of no wire of its
-/// own), its value, the body whose wires its trunk is, and its point in hundredths.
-type Branch<'a> = (usize, Option<&'a WireDrawn>, String, usize, (i64, i64));
+/// own), its value, the net whose wires its trunk is one of, and its point in hundredths.
+type Branch<'a> = (usize, Option<&'a WireDrawn>, &'a str, Net<'a>, (i64, i64));
 
 /// The open wires of a file with waypoints. Their first point is the junction of a branch (notation 2.4).
 fn opened(edit: &Edit) -> Vec<Opened> {
@@ -588,7 +645,7 @@ pub(crate) fn follow(
         .filter_map(|(entry, texts, points)| {
             let &(x, y) = points.first()?;
             let branch = designated(&old, &nodes_before, &of_value, texts)?;
-            Some((*entry, Some(branch), branch.value.clone(), branch.body, (x.saturating_mul(100), y.saturating_mul(100))))
+            Some((*entry, Some(branch), branch.value.as_str(), Net::of(branch), (x.saturating_mul(100), y.saturating_mul(100))))
         })
         .collect();
     // An open branch takes the body that binds its value, as the drawing of the text before the command has it: its
@@ -604,28 +661,25 @@ pub(crate) fn follow(
         let &first = points.first()?;
         let through = points.iter().map(hundredths).collect::<Vec<_>>();
         let &body = open_bodies.get(&(value.clone(), hundredths(end), through))?;
-        Some((*entry, None, value.clone(), body, hundredths(&first)))
+        Some((*entry, None, value.as_str(), Net::Named(body, value), hundredths(&first)))
     }));
     // A branch runs along its trunk up to its junction: the trunk of another branch is a wire without a junction of its
     // own, when one goes through that point, since the path of a branch follows its junction only after this pass.
     let with_junction: std::collections::HashSet<&str> = branches.iter().filter_map(|(_, branch, _, _, _)| branch.map(|b| b.name.as_str())).collect();
+    let points: HashSet<At> = branches.iter().map(|&(_, _, _, net, at)| (net, at)).collect();
+    let without_junction = through(drawn_before.iter().filter(|wire| !with_junction.contains(wire.name.as_str())), &points);
+    let any = through(&drawn_before, &points);
     let mut junctions: Vec<(OnTrunk, bool, (i64, i64))> = Vec::new();
-    for (entry, branch, value, body, at) in branches {
-        let wires = of_value.get(value.as_str()).map_or(&[][..], Vec::as_slice);
+    for (entry, branch, value, net, at) in branches {
         let name = branch.map_or("", |branch| branch.name.as_str());
-        let on = |other: &&WireDrawn| other.name != name && other.body == body;
-        let trunk = wires
-            .iter()
-            .copied()
-            .filter(on)
-            .filter(|other| !with_junction.contains(other.name.as_str()))
-            .chain(wires.iter().copied().filter(on))
-            .find_map(|other| segment_of(&other.path, at).map(|(segment, along)| (other, segment, along)));
-        let Some((trunk, segment, along)) = trunk else { continue };
+        let here = [&without_junction, &any].into_iter().filter_map(|wires| wires.get(&(net, at))).flatten();
+        let trunk = here.copied().find(|other| other.name != name);
+        let Some((trunk, (segment, along))) = trunk.and_then(|trunk| Some((trunk, segment_of(&trunk.path, at)?))) else { continue };
         let vertical = matches!((trunk.path.get(segment), trunk.path.get(segment + 1)), (Some(a), Some(b)) if a.0 == b.0);
         let segments = trunk.path.len().saturating_sub(1);
         let names = nodes_before.lasting(&old, &trunk.name).into_iter().map(Cow::into_owned).collect();
-        junctions.push((OnTrunk { entry, trunk: names, body: trunk.body, value, branch: name.to_owned(), segment, along, segments }, vertical, at));
+        let (value, branch) = (value.to_owned(), name.to_owned());
+        junctions.push((OnTrunk { entry, trunk: names, body: trunk.body, value, branch, segment, along, segments }, vertical, at));
     }
     if junctions.is_empty() {
         return Ok(after);
@@ -640,12 +694,41 @@ pub(crate) fn follow(
         .iter()
         .flat_map(|drawn| nodes_after.lasting(&edit, &drawn.name).into_iter().map(move |name| ((drawn.body, name), drawn)))
         .collect();
+    let trunk_of = |junction: &OnTrunk| junction.trunk.iter().find_map(|name| by_name.get(&(junction.body, Cow::Borrowed(name.as_str()))).copied());
+    // The net and the name of each branch that has no wire of the name of its trunk now, as its entry designates it in the text after.
+    let left: Vec<Option<(Net<'_>, &str)>> = junctions
+        .iter()
+        .map(|(junction, _, _)| {
+            if trunk_of(junction).is_some() {
+                return None;
+            }
+            let own = match edit.file.layout.as_ref().and_then(|layout| layout.items.get(junction.entry)) {
+                Some(LayoutItem { kind: LayoutKind::Wire { from, to, .. }, .. }) => {
+                    designated(&edit, &nodes_after, &of_value_after, &texts_of(&edit, from, to))
+                }
+                _ => None,
+            };
+            Some(own.map_or((Net::Named(junction.body, &junction.value), junction.branch.as_str()), |own| (Net::of(own), own.name.as_str())))
+        })
+        .collect();
+    let points: HashSet<At> = junctions.iter().zip(&left).filter_map(|((_, _, at), left)| Some((left.as_ref()?.0, *at))).collect();
+    let on_the_point = through(&drawn_after, &points);
+    // The names of the wires of each net, two at most: one of them is not the branch.
+    let mut names_of: HashMap<Net, Vec<&str>> = HashMap::new();
+    for wire in drawn_after.iter().filter(|_| !points.is_empty()) {
+        for net in Net::all_of(wire) {
+            let names = names_of.entry(net).or_default();
+            if names.len() < 2 && !names.contains(&wire.name.as_str()) {
+                names.push(&wire.name);
+            }
+        }
+    }
     let mut changed = false;
     let mut emptied = Vec::new();
     let unit = |hundredths: i64| (hundredths + 50).div_euclid(100);
-    for (junction, vertical, at) in junctions {
-        let trunk = junction.trunk.iter().find_map(|name| by_name.get(&(junction.body, Cow::Borrowed(name.as_str()))));
-        let moved = match trunk {
+    for ((junction, vertical, at), left) in junctions.iter().zip(&left) {
+        let (vertical, at) = (*vertical, *at);
+        let moved = match trunk_of(junction) {
             // The trunk is still there. At the same distance along the same segment; or where it was, when it still lies
             // on the trunk (a part of it that did not move); otherwise it goes. A point that the file cannot write on the
             // trunk, off the grid of units, goes too.
@@ -657,20 +740,12 @@ pub(crate) fn follow(
             // wires of the value in the frame of the branch, as drawn after the command, tell which (notation 2.5,
             // decision of the owner, 2026-11-25).
             None => {
-                let own = match edit.file.layout.as_ref().and_then(|layout| layout.items.get(junction.entry)) {
-                    Some(LayoutItem { kind: LayoutKind::Wire { from, to, .. }, .. }) => {
-                        designated(&edit, &nodes_after, &of_value_after, &texts_of(&edit, from, to))
-                    }
-                    _ => None,
-                };
-                let (body, value, name) = own.map_or((junction.body, junction.value.as_str(), junction.branch.as_str()), |own| {
-                    (own.body, own.value.as_str(), own.name.as_str())
-                });
-                let others = of_value_after.get(value).map_or(&[][..], Vec::as_slice).iter().filter(|other| other.body == body && other.name != name);
                 // None: the branch is alone, it keeps its whole route. One through the point: the junction is still one,
                 // on a part that did not move. Otherwise the trunk moved or was renamed: the point goes.
-                let mut others = others.peekable();
-                if others.peek().is_none() || others.any(|other| segment_of(&other.path, at).is_some()) {
+                let Some((net, name)) = left else { continue };
+                let others = names_of.get(net).into_iter().flatten().any(|other| other != name);
+                let still_on = on_the_point.get(&(*net, at)).into_iter().flatten().any(|other| other.name != *name);
+                if !others || still_on {
                     continue;
                 }
                 None
