@@ -94,8 +94,8 @@ impl Behind {
         }
     }
 
-    /// Whether the user changed `text` from the value that it started from: a text left as it was is not to be written.
-    pub fn is_changed(&self, text: &str) -> bool {
-        self.started.as_deref().is_some_and(|started| started != text)
+    /// Whether the edit started from `value`: from the text of the field itself, when the user changed nothing in it.
+    pub fn started_from(&self, value: &str) -> bool {
+        self.started.as_deref() == Some(value)
     }
 }

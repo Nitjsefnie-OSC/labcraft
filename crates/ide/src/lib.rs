@@ -1260,8 +1260,9 @@ impl Ide {
     }
 
     /// Before the app ends, once no frame comes any more: the documentation typed in a view `Type` is written, as when its tab closes.
+    /// Waits for the session to read its file, which a thread of the web cannot do.
     pub fn before_exit(&mut self, host: &dyn Host) {
-        self.leave_type_views(host, &host.snapshot().view, |_| true);
+        self.type_views.values_mut().for_each(|form| form.finish(host));
     }
 
     /// Before each frame, from eframe's `raw_input_hook` (the desktop app, the web page, and the tests between frames):
@@ -1926,54 +1927,43 @@ impl Ide {
         }
     }
 
-    /// The views `Type`: the answers that came, what they say in the status bar; those of a tab closed go, once they are left.
+    /// The views `Type`: the answers that came, and what they say in the status bar. The view of a closed tab goes once the
+    /// documentation typed in it is written or refused, and the window of the project says a refusal, since the tab has no window. When
+    /// the file is no longer in the project, nothing is sent, and the status bar says so.
     fn follow_type_views(&mut self, host: &dyn Host, view: &Published, ctx: &egui::Context) {
         let mut waiting = false;
-        // `Save` gives up on a command that the view of a tab closed has sent, or was about to send: it may be refused.
-        let mut refused = self.type_views.iter().any(|(file, form)| !view.has_type_tab(file) && form.writing());
-        self.leave_type_views(host, view, |file| !view.has_type_tab(file));
-        self.type_views.retain(|file, _| view.has_type_tab(file));
+        let mut refused = false;
         for (file, form) in &mut self.type_views {
-            for said in form.follow() {
-                let window = Some(Opened::Type(file.clone()));
+            let open = view.has_type_tab(file);
+            if !open {
+                refused |= form.drop_name();
+                if view.types.iter().any(|listed| listed.file == *file) {
+                    form.leave_doc(host);
+                } else if form.drop_doc() {
+                    let why = format!("{file}: the documentation typed is not written, since the file is no longer in the project");
+                    self.messages.say_in(None, Kind::Refusal, why);
+                    refused = true;
+                }
+            }
+            let window = open.then(|| Opened::Type(file.clone()));
+            for said in form.follow(host) {
                 match said {
-                    Ok(tip) => self.messages.say_in(window, Kind::Tip, tip),
+                    Ok(tip) => self.messages.say_in(window.clone(), Kind::Tip, tip),
                     Err(why) => {
-                        self.messages.say_in(window, Kind::Refusal, why);
+                        let why = if open { why } else { format!("{file}: {why}") };
+                        self.messages.say_in(window.clone(), Kind::Refusal, why);
                         refused = true;
                     }
                 }
             }
             waiting |= form.waiting();
         }
+        self.type_views.retain(|file, form| view.has_type_tab(file) || form.writing());
         if refused {
             self.drop_save();
         }
         if waiting {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
-        }
-    }
-
-    /// Before the views `Type` of the files that `goes` names go away: the documentation typed in each is written. If its file is no
-    /// longer in the project, nothing is sent, the status bar says so, and `Save` does not answer. The window of the project says
-    /// this, and each refusal, since a tab closed has no window.
-    fn leave_type_views(&mut self, host: &dyn Host, view: &Published, goes: impl Fn(&str) -> bool) {
-        let mut lost = false;
-        for (file, form) in &mut self.type_views {
-            if !goes(file) {
-                continue;
-            }
-            if view.types.iter().any(|listed| listed.file == *file) {
-                form.write_doc(host);
-            } else if form.unwritten_doc().is_some() {
-                let why = format!("{file}: the documentation typed is not written, since the file is no longer in the project");
-                self.messages.say_in(None, Kind::Refusal, why);
-                lost = true;
-            }
-            self.edits.extend(form.take_replies().map(|reply| (file.clone(), reply.asked_in(None), None)));
-        }
-        if lost {
-            self.drop_save();
         }
     }
 

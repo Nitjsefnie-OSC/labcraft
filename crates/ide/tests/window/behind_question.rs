@@ -1427,6 +1427,22 @@ fn a_documentation_written_meanwhile_stays_once_its_tab_is_shown_again() {
     assert_other_stays(&harness);
 }
 
+/// Ctrl+S, and the tab closes before the session has read the file: `Save` answers once the documentation is written.
+#[test]
+fn ctrl_s_waits_for_the_documentation_of_a_tab_closed() {
+    let mut harness = documentation_of_a_type();
+    *harness.state().host.hold.borrow_mut() = Some("file.read");
+    ctrl_s_after(&mut harness, [egui::Event::Text("A step.".to_owned())]);
+    runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
+    assert_eq!(sent(&harness, "type.set_doc"), 0, "nothing is sent before the file is read");
+    assert!(!already_written(&harness), "the documentation is not written yet");
+    *harness.state().host.hold.borrow_mut() = None;
+    harness.state().host.release();
+    steps(&mut harness, 4);
+    assert_sent_once(&harness, DOCUMENTED);
+    assert!(already_written(&harness), "it is written");
+}
+
 /// The user comes back to the field, over which an agent wrote another documentation, and clicks elsewhere: theirs is written.
 #[test]
 fn a_click_elsewhere_writes_the_documentation_typed_over_that_of_an_agent() {
