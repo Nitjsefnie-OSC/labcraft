@@ -4882,6 +4882,38 @@ fn the_route_to_an_output_stays_beside_a_node_that_reads_another_value_of_the_na
     assert_eq!(found, (Vec::new(), wire_lines(&["q -> z"]), Vec::new()));
 }
 
+/// Spec 11: an input of a structure bears "the name of the outer value that crosses its edge", and that of an arm the name of its notifier. A value
+/// pasted takes a suffix, "and its readers in the fragment follow" (commands.md 6.7): the entry that names such an input follows too, at both ends.
+/// `check` finds nothing in the function, in the text copied from it, nor in the function once that text is pasted there.
+#[test]
+fn a_paste_renames_the_input_that_an_entry_names_by_a_value_pasted() {
+    let crossing = "    a = core.abs(1.0)\n    m = for item in [1.0, 2.0] {\n        b = core.mul(a, item)\n        collect b\n    }\n";
+    let notifier = "    q = notifier.new(initial: false)\n    #w: _ = loop {\n        e = events {\n            q(v) => yield v\n        }\n        until e\n    }\n";
+    let mut wrong = Vec::new();
+    for (library, lines, nodes, entry, pasted) in
+        [("core", crossing, ["a", "m"], "a -> m.a", "a2 -> m2.a2"), ("notifier", notifier, ["q", "#w"], "q -> e.q", "q2 -> e2.q2")]
+    {
+        let (mut session, memory) = session();
+        let said = |session: &mut Session| -> Vec<String> {
+            let report = ok(session, "library.check", json!({}));
+            let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] != "g.lcf");
+            found.map(|found| format!("{}: {}", found["code"], found["message"])).collect()
+        };
+        let layout = format!("layout {{\n    wire {entry} via (120, 96)\n}}\n");
+        memory.put("/p/f.lcf", format!("labcraft 1\n\nuse {library}\n\nfn f() -> () {{\n{lines}}}\n\n{layout}"));
+        let copied = ok(&mut session, "fragment.copy", json!({ "file": "f.lcf", "nodes": nodes }))["text"].clone();
+        memory.put("/p/clipboard.lcf", copied.as_str().unwrap_or_default());
+        let before = said(&mut session);
+        ok(&mut session, "fragment.paste", json!({ "file": "f.lcf", "text": copied, "at": [40, 400] }));
+        let (after, found) = (said(&mut session), text(&memory, "/p/f.lcf"));
+        let wires: Vec<&str> = found.lines().filter_map(|line| line.strip_prefix("    wire ")?.split(" via ").next()).collect();
+        if !before.is_empty() || !after.is_empty() || wires != [entry, pasted] {
+            wrong.push(format!("=== {entry}: before {before:?}, after {after:?}\n{found}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 2 rows\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]
