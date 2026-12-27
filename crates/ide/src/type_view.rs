@@ -497,7 +497,8 @@ impl TypeView {
             return;
         }
         if again || !left {
-            // The user did not leave the field: no frame drew it for a while, or its tab went to another window.
+            // The user did not leave the field: its tab went to another window, or some frames did not draw it. After a single frame
+            // without it, egui still says that it lost the keyboard, as when the user leaves it: `again` tells the two apart.
             self.doc = Some(doc);
             self.leave_doc(host);
         } else if doc.text.trim_end() != form.doc {

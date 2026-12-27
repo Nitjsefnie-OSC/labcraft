@@ -1417,6 +1417,26 @@ fn a_documentation_written_meanwhile_stays_once_its_file_reads_again() {
     assert_other_stays(&harness);
 }
 
+/// The same when a single frame is without the form: in the next one, egui still says that the field lost the keyboard, as if the user had
+/// left it.
+#[test]
+fn a_documentation_written_meanwhile_stays_after_one_frame_without_the_form_of_its_type() {
+    let mut harness = half_documented();
+    let unread = |harness: &Harness<'_, State>| says(harness, "This file does not read");
+    // The window asks for a text in one frame, and draws its form in the next.
+    for text in [HALF_SAVED, OTHER] {
+        harness.state().host.memory.put("/p/Step.lct", text);
+        harness.state().host.session.borrow_mut().files_changed();
+        assert!(!unread(&harness) && holds(&harness, "A step."), "CONTROL: the last frame drew the field");
+        steps(&mut harness, 1);
+    }
+    assert!(unread(&harness), "CONTROL: this frame did not draw it");
+    steps(&mut harness, 1);
+    assert!(!unread(&harness), "CONTROL: the next one did");
+    steps(&mut harness, 4);
+    assert_other_stays(&harness);
+}
+
 /// An agent writes another documentation while the tab of the type is behind another one: the tab is shown again, and it stays.
 #[test]
 fn a_documentation_written_meanwhile_stays_once_its_tab_is_shown_again() {
@@ -2158,6 +2178,22 @@ mod between_windows {
         go_to(&mut harness, "main");
         runs(&mut harness, "view.dock", &json!({ "file": "Step.lct" }));
         assert_sent_once(&harness, DOCUMENTED);
+    }
+
+    /// An agent writes another documentation, and the tab goes to a window of its own: that documentation stays, and the new window says that
+    /// the one typed is not written.
+    #[test]
+    fn a_documentation_written_meanwhile_stays_when_the_tab_of_its_type_goes_to_another_window() {
+        // The windows of the case before, on the thread of this test.
+        CHILDREN.take();
+        FOCUSED.take();
+        let mut harness = half_documented();
+        open_windows(&harness.ctx);
+        agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "Another step." }));
+        runs(&mut harness, "view.detach", &json!({ "file": "Step.lct" }));
+        assert_sent_once(&harness, OTHER);
+        // Panics when the window has no such text.
+        place_in("Step", OVERTAKEN);
     }
 
     #[test]
