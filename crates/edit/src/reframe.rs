@@ -623,8 +623,8 @@ fn rename_places(edit: &mut Edit, reads: &[Read], places: &HashMap<Id, Loc>, lev
     Ok(())
 }
 
-/// Refuses a move after which a place would read another value than before, or an argument what its own node gives. Whether an `after:`
-/// would wait across the edge of a structure (R-17), which `node.reframe` refuses after the cycles. `held`: the values of the nodes moved.
+/// Refuses a move after which a place would read another value than before, or what its own node gives. Whether an `after:` would wait
+/// across the edge of a structure (R-17), which `node.reframe` refuses after the cycles. `held`: the values of the nodes moved.
 fn judge_reads(
     edit: &Edit,
     function: &Function,
@@ -660,8 +660,7 @@ fn judge_reads(
             return Err(EditError::new("wire.out_of_scope", message).of("inside"));
         }
         // A place that reads what its own node gives, or a structure around it.
-        if read.place != Place::After
-            && let Some(Bound::Line(made_by, _)) = value.map(|value| &value.bound)
+        if let Some(Bound::Line(made_by, _)) = value.map(|value| &value.bound)
             && inside(loc, made_by)
         {
             return Err(EditError::new(
