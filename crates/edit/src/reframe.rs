@@ -12,7 +12,7 @@ use labcraft_graph::{
 };
 use labcraft_types::Name;
 
-use crate::bindings::{Bindings, EntryInput, Namesakes, OutputWires, elements};
+use crate::bindings::{Bindings, Designated, EntryInput, Namesakes, OutputWires, elements};
 use crate::delete::{inside, sources};
 use crate::fragment::{Index, entry_index, index, loop_only, named_by, once};
 use crate::frame::{Within, target};
@@ -355,7 +355,8 @@ pub(crate) fn reframe(
                 && let Some(node) = entry.node.and_then(|node| places.get(&node))
             {
                 let start = entry.start.and_then(|start| now.get(start)).map(|value| value.seen_in.as_slice());
-                asked.push(Asked { id: item.id, ends: (*from, *to), start, node, inputs: entry.inputs_now(&levels_of) });
+                let inputs = entry.inputs_now(&levels_of);
+                asked.push(Asked { id: item.id, ends: (*from, *to), start, node, unnamed: entry.unnamed, inputs });
             }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
@@ -727,6 +728,8 @@ struct Entry {
     input: Option<Key>,
     /// Whether the entry designates one wire to a node, with `inputs` known.
     designates: bool,
+    /// Whether an entry without an input designates there the input without a name (spec 11).
+    unnamed: bool,
     /// Those by which an entry can name its wire ([`Namesakes::inputs`]), each with the value that has its name, when the move can bring the entry
     /// another wire. None for an entry that names an input other than the edge of a structure. At an edge, without a name that no value
     /// has on the wire.
@@ -901,6 +904,7 @@ impl Routes<'_, '_, '_> {
             start: value,
             input: by_name.and_then(|name| on_the_wire(name).0),
             designates: found.count == 1 && line.is_some() && inputs.is_some(),
+            unnamed: found.unnamed == 1,
             inputs: inputs.unwrap_or_default().into_iter().map(|input| (input, value_of(input))).filter(tells).collect(),
         }
     }
@@ -925,6 +929,8 @@ struct Asked<'p> {
     start: Option<&'p [Step]>,
     /// Where the node of its wire is now.
     node: &'p Loc,
+    /// [`Entry::unnamed`].
+    unnamed: bool,
     /// [`Entry::inputs`], with the names of now.
     inputs: Vec<EntryInput>,
 }
@@ -932,8 +938,9 @@ struct Asked<'p> {
 /// Rewrites the entries of `layout` that no longer name the wire that they named before the move, and takes out those that cannot name it.
 /// Each of the entries `asked` designated one wire before the move, to its `node`.
 ///
-/// - An entry stays when it matches one wire, and that wire starts at the same value and ends at the same node. Another value can have the name
-///   of the start (R-3, or a second name of a wire, spec 5.1), and enter the structure in its place.
+/// - An entry stays when it matches one wire, and that wire starts at the same value and ends at the same input of the same node. Another value can
+///   have the name of the start (R-3, or a second name of a wire, spec 5.1), and enter the structure in its place. An arm that comes to yield the
+///   value, by any of its names, takes an entry without an input from the wire that enters.
 /// - An entry stops naming its wire when its value enters or leaves a structure that has the name of the node, or when a structure takes that
 ///   name. An entry without an input then takes the one that its wire had before the move, if with it the entry matches one wire, from that value
 ///   to that node. One value given to several places has one entry for each place. An entry of more than [`MOST_NAMED`] places stays as it is.
@@ -986,7 +993,7 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<()
     Ok(())
 }
 
-/// How many wires each of these entries matches, with the start and the end beside it, and whether it joins the value and the node that it
+/// How many wires each of these entries matches, with the start and the end beside it, and whether it joins the value and the input that it
 /// joined before the move. Of an entry that matches several wires, only the node is judged. None for an entry past the budget of [`Namesakes`].
 fn matches_of(edit: &Edit, judge: &dyn Judge, entries: &[((TerminalRef, TerminalRef), &Asked)]) -> Result<Vec<Option<(usize, bool)>>, EditError> {
     if entries.is_empty() {
@@ -1009,7 +1016,9 @@ fn matches_of(edit: &Edit, judge: &dyn Judge, entries: &[((TerminalRef, Terminal
             (Some(body), Some(wire)) => outputs.wire_read(from.node.name, body) == Some(wire),
             _ => true,
         };
-        found.push(designated.map(|found| (found.count, ends_there && starts_there)));
+        // An entry that names its input keeps it.
+        let same_input = |found: &Designated| to.terminal.is_some() || found.count != 1 || (found.unnamed == 1) == entry.unnamed;
+        found.push(designated.map(|found| (found.count, ends_there && starts_there && same_input(&found))));
     }
     Ok(found)
 }
