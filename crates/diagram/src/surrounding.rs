@@ -10,10 +10,10 @@ use labcraft_format::fresh;
 use crate::Family;
 use crate::graph::StructureKind;
 use crate::place::{TerminalLabel, body_header, body_top, label_zone};
-use crate::reframing::{Bound, Reader, Source, Spot, Ways, reads};
+use crate::reframing::{Names, Source, Ways, inputs, lines};
 use crate::route::channel_width;
 use crate::routing::{Anchor, Routing, Standing};
-use crate::shape::{Drawing, Placed, Shape};
+use crate::shape::{Drawing, Placed, Port, Shape};
 use crate::size;
 use crate::style;
 
@@ -261,38 +261,38 @@ impl Crossing {
             return Crossing { entering: Vec::new(), leaving: Vec::new() };
         }
         let held: HashSet<usize> = nodes.iter().copied().collect();
-        let spot = |port: usize| {
-            let port = drawing.ports.get(port)?;
-            Some(Spot { body: port.body, node: port.placed.filter(|_| !port.frame) })
-        };
-        let mut ways = Ways::of(drawing);
-        // Whether the new structure would hold `spot`: a node of `nodes`, or what one of them holds.
-        let mut holds = |spot: Spot| {
-            let node = if spot.body == body {
-                spot.node
+        let ways = Ways::of(drawing);
+        // Whether the new structure would hold what stands in the body `inner`, by its node there: one of `nodes`, or what one of them holds.
+        let holds = |inner: usize, node: Option<usize>| {
+            let node = if inner == body {
+                node
             } else {
-                let way = ways.between(spot.body, body);
+                let way = ways.between(inner, body);
                 way.out_of.filter(|_| way.into.is_none())
             };
             node.is_some_and(|node| held.contains(&node))
         };
+        let of_held = |port: &&Port| !port.frame && !port.input && port.placed.is_some_and(|placed| held.contains(&placed));
+        let made: HashSet<&str> = drawing.ports.iter().filter(of_held).map(|port| port.name.as_str()).collect();
+        let names = Names::of(drawing);
         let (mut entering, mut leaving) = (BTreeSet::new(), BTreeSet::new());
-        for read in reads(drawing, &Bound::of(drawing, |port| port.body)).into_iter().filter(|read| !read.order) {
-            // The line of a second name (`k = x`) reads a value too, with no port: `x` leaves a structure around its node, or enters one
-            // around the structure that holds the line.
-            let to = match read.reader {
-                Reader::Port(port) => spot(port),
-                Reader::Line((line, _)) => Some(Spot { body: line, node: None }),
+        // The line of a second name (`k = x`) reads a value too, with no port: `x` leaves a structure around its node, or enters one around the
+        // structure that holds the line.
+        for read in inputs(drawing).into_iter().chain(lines(drawing)) {
+            let to = holds(read.body, read.node(drawing));
+            // Only a value that the nodes make can leave them.
+            if !to && !made.contains(read.name) {
+                continue;
+            }
+            let Some(source) = names.source(read.body, read.name) else { continue };
+            let from = match source {
+                Source::Port(port) => drawing.ports.get(port).is_some_and(|port| holds(port.body, port.placed.filter(|_| !port.frame))),
+                Source::Line(line) => holds(line, None),
+                Source::Node(_) => continue,
             };
-            let from = match read.source {
-                Source::Port(source) => spot(source),
-                Source::Line(line) => Some(Spot { body: line, node: None }),
-                Source::Node(_) => None,
-            };
-            let (Some(from), Some(to)) = (from, to) else { continue };
-            match (holds(from), holds(to)) {
-                (false, true) => entering.insert((read.source, read.name)),
-                (true, false) => leaving.insert((read.source, read.name)),
+            match (from, to) {
+                (false, true) => entering.insert((source, read.name)),
+                (true, false) => leaving.insert((source, read.name)),
                 _ => false,
             };
         }

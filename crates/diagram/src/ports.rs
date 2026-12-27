@@ -1093,17 +1093,14 @@ fn out_of_scope(drawing: &Drawing, values: &Values<'_>, source: &Port, target: &
 }
 
 /// A body and those around it, from the inside out, up to the body of the function.
+pub(crate) fn outward(drawing: &Drawing, body: usize) -> impl Iterator<Item = usize> {
+    // No more than there are bodies, for the bodies of a drawing that hold one another, which no file gives.
+    std::iter::successors(Some(body), |&at| around(drawing, at)).take(drawing.bodies.len())
+}
+
+/// [`outward`], kept.
 pub(crate) fn chain(drawing: &Drawing, body: usize) -> Vec<usize> {
-    let mut bodies = vec![body];
-    let mut at = body;
-    // A chain holds each body once at most, so its length ends the walk of bodies that hold one another, which no file gives.
-    while bodies.len() < drawing.bodies.len()
-        && let Some(outer) = around(drawing, at)
-    {
-        bodies.push(outer);
-        at = outer;
-    }
-    bodies
+    outward(drawing, body).collect()
 }
 
 /// The body that holds the structure of `body`; none for the body of the function.
