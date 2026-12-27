@@ -1509,20 +1509,46 @@ fn a_documentation_typed_that_the_file_holds_already_is_not_sent() {
 /// What the status bar says of a documentation typed whose file is gone.
 const NOT_WRITTEN: &str = "Step.lct: the documentation typed is not written, since the file is no longer in the project";
 
-/// An agent renames the type, whose tab follows its new name: the status bar says that the documentation typed is not written, and says
-/// nothing for a field where nothing is typed.
+/// An agent renames the type, whose tab follows its new name: the documentation typed is sent for the file that is gone, and refused, so
+/// that it is in the journal. The status bar says so, and says nothing for a field where nothing is typed.
 #[test]
 fn the_documentation_of_a_type_renamed_is_said_not_written() {
     let rename = json!({ "file": "Step.lct", "name": "Stage" });
     let mut harness = documentation_of_a_type();
     runs(&mut harness, "type.rename", &rename);
     assert!(!says(&harness, "documentation typed"), "nothing is typed");
+    assert_eq!(sent(&harness, "type.set_doc"), 0, "nothing is typed");
     let mut harness = half_documented();
     runs(&mut harness, "type.rename", &rename);
     assert!(says(&harness, NOT_WRITTEN), "the status bar says it");
-    assert_eq!(sent(&harness, "type.set_doc"), 0);
+    assert_eq!(sent(&harness, "type.set_doc"), 1);
     assert_eq!(text_of(&harness, "/p/Stage.lct"), STEP.replace("Step", "Stage"));
     assert_eq!(file(&harness, "/p/Step.lct"), None);
+}
+
+/// The file held the documentation typed when an agent renamed the type: nothing is lost, sent or said.
+#[test]
+fn a_documentation_typed_that_the_file_held_is_not_sent_once_its_type_is_renamed() {
+    let mut harness = documentation_of_a_type();
+    typed(&mut harness, "A step.");
+    agent_does(&mut harness, "type.set_doc", &json!({ "file": "Step.lct", "doc": "A step." }));
+    runs(&mut harness, "type.rename", &json!({ "file": "Step.lct", "name": "Stage" }));
+    assert_eq!(text_of(&harness, "/p/Stage.lct"), DOCUMENTED.replace("Step", "Stage"));
+    assert_eq!(sent(&harness, "type.set_doc"), 0);
+    assert!(!says(&harness, "documentation typed"), "nothing is lost");
+}
+
+/// The file is gone, and the window has not read that: another command of the form is refused with its own reason.
+#[test]
+fn a_field_of_a_type_removed_from_a_file_gone_is_refused_with_its_own_reason() {
+    let mut harness = type_shown();
+    harness.get_by_label("Move low").click();
+    steps(&mut harness, 3);
+    labcraft_engine::Workspace::remove_file(&*harness.state().host.memory, std::path::Path::new("/p/Step.lct")).unwrap();
+    press(&mut harness, &[Key::Delete]);
+    assert_eq!(sent(&harness, "type.remove_member"), 1, "CONTROL: Delete removes the field");
+    assert!(says(&harness, "`Step.lct` does not exist"), "the reason of the session");
+    assert!(!says(&harness, "documentation typed"));
 }
 
 /// Ctrl+S, and an agent renames the type before the next frame: `Save` does not say that every change is written.
@@ -2224,15 +2250,82 @@ mod between_windows {
         assert_eq!(sent(&harness, "type.set_doc"), 0);
     }
 
-    /// The tab closes with its file: the documentation typed brings no file back, and the window of the project says that it is not written.
+    /// The tab closes with its file: the documentation typed is sent and refused, so that it is in the journal. It brings no file back, and the
+    /// window of the project says that it is not written.
     #[test]
     fn the_documentation_of_a_type_deleted_is_not_written() {
         let mut harness = documenting("A step.");
         agent_does(&mut harness, "file.delete", &json!({ "path": "Step.lct" }));
         assert!(!harness.state().host.snapshot().view.has_type_tab("Step.lct"), "CONTROL: the tab closes");
         assert_eq!(file(&harness, "/p/Step.lct"), None);
-        assert_eq!(sent(&harness, "type.set_doc"), 0);
+        assert_eq!(sent(&harness, "type.set_doc"), 1);
         assert!(says(&harness, NOT_WRITTEN), "the status bar says it");
+    }
+
+    /// The user clicks in the view `Text` of the type, in its window, presses each of `keys`, and types `text`.
+    fn type_in_text(harness: &mut Harness<'static, State>, keys: &[(Key, Modifiers)], text: &str) {
+        send(harness, "Step", click(place_in("Step", "Text of Step.lct")));
+        for &(key, modifiers) in keys {
+            send(harness, "Step", [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers }));
+        }
+        send(harness, "Step", [Event::Text(text.to_owned())]);
+        steps(harness, 4);
+    }
+
+    /// The keys that go after the last field of the type, before its ` }`.
+    const AFTER_THE_FIELDS: [(Key, Modifiers); 4] =
+        [(Key::End, Modifiers::COMMAND), (Key::ArrowLeft, Modifiers::NONE), (Key::ArrowLeft, Modifiers::NONE), (Key::ArrowLeft, Modifiers::NONE)];
+
+    fn view_shown(harness: &mut Harness<'static, State>, view: &str) {
+        runs(harness, "view.set_view", &json!({ "file": "Step.lct", "view": view }));
+    }
+
+    /// `A step.` is half typed in the documentation when the tab shows its view `Text`. The user types there half a field, which does not
+    /// read, so that it is not written, and the form is shown again, read only.
+    fn documented_under_text() -> Harness<'static, State> {
+        let mut harness = documenting("A step.");
+        go_to(&mut harness, "main");
+        let before = sent(&harness, "type.set_doc");
+        view_shown(&mut harness, "text");
+        go_to(&mut harness, "Step");
+        type_in_text(&mut harness, &AFTER_THE_FIELDS, ", top:");
+        view_shown(&mut harness, "type");
+        // CONTROL: panics when the form does not say that it is read only.
+        place_in("Step", "Text holds changes not written yet: read only until they are");
+        assert_eq!(sent(&harness, "type.set_doc"), before, "CONTROL: nothing is sent while the form is read only");
+        harness
+    }
+
+    /// The text of `Text` is completed, and written: the form is shown, and the documentation is written beside the new field.
+    #[test]
+    fn the_documentation_of_a_type_is_written_once_the_changes_of_its_text_are() {
+        let mut harness = documented_under_text();
+        view_shown(&mut harness, "text");
+        type_in_text(&mut harness, &AFTER_THE_FIELDS, " f64");
+        view_shown(&mut harness, "type");
+        assert_sent_once(&harness, "labcraft 1\n\n/// A step.\ntype Step = struct { low: f64, high: f64, top: f64 }\n");
+    }
+
+    /// The user writes another documentation in `Text`: it stays, and the status bar of the window says that the one typed is not written.
+    #[test]
+    fn a_documentation_written_in_the_text_of_its_type_stays_once_the_form_is_shown() {
+        let mut harness = documented_under_text();
+        view_shown(&mut harness, "text");
+        type_in_text(&mut harness, &[(Key::A, Modifiers::COMMAND)], OTHER);
+        view_shown(&mut harness, "type");
+        assert_sent_once(&harness, OTHER);
+        // Panics when the window has no such text.
+        place_in("Step", OVERTAKEN);
+    }
+
+    /// The tab closes while `Text` holds half a field: the documentation is written, and what was typed in `Text` is in the recovery folder.
+    #[test]
+    fn the_documentation_of_a_type_is_written_when_its_tab_closes_over_changes_of_its_text() {
+        let mut harness = documented_under_text();
+        runs(&mut harness, "view.close_function", &json!({ "file": "Step.lct" }));
+        assert_sent_once(&harness, DOCUMENTED);
+        let kept = file(&harness, "/p/.labcraft/recovery/Step.lct");
+        assert!(kept.as_ref().is_some_and(|text| text.ends_with("high: f64, top: }\n")), "the text typed in `Text` is kept: {kept:?}");
     }
 
     /// A field in the window of `tab`, and the window of `other`, where the user goes with its text half typed.
