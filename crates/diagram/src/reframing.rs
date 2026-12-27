@@ -202,7 +202,9 @@ impl<'d> Move<'d> {
         // The order wires come last: `given` is then complete.
         for read in inputs.iter().copied().chain(lines(self.drawing)).chain(waits.iter().copied()) {
             let reader_moves = read.node(self.drawing).is_some_and(|node| self.nodes.contains(&node));
-            if !reader_moves && !made.contains(read.name) {
+            // A label (`after: #mul`) names the node that it waits for, and is the name of no value.
+            let waits_for_a_node_moved = matches!(read.waits, Some(Source::Node(node)) if self.nodes.contains(&node));
+            if !reader_moves && !waits_for_a_node_moved && !made.contains(read.name) {
                 continue;
             }
             let Some(source) = self.source(&read) else { continue };

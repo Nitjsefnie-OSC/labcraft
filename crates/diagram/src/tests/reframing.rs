@@ -337,7 +337,7 @@ fn main(x: f64, on: bool) -> (y: f64, z: f64) {
     z = match on {
         true => {
             o = core.add(x, 1.0)
-            yield o
+            yield x
         }
         false => yield x
     }

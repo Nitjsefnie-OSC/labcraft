@@ -5160,6 +5160,19 @@ fn a_value_that_a_port_reads_leaves_a_loop_by_the_types_of_the_two_ports() {
     assert_eq!(found, [["a: f64, , 1"], ["s: Limits, , 1"], ["a: f64, , 1"]]);
 }
 
+/// Commands.md 6.7: a value that leaves its new frame "takes a suffix inside (N-14)", so the node `o` of the arm of `z` hides the outer `o` from `s`
+/// in the arm of `y` neither for the canvas nor for the command. The function has another `o`, so the output of `y` keeps the name with its suffixes.
+/// The one error is the hole that the other arm yields (9.1).
+#[test]
+fn a_node_that_leaves_its_new_frame_goes_beside_what_reads_an_outer_value_of_its_name() {
+    let program = "labcraft 1\n\nuse core\n\nfn h(x: f64, on: bool) -> (y: f64, z: f64) {\n    o = core.mul(x, 2.0)\n    y = match on {\n        true => {\n            s = core.add(x, o)\n            yield s\n        }\n        false => yield x\n    }\n    z = match on {\n        true => {\n            o = core.add(x, 1.0)\n            yield o\n        }\n        false => yield x\n    }\n}\n";
+    let (leaving, after, errors) = taken_out(program, "@16", "y", json!({}));
+    let expected = "labcraft 1\n\nuse core\n\nfn h(x: f64, on: bool) -> (y: f64, z: f64) {\n    o = core.mul(x, 2.0)\n    y, o2_2 = match on {\n        true => {\n            o2 = core.add(x, 1.0)\n            s = core.add(x, o)\n            yield (s, o2)\n        }\n        false => yield (x, ?)\n    }\n    z = match on {\n        true => yield o2_2\n        false => yield x\n    }\n}\n";
+    assert!(leaving.is_empty(), "{leaving:?}");
+    assert_eq!(after, expected);
+    assert_eq!(errors, 1, "{after}");
+}
+
 /// The `Step` of `examples/Step.lct`: its fields are worked out by hand from it, in the order of their declaration.
 const STEP: &str =
     "labcraft 1\n\ntype Step = struct {\n    name: string,\n    route: string,\n    voltage: f64[V],\n    low: f64[V],\n    high: f64[V],\n}\n";
