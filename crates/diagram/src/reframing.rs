@@ -120,7 +120,7 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     let made_names: HashSet<&str> = made.iter().map(|port| port.name.as_str()).collect();
     let mut leaving: BTreeMap<String, Leaving> = BTreeMap::new();
     let mut edges: Vec<(usize, usize, bool)> = Vec::new();
-    // As in `node.reframe`, an order wire that would cross an edge is refused last, after the cycles.
+    // `node.reframe` judges the order wires last, after the cycles.
     let mut order_refused = None;
     for read in &reads {
         let Some(reader) = drawing.ports.get(read.reader) else { continue };
