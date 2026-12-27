@@ -130,7 +130,7 @@ pub(crate) struct TypeView {
     /// The keys are the form's: a line was clicked, and nothing else since.
     focused: bool,
     typed: Option<Typed>,
-    /// The documentation typed, while its edit goes on ([`Behind::goes_on`]).
+    /// The documentation typed, while its edit goes on ([`Behind::goes_on`]), and while no frame draws its field.
     doc: Option<(String, Behind)>,
     /// The member whose uses are listed, and where the list opens.
     listed: Option<(String, egui::Pos2)>,
@@ -252,9 +252,27 @@ impl TypeView {
 
     /// The field of a name, or that of the documentation, holds a text not written yet.
     pub fn typing(&self) -> bool {
-        let written = |doc: &str| self.form.as_ref().is_some_and(|form| form.as_ref().is_ok_and(|form| form.doc == doc.trim_end()));
-        self.typed.as_ref().is_some_and(|typed| typed.text.trim() != typed.member.as_deref().unwrap_or_default())
-            || self.doc.as_ref().is_some_and(|(doc, _)| !written(doc))
+        self.typed.as_ref().is_some_and(|typed| typed.text.trim() != typed.member.as_deref().unwrap_or_default()) || self.unwritten_doc().is_some()
+    }
+
+    /// The documentation that the user changed and that the file does not hold.
+    fn unwritten_doc(&self) -> Option<&str> {
+        let (doc, behind) = self.doc.as_ref()?;
+        let written = matches!(&self.form, Some(Ok(form)) if form.doc == doc.trim_end());
+        (behind.is_changed(doc) && !written).then_some(doc.as_str())
+    }
+
+    /// The view goes away: sends the documentation typed and not written, against the file as `editing` last read or wrote it: the form
+    /// of a tab behind another one is older. Gives the replies not taken yet, that one included.
+    pub fn leave(&mut self, host: &dyn Host, editing: Option<&Editing>) -> Vec<Reply> {
+        if let Some(editing) = editing {
+            self.read(editing);
+        }
+        if let Some(doc) = self.unwritten_doc().map(str::to_owned) {
+            self.send(host, "type.set_doc", json!({ "doc": doc }), Sent::Other);
+        }
+        self.doc = None;
+        self.sent.drain(..).map(|(_, reply)| reply).collect()
     }
 
     /// The field of a name is about to be entered, or a command sent has no answer yet.
@@ -321,7 +339,6 @@ impl TypeView {
                 return wanted;
             }
             Some(Err(why)) => {
-                self.doc = None;
                 ui.add_space(8.0);
                 ui.label(RichText::new("This file does not read, so its form cannot be shown:").strong());
                 ui.label(RichText::new(why.as_str()).weak());

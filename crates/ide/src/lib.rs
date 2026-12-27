@@ -1260,7 +1260,9 @@ impl Ide {
     }
 
     /// Before the app ends, once no frame comes any more: the documentation typed in a view `Type` is written, as when its tab closes.
-    pub fn before_exit(&mut self, _host: &dyn Host) {}
+    pub fn before_exit(&mut self, host: &dyn Host) {
+        self.leave_type_views(host, &host.snapshot().view, |_| true);
+    }
 
     /// Before each frame, from eframe's `raw_input_hook` (the desktop app, the web page, and the tests between frames):
     /// the commands the Craft runtime fired since the frame before (an entry of a menu, a row of the menu of a panel)
@@ -1456,7 +1458,7 @@ impl Ide {
         self.messages.follow_input(ui.ctx(), None);
         if let Some(host) = host {
             self.take_replies(host, &view);
-            self.follow_type_views(&view, ui.ctx());
+            self.follow_type_views(host, &view, ui.ctx());
             self.follow_save(&view);
             self.follow_texts(host, &view, ui.ctx());
             self.take_clips(ui.ctx(), host, &view);
@@ -1924,16 +1926,13 @@ impl Ide {
         }
     }
 
-    /// The views `Type`: the answers that came, what they say in the status bar; those of a tab closed go.
-    fn follow_type_views(&mut self, view: &Published, ctx: &egui::Context) {
+    /// The views `Type`: the answers that came, what they say in the status bar; those of a tab closed go, once they are left.
+    fn follow_type_views(&mut self, host: &dyn Host, view: &Published, ctx: &egui::Context) {
         let mut waiting = false;
-        let mut refused = false;
-        self.type_views.retain(|file, form| {
-            let kept = view.has_type_tab(file);
-            // The answer of a tab closed is not read: it may be a refusal.
-            refused |= !kept && form.writing();
-            kept
-        });
+        // `Save` does not wait for the fields of a tab closed: their answer may be a refusal.
+        let mut refused = self.type_views.iter().any(|(file, form)| !view.has_type_tab(file) && form.writing());
+        self.leave_type_views(host, view, |file| !view.has_type_tab(file));
+        self.type_views.retain(|file, _| view.has_type_tab(file));
         for (file, form) in &mut self.type_views {
             for said in form.follow() {
                 let window = Some(Opened::Type(file.clone()));
@@ -1952,6 +1951,17 @@ impl Ide {
         }
         if waiting {
             ctx.request_repaint_after(std::time::Duration::from_millis(50));
+        }
+    }
+
+    /// The views `Type` of the files that `goes` names go away: the documentation typed in each is written, unless its file is gone
+    /// from the project. The window of the project says a refusal: that of the tab closes with it.
+    fn leave_type_views(&mut self, host: &dyn Host, view: &Published, goes: impl Fn(&str) -> bool) {
+        for (file, form) in &mut self.type_views {
+            if goes(file) && view.types.iter().any(|listed| listed.file == *file) {
+                let replies = form.leave(host, self.texts.get(file));
+                self.edits.extend(replies.into_iter().map(|reply| (file.clone(), reply.asked_in(None), None)));
+            }
         }
     }
 

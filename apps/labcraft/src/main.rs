@@ -1118,8 +1118,12 @@ impl eframe::App for App {
         }
         self.save_window();
         let _ = self.prefs.flush();
-        // The agents go first: their file goes, and nothing more reaches the session.
+        // The agents go first: their file goes, and nothing more of theirs reaches the session.
         self.channel = None;
+        // The session runs what it is sent here before it ends: its `Drop` waits for its thread.
+        if let Some(project) = &self.project {
+            self.ide.before_exit(project);
+        }
     }
 }
 
