@@ -41,6 +41,23 @@ fn h(x: f64, b: bool) -> (y: f64) {
 }
 ";
 
+/// An `events` whose `timeout` reads `d` as its duration, and `a` in its arm.
+const TIMEOUT: &str = "labcraft 1
+
+use core
+
+fn h(q: notifier<duration>, d: duration, n: duration) -> (y: duration) {
+    h = events {
+        q(got) => yield got
+        timeout d => {
+            a = core.neg(d)
+            yield a
+        }
+    }
+    y = h
+}
+";
+
 fn with(body: &str, entries: &[&str]) -> String {
     let lines: String = entries.iter().map(|entry| format!("    {entry}\n")).collect();
     if entries.is_empty() { body.to_owned() } else { format!("{body}\nlayout {{\n{lines}}}\n") }
@@ -159,6 +176,19 @@ fn the_selector_serves_as_the_notch_of_its_value() {
     keeps(&selector, &outside, "wire.connect", json!({ "from": "e", "to": "m", "arm": "_" }), &["wire e -> m.0 via (110, 176)"]);
 }
 
+/// The selector and the duration of a `timeout` are the notch of their value too (spec 11): once the last node that reads the value inside
+/// leaves the structure, the route of a notch of its own is that of the one wire left, unless that wire has an entry.
+#[test]
+fn the_route_of_a_notch_that_nothing_reads_goes_to_the_header() {
+    let read = ARMS.replace("x: f64, n: i64", "n: i64").replace("core.abs(x)", "core.abs(n)").replace("f64", "i64").replace("1.0", "1");
+    let selector = read.replace("match n", "match e");
+    let out = json!({ "nodes": ["a"] });
+    keeps(&selector, &["wire e -> m.e via (110, 176)"], "node.reframe", out.clone(), &["wire e -> m via (110, 176)"]);
+    let both = ["wire e -> m via (110, 176)", "wire e -> m.e via (30, 40)"];
+    keeps(&selector, &both, "node.reframe", out.clone(), &both[..1]);
+    keeps(TIMEOUT, &["wire d -> h.d via (110, 176)"], "node.reframe", out, &["wire d -> h via (110, 176)"]);
+}
+
 /// Two arms that yield one value as it is keep an automatic route (spec 11): no entry can name one of them, and the one that
 /// did goes.
 #[test]
@@ -217,24 +247,9 @@ fn the_entry_of_the_selector_goes_with_its_wire() {
 /// same value no entry names it. It serves as the notch of its value, and a duration replaced leaves that wire its route.
 #[test]
 fn the_duration_of_a_timeout_is_named_by_no_input() {
-    let events = "labcraft 1
-
-use core
-
-fn h(q: notifier<duration>, d: duration, n: duration) -> (y: duration) {
-    h = events {
-        q(got) => yield got
-        timeout d => {
-            a = core.neg(d)
-            yield a
-        }
-    }
-    y = h
-}
-";
     let outside = ["wire d -> h via (110, 176)"];
-    keeps(events, &outside, "wire.connect", json!({ "from": "n", "to": "h.timeout", "replace": true }), &outside);
-    keeps(events, &outside, "wire.connect", json!({ "from": "d", "to": "h", "arm": "timeout d", "replace": true }), &[]);
+    keeps(TIMEOUT, &outside, "wire.connect", json!({ "from": "n", "to": "h.timeout", "replace": true }), &outside);
+    keeps(TIMEOUT, &outside, "wire.connect", json!({ "from": "d", "to": "h", "arm": "timeout d", "replace": true }), &[]);
 }
 
 /// A wire of a loop that `wire.disconnect` removes takes no other route with it: here the `until` keeps its own.
