@@ -541,6 +541,36 @@ layout {
     );
 }
 
+/// Commands.md 6.7 and spec 11: with `at`, a constant keeps its size, whether the entries of the structure that it enters or leaves stay (`on`)
+/// or go (`x`, which `n` alone reads inside).
+#[test]
+fn a_constant_moved_with_at_keeps_its_size_beside_the_routes_of_a_structure() {
+    let program = |outside: &str, arm: &str, entries: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, on: bool) -> (y: f64) {{\n{outside}    y = match on {{\n        true => {arm}\n        false => yield 2.0\n    }}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let at = Point { x: 40, y: 120 };
+    let (before, after) = ("    node k at (16, 200) size (96, 48)\n", "    node k at (40, 120) size (96, 48)\n");
+    let (stays, goes) = ("    wire on -> y via (8, 8)\n", "    wire x -> y.x via (8, 8)\n");
+    let k_inside = "{\n            k = \"text\"\n            yield 1.0\n        }";
+    let both_inside = "{\n            k = \"text\"\n            n = core.abs(x)\n            yield 1.0\n        }";
+    each_gives(vec![
+        (
+            "into the structure",
+            program("    k = \"text\"\n", "yield 1.0", &format!("{before}{stays}")),
+            with_at(reframe(&["k"], Some("y"), Some("true")), at),
+            program("", k_inside, &format!("{after}{stays}")),
+        ),
+        (
+            "out of it, with the last reader of a value",
+            program("", both_inside, &format!("{before}{goes}")),
+            with_at(reframe(&["k", "n"], None, None), at),
+            program("    k = \"text\"\n    n = core.abs(x)\n", "yield 1.0", after),
+        ),
+    ]);
+}
+
 /// In the body of the function, a line named as an output gives that output (R-2): a value of that name moved there would
 /// wire the output, which only a wire does (notation 2.4), so the move is refused, as `value.rename` refuses that name.
 #[test]
@@ -1440,5 +1470,151 @@ fn a_route_goes_with_its_own_wire_when_a_node_is_moved() {
             reframe(&["n"], None, None),
             "use core\n\nfn h(k: f64, x: f64, ok: bool) -> (y: f64) {\n    n = core.abs(k)\n    y = match ok {\n        true => yield x\n        false => yield x\n    }\n}\n\nlayout {\n    wire x -> y.x via (8, 24)\n}\n".to_owned(),
         ),
+        (
+            // The inner `match` of `y`, by its line: `labcraft 1`, a blank line, `use core`, a blank line, `fn h`, `y`, its arm, `#b`, then it.
+            // `x` enters that `t` too now, and the input `a` tells the wire of the entry (commands.md 9.1).
+            "to a node, when the value enters a structure of its name by another input",
+            beside("", "            #b: b = core.neg(x)\n", "core.add(x, 1.0)", "    wire x -> t via (8, 8)\n"),
+            reframe(&["#b"], Some("@9"), Some("true")),
+            beside("                    #b: b = core.neg(x)\n", "", "core.add(x, 1.0)", "    wire x -> t.a via (8, 8)\n"),
+        ),
+        (
+            "to a node, when its entry names the input before",
+            beside("", "            #b: b = core.neg(x)\n", "core.add(x, 1.0)", "    wire x -> t.a via (8, 8)\n"),
+            reframe(&["#b"], Some("@9"), Some("true")),
+            beside("                    #b: b = core.neg(x)\n", "", "core.add(x, 1.0)", "    wire x -> t.a via (8, 8)\n"),
+        ),
+    ]);
+}
+
+/// The lines `inside` the structure `t` of the arm of `y`, those `before` it in that arm, and another node `t`, with the `entries` of `layout`.
+fn beside(inside: &str, before: &str, reader: &str, entries: &str) -> String {
+    let layout = if entries.is_empty() { String::new() } else { format!("\nlayout {{\n{entries}}}\n") };
+    format!(
+        "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {{\n    y = match ok {{\n        true => {{\n{before}            t = match ok {{\n                true => {{\n{inside}                    g = core.abs(1.0)\n                    yield g\n                }}\n                false => yield 2.0\n            }}\n            yield t\n        }}\n        false => yield 0.0\n    }}\n    z = match ok {{\n        true => {{\n            t = {reader}\n            yield t\n        }}\n        false => yield 1.0\n    }}\n}}\n{layout}"
+    )
+}
+
+/// Commands.md 9.1: an entry names the wire that it named, "by its input when it must", and goes "when no entry can name that wire any more".
+/// `n` leaves the outer `t`, which gives `v` as an output now: the wire of `v2` to that `yield` has the ends of the entry too. The input is written
+/// as spec 11 names it, with the name that the value takes inside where it names the input, and one value given to several places has an entry
+/// for each, up to 64.
+#[test]
+fn a_route_names_the_input_of_its_wire_when_its_value_leaves_a_structure_of_the_name_of_its_node() {
+    // `%`: the value that leaves the outer `t`.
+    let leaves = |reader: &str, ends: &[&str]| {
+        let entries: String = ends.iter().map(|end| format!("    wire v2 -> {end} via (24, 40)\n")).collect();
+        let layout = if ends.is_empty() { String::new() } else { format!("\nlayout {{\n{entries}}}\n") };
+        let before = format!(
+            "use core\nuse string\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n    t = match ok {{\n        true => {{\n            v = core.abs(x)\n            n = core.neg(v)\n            t = {}\n            yield t\n        }}\n        false => yield 0.0\n    }}\n    y = core.abs(t)\n}}\n\nlayout {{\n    wire v -> t via (24, 40)\n}}\n",
+            reader.replace('%', "v")
+        );
+        let after = format!(
+            "use core\nuse string\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n    t, v = match ok {{\n        true => {{\n            v2 = core.abs(x)\n            t = {}\n            yield (t, v2)\n        }}\n        false => yield (0.0, ?)\n    }}\n    n = core.neg(v)\n    y = core.abs(t)\n}}\n{layout}",
+            reader.replace('%', "v2")
+        );
+        (before, after)
+    };
+    let many = format!("[{}]", ["%"; 65].join(", "));
+    let rows: [(&str, &str, &[&str]); 9] = [
+        ("an argument", "core.add(%, 1.0)", &["t.a"]),
+        ("the selector", "match % {\n                true => yield 1.0\n                false => yield 2.0\n            }", &["t.0"]),
+        (
+            "a structure that the value enters",
+            "match ok {\n                true => {\n                    u = core.mul(%, %)\n                    yield u\n                }\n                false => yield 2.0\n            }",
+            &["t.v2"],
+        ),
+        ("two elements of an array", "[%, 1.0, %]", &["t.0", "t.2"]),
+        ("a value of a variant", "Reading.Value(%)", &["t.0"]),
+        ("two values of a variadic parameter", "string.concat(\"a\", %, %)", &["t.parts.0", "t.parts.1"]),
+        ("an order wire", "core.add(1.0, 2.0, after: %)", &["t.after"]),
+        // More places than a command names one by one: the entry stays as it is.
+        ("65 elements of an array", &many, &["t"]),
+        // From inside, to a `yield`, which no entry can name beside another one. `t.v2` would be the wire outside.
+        ("a `yield`", "match ok {\n                true => yield %\n                false => yield 2.0\n            }", &[]),
+    ];
+    let cases = rows.into_iter().map(|(case, reader, ends)| {
+        let (before, after) = leaves(reader, ends);
+        (case, before, reframe(&["n"], None, None), after)
+    });
+    each_gives(cases.collect());
+}
+
+/// The rule of the test above where a structure comes to read the value (`#b`), or to have the name of the node (`w`).
+#[test]
+fn a_route_keeps_its_input_beside_a_structure_that_the_value_enters_now() {
+    let enters = |reader: &str, before: &str, after: &str| {
+        let b = "#b: b = core.neg(x)\n";
+        (beside("", &format!("            {b}"), reader, before), beside(&format!("                    {b}"), "", reader, after))
+    };
+    let into_t = || reframe(&["#b"], Some("@9"), Some("true"));
+    // Without a number, an entry names the wire to the input without a name (spec 11), here the element.
+    let (array, array_after) = enters("[1.0, x]", "    wire x -> t via (8, 8)\n", "    wire x -> t via (8, 8)\n");
+    let both = "    wire x -> t.a via (8, 8)\n    wire x -> t.b via (8, 24)\n";
+    let (two, two_after) = enters("core.mul(x, x)", both, both);
+    // The entry names the notch of `x`, and both structures have one now. The selector is another wire, which has no entry.
+    let notch = "match x {\n                true => {\n                    u = core.abs(x)\n                    yield u\n                }\n                false => yield 1.0\n            }";
+    let (notch, notch_after) = enters(notch, "    wire x -> t.x via (8, 8)\n", "");
+    // `b` alone reads `x`, in the `t` of `y`, then in the one of `z`, on line 22.
+    let of_z = |lines: &str| {
+        format!(
+            "match ok {{\n                true => {{\n{lines}                    u = core.abs(2.0)\n                    yield u\n                }}\n                false => yield 3.0\n            }}"
+        )
+    };
+    let b = "                    #b: b = core.neg(x)\n";
+    let (from_y, in_z) = (beside(b, "", &of_z(""), "    wire x -> t via (8, 8)\n"), beside("", "", &of_z(b), ""));
+    // `b` is before the loop `t`, on line 7, or in it. The other `t` reads no `x`.
+    let carried = |outside: &str, inside: &str, end: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64, z: f64) {{\n{outside}    t = loop carry c = x {{\n{inside}        next c = core.mul(c, 2.0)\n        until true\n    }}\n    y = core.abs(t)\n    z = match ok {{\n        true => {{\n            t = core.abs(1.0)\n            yield t\n        }}\n        false => yield 1.0\n    }}\n}}\n\nlayout {{\n    wire x -> {end} via (24, 40)\n}}\n"
+        )
+    };
+    // The first `match`, on line 6, gives no value until the output `w`, on line 12, moves into it.
+    let named = |first: &str, w: &str, end: &str| {
+        format!(
+            "use core\n\nfn h(k: f64, x: f64, on: bool) -> (w: f64, z: f64) {{\n    {first}\n    }}\n{w}    z = match on {{\n        true => {{\n            w = core.mul(x, 2)\n            yield w\n        }}\n        false => yield x\n    }}\n}}\n\nlayout {{\n    wire x -> {end} via (24, 40)\n}}\n"
+        )
+    };
+    each_gives(vec![
+        ("an element of an array", array, into_t(), array_after),
+        ("two inputs, each with its entry", two, into_t(), two_after),
+        ("the notch of the selector", notch, into_t(), notch_after),
+        ("a wire that goes, when another structure of that name takes the value", from_y, reframe(&["#b"], Some("@22"), Some("true")), in_z),
+        (
+            "to the structure that the value enters, beside a node of its name",
+            carried("    b = core.neg(x)\n", "", "t"),
+            reframe(&["b"], Some("@7"), None),
+            carried("", "        b = core.neg(x)\n", "t.c"),
+        ),
+        (
+            "beside a structure that takes the name of the node",
+            named("_ = match on {\n        true => {\n            p = core.abs(x)\n        }\n        false => {}", "    w = core.add(k, 1)\n", "w"),
+            reframe(&["@12"], Some("@6"), Some("true")),
+            named(
+                "w = match on {\n        true => {\n            p = core.abs(x)\n            sum = core.add(k, 1)\n            yield sum\n        }\n        false => yield ?",
+                "",
+                "w.a",
+            ),
+        ),
+    ]);
+}
+
+/// Commands.md 6.7: the readers of a value that leaves a structure follow it inside, at each place where one of them reads it.
+#[test]
+fn a_reader_that_names_a_value_many_times_follows_it_everywhere() {
+    let before = |reader: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n    y = match ok {{\n        true => {{\n            v = core.abs(x)\n            b = core.neg(v)\n            w = core.mul(x, 2)\n            a = {reader}\n            yield a\n        }}\n        false => yield x\n    }}\n}}\n"
+        )
+    };
+    let after = |reader: &str| {
+        format!(
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {{\n    y, v = match ok {{\n        true => {{\n            v2 = core.abs(x)\n            w = core.mul(x, 2)\n            a = {reader}\n            yield (a, v2)\n        }}\n        false => yield (x, ?)\n    }}\n    b = core.neg(v)\n}}\n"
+        )
+    };
+    let out = || reframe(&["b"], None, None);
+    each_gives(vec![
+        ("an order wire", before("core.add(x, 1, after: (v, w, v))"), out(), after("core.add(x, 1, after: (v2, w, v2))")),
+        ("an array", before("core.abs([v, w, v])"), out(), after("core.abs([v2, w, v2])")),
     ]);
 }

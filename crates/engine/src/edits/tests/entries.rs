@@ -190,6 +190,41 @@ fn the_entry_of_a_value_that_nothing_reads_inside_goes_beside_the_selector() {
     keeps(TIMEOUT, &["wire d -> h.d via (110, 176)"], "node.reframe", out, &[]);
 }
 
+/// `x` enters the `t` of `y`, on line 9, with the node `b`, and goes to the `t` of `z` still: the entry of that wire names its input.
+#[test]
+fn the_entry_of_a_node_names_its_input_once_the_value_enters_a_structure_of_its_name() {
+    let body = "labcraft 1
+
+use core
+
+fn h(x: f64, ok: bool) -> (y: f64, z: f64) {
+    y = match ok {
+        true => {
+            #b: b = core.neg(x)
+            t = match ok {
+                true => {
+                    g = core.abs(1.0)
+                    yield g
+                }
+                false => yield 2.0
+            }
+            yield t
+        }
+        false => yield 0.0
+    }
+    z = match ok {
+        true => {
+            t = core.add(x, 1.0)
+            yield t
+        }
+        false => yield 1.0
+    }
+}
+";
+    let into_t = json!({ "nodes": ["#b"], "inside": "@9", "arm": "true" });
+    keeps(body, &["wire x -> t via (8, 8)"], "node.reframe", into_t, &["wire x -> t.a via (8, 8)"]);
+}
+
 /// Two arms that yield one value as it is keep an automatic route (spec 11): no entry can name one of them, and the one that
 /// did goes.
 #[test]

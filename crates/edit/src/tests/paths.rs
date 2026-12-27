@@ -9,7 +9,7 @@ use std::borrow::Cow;
 use labcraft_check::{Content, LibrarySource, Origin, SourceFile, check};
 use labcraft_types::{Bound, Diagnostic, Interner, Limits, Severity, WireName};
 
-use super::{FILE, Nothing, Table, text};
+use super::{FILE, Nothing, Table, arranging, text};
 use crate::{Callable, EditError, Edited, FieldList, FieldShape, Files, Input, Judge, Kind, Lookup, Named, Op, apply, selectable};
 
 const STEP: &str =
@@ -605,4 +605,41 @@ fn the_end_of_a_range_in_the_other_commands() {
     };
     assert_eq!(select("x -> y.i"), Ok(vec![WireName::new("x -> y.i".to_owned())]));
     assert_eq!(select("x -> y.i.1"), Err("edit.unknown"));
+}
+
+/// Commands.md 9.2: `view.select` and `layout.arrange` name the wire of a bound by the range. The refusal of the place of a bound gives that
+/// name, where the value gives that bound alone.
+#[test]
+fn the_place_of_a_bound_is_refused_with_the_name_of_its_wire() {
+    let plain = |bounds: &str| ranged("", bounds, "");
+    let rows = [
+        (plain("2..x"), "x -> y.i.1", Some("x -> y.i")),
+        (plain("x..2"), "x -> y.i.0", Some("x -> y.i")),
+        (plain("x..2"), "x -> y.i.1", None),
+        (plain("2..x"), "x -> y.i.2", None),
+        (plain("2..x"), "t -> y.i.1", None),
+        (plain("s.n..s.k"), "s -> y.i.0", None),
+        (plain("s.n..s.k"), "s -> y.i.1", None),
+        (clauses(), "xs -> z.v.0", None),
+    ];
+    let mut wrong = Vec::new();
+    for (before, wire, named) in rows {
+        let source = text(&before);
+        let mut files = Files::new();
+        files.insert(FILE, &source);
+        let wires = [WireName::new(wire.to_owned())];
+        let selected = selectable(&files, FILE, &Named { wires: &wires, ..Named::default() }, &of_ends(), &Limits::default()).map(|_| ());
+        let arranged = run_with(&of_ends(), &before, &arranging(None, &[wire])).map(|_| ());
+        let expected = named.map(|name| format!("the wire of a bound of a range is named by the range, `{name}`"));
+        for (command, found) in [("view.select", selected), ("layout.arrange", arranged)] {
+            let right = found.as_ref().is_err_and(|error| {
+                let told = expected.as_ref().map_or(!error.message.contains("named by the range"), |expected| error.message.contains(expected));
+                error.code == "edit.unknown" && error.parameter == Some("wires") && told
+            });
+            if !right {
+                wrong.push(format!("{command} of `{wire}` in\n{before}{found:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

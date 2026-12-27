@@ -947,3 +947,49 @@ fn ancestors(function: &Function, path: &[Step]) -> Vec<Id> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use labcraft_types::Limits;
+
+    use super::*;
+    use crate::tests::{FILE, Table, text};
+
+    /// A place that reads one value many times is renamed whole, so it gives one read of that value, in the order first met. Two names of one
+    /// place are two reads, and so are two places of one name. `check` refuses the `events` (`LC4011`), which a file under repair can hold.
+    #[test]
+    fn a_place_gives_one_read_for_each_name() {
+        let arg = |index| Place::Slot(Slot::Arg(index));
+        let yielded = |arm| Place::Slot(Slot::Yield { arm, index: 0 });
+        let rows = [
+            ("an order wire", "core.add(x, 1, after: (v, w, v, v))", vec![(Place::After, None, "v"), (Place::After, None, "w")]),
+            ("an array", "core.abs([v, w, v, v])", vec![(arg(0), None, "v"), (arg(0), None, "w")]),
+            (
+                "the sources of an `events`",
+                "events {\n        v(a) => yield x\n        w(b) => yield x\n        v(c) => yield x\n    }",
+                vec![(Place::Source, None, "v"), (Place::Source, None, "w")],
+            ),
+            ("two arguments", "core.add(v, v)", vec![(arg(0), None, "v"), (arg(1), None, "v")]),
+            (
+                "two arms",
+                "match ok {\n        true => yield v\n        false => yield v\n    }",
+                vec![(yielded(0), Some(0), "v"), (yielded(1), Some(1), "v")],
+            ),
+        ];
+        let mut wrong = Vec::new();
+        for (case, line, expected) in rows {
+            let program = format!(
+                "use core\n\nfn f(x: f64, ok: bool) -> (y: f64) {{\n    v = core.abs(x)\n    w = core.mul(x, 2)\n    a = {line}\n    y = core.abs(x)\n}}\n"
+            );
+            let mut edit = Edit::read(FILE, &text(&program), &Limits::default()).unwrap();
+            let near = HashSet::from(["v", "w"].map(|name| edit.intern(name)));
+            let function = edit.body_function().unwrap();
+            let (reads, _) = reads_of(&edit, &Table, function, &Values::of(function), &near, &HashSet::new());
+            let found: Vec<_> = reads.iter().map(|read| (read.place, read.arm, edit.text(read.name))).collect();
+            if found != expected {
+                wrong.push(format!("{case}: {found:?}"));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+}
