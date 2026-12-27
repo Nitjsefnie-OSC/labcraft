@@ -1413,6 +1413,28 @@ fn a_route_goes_with_its_own_wire_when_a_node_is_moved() {
             "use core\n\nfn h(x: f64, k: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            t = match ok {\n                true => {\n                    n = core.abs(x)\n                    yield k\n                }\n                false => yield 0.0\n            }\n            yield t\n        }\n        false => {\n            t = core.abs(x)\n            yield t\n        }\n    }\n}\n".to_owned(),
         ),
         (
+            // Line 8 of the file is the outer `w`. `go` then goes to that `w` twice, as the source of an arm and by `b`, and never to the inner `w`.
+            "to a structure that the value enters by another input too, beside a node of its name",
+            "use core\nuse notifier\n\nfn h(go: notifier<bool>, quit: notifier<bool>, x: f64) -> (w: f64) {\n    b = notifier.latest(go)\n    w = events {\n        go(on) => yield x\n        quit(q) => {\n            w = core.abs(x)\n            yield w\n        }\n    }\n}\n\nlayout {\n    wire go -> w.go via (24, 40)\n}\n".to_owned(),
+            reframe(&["b"], Some("@8"), Some("quit(q)")),
+            "use core\nuse notifier\n\nfn h(go: notifier<bool>, quit: notifier<bool>, x: f64) -> (w: f64) {\n    w = events {\n        go(on) => yield x\n        quit(q) => {\n            b = notifier.latest(go)\n            w = core.abs(x)\n            yield w\n        }\n    }\n}\n\nlayout {\n    wire go -> w.go via (24, 40)\n}\n".to_owned(),
+        ),
+        (
+            // Line 8 of the file is the inner `t`, which takes the order wire away from the loop `t`.
+            "to a structure, when its last reader is a node of its name",
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    #k: k = core.abs(x)\n    t = loop {\n        t = core.add(x, 1, after: #k)\n        last x\n        until true\n    }\n    u = match ok {\n        true => yield x\n        false => yield 0.0\n    }\n    y = core.add(t, u)\n}\n\nlayout {\n    wire #k -> t via (24, 40)\n}\n".to_owned(),
+            reframe(&["@8"], Some("u"), Some("true")),
+            "use core\n\nfn h(x: f64, ok: bool) -> (y: f64) {\n    #k: k = core.abs(x)\n    t = loop {\n        last x\n        until true\n    }\n    u = match ok {\n        true => {\n            #t: t = core.add(x, 1, after: #k)\n            yield x\n        }\n        false => yield 0.0\n    }\n    y = core.add(t, u)\n}\n".to_owned(),
+        ),
+        (
+            // Line 8 of the file is the inner `match`, and line 18 the node `w`. The value of that node leaves by the outer `match`, which takes the
+            // name `w`, and whose selector is `on`: the entry would name the wire to that selector.
+            "to a structure, when the one around it takes its name",
+            "use core\n\nfn h(x: f64, on: bool, ok: bool) -> (w: f64) {\n    _ = match on {\n        true => {\n            w = match ok {\n                true => {\n                    n = core.not(on)\n                    yield x\n                }\n                false => yield 0.0\n            }\n        }\n        false => {}\n    }\n    w = core.add(x, 1)\n}\n\nlayout {\n    wire on -> w via (24, 40)\n}\n".to_owned(),
+            reframe(&["@18"], Some("@8"), Some("true")),
+            "use core\n\nfn h(x: f64, on: bool, ok: bool) -> (w: f64) {\n    w = match on {\n        true => {\n            w, sum2 = match ok {\n                true => {\n                    n = core.not(on)\n                    sum = core.add(x, 1)\n                    yield (x, sum)\n                }\n                false => yield (0.0, ?)\n            }\n            yield sum2\n        }\n        false => yield ?\n    }\n}\n".to_owned(),
+        ),
+        (
             "into a structure that the last reader leaves",
             "use core\n\nfn h(k: f64, x: f64, ok: bool) -> (y: f64) {\n    y = match ok {\n        true => {\n            n = core.abs(k)\n            yield x\n        }\n        false => yield x\n    }\n}\n\nlayout {\n    wire k -> y.k via (8, 8)\n    wire x -> y.x via (8, 24)\n}\n".to_owned(),
             reframe(&["n"], None, None),

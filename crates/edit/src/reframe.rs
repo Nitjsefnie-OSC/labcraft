@@ -336,7 +336,7 @@ pub(crate) fn reframe(
     }
 
     // The entries of `layout`, by the names of now.
-    let mut asked: HashSet<Id> = HashSet::new();
+    let mut asked: HashMap<Id, &Loc> = HashMap::new();
     if let Some(mut layout) = layout {
         let line = |node: &Id| places.get(node).and_then(|loc| scope::statement(&function, loc));
         let structures: HashSet<(bool, Name)> = around.iter().filter_map(line).flat_map(names_of_line).collect();
@@ -347,8 +347,9 @@ pub(crate) fn reframe(
             if let LayoutKind::Wire { to, .. } = &item.kind
                 && entry.designates
                 && structures.contains(&(to.node.is_label, to.node.name))
+                && let Some(node) = entry.node.and_then(|node| places.get(&node))
             {
-                asked.insert(item.id);
+                asked.insert(item.id, node);
             }
         }
         layout.items = kept.into_iter().map(|(item, _)| item).collect();
@@ -874,11 +875,16 @@ fn fate_of(starts: bool, ends: bool, between: bool) -> Fate {
     }
 }
 
-/// Takes out of `layout` those of the entries `asked`, which each designated one wire before the move, that designate none now. When the last
-/// node that reads a value inside leaves a structure, that value crosses its edge no more: the entry of that wire goes, also when the value is
-/// the selector too, whose wire still joins the two (commands.md 9.1). An entry that fits several nodes of one name now goes too. An entry
-/// that fits several inputs of one node is left to [`crate::keep`], which names the input.
-fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &HashSet<Id>) -> Result<(), EditError> {
+/// Takes out of `layout` those of the entries `asked` that no longer name their wire: each designated one wire before the move, to the node
+/// given here where that node is now, and stays when it still ends at that node and matches a wire. When the last node that reads a value
+/// inside leaves a structure, that value crosses its edge no more: the entry of that wire goes, also when the value is the selector too, whose
+/// wire still joins the two (commands.md 9.1). A structure that the value enters now, or that takes the name of the node, can take the entry,
+/// and so can a node moved: the entry goes then too. An entry that fits several inputs of its node is left to [`crate::keep`], which names the
+/// input. Past the budget of [`Namesakes`] nothing is known, and the entry stays.
+///
+/// Only an entry whose end has the name of a structure around one of the frames is asked. No other node gains or loses a wire, or gains a name
+/// that an entry has.
+fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &HashMap<Id, &Loc>) -> Result<(), EditError> {
     if asked.is_empty() {
         return Ok(());
     }
@@ -889,12 +895,14 @@ fn forget_lost(edit: &mut Edit, judge: &dyn Judge, asked: &HashSet<Id>) -> Resul
         let outputs = OutputWires::of(edit, judge, function, items);
         let mut namesakes: HashMap<(bool, Name), Namesakes> = HashMap::new();
         let mut lost = HashSet::new();
-        for item in items.iter().filter(|item| asked.contains(&item.id)) {
-            let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
+        for item in items {
+            let (Some(node), LayoutKind::Wire { from, to, .. }) = (asked.get(&item.id), &item.kind) else { continue };
             let end = (to.node.is_label, to.node.name);
             let nodes = nodes_of.get(&end).map(Vec::as_slice).unwrap_or_default();
-            let found = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes)).designated(from, to);
-            if found.is_some_and(|found| found.count == 0 || (found.count > 1 && nodes.len() > 1)) {
+            let namesakes = namesakes.entry(end).or_insert_with(|| outputs.namesakes(nodes));
+            // In this order: once `end` spends the last of the budget, `designated` gives none.
+            let (ends_at, found) = (namesakes.end(from, to), namesakes.designated(from, to));
+            if found.is_some_and(|found| found.count == 0 || ends_at != Some(*node)) {
                 lost.insert(item.id);
             }
         }
