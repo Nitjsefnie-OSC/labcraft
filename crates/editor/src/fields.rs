@@ -941,7 +941,8 @@ impl Canvas {
         let origin = self.viewport.origin;
         let offset = frame.offset_of(field.placed);
         // A row of the list of sources chosen with the arrows: Enter writes its name, and the field keeps the keyboard. The
-        // field of a source has no box, so `over_the_canvas` draws the list. Not the keys of another list in use.
+        // field of a source has no box, so `over_the_canvas` draws the list. While another list is in use,
+        // the keys are that list's.
         let own = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique(OVER_THE_CANVAS));
         if !field.pending
             && !under_a_list(&frame.ctx, own)
@@ -1082,7 +1083,7 @@ fn text_edit(
     field.range = output.cursor_range.or(field.range);
     field.under_a_list = front && under_a_list(ui.ctx(), ui.layer_id());
     let left_to_a_list = field.shut_out && field.under_a_list;
-    // A field just opened takes the keyboard whatever has it, as the list that opened it.
+    // A field just opened takes the keyboard from whatever has it, the list that opened it included.
     let opens = !field.focused && (field.error.is_none() || !field.under_a_list);
     if left_to_a_list {
         field.shut_out = false;

@@ -2231,7 +2231,7 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   insertion adds opens its template field once the drawing holds it. Delete on a terminal in focus clears its constant
   too. `edit` reads a template through `Judge::template`, which the session gives from `check` (`template_read`), so
   that a template refused has the message of `check`; a field of the template is an input by its name (`text.u`). A
-  field opens on `Port::literal`, the constant as the file writes it, escapes kept, which `diagram` gives up to 4 KiB: a longer one is edited in the view `Text`. When a field closes, the canvas takes the keyboard back.
+  field opens on `Port::literal`, the constant as the file writes it, escapes kept, which `diagram` gives up to 4 KiB: a longer one is edited in the view `Text`. When a field closes, the canvas takes the keyboard back, unless a list in use has it.
 - **Behind a dialog** (ide.md 2). egui says whether a layer is behind a modal (`Memory::allows_interaction`), from the
   frame after the dialog comes. `editor/src/sources.rs` asks it for the lists, the menu of the agents and the picker
   of a colour: `in_front`, `take_key` and `clicked_elsewhere`; the palette of `kit-shell` asks it for its keys, and
