@@ -834,6 +834,75 @@ fn an_input_lists_the_values_that_it_reads_in_parts() {
     assert_eq!(read, ["x step", "step", "", "n", "x", "step"]);
 }
 
+/// Spec 5.2 counts the names of an `after:` among the inputs of a line, so an order wire closes a cycle as a value does, by whatever name (a value,
+/// a second name, a label), and wherever that name stands in the list. A cycle comes before an order wire that would leave a structure (R-17).
+#[test]
+fn an_order_wire_counts_in_a_cycle_as_a_value_does() {
+    let gives_t = matched("y", "            t = core.neg(x)\n            yield t\n");
+    let reads_z = matched("y", "            t = core.abs(z)\n            yield t\n");
+    let beside = |lines: &str| format!("{gives_t}{lines}");
+    // The node `k` of the arm `true`, and `s` of the other arm, which waits for the `k` of the function.
+    let hidden = |outer: &str| {
+        format!(
+            "{outer}    y = match on {{\n        true => {{\n            k = core.abs(x)\n            yield x\n        }}\n        false => {{\n            s = core.abs(x, after: k)\n            yield s\n        }}\n    }}\n"
+        )
+    };
+    let rows = [
+        // `b` would be in `y`, and waits for what reads `y`, or reads what waits for `y`.
+        (beside("    q = core.abs(x, after: y)\n    b = core.neg(q)\n"), "b", "y true", "wire.cycle"),
+        (beside("    q = core.neg(y)\n    b = core.abs(x, after: q)\n"), "b", "y true", "wire.cycle"),
+        (beside("    d = core.neg(x)\n    q = core.neg(y)\n    b = core.abs(x, after: (d, q))\n"), "b", "y true", "wire.cycle"),
+        (beside("    #q: core.neg(y)\n    b = core.abs(x, after: #q)\n"), "b", "y true", "wire.cycle"),
+        // `m` is a second name of what `y` gives.
+        (
+            "    y, ok = match on {\n        true => yield (x, on)\n        false => yield (x, on)\n    }\n    m = ok\n    n = core.abs(x, after: m)\n"
+                .to_owned(),
+            "n",
+            "y true",
+            "wire.cycle",
+        ),
+        // `d` does not depend on `y`.
+        (beside("    d = core.neg(x)\n    q = core.neg(y)\n    b = core.abs(x, after: d)\n"), "b", "y true", "takes"),
+        // `y` would read `z`, which waits for `a`. The arm gives `a` to `w` alone: without `w`, nothing takes `a` out of the arm.
+        (format!("    a = core.abs(x)\n    z = core.neg(x, after: a)\n{reads_z}"), "a", "y true", "wire.out_of_scope"),
+        (format!("    a = core.abs(x)\n    w = core.neg(a)\n    z = core.neg(x, after: a)\n{reads_z}"), "a", "y true", "wire.cycle"),
+        // In `v`, inside the arm, `a` goes out as far as `w`, which stands in the arm too: `z` still waits for nothing.
+        (
+            format!(
+                "    a = core.abs(x)\n    z = core.neg(x, after: a)\n{}",
+                matched(
+                    "y",
+                    "            v = match on {\n                true => yield x\n                false => yield x\n            }\n            w = core.add(v, a)\n            u = core.add(w, z)\n            yield u\n",
+                )
+            ),
+            "a",
+            "v true",
+            "wire.out_of_scope",
+        ),
+        // `z` goes out of `y`, and waits for the `a` that `y` gives to `w`.
+        (
+            matched(
+                "y",
+                "            a = core.abs(x)\n            w = core.neg(a)\n            z = core.neg(x, after: a)\n            yield z\n",
+            ),
+            "w z",
+            "",
+            "wire.cycle",
+        ),
+        // The node on line 11, then on line 12, would hide from `s` the node `k`, or the line `k` (R-3).
+        (hidden("    k = core.neg(x)\n"), "@11", "y false", "wire.out_of_scope"),
+        (hidden("    a = core.neg(x)\n    k = a\n"), "@12", "y false", "wire.out_of_scope"),
+    ];
+    let mut wrong = Vec::new();
+    for (lines, nodes, into, expected) in &rows {
+        let said = dragged(ONE, lines, nodes, into);
+        if said != *expected {
+            wrong.push(format!("{lines}`{nodes}` into `{into}`: {said}, not {expected}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// `a` goes into the arm of `y`. 20,000 lines name `a`, `q` reads each of these names, and a chain of 20,000 names goes from `q` to `c`: `y` reads
 /// `c`, which closes a cycle at the far end of the chain, or `x`. A search for each line that names `a` would walk the whole chain each time. No
 /// bound on the cost is asserted. The lines and the inputs are put into the drawing by hand, so that `check` and the layout do not take the time.

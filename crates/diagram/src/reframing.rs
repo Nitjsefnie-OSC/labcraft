@@ -148,24 +148,26 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     let mut leaving: BTreeMap<&str, Leaving> = BTreeMap::new();
     // What depends on what once the nodes moved, in the body that both ends see, and whether the move changes that edge.
     let mut edges: Vec<(usize, usize, bool)> = Vec::new();
+    // The values that a structure gives after the move, by their names where the nodes were, each with how many structures it leaves at most.
+    let mut given: HashMap<&str, usize> = HashMap::new();
     // `node.reframe` judges the order wires last, after the cycles.
     let mut order_crosses = false;
     for (read, named) in reads.iter().zip(named) {
         let (Some(source), Some(target)) = (spot_of_source(read.source, read.name), spot_of_reader(read.reader)) else { continue };
         let changed = moves(source) || moves(target);
-        // The nodes that hold the two ends in the body that both see, and whether the value leaves a structure on its way, with the loops that
-        // it leaves.
-        let (mut ends, mut leaves, mut exits): (_, _, &[usize]) = ((source.node, target.node), false, &[]);
+        // The nodes that hold the two ends in the body that both see, and what the value leaves on its way: how many structures, and which loops.
+        let (mut ends, mut structures, mut exits): (_, _, &[usize]) = ((source.node, target.node), 0, &[]);
         if source.body != target.body {
             let way = ways.between(source.body, target.body);
             ends = (way.out_of.or(source.node), way.into.or(target.node));
-            (leaves, exits) = (way.out_of.is_some(), way.exits.as_slice());
+            (structures, exits) = (way.structures, way.exits.as_slice());
         }
+        let leaves = structures > 0;
         if let Reader::Port(reader) = read.reader {
             let crossing = moves(source) != moves(target);
             // Another value of that name, in a body between the source and the reader, hides the source from the reader (R-3).
             let hiding = named.and_then(|named| spot_of_source(named, read.name)).filter(|named| !leaves && named.body != source.body);
-            if let Some(hiding) = hiding.filter(|_| !read.order || matches!(read.source, Source::Port(_))) {
+            if let Some(hiding) = hiding {
                 if moves(hiding) {
                     return refused(
                         "wire.out_of_scope",
@@ -198,10 +200,14 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
                     leaving.insert(read.name, Leaving { value: read.name.to_owned(), source, reader, exits: exits.to_vec() });
                 }
             }
-            // An order wire counts where a node moved goes into the structure that the node waits for, which would wait for itself (spec 5.2).
-            if read.order && (leaves || !crossing || ends.0 != ends.1) {
-                continue;
-            }
+        }
+        // What waits by an `after:` depends on what it waits for (spec 5.2). Past the edges of structures, that is a value which they give to another
+        // reader, as far out; without one, the `after:` names nothing there, and the order wire alone is refused.
+        if leaves && !read.order {
+            let known = given.entry(read.name).or_default();
+            *known = structures.max(*known);
+        } else if leaves && given.get(read.name).is_none_or(|known| *known < structures) {
+            continue;
         }
         if let (Some(from_node), Some(to_node)) = ends {
             edges.push((from_node, to_node, changed));
@@ -235,7 +241,8 @@ pub(crate) struct Way {
     /// itself.
     pub out_of: Option<usize>,
     pub into: Option<usize>,
-    /// The bodies of the loops that the value leaves, from the inside out.
+    /// How many structures the value leaves, and the bodies of the loops among them, from the inside out.
+    structures: usize,
     exits: Vec<usize>,
 }
 
@@ -260,7 +267,7 @@ impl<'a> Ways<'a> {
             let entered = to.get(..to.len() - shared).unwrap_or_default();
             let holder = |bodies: &[usize]| drawing.bodies.get(*bodies.last()?)?.owner;
             let exits = left.iter().copied().filter(|&body| drawing.bodies.get(body).is_some_and(|found| found.looping)).collect();
-            Way { out_of: holder(left), into: holder(entered), exits }
+            Way { out_of: holder(left), into: holder(entered), structures: left.len(), exits }
         })
     }
 }
