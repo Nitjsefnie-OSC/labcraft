@@ -70,7 +70,7 @@ struct Moved {
     /// The values that the nodes make.
     held: HashSet<Key>,
     /// The values of `held` that a name reads, by that name: an output of the name of an input is read by none (R-2).
-    named: HashMap<Name, Key>,
+    by_name: HashMap<Name, Key>,
     /// The outputs of the function that the nodes give (R-2).
     outputs: HashSet<Name>,
     /// The labels of the nodes and the names of their lines, each with whether it is a label.
@@ -80,7 +80,7 @@ struct Moved {
 impl Moved {
     /// Whether one of the nodes has the label `start`, or a value of that name.
     fn has_start(&self, start: NodeRef) -> bool {
-        if start.is_label { self.names.contains(&(true, start.name)) } else { self.named.contains_key(&start.name) }
+        if start.is_label { self.names.contains(&(true, start.name)) } else { self.by_name.contains_key(&start.name) }
     }
 }
 
@@ -150,7 +150,7 @@ pub(crate) fn reframe(
         }
     }
 
-    // What the nodes make, and what each place reads of that, and of what the nodes read, wherever they go.
+    // The values that the nodes make, and each place that reads one of them or a value that the nodes read.
     let before = Values::of(&function);
     let outputs_named: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
     let mut held: Vec<(Key, Name)> = Vec::new();
@@ -176,7 +176,7 @@ pub(crate) fn reframe(
     let moved = Moved {
         ids,
         held: held.iter().map(|(found, _)| *found).collect(),
-        named: held.iter().filter(|(found, name)| before.read(*name, &frame) == Some(*found)).map(|(found, name)| (*name, *found)).collect(),
+        by_name: held.iter().filter(|(found, name)| before.read(*name, &frame) == Some(*found)).map(|(found, name)| (*name, *found)).collect(),
         outputs: held.iter().filter(|(found, _)| to_output.contains(found)).map(|(_, name)| *name).collect(),
         names: lines().flat_map(names_of_line).collect(),
     };
@@ -195,7 +195,7 @@ pub(crate) fn reframe(
     }
 
     // The entries of `layout` wait outside the file until each name is known. The places of the nodes moved go; the routes between these
-    // nodes are kept and shifted with them when `at` places them; the routes that touch them otherwise go.
+    // nodes are kept and shifted with them when `at` places them; every other route that starts or ends at one of them goes.
     let first_old = olds.first().copied().flatten();
     let landed = at.map(|at| Point { x: on_grid(at.x), y: on_grid(at.y) });
     let delta = first_old.zip(landed).map(|(old, new)| Point { x: new.x.saturating_sub(old.x), y: new.y.saturating_sub(old.y) });
@@ -821,8 +821,8 @@ impl Routes<'_, '_, '_> {
         let line = node.and_then(|node| *self.lines.entry(node).or_insert_with(|| scope::statement(function, node)));
         let Some(found) = found else {
             // Past the budget of [`Namesakes`], the names decide.
-            let by_name = || moved.named.get(&start.name).copied().or_else(|| values.read(start.name, &node?.body));
-            let value = if start.is_label { None } else { by_name() };
+            let of_the_name = || moved.by_name.get(&start.name).copied().or_else(|| values.read(start.name, &node?.body));
+            let value = if start.is_label { None } else { of_the_name() };
             let fate = fate_of(moved.has_start(start), moved.names.contains(&end), true);
             return Entry { fate, node: line.map(|line| line.id), start: value, ..Entry::default() };
         };
@@ -839,6 +839,8 @@ impl Routes<'_, '_, '_> {
             }
         };
         let (value, wire) = if start.is_label { (None, None) } else { on_the_wire(start.name) };
+        // `held`: the value of that name is one of a node moved. `made`: a node moved makes the wire. The two differ for a second name: `b = a`
+        // outside is on a wire that is made when `a` moves, and `b = a` moved alone is on a wire that comes from outside.
         let (held, made) = if start.is_label {
             let moves = moved.has_start(start);
             (moves, moves)
