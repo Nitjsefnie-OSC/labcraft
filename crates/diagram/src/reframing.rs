@@ -135,7 +135,7 @@ pub fn reframing(drawing: &Drawing, nodes: &[usize], body: usize) -> Reframing {
     // The line has no port, so `Leaving` cannot name the line as a reader: the loops that the value leaves are left to the command.
     let mut edges: Vec<(usize, usize, bool)> =
         lines.iter().filter_map(|line| edge(spot_of_source(line.source, line.value)?, spot_of_line(line.body, line.name))).collect();
-    // As in `node.reframe`, an order wire that would cross an edge is refused last, after the cycles.
+    // `node.reframe` judges the order wires last, after the cycles.
     let mut order_refused = None;
     for read in &reads {
         let Some(reader) = drawing.ports.get(read.reader) else { continue };
