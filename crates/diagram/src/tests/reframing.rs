@@ -258,6 +258,30 @@ fn main(x: f64, on: bool) -> (y: f64, z: f64) {
     assert_eq!(code(&verdict), "wire.cycle", "{verdict:?}");
 }
 
+/// Commands.md 6.7: `b` reads `a` as the second element of an array, and the arm yields `b`. In the body of the function, `b` would read `a` as an
+/// output of the `match`, which would read what it gives.
+#[test]
+fn a_node_that_reads_a_value_second_in_an_array_does_not_leave_the_arm_that_yields_it() {
+    let main = "labcraft 1
+
+use array
+use core
+
+fn main(x: f64, on: bool) -> (y: f64) {
+    y = match on {
+        true => {
+            a = core.neg(x)
+            b = array.sum([x, a])
+            yield b
+        }
+        false => yield x
+    }
+}
+";
+    let (_, verdict) = judged(main, &["b"], |_| 0);
+    assert_eq!(code(&verdict), "wire.cycle", "{verdict:?}");
+}
+
 /// Refused: a carry of the new frame hides the `e` that `w` reads (R-3); the new frame binds `o` already; a node moved
 /// would hide the outer `o` from `s`, which reads it in the new frame (R-3); the value that `z` waits for would be in an
 /// arm (R-17); a structure among the nodes; a `next` out of its loop (R-6).
