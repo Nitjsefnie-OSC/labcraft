@@ -428,10 +428,13 @@ fn holes_apart(edit: &mut Edit, judge: &dyn Judge, second: &HashSet<Id>, avoided
     found.sort_by(|(_, a), (_, b)| a.cmp(b));
     let mut renames: Renames = HashMap::new();
     let mut renamed = Vec::with_capacity(found.len());
+    // The last name given for each: `avoided` holds those before it, so the next one is looked for after it.
+    let mut last: HashMap<Name, String> = HashMap::new();
     for (name, hole) in found {
         let from = edit.text(name).to_owned();
-        let to = fresh(&from, avoided);
+        let to = last.get(&name).and_then(|last| fresh_copy(last, &from, avoided)).unwrap_or_else(|| fresh(&from, avoided));
         avoided.insert(to.clone());
+        last.insert(name, to.clone());
         renames.entry(name).or_default().insert(hole.body, edit.intern(&to));
         renamed.push((from, to));
     }

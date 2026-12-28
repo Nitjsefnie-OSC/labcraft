@@ -290,6 +290,21 @@ fn a_node_in_an_arm_keeps_its_entry_beside_a_hole_outside() {
     }
 }
 
+/// Two arms have such a line, and `d3` is a value of the text: the holes are `d2` and `d4`, in the order of the arms (N-14).
+#[test]
+fn each_hole_beside_one_node_takes_the_next_free_name() {
+    let before = "use core\n\nfn f(x: f64, n: i64) -> () {\n    m = match n {\n        0 => {\n            d = x\n            a = core.abs(d)\n            yield a\n        }\n        1 => {\n            d = x\n            b = core.abs(d)\n            yield b\n        }\n        _ => {\n            d3 = core.abs(1.0)\n            d = core.add(d3, 1)\n            yield d\n        }\n    }\n}\n\nlayout {\n    node d at (16, 24)\n    node m at (40, 80)\n}\n";
+    let copied = copy(before, &["m"]).unwrap_or_else(|error| panic!("{error:?}"));
+    for kept in [
+        "    d2 = ?\n            a = core.abs(d2)\n",
+        "    d4 = ?\n            b = core.abs(d4)\n",
+        "    d = core.add(d3, 1)\n",
+        "    node d at (16, 24)\n",
+    ] {
+        assert!(copied.contains(kept), "{kept:?} in {copied}");
+    }
+}
+
 /// The value `k` that `t` reads stays behind, so the route of its wire does too (commands.md 6.7). The `k` that the arm of `n` binds is
 /// another value (R-3), and comes with `n`.
 #[test]
