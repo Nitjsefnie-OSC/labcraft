@@ -600,10 +600,109 @@ impl<'a> Search<'a> {
     /// is shorter than `first`, the route of the wire, by more than [`route::SHORTER_BY`]. It crosses the main chain only
     /// where the ends stand on its two sides, so the chain bounds it no further.
     fn between_its_ends(&self, first: &[(i64, i64)], left: &mut usize) -> Option<Vec<(i64, i64)>> {
+        let before = *left;
+        let found = self.between_its_ends_now(first, left);
+        let brute = self.brute(first);
+        println!("PROBE steps {} found {:?} free {:?} first {}", before - *left, found.as_ref().map(|way| self.long(way)), brute, self.long(first));
+        found
+    }
+
+    fn long(&self, points: &[(i64, i64)]) -> i64 {
+        let others: Vec<&Drawn> = self.body.segments.iter().filter(|other| other.source != Some(self.source)).collect();
+        old_held(points, &others).0 / 100
+    }
+
+    /// Another search: every way between the heights of the ends, over the lines 8 from every edge and every wire, its length and
+    /// 160 for each wire crossed, none through a wall or within 8 beside another value.
+    fn brute(&self, first: &[(i64, i64)]) -> Option<(i64, i64)> {
+        if self.to.side != Side::Left || self.to.approach != self.to.y {
+            return None;
+        }
+        let ends = self.ends();
+        let (mut xs, mut ys) = (vec![self.from.x, self.to.x], vec![self.from.y, self.to.y]);
+        for wall in self.scene.obstacles.iter().flat_map(|obstacle| obstacle.walls().chain([obstacle.reach])) {
+            xs.extend([wall.x.0 - 800, wall.x.1 + 800]);
+            ys.extend([wall.y.0 - 800, wall.y.1 + 800]);
+        }
+        let others: Vec<&Drawn> = self.body.segments.iter().filter(|other| other.source != Some(self.source)).collect();
+        for other in &others {
+            if other.horizontal { &mut ys } else { &mut xs }.extend([other.at - 800, other.at + 800]);
+        }
+        xs.retain(|&x| 0 < x && x < self.scene.width);
+        ys.retain(|&y| ends.y.0 <= y && y <= ends.y.1);
+        for list in [&mut xs, &mut ys] {
+            list.sort_unstable();
+            list.dedup();
+        }
+        let at = |list: &[i64], x: i64| list.binary_search(&x).unwrap();
+        let (start, goal) = ((at(&xs, self.from.x), at(&ys, self.from.y)), (at(&xs, self.to.x), at(&ys, self.to.y)));
+        let mut costs = std::collections::BTreeMap::from([(start, 0i64)]);
+        let mut from = std::collections::BTreeMap::new();
+        let mut open = BinaryHeap::from([Reverse((0i64, start))]);
+        while let Some(Reverse((cost, (i, j)))) = open.pop() {
+            if (i, j) == goal {
+                let (over, _) = old_held(first, &others);
+                let mut at = goal;
+                let mut back = vec![(xs[at.0], ys[at.1])];
+                while at != start {
+                    at = from[&at];
+                    back.push((xs[at.0], ys[at.1]));
+                }
+                back.reverse();
+                if over - cost > route::SHORTER_BY {
+                    println!("BRUTE {:?}", route::simplify(back));
+                }
+                return (over - cost > route::SHORTER_BY).then_some((cost / 100, over / 100));
+            }
+            if costs.get(&(i, j)).is_some_and(|&known| known < cost) {
+                continue;
+            }
+            let next = [(i.wrapping_sub(1), j), (i + 1, j), (i, j.wrapping_sub(1)), (i, j + 1)];
+            for (k, l) in next {
+                let (Some(&x), Some(&y)) = (xs.get(k), ys.get(l)) else { continue };
+                if ((i, j) == start && k != i + 1) || ((k, l) == goal && k != i + 1) || (k, l) == start {
+                    continue;
+                }
+                let a = (xs[i], ys[j]);
+                let area = Extent::of_segment(a, (x, y));
+                let own = if (i, j) == start { self.nodes.0 } else if (k, l) == goal { self.nodes.1 } else { None };
+                if !self.free(&area, own) {
+                    continue;
+                }
+                let (length, beside) = old_held(&[a, (x, y)], &others);
+                if beside {
+                    continue;
+                }
+                let cost = cost + length;
+                if costs.get(&(k, l)).is_none_or(|&known| cost < known) {
+                    costs.insert((k, l), cost);
+                    from.insert((k, l), (i, j));
+                    open.push(Reverse((cost, (k, l))));
+                }
+            }
+        }
+        None
+    }
+
+    fn between_its_ends_now(&self, first: &[(i64, i64)], left: &mut usize) -> Option<Vec<(i64, i64)>> {
         let ends = self.ends();
         let around = WINDOW * style::wire_gap();
         let window = Extent { x: (ends.x.0 - around, ends.x.1 + around), y: ends.y };
-        let way = Search { floor: None, back: true, ..*self }.inside(&window, left, Cost(i64::MAX)).ok()??.points;
+        let result = Search { floor: None, back: true, ..*self }.inside(&window, left, Cost(i64::MAX));
+        println!(
+            "WHY {} from ({}, {}) to ({}, {}) blocks",
+            match &result {
+                Err(Stop::OutOfSteps) => "steps".to_owned(),
+                Err(Stop::Closed) => "closed".to_owned(),
+                Ok(None) => format!("none, window {}", Window::new(&Search { floor: None, back: true, ..*self }, &window).is_some()),
+                Ok(Some(way)) => {
+                    let others: Vec<&Drawn> = self.body.segments.iter().filter(|other| other.source != Some(self.source)).collect();
+                    format!("way {:?} {:?} {}", old_held(&way.points, &others), way.points, old_held(first, &others).0)
+                }
+            },
+            self.from.x, self.from.y, self.to.x, self.to.y,
+        );
+        let way = result.ok()??.points;
         // The wires of other values that either may cross.
         let near = first.iter().chain(&way).map(|&at| Extent::of_segment(at, at)).reduce(Extent::join)?;
         let segments = self.body.segments.iter();
@@ -641,6 +740,25 @@ impl<'a> Search<'a> {
     fn free(&self, area: &Extent, own: Option<usize>) -> bool {
         self.scene.obstacles.iter().enumerate().all(|(node, obstacle)| Some(node) == own || !obstacle.walls().any(|wall| wall.meets(area)))
     }
+}
+
+fn old_held(points: &[(i64, i64)], others: &[&Drawn]) -> (i64, bool) {
+    let gap = style::wire_gap();
+    let (mut length, mut beside) = (0, false);
+    for pair in points.windows(2) {
+        let &[a, b] = pair else { continue };
+        let area = Extent::of_segment(a, b);
+        let (horizontal, at, along) = if a.1 == b.1 { (true, a.1, area.x) } else { (false, a.0, area.y) };
+        length += along.1 - along.0;
+        for other in others {
+            if other.horizontal == horizontal {
+                beside |= (other.at - at).abs() < gap && other.along.0 < along.1 && along.0 < other.along.1;
+            } else if other.area().meets(&area) {
+                length += CROSSING * gap;
+            }
+        }
+    }
+    (length, beside)
 }
 
 /// The length of a route, with what a search adds to it for each of the wires `others` that it crosses.
