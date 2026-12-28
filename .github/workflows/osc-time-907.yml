@@ -87,9 +87,8 @@ jobs:
                     if answer.get("id") == count:
                         return answer
             ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
-            tool = next(t["name"] for t in ask("tools/list", {})["result"]["tools"] if "paste" in t["name"])
             start = time.time()
-            answer = ask("tools/call", {"name": tool, "arguments": {"file": "f.lcf", "text": text, "at": [0, 0]}})
+            answer = ask("tools/call", {"name": "commands_execute", "arguments": {"id": "fragment.paste", "params": {"file": "f.lcf", "text": text, "at": [0, 0]}}})
             took = time.time() - start
             server.stdin.close(); server.wait()
             after = open(f"{folder}/f.lcf").read()
