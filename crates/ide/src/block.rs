@@ -439,6 +439,9 @@ fn size_row(ui: &mut egui::Ui, (label, editing): (&str, &mut Sizing), shown: u32
                 editing.value = Some(value);
             }
             editing.shut_out = behind::shut_out(ui, response.id);
+            if response.lost_focus() && !editing.shut_out && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+                editing.value = None;
+            }
             let ended = response.drag_stopped() || response.lost_focus() || (response.changed() && !response.dragged() && !response.has_focus());
             let_go = ended && !editing.shut_out;
         }

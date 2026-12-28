@@ -456,7 +456,7 @@ places, which a smaller block would grow back to hold (spec 11.2). Escape during
   `Text`;
 - the band: the mask's, `hidden`, `inside` or `above`; none for a function of the root library or of a library of
   primitives (spec 11.2);
-- `top` and `left`, a field each, and "Auto", which removes the size;
+- `top` and `left`, a field each, where Escape writes nothing, and "Auto", which removes the size;
 - `color`, `fill` and `stroke`: a swatch that opens a picker, written when the picker closes; "None" removes the line,
   "Follow the mask" when the mask gives that colour;
 - "Reset the block" (`block.reset`).
@@ -591,7 +591,8 @@ planned (#599), `Run` is greyed and says why.
 beside `Text`. A type opens on it; the toggle `Type | Text` keeps its last choice for each file open. A `.lct` that does
 not read opens on `Text`.
 
-- **The head** shows `struct`, `enum` or `alias`, and the documentation of the type, a field (`type.set_doc`).
+- **The head** shows `struct`, `enum` or `alias`, and the documentation of the type, a field (`type.set_doc`), where
+  Escape writes nothing.
 - **A struct** is a table, a line per field: `Name`, `Type`, `Unit`, `Used`. A click on a cell changes it: a field in
   place for the name (`type.rename_member`), the list of types of notation 2.6, "Type…", for the type and for the unit
   (`type.set_member`). "Add field" below the last line asks for a name, then a type (`type.add_member`).

@@ -927,6 +927,23 @@ fn asked_over(harness: &mut Harness<'static, State>, field: &Outside, (key, fram
     None
 }
 
+/// With no question, Escape gives up what is typed: nothing is written, and the field shows its value again or closes.
+#[test]
+fn escape_gives_up_what_is_typed_in_a_field_out_of_the_canvas() {
+    let mut wrong = Vec::new();
+    for field in outside() {
+        let mut harness = field.with_text();
+        let files = field.files(&harness);
+        press(&mut harness, &[Key::Escape]);
+        steps(&mut harness, 4);
+        let (times, kept, lock) = (sent(&harness, field.command), holds_or_shows(&harness, field.typed), gesture(&harness));
+        if field.files(&harness) != files || times != 0 || kept || lock.is_some() {
+            wrong.push(format!("{}: sent {times} times, the field holds what was typed: {kept}, the gesture: {lock:?}", field.name));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Behind a question, no key writes a field, closes it or changes its text: the key that writes it, Escape, which this question
 /// does not take, and Tab. Once the question is closed, the field has the keyboard, its last letter selected as before, and its
 /// key writes it once.
@@ -1721,12 +1738,11 @@ fn a_field_out_of_the_canvas_goes_on_once_its_window_has_the_focus_again() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Escape once the window has the focus again gives the edit up: nothing is written, and no agent waits any more. Not tried for the
-/// documentation of a type and a size of a block, which Escape writes as a click elsewhere does.
+/// Escape once the window has the focus again gives the edit up: nothing is written, and no agent waits any more.
 #[test]
 fn escape_once_the_window_has_the_focus_again_gives_a_field_up() {
     let mut wrong = Vec::new();
-    for field in outside().into_iter().filter(|field| !matches!(field.command, "type.set_doc" | "block.set_size")) {
+    for field in outside() {
         let mut harness = field.with_text();
         let files = field.files(&harness);
         another_window_has_the_focus(&mut harness, [false; 3]);

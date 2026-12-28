@@ -505,8 +505,8 @@ impl TypeView {
             // when the user leaves it: `again` tells the two apart.
             self.doc = Some(doc);
             self.leave_doc(host);
-        } else if doc.text.trim_end() != form.doc {
-            // Written when the field gives the keyboard back, and not when a dialog or another window takes it.
+        } else if doc.text.trim_end() != form.doc && !ui.input(|input| input.key_pressed(Key::Escape)) {
+            // Written when the field gives the keyboard back, and not on Escape, nor when a dialog or another window takes it.
             self.send(host, "type.set_doc", json!({ "doc": doc.text }), Sent::Other);
         }
     }
