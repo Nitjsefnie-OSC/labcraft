@@ -1437,3 +1437,49 @@ fn the_sources_of_a_field_refused_leave_the_arrows_to_a_list_in_use() {
     steps(&mut harness, 4);
     assert_eq!((holds(&harness, "gain("), sent(&harness, "structure.set_patterns")), (true, 2));
 }
+
+/// Whether quick insertion is open: its search is empty, and says what goes there.
+fn quick_insertion_open(harness: &Harness<'_, State>) -> bool {
+    use egui_kittest::kittest::NodeT as _;
+    let hints = ["A function, a type or a value: 240 V", "What gives this input its value", "What takes this value", "What goes into this wire"];
+    let mut fields = harness.query_all_by_role(egui::accesskit::Role::TextInput);
+    fields.any(|field| field.accesskit_node().placeholder().is_some_and(|said| hints.contains(&said)))
+}
+
+/// Escape, in quick insertion, then Ctrl+A, which selects the two nodes of the diagram.
+fn escape_then_ctrl_a(harness: &mut Harness<'_, State>) {
+    assert!(quick_insertion_open(harness), "CONTROL: quick insertion is open");
+    press(harness, &[Key::Escape]);
+    steps(harness, 4);
+    assert!(!harness.state_mut().ide.shown_canvas("main").unwrap().0.field_open(), "CONTROL: the field is closed too");
+    assert!(selection(harness).nodes.len() < 2, "CONTROL: not every node is selected");
+    let open = quick_insertion_open(harness);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    steps(harness, 3);
+    assert_eq!(selection(harness).nodes.len(), 2, "how many nodes Ctrl+A selects, with quick insertion open: {open}");
+}
+
+/// The value of a constant is being typed in its box, and quick insertion opens over it, by its command, and is closed some frames later.
+#[test]
+fn ctrl_a_selects_every_node_once_quick_insertion_over_a_field_is_closed() {
+    for frames in 2..=6 {
+        let mut harness = typed_in_its_box("3.1");
+        harness.state_mut().ide.ask("ide.quick_insert");
+        steps(&mut harness, frames);
+        escape_then_ctrl_a(&mut harness);
+        assert_eq!(split(&harness), split_with("3.1"), "{frames} frames: the field is written");
+    }
+}
+
+/// The question of an agent comes over the field, quick insertion opens in front of the question, and the question is closed first.
+#[test]
+fn ctrl_a_selects_every_node_once_quick_insertion_opened_in_front_of_a_question_is_closed() {
+    let mut harness = typed_in_its_box("3.1");
+    question(&mut harness);
+    steps(&mut harness, 4);
+    harness.state_mut().ide.ask("ide.quick_insert");
+    steps(&mut harness, 4);
+    close_question(&mut harness);
+    steps(&mut harness, 4);
+    escape_then_ctrl_a(&mut harness);
+}

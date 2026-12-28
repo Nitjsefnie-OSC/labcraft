@@ -184,7 +184,7 @@ LabCraft that does not know a view of the layout kept opens on its own default l
   opened in front of the dialog, and in use when the dialog is closed, keeps the keyboard, and the edit of the field
   ends as on a click elsewhere; a field in place of the canvas, or that of a name in `Project` or on the panel, when
   what it wrote is then refused, and that of the definition of a new type, which opens after its name, have the keyboard
-  once the list is closed. Out of the canvas, a text left as it was takes the value that an agent writes meanwhile, one
+  once the list is closed; the canvas has it then when its field in place is closed too. Out of the canvas, a text left as it was takes the value that an agent writes meanwhile, one
   that the user changed stays, and a field goes away with what it names or describes. A size typed or a colour picked
   for the block goes away with its view: it is dropped, not written, once another view or another function is shown in
   its place; a click of the user that shows one is a click elsewhere, and writes it first. Meanwhile, `Save`, with the

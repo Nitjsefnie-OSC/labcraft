@@ -4298,6 +4298,17 @@ impl Ide {
         self.types = Some(list);
     }
 
+    /// A list over the canvas of `function` is closed: the keyboard goes back to `canvas`, which had it when the list opened, or
+    /// to the canvas of a field in place that closed under the list.
+    fn list_closed(&mut self, ctx: &egui::Context, function: &str, canvas: Option<egui::Id>) {
+        if let Some(canvas) = canvas {
+            ctx.memory_mut(|memory| memory.request_focus(canvas));
+        }
+        if let Some(drawn) = self.drawn.get_mut(function) {
+            drawn.canvas.list_closed();
+        }
+    }
+
     /// The list of the values of a constant, while it is open (notation 2.7): a value picked is written as its field would
     /// write it, one step.
     fn show_picks(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
@@ -4315,9 +4326,7 @@ impl Ide {
                 self.edits.push((list.function.clone(), reply, None));
             }
         }
-        if let Some(canvas) = list.canvas {
-            ctx.memory_mut(|memory| memory.request_focus(canvas));
-        }
+        self.list_closed(ctx, &list.function, list.canvas);
     }
 
     /// The list of values, while it is open: Enter makes the structure, one step (notation 2.6).
@@ -4334,9 +4343,7 @@ impl Ide {
                 self.send_edit(host, view, &list.function, values::command_id(&list.around), params);
             }
         }
-        if let Some(canvas) = list.canvas {
-            ctx.memory_mut(|memory| memory.request_focus(canvas));
-        }
+        self.list_closed(ctx, &list.function, list.canvas);
     }
 
     /// The list of the arms of an `events`, while it is open (notation 2.7): a choice is `structure.add_arm`, one step; "Type
@@ -4365,9 +4372,7 @@ impl Ide {
                 }
             }
         }
-        if let Some(canvas) = list.canvas {
-            ctx.memory_mut(|memory| memory.request_focus(canvas));
-        }
+        self.list_closed(ctx, &list.function, list.canvas);
     }
 
     /// The list of the fields of a struct, while it is open (notation 2.7, "A field of a struct"): the field chosen is wired
@@ -4385,9 +4390,7 @@ impl Ide {
                 self.send_wire(host, view, &list.function, wire);
             }
         }
-        if let Some(canvas) = list.canvas {
-            ctx.memory_mut(|memory| memory.request_focus(canvas));
-        }
+        self.list_closed(ctx, &list.function, list.canvas);
     }
 
     /// A wire dropped, or wired with Enter (notation 2.6): one step of undo; a branch with its junction, in one step too
@@ -4500,9 +4503,7 @@ impl Ide {
                 self.say_left_out(&list.quick);
             }
         }
-        if let Some(canvas) = list.canvas {
-            ctx.memory_mut(|memory| memory.request_focus(canvas));
-        }
+        self.list_closed(ctx, &list.function, list.canvas);
     }
 
     /// The bends of the wire that an insertion cannot keep, once it is chosen.

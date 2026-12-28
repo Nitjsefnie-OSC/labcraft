@@ -520,9 +520,24 @@ impl Canvas {
         }
     }
 
-    /// The command of the field is done: the canvas takes the keyboard back, but from a list in use.
+    /// The command of the field is done: the canvas takes the keyboard back, from a list in use once that list is closed
+    /// ([`Canvas::list_closed`]).
     pub fn close_field(&mut self) {
-        self.refocus |= self.field.take().is_some_and(|field| !field.under_a_list);
+        let Some(field) = self.field.take() else { return };
+        if field.under_a_list {
+            self.after_list = true;
+        } else {
+            self.refocus = true;
+        }
+    }
+
+    /// A list over the canvas is closed: the canvas takes the keyboard back if a field closed under the list, or once a field
+    /// whose answer is not back yet does.
+    pub fn list_closed(&mut self) {
+        self.refocus |= std::mem::take(&mut self.after_list);
+        if let Some(field) = &mut self.field {
+            field.under_a_list = false;
+        }
     }
 
     /// `Save` (ide.md 2): the field open is entered at the next frame that shows it, with what is typed by then, as Enter

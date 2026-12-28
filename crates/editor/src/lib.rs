@@ -716,6 +716,8 @@ pub struct Canvas {
     field: Option<fields::Field>,
     /// A field closed: the canvas takes the keyboard back at its next frame.
     refocus: bool,
+    /// A field closed under a list in use: the canvas takes the keyboard back when the list closes.
+    after_list: bool,
     /// A structure being drawn by its two corners, or asked of the host and not drawn yet (notation 2.7).
     framing: Option<framing::Framing>,
     /// What the command palette asked of the canvas, for the next frame to give back.
@@ -961,6 +963,7 @@ impl Canvas {
             rect: Rect::NOTHING,
             field: None,
             refocus: false,
+            after_list: false,
             framing: None,
             queued: Vec::new(),
             highlight: None,
