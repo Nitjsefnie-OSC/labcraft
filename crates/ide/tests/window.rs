@@ -30,6 +30,9 @@ const OUTPUT_TEXTS: &str = "output_texts";
 /// What the session answers a command.
 type Answer = Result<Value, labcraft_engine::CommandError>;
 
+/// The texts of the outputs of a run.
+type OutputTexts = Vec<Option<String>>;
+
 /// A session of `engine`, answered at once on the thread of the test; after each command it reads the trace of each
 /// window, as the desktop app does (`apps/labcraft/src/session.rs`).
 struct Fake {
@@ -45,7 +48,7 @@ struct Fake {
     hold: RefCell<Option<&'static str>>,
     held: RefCell<Vec<(std::sync::mpsc::Sender<Answer>, Answer)>>,
     /// The texts of the outputs of a run, held while `hold` is [`OUTPUT_TEXTS`].
-    held_texts: RefCell<Vec<(std::sync::mpsc::Sender<Vec<Option<String>>>, Vec<Option<String>>)>>,
+    held_texts: RefCell<Vec<(std::sync::mpsc::Sender<OutputTexts>, OutputTexts)>>,
     /// `project.describe` fails, as a project that does not describe itself.
     describe_fails: std::cell::Cell<bool>,
     /// The problems that last which the session gives.
