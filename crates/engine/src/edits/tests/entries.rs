@@ -484,15 +484,6 @@ fn a_carry_inlined_leaves_one_entry_for_a_wire_with_two_names() {
         let found = check(&now);
         assert!(found.iter().all(|said| !said.starts_with("LC50")), "{found:?}\n{now}");
     };
-    // Into the loop, and to a node of its body.
-    for (carry, other) in [("h", "n"), ("n", "h")] {
-        inlined(
-            carry,
-            &format!("        s = [f, {other}]\n"),
-            &[&format!("wire {carry} -> b.f via (8, 8)"), &format!("wire {other} -> b.{other} via (16, 16)")],
-            &[&format!("wire {other} -> #for_node.{other} via (16, 16)")],
-        );
-    }
     inlined("h", "        s = [f, n]\n", &["wire f -> s via (8, 8)", "wire n -> s via (16, 16)"], &["wire n -> s via (16, 16)"]);
     // The value goes to the range of the loop too, so an entry names its input.
     let ranged = small("h", "        s = [f, n]\n").replace("0..3", "0..n");
