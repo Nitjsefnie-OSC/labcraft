@@ -783,7 +783,7 @@ fn the_entries_of_an_output_follow_its_name_beside_a_value_of_that_name() {
     let rename = || ("signature.rename", json!({ "terminal": "output v", "name": "total" }));
     let node = "labcraft 1\n\nuse core\n\nfn h(k: i32, n: i32) -> (v: i32, w: i32, y: i32) {\n    v = core.add(k, 8)\n    w = match k {\n        1 => {\n            v = core.neg(n)\n            yield v\n        }\n        _ => yield n\n    }\n    y = core.neg(v)\n}\n";
     type Case = (&'static str, &'static [&'static str], (&'static str, Value), &'static [&'static str]);
-    let cases: [Case; 8] = [
+    let cases: [Case; 13] = [
         (
             "labcraft 1\n\nuse core\n\nfn h(k: i32, n: i32) -> (v: i32, w: i32) {\n    v = match k {\n        1 => {\n            v = core.add(n, 8)\n            yield v\n        }\n        _ => yield n\n    }\n    w = core.neg(v)\n}\n",
             &["k -> v", "n -> v.a", "v -> w"],
@@ -830,6 +830,36 @@ fn the_entries_of_an_output_follow_its_name_beside_a_value_of_that_name() {
             &["k -> t", "n -> t", "t -> w"],
             ("wire.connect", json!({ "from": "t", "to": "output v" })),
             &["k -> v", "n -> t", "t -> w"],
+        ),
+        // The output is a second name of the wire of another value of its name, which the end of the entry reads: the input (R-2).
+        (
+            "labcraft 1\n\nuse core\n\nfn h(v: i32, n: i32) -> (v: i32, w: i32) {\n    g = v\n    m = core.neg(v)\n    v = g\n    w = core.add(m, n)\n}\n",
+            &["v -> m"],
+            rename(),
+            &["v -> m"],
+        ),
+        // The value of the arm (R-3).
+        (
+            "labcraft 1\n\nuse core\n\nfn h(k: i32, n: i32) -> (v: i32, w: i32) {\n    q = core.neg(n)\n    v = q\n    w = match k {\n        1 => {\n            v = q\n            t = core.abs(v)\n            yield t\n        }\n        _ => yield n\n    }\n}\n",
+            &["v -> t"],
+            rename(),
+            &["v -> t"],
+        ),
+        // The value of the arm, where the wire ends at the structure from inside.
+        (
+            "labcraft 1\n\nuse core\n\nfn h(k: i32, n: i32) -> (v: i32, w: i32) {\n    q = core.neg(n)\n    v = q\n    w = match k {\n        1 => {\n            v = q\n            yield v\n        }\n        _ => yield n\n    }\n}\n",
+            &["v -> w"],
+            rename(),
+            &["v -> w"],
+        ),
+        // The entry ends at the output, and starts at the input.
+        ("labcraft 1\n\nuse core\n\nfn h(v: i32) -> (v: i32) {\n    g = v\n    v = g\n}\n", &["v -> v"], rename(), &["v -> total"]),
+        // The input that the end reads by the name is on another wire: only the output names this one.
+        (
+            "labcraft 1\n\nuse core\n\nfn h(v: i32, n: i32) -> (v: i32, w: i32, y: i32) {\n    g = core.neg(n)\n    v = g\n    w = core.abs(g)\n    y = core.neg(v)\n}\n",
+            &["v -> w", "v -> y"],
+            rename(),
+            &["total -> w", "v -> y"],
         ),
     ];
     let routed = |entry: &&str| if entry.contains("->") { format!("wire {entry} via (120, 24) (120, 40)") } else { (*entry).to_owned() };
