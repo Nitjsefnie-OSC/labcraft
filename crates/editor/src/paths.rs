@@ -88,7 +88,7 @@ fn start_of<'d>(drawing: &'d Drawing, input: &Port) -> Option<(&'d Port, String)
     };
     let found = drawing.ports.iter().find(gives)?;
     if found.value == input.value
-        && let Some(seen) = crate::wiring::source_of(drawing, input).and_then(|seen| drawing.ports.get(seen))
+        && let Some(seen) = crate::wiring::named_source_of(drawing, input).and_then(|seen| drawing.ports.get(seen))
     {
         return Some((seen, crate::wiring::start_name(drawing, seen)));
     }

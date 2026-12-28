@@ -1893,12 +1893,20 @@ fn start_of(drawn: &Drawing, value: &str) -> Option<usize> {
 }
 
 /// Notation 2.6: Delete on a terminal takes away every wire that starts there, whatever name each reader uses, named as
-/// `wire.disconnect` takes them (commands.md 9.2): an input of the function, an output of a node, a carry.
+/// `wire.disconnect` takes them (commands.md 9.2): an input of the function, an output of a node, a carry. One value is one wire (notation 4):
+/// its readers in a structure are taken too, however deep, but not those of another value that the structure gives the same name (R-3).
 #[test]
 fn delete_on_a_terminal_names_the_wires_of_every_name_of_its_value() {
     let in_a_loop = "    z = loop carry c = x {\n        k = c\n        t = core.add(k, 1.0)\n        u = core.mul(t, k)\n        next c = u\n        \
                      until true\n    }\n";
-    let rows: [(&str, &str, &str, &[&str]); 7] = [
+    let inside = "    z = loop carry c = 0.0 {\n        t = core.add(c, x)\n        next c = t\n        until true\n    }\n";
+    let nested = "    m = x\n    w = core.abs(x)\n    z = loop carry c = 0.0 {\n        k = m\n        t = core.add(c, k)\n        \
+                  u = loop carry d = 0.0 {\n            v = core.add(d, m)\n            next d = v\n            until true\n        }\n        \
+                  r = core.add(t, u)\n        next c = r\n        until true\n    }\n";
+    let fields = "    m = s.high\n    z = loop carry c = 0.0 {\n        t = core.add(c, s.low)\n        u = core.add(t, m)\n        next c = u\n        \
+                  until true\n    }\n";
+    let hidden = "    w = core.abs(x)\n    z = loop carry x = 0.0 {\n        t = core.add(x, 1.0)\n        next x = t\n        until true\n    }\n";
+    let rows: [(&str, &str, &str, &[&str]); 12] = [
         ("(x: f64) -> (z: f64)", "    z = core.add(x, 1.0)\n", "x", &["x -> z.a"]),
         ("(x: f64) -> (z: f64)", "    m = x\n    z = core.add(m, 1.0)\n", "x", &["m -> z.a"]),
         ("(x: f64) -> (w: f64, z: f64)", "    m = x\n    w = core.abs(x)\n    z = core.add(m, 1.0)\n", "x", &["m -> z.a", "x -> w.x"]),
@@ -1906,6 +1914,16 @@ fn delete_on_a_terminal_names_the_wires_of_every_name_of_its_value() {
         ("(s: Limits) -> (z: f64)", "    m = s.low\n    z = core.add(m, s.high)\n", "s", &["m -> z.a", "s -> z.b"]),
         ("(x: f64) -> (z: f64)", "    a = core.abs(x)\n    m = a\n    z = core.add(m, 1.0)\n", "a", &["m -> z.a"]),
         ("(x: f64) -> (z: f64)", in_a_loop, "c", &["k -> t.a", "k -> u.b"]),
+        ("(x: f64) -> (z: f64)", inside, "x", &["x -> t.b"]),
+        ("(x: f64) -> (w: f64, z: f64)", nested, "x", &["k -> t.b", "m -> v.b", "x -> w.x"]),
+        ("(s: Limits) -> (z: f64)", fields, "s", &["m -> u.b", "s -> t.b"]),
+        ("(x: f64) -> (w: f64, z: f64)", hidden, "x", &["x -> w.x"]),
+        (
+            "(x: f64, v: f64, on: bool) -> (y: f64)",
+            "    y = match on {\n        true => yield x\n        false => yield v\n    }\n",
+            "x",
+            &["x -> y"],
+        ),
     ];
     for (signature, body, value, expected) in rows {
         let drawn = drawn_with_limits(signature, body);
@@ -1949,6 +1967,64 @@ fn path_of(drawing: &Drawing, value: &str) -> (Vec<(i64, i64)>, (i64, i64)) {
 
 fn units_of((x, y): (i64, i64)) -> Pos2 {
     Pos2::new(x as f32 / 100.0, y as f32 / 100.0)
+}
+
+/// `x` read by its second name `m` alone, outside and inside a loop, beside another input `v` and an input left open, `w.a`.
+fn read_by_a_second_name() -> Arc<Drawing> {
+    let body = "    m = x\n    z = core.add(m, 1.0)\n    w = core.add(?, v)\n    y = loop carry c = 0.0 {\n        t = core.add(c, m)\n        \
+                next c = t\n        until true\n    }\n";
+    drawn_with_limits("(x: f64, v: f64) -> (z: f64, w: f64, y: f64)", body)
+}
+
+fn input_named(drawn: &Drawing, name: &str) -> usize {
+    drawn.ports.iter().position(|port| port.input && port.name == name).unwrap()
+}
+
+/// Notation 2.5, "The ghost of an insertion": a function goes into a wire whatever name its reader gives the value, here an `f64`.
+#[test]
+fn a_function_goes_into_a_wire_that_a_second_name_alone_reads() {
+    let drawn = read_by_a_second_name();
+    for reader in ["z.a", "t.b"] {
+        let reaches = |group: &labcraft_diagram::Group| group.wire.as_ref().is_some_and(|wire| wire.to.iter().any(|to| to == reader));
+        let group = drawn.groups.iter().position(reaches).unwrap();
+        assert_eq!(insertion::Wanted::of_wire(&drawn, group).map(|wanted| wanted.text), Some("f64".to_owned()), "{reader}");
+    }
+}
+
+/// Notation 2.6: Ctrl and a drag on a wired input takes the end of its wire to another terminal, also when it reads a second name.
+#[test]
+fn ctrl_and_a_drag_takes_the_wire_of_an_input_that_reads_a_second_name() {
+    let drawn = read_by_a_second_name();
+    for reader in ["z.a", "t.b"] {
+        let taken = wiring::Wiring::taking(&drawn, input_named(&drawn, reader), Pos2::ZERO);
+        let intent = taken.and_then(|wire| wire.intent(&drawn, input_named(&drawn, "w.a"), true, false, Vec::new()));
+        let expected = Intent::Rewire {
+            disconnect: vec![(format!("m -> {reader}"), None)],
+            connect: vec![("x".to_owned(), "w.a".to_owned(), true, false, None)],
+        };
+        assert_eq!(intent, Some(expected), "{reader}");
+    }
+}
+
+/// Notation 2.6: on an output, Ctrl and a drag takes every wire of that value, so that its readers read another output, also those that
+/// read it by a second name.
+#[test]
+fn ctrl_and_a_drag_takes_the_readers_of_a_second_name() {
+    let drawn = read_by_a_second_name();
+    let taken = wiring::Wiring::taking(&drawn, start_of(&drawn, "x").unwrap(), Pos2::ZERO);
+    let intent = taken.and_then(|wires| wires.intent(&drawn, start_of(&drawn, "v").unwrap(), true, false, Vec::new()));
+    let Some(Intent::Rewire { disconnect, mut connect }) = intent else { panic!("{intent:?}") };
+    connect.sort();
+    let read = |reader: &str| ("v".to_owned(), reader.to_owned(), true, false, None);
+    assert_eq!((disconnect, connect), (Vec::new(), vec![read("t.b"), read("z.a")]));
+}
+
+/// A line that takes a field (`k = s.low`) gives a value that no wire from `s` gives: Ctrl and a drag leaves its reader.
+#[test]
+fn ctrl_and_a_drag_leaves_what_reads_a_field_by_the_name_of_a_line() {
+    let drawn = drawn_with_limits("(s: Limits) -> (z: f64)", "    k = s.low\n    z = core.add(k, 1.0)\n");
+    assert!(wiring::Wiring::taking(&drawn, input_named(&drawn, "z.a"), Pos2::ZERO).is_none());
+    assert!(wiring::Wiring::taking(&drawn, start_of(&drawn, "s").unwrap(), Pos2::ZERO).is_none());
 }
 
 /// A drag on a segment moves it across, on the grid of 8 of its frame, and the drop asks for `wire.route` with the

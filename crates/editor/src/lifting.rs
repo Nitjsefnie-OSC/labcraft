@@ -439,7 +439,9 @@ pub(crate) fn attached(drawing: &Drawing, placed: usize) -> Option<Result<crate:
 /// drawing counts every place that names the constant, also those that no input shows: an `after:`, a line that gives it a
 /// second name.
 fn only_reader<'d>(drawing: &'d Drawing, node: &Placed, from: usize) -> Result<&'d Port, &'static str> {
-    let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at));
+    let name = drawing.ports.get(from).map(|port| &port.value);
+    // The constant does not go back through the line of a second name.
+    let mut readers = readers_of(drawing, from).filter_map(|at| drawing.ports.get(at)).filter(|reader| Some(&reader.value) == name);
     match (readers.next(), readers.next()) {
         (Some(reader), None) if node.times_named == 1 => {
             // An array written there that holds the constant (`[k, 2.0]`) has its box and its text, which a wire alone has not:

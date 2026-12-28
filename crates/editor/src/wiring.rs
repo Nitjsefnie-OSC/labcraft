@@ -5,11 +5,12 @@
 //! `wire.connect`, which judges the wire again (architecture 12.6).
 
 use egui::{Pos2, Vec2};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use labcraft_diagram::{
-    Drawing, FieldFit, FieldOf, Holds, Port, Refusal, Verdict, constant_wiring, field_wiring, fields_for, occupied, refusal_of, wiring,
+    Drawing, FieldFit, FieldOf, Group, Holds, Port, Refusal, Verdict, constant_wiring, field_wiring, fields_for, occupied, refusal_of, value_of,
+    wiring,
 };
 
 /// A terminal within this many units of the pointer takes a wire dropped there *(proposed)*, or 10 points on the screen
@@ -955,7 +956,7 @@ pub(crate) fn source_of_group(drawing: &Drawing, group: usize) -> Option<usize> 
 /// starts: none for a wire that starts at a terminal of its own.
 pub(crate) fn entering(drawing: &Drawing, group: usize) -> Option<usize> {
     let wire = drawing.groups.get(group)?.wire.as_ref().filter(|wire| !wire.starts)?;
-    bound(drawing, wire.body, &wire.value)
+    giver(drawing, wire.body, &wire.value, Lines::Whole)
 }
 
 /// The fields of the struct that a wire from `start` carries, offered to each terminal that refuses it for its type and
@@ -1128,40 +1129,86 @@ fn wire_end(input: &Port) -> String {
     input.name.strip_prefix("output ").map_or_else(|| input.name.clone(), str::to_owned)
 }
 
-/// The output whose value the input reads, the one it sees: in its body, or in a body around it. None when the input reads a line
-/// that draws no node (`d = w`), which hides the outer value of its name (R-3).
+/// The output whose value the input reads, whole, the one it sees. None when a line takes a field of it (`k = s.low`): no wire from the output
+/// alone gives that.
 pub(crate) fn source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
-    let mut body = Some(input.body);
-    let mut seen = 0;
-    while let Some(at) = body {
-        let by_a_line = drawing.bodies.get(at).is_some_and(|here| here.undrawn_names.contains_key(&input.value));
+    giver(drawing, input.body, &input.value, Lines::Whole)
+}
+
+/// The output that the input reads by the name that it bears: none when a line gives that name, which hides an outer value (R-3).
+pub(crate) fn named_source_of(drawing: &Drawing, input: &Port) -> Option<usize> {
+    giver(drawing, input.body, &input.value, Lines::Hide)
+}
+
+/// What the lines that draw no node do to a name looked for, which they give to a value (`m = x`) or to a field of it (`k = s.low`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lines {
+    /// They hide it: no terminal bears it.
+    Hide,
+    /// One that reads a value whole leads to it.
+    Whole,
+    /// Each leads to the value that it reads, also for a field.
+    Fields,
+}
+
+/// The terminal that gives the value `name` seen from `body`: in that body, or in one around it (R-3), as `lines` says for a line.
+fn giver<'d>(drawing: &'d Drawing, mut body: usize, mut name: &'d str, lines: Lines) -> Option<usize> {
+    // Each step goes along a line or out of a body. In a file with an error, lines can read one another in a ring.
+    let most = drawing.bodies.iter().map(|found| found.undrawn_names.len() + 1).sum::<usize>();
+    for _ in 0..most {
+        let here = drawing.bodies.get(body)?;
+        let line = here.undrawn_names.get(name);
         // The terminals before the line: a name that is an input and an output of the function reads the input, beside `err = e1` (R-2).
         // A notch of that name in a structure of the body then stands for the line, and gives no value.
-        let gives = |port: &Port| !port.input && port.body == at && port.name == input.value && !port.name.is_empty() && !(port.notch && by_a_line);
+        let gives = |port: &Port| !port.input && port.body == body && port.name == name && !port.name.is_empty() && !(port.notch && line.is_some());
         if let Some(found) = drawing.ports.iter().position(gives) {
             return Some(found);
         }
-        if by_a_line {
-            return None;
-        }
-        body = drawing.bodies.get(at)?.owner.and_then(|owner| drawing.placed.get(owner)).map(|node| node.body);
-        seen += 1;
-        if seen > drawing.bodies.len() {
-            return None;
+        match line {
+            Some((read, _)) if read.is_empty() || lines == Lines::Hide || (lines == Lines::Whole && read.contains('.')) => return None,
+            Some((read, _)) => name = value_of(read),
+            None => body = drawing.placed.get(here.owner?)?.body,
         }
     }
     None
 }
 
-/// The inputs whose wire carries the value of the output `from`, each that sees it (R-3), by their index in
+/// The groups of the wires that carry the value of the output `from`: that of the wire that leaves it, then in each structure that the value
+/// enters, that of the wire that leaves its notch, whatever name or field of it the notch stands for.
+pub(crate) fn groups_of(drawing: &Drawing, from: usize) -> Vec<usize> {
+    let Some(own) = drawing.ports.get(from).and_then(|port| port.group) else { return Vec::new() };
+    // Each name of a struct is looked for once, however many structures read its fields.
+    let mut structs: HashMap<(usize, &str), bool> = HashMap::new();
+    let mut notches = HashSet::new();
+    for notch in drawing.ports.iter().filter(|port| port.notch) {
+        let of_the_value = match notch.caption.split_once('.') {
+            // The notch of a field has no group: the wire outside is that of the whole struct.
+            Some((name, _)) => *structs.entry((notch.body, name)).or_insert_with(|| giver(drawing, notch.body, name, Lines::Fields) == Some(from)),
+            None => notch.group == Some(own),
+        };
+        if of_the_value {
+            notches.insert((notch.within, (notch.x, notch.y)));
+        }
+    }
+    let leaves_one = |group: &Group| {
+        let start = group.wire.as_ref().filter(|wire| !wire.starts).and_then(|wire| wire.readers.first()?.1.first());
+        start.is_some_and(|&start| notches.contains(&(group.within, start)))
+    };
+    let inside = drawing.groups.iter().enumerate().filter(|(_, group)| leaves_one(group)).map(|(at, _)| at);
+    std::iter::once(own).chain(inside).collect()
+}
+
+/// The inputs whose wire carries the value of the output `from`, each that sees it (R-3), whatever name it reads it by, by their index in
 /// [`Drawing::ports`].
 pub(crate) fn readers_of(drawing: &Drawing, from: usize) -> impl Iterator<Item = usize> {
     let value = drawing.ports.get(from).map(|port| port.value.as_str()).unwrap_or_default();
+    let groups: HashSet<usize> = groups_of(drawing, from).into_iter().collect();
     drawing
         .ports
         .iter()
         .enumerate()
-        .filter(move |(_, reader)| reader.input && reader.holds == Holds::Wire && reader.value == value)
+        .filter(|(_, reader)| reader.input && reader.holds == Holds::Wire)
+        .filter(move |(_, reader)| reader.value == value || reader.group.is_some_and(|group| groups.contains(&group)))
         .filter(move |(_, reader)| source_of(drawing, reader) == Some(from))
         .map(|(at, _)| at)
 }
