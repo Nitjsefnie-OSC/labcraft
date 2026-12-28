@@ -637,10 +637,21 @@ impl<'a> Search<'a> {
         let at = |list: &[i64], x: i64| list.binary_search(&x).unwrap();
         let (start, goal) = ((at(&xs, self.from.x), at(&ys, self.from.y)), (at(&xs, self.to.x), at(&ys, self.to.y)));
         let mut costs = std::collections::BTreeMap::from([(start, 0i64)]);
+        let mut from = std::collections::BTreeMap::new();
         let mut open = BinaryHeap::from([Reverse((0i64, start))]);
         while let Some(Reverse((cost, (i, j)))) = open.pop() {
             if (i, j) == goal {
                 let (over, _) = held_against(first, &others);
+                let mut at = goal;
+                let mut back = vec![(xs[at.0], ys[at.1])];
+                while at != start {
+                    at = from[&at];
+                    back.push((xs[at.0], ys[at.1]));
+                }
+                back.reverse();
+                if over - cost > route::SHORTER_BY {
+                    println!("BRUTE {:?}", route::simplify(back));
+                }
                 return (over - cost > route::SHORTER_BY).then_some((cost / 100, over / 100));
             }
             if costs.get(&(i, j)).is_some_and(|&known| known < cost) {
@@ -665,6 +676,7 @@ impl<'a> Search<'a> {
                 let cost = cost + length;
                 if costs.get(&(k, l)).is_none_or(|&known| cost < known) {
                     costs.insert((k, l), cost);
+                    from.insert((k, l), (i, j));
                     open.push(Reverse((cost, (k, l))));
                 }
             }
@@ -676,7 +688,23 @@ impl<'a> Search<'a> {
         let ends = self.ends();
         let around = WINDOW * style::wire_gap();
         let window = Extent { x: (ends.x.0 - around, ends.x.1 + around), y: ends.y };
-        let way = Search { floor: None, back: true, ..*self }.inside(&window, left, Cost(i64::MAX)).ok()??.points;
+        let result = Search { floor: None, back: true, ..*self }.inside(&window, left, Cost(i64::MAX));
+        println!(
+            "WHY {} from ({}, {}) to ({}, {}) blocks {:?} {:?}",
+            match &result {
+                Err(Stop::OutOfSteps) => "steps".to_owned(),
+                Err(Stop::Closed) => "closed".to_owned(),
+                Ok(None) => format!("none, window {}", Window::new(&Search { floor: None, back: true, ..*self }, &window).is_some()),
+                Ok(Some(way)) => {
+                    let others: Vec<&Drawn> = self.body.segments.iter().filter(|other| other.source != Some(self.source)).collect();
+                    format!("way {:?} {:?}", held_against(&way.points, &others), way.points)
+                }
+            },
+            self.from.x, self.from.y, self.to.x, self.to.y,
+            self.nodes.0.and_then(|node| self.scene.obstacles.get(node)),
+            self.nodes.1.and_then(|node| self.scene.obstacles.get(node)),
+        );
+        let way = result.ok()??.points;
         // The wires of other values that either may cross or run beside.
         let gap = style::wire_gap();
         let near = first.iter().chain(&way).map(|&(x, y)| Extent { x: (x - gap, x + gap), y: (y - gap, y + gap) }).reduce(Extent::join)?;
