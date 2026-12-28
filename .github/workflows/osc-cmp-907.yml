@@ -1,0 +1,192 @@
+# OSC: fragment.paste, fragment.copy and function.extract on random programs, by two commits, compared byte for byte.
+name: OSC compare fragments of random programs
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA to time and profile'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA to compare with, or empty'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Build
+      shell: bash
+      env:
+        CARGO_PROFILE_RELEASE_DEBUG: '1'
+        CARGO_PROFILE_RELEASE_STRIP: 'none'
+        RUSTFLAGS: '-C force-frame-pointers=yes'
+        BASE: ${{ inputs.base_ref }}
+      run: |
+        set -euo pipefail
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/after"
+        if [ -n "$BASE" ]; then
+          git checkout -q "$BASE"
+          cargo build --release --locked -p labcraft-cli
+          cp target/release/labcraft-cli "$RUNNER_TEMP/before"
+        fi
+    - name: Compare
+      shell: bash
+      run: |
+        cat > "$RUNNER_TEMP/cmp.py" <<'PY'
+        import collections, hashlib, json, os, random, shutil, subprocess, sys
+        from concurrent.futures import ThreadPoolExecutor
+        tmp = os.environ["RUNNER_TEMP"]
+        SEEDS, CHUNK = int(sys.argv[1]), 20
+
+        def body(rng, depth, bound, pad, count, elements):
+            lines, names = [], []
+            for at in range(count):
+                name = f"n{depth}{at}"
+                def one():
+                    roll = rng.random()
+                    if roll < 0.62:
+                        return rng.choice(["p", "q", "r", "s", "x", "e"] + bound + names)
+                    if roll < 0.72:
+                        return "?"
+                    if roll < 0.75:
+                        return rng.choice(["[p]", "[q]", "[V]"])
+                    if roll < 0.8:
+                        return f"{rng.choice(['p', 'q', 'r', 'x'])}.low"
+                    return rng.choice(["1", "2.5"])
+                def value():
+                    return "[" + ", ".join(one() for _ in range(rng.randint(1, 3))) + "]" if rng.random() < 0.12 else one()
+                def order():
+                    if rng.random() < 0.65:
+                        return []
+                    refs = [rng.choice(["#l1", "#l2", "#l3", "p", "q", "r"]) for _ in range(rng.randint(1, 3))]
+                    refs = list(dict.fromkeys(refs))
+                    return ["after: " + (refs[0] if len(refs) == 1 else "(" + ", ".join(refs) + ")")]
+                def call(callee, params, variadic=False):
+                    given = rng.randint(0, len(params))
+                    args = [value() for _ in range(given)]
+                    if variadic and given == len(params):
+                        args += [value() for _ in range(rng.randint(0, 4))]
+                    left = params[given:]
+                    rng.shuffle(left)
+                    return f"{callee}({', '.join(args + [f'{param}: {value()}' for param in left if rng.random() < 0.7] + order())})"
+                label = f"#l{rng.randint(1, 4)}: " if rng.random() < 0.08 else ""
+                roll = rng.random()
+                if roll < 0.35:
+                    lines.append(f"{pad}{label}{name} = {call('core.' + rng.choice(['add', 'mul', 'div']), ['a', 'b'])}")
+                elif roll < 0.45:
+                    lines.append(f"{pad}{label}{name} = {call('core.abs', ['x'])}")
+                elif roll < 0.58:
+                    lines.append(f"{pad}{label}{name} = {call('string.concat', ['first'], True)}")
+                elif roll < 0.68:
+                    lines.append(f"{pad}{label}{name} = ui.get({rng.choice(elements + ['p'])}{''.join(', ' + each for each in order())})")
+                elif roll < 0.74:
+                    lines.append(f"{pad}{label}{name} = {call('core.with_unit', ['x', 'unit'])}")
+                elif roll < 0.8:
+                    lines.append(f"{pad}{name} = {value()}")
+                elif depth < 3 and roll < 0.9:
+                    head = rng.choice(["p", "q", "item"])
+                    carry = f", s = {value()}" if rng.random() < 0.3 else ""
+                    inner, inner_names = body(rng, depth + 1, bound + names + [head], pad + "    ", rng.randint(1, 3), elements)
+                    tail = [f"{pad}    next s = {one()}"] if carry else []
+                    lines += [f"{pad}{label}{name} = for {head} in {value()}{carry} {{", *inner, *tail, f"{pad}    collect {rng.choice(inner_names + ['p', 'q', head])}", f"{pad}}}"]
+                elif depth < 3:
+                    lines.append(f"{pad}{label}{name} = match {value()} {{")
+                    for pattern in ["true", "false"]:
+                        inner, inner_names = body(rng, depth + 1, bound + names, pad + "        ", rng.randint(1, 2), elements)
+                        lines += [f"{pad}    {pattern} => {{", *inner, f"{pad}        yield {rng.choice(inner_names + ['p', 'q', 'r'])}", f"{pad}    }}"]
+                    lines.append(f"{pad}}}")
+                else:
+                    lines.append(f"{pad}{name} = core.abs({value()})")
+                names.append(name)
+            return lines, names
+
+        def case(seed):
+            rng = random.Random(seed)
+            elements = ["stop", "e"]
+            params = rng.sample(["x: f64", "p: f64", "e: element bool", "r: f64"], rng.randint(0, 3))
+            lines, names = body(rng, 0, [], "    ", rng.randint(2, 7), elements)
+            uses = "labcraft 1\n\nuse core\nuse string\nuse ui\n\n"
+            text = uses + f"fn clipboard({', '.join(params)}) -> () {{\n" + "\n".join(lines) + "\n}\n"
+            panel = "\npanel {\n    control stop: button\n}\n" if rng.random() < 0.7 else ""
+            into = uses + "fn f%d(x: f64, p: f64) -> (y: f64) {\n    n00 = core.abs(p)\n    y = core.neg(x)\n}\n" % seed + panel
+            whole = uses + f"fn g{seed}({', '.join(params)}) -> () {{\n" + "\n".join(lines) + "\n}\n" + panel
+            chosen = sorted(rng.sample(names, rng.randint(1, len(names))))
+            return into, text, whole, chosen
+
+        def session(side, start):
+            folder = f"{tmp}/cmp-{side}-{start}"
+            shutil.rmtree(folder, ignore_errors=True)
+            os.mkdir(folder)
+            seeds = range(start, min(start + CHUNK, SEEDS))
+            cases = {seed: case(seed) for seed in seeds}
+            for seed, (into, _, whole, _) in cases.items():
+                open(f"{folder}/f{seed}.lcf", "w").write(into)
+                open(f"{folder}/g{seed}.lcf", "w").write(whole)
+            server = subprocess.Popen([f"{tmp}/{side}", "mcp", "--project", folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            count = 0
+            def ask(method, params):
+                nonlocal count
+                count += 1
+                server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": count, "method": method, "params": params}) + "\n")
+                server.stdin.flush()
+                while True:
+                    line = server.stdout.readline()
+                    if not line:
+                        return {"end": True}
+                    answer = json.loads(line)
+                    if answer.get("id") == count:
+                        return answer
+            def run(id, params):
+                answer = ask("tools/call", {"name": "commands_execute", "arguments": {"id": id, "params": params}})
+                return answer.get("result", answer)
+            ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+            out = {}
+            for seed, (_, text, _, chosen) in cases.items():
+                out[seed, "paste"] = run("fragment.paste", {"file": f"f{seed}.lcf", "text": text, "at": [0, 0]})
+                out[seed, "copy"] = run("fragment.copy", {"file": f"g{seed}.lcf", "nodes": chosen})
+                out[seed, "extract"] = run("function.extract", {"file": f"g{seed}.lcf", "nodes": chosen, "name": f"h{seed}"})
+            server.stdin.close(); server.wait()
+            files = {name: open(f"{folder}/{name}").read() for name in sorted(os.listdir(folder)) if name.endswith(".lcf")}
+            for (seed, kind), answer in list(out.items()):
+                after = [files.get(f"f{seed}.lcf")] if kind == "paste" else [files.get(f"g{seed}.lcf"), files.get(f"h{seed}.lcf")] if kind == "extract" else []
+                out[seed, kind] = (json.dumps(answer, sort_keys=True), after)
+            shutil.rmtree(folder)
+            return out
+
+        with ThreadPoolExecutor(4) as pool:
+            starts = range(0, SEEDS, CHUNK)
+            before = list(pool.map(lambda start: session("before", start), starts))
+            after = list(pool.map(lambda start: session("after", start), starts))
+        tally, shown = collections.Counter(), collections.Counter()
+        for old, new in zip(before, after):
+            for key in old:
+                kind = key[1]
+                refused = '"isError": true' in old[key][0]
+                tally[kind, "refused" if refused else "done", "same" if old[key] == new[key] else "DIFFERENT"] += 1
+                if refused and shown[kind] < 6:
+                    shown[kind] += 1
+                    print("REFUSED", key, old[key][0][:300])
+                if old[key] != new[key] and shown["different"] < 5:
+                    shown["different"] += 1
+                    print("DIFFERENT", key, case(key[0]), "\nBEFORE", old[key], "\nAFTER", new[key])
+        for key in sorted(tally):
+            print("TALLY", *key, tally[key])
+        print("EXAMPLE", case(1)[1], json.dumps(before[0][1, "paste"][1]))
+        sys.exit(any(key[2] == "DIFFERENT" for key in tally))
+        PY
+        python3 "$RUNNER_TEMP/cmp.py" 3000
