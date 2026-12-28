@@ -733,3 +733,30 @@ fn the_entries_of_a_node_deleted_go_beside_a_node_of_its_name() {
     let selector = "labcraft 1\n\nuse core\n\nfn h(x: f64, c: bool) -> (y: f64) {\n    w = core.not(c)\n    y = match c {\n        true => {\n            t = match w {\n                true => yield 1.0\n                false => yield x\n            }\n            yield t\n        }\n        false => {\n            t = core.not(w)\n            yield 2.0\n        }\n    }\n}\n";
     keeps(selector, &["wire w -> t via (8, 8)"], "node.delete", json!({ "nodes": ["@9"] }), &[]);
 }
+
+/// Commands.md 9.1: the entries follow the output's node when only a value in its own arm has the name that it leaves. `n -> v.a` ends in the arm.
+#[test]
+fn the_entries_of_an_output_follow_its_name_beside_a_value_of_its_arm() {
+    let body = "labcraft 1\n\nuse core\n\nfn h(k: i32, n: i32) -> (v: i32, w: i32) {\n    v = match k {\n        1 => {\n            v = core.add(n, 8)\n            yield v\n        }\n        _ => yield n\n    }\n    w = core.neg(v)\n}\n";
+    let rename = || json!({ "terminal": "output v", "name": "total" });
+    let left = "wire n -> v.a via (120, 24) (120, 40)";
+    let mut wrong = Vec::new();
+    for (entry, after) in [
+        (left, left),
+        ("wire k -> v via (120, 24) (120, 40)", "wire k -> total via (120, 24) (120, 40)"),
+        ("wire v -> w via (120, 24) (120, 40)", "wire total -> w via (120, 24) (120, 40)"),
+    ] {
+        let start = with(body, &[entry]);
+        assert_eq!(check(&start), Vec::<String>::new(), "before");
+        let (mut session, memory) = session();
+        memory.put("/p/h.lcf", start.as_str());
+        let mut params = rename();
+        params["file"] = json!("h.lcf");
+        ok(&mut session, "signature.rename", params);
+        let now = text(&memory, "/p/h.lcf");
+        if !now.contains(&format!("    {after}\n")) {
+            wrong.push(format!("{now}\n{:?}", check(&now)));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n----\n"));
+}
