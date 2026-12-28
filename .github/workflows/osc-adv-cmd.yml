@@ -1,0 +1,34 @@
+name: OSC adv command
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character SHA to run on'
+        required: true
+        type: string
+      command:
+        description: 'Bash to run in the checkout'
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  command:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - run: |
+        echo "tested_target_ref=${{ inputs.target_ref }}"
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - run: rustup toolchain install --no-self-update
+    - shell: bash
+      env:
+        COMMAND: ${{ inputs.command }}
+      run: bash -c "$COMMAND"
