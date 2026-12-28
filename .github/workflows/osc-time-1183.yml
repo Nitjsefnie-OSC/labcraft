@@ -1,0 +1,81 @@
+# OSC: the time of the commands on many outputs, by the code of `main`, by the head before and by the new head, on one runner.
+name: OSC time of 1183
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      before_ref:
+        description: '40-character commit SHA of the head before'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build the three
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        build() { cargo build --release --locked -p labcraft-cli; cp target/release/labcraft-cli "$RUNNER_TEMP/$1"; }
+        build after
+        git checkout -q '${{ inputs.before_ref }}'
+        build before
+        git checkout -q '${{ inputs.base_ref }}'
+        build main
+    - name: Time
+      shell: bash
+      run: |
+        set -uo pipefail
+        mkdir -p "$RUNNER_TEMP/p"
+        cat > "$RUNNER_TEMP/make.py" <<'PY'
+        import sys
+        def write(name, n, twins):
+            o = [f"o{k}" for k in range(n)]
+            arm = ["t = core.abs(x)"] + [f"{name} = 1.5" for name in o if twins] + ["yield t"]
+            text = "labcraft 1\n\nuse core\n\nfn f(x: f64, on: bool) -> (d: f64, " + ", ".join(f"{name}: f64" for name in o) + ") {\n    d = match on {\n        true => {\n"
+            text += "".join(f"            {line}\n" for line in arm) + "        }\n        false => yield x\n    }\n"
+            text += "".join(f"    {name} = {k}.0\n" for k, name in enumerate(o)) + "}\n\nlayout {\n    wire x -> t.x via (8, 8)\n}\n"
+            open(f"{sys.argv[1]}/{name}.lcf", "w").write(text)
+        write("a40", 40000, False)
+        write("a80", 80000, False)
+        write("twins", 40000, True)
+        PY
+        python3 "$RUNNER_TEMP/make.py" "$RUNNER_TEMP/p"
+        wc "$RUNNER_TEMP"/p/*.lcf
+        one() {
+          for turn in 1 2 3; do
+            for side in main before after; do
+              rm -rf "$RUNNER_TEMP/run"; mkdir "$RUNNER_TEMP/run"; cp "$RUNNER_TEMP/p/$1.lcf" "$RUNNER_TEMP/run/f.lcf"
+              /usr/bin/time -f '%e s, %M KiB' -o "$RUNNER_TEMP/used" timeout 300 "$RUNNER_TEMP/$side" exec --project "$RUNNER_TEMP/run" "$2" "$3" > "$RUNNER_TEMP/log" 2>&1
+              code=$?
+              echo "TIME $1 $2 $side turn $turn: $(tail -n 1 "$RUNNER_TEMP/used"), exit $code, files $(cat "$RUNNER_TEMP"/run/*.lcf | sha256sum | cut -c1-12), $(head -c 200 "$RUNNER_TEMP/log" | tr '\n' ' ')"
+            done
+          done
+        }
+        for file in a40 a80 twins; do
+          one $file layout.arrange '{"file":"f.lcf","wires":["x -> t.x"]}'
+        done
+        one twins function.extract '{"file":"f.lcf","nodes":["t"],"name":"part"}'
