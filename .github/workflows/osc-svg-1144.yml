@@ -1,0 +1,119 @@
+# OSC probe: the tests of the drawing, the snapshots written again, and a drawing before and after.
+name: OSC drawings of 1144
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  draw:
+    name: ${{ matrix.side }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - side: before
+          ref: ${{ inputs.base_ref }}
+        - side: after
+          ref: ${{ inputs.target_ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: Draw
+      shell: bash
+      run: |
+        set -euo pipefail
+        mkdir -p "$RUNNER_TEMP/p" "$RUNNER_TEMP/out"
+        cat > "$RUNNER_TEMP/p/header.lcf" <<'LCF'
+        labcraft 1
+
+        use core
+        use errors
+        use io
+        use scpi
+        use string
+        use time
+        use visa
+
+        fn header(resource: string, err: error = none) -> (volts: f64, size: f64, at: timestamp, err: error) {
+            dmm, e1 = visa.open(resource, timeout: 2 s, err: err)
+            dmm2, raw, e2 = scpi.query_f64(dmm, "MEAS:VOLT:DC?", err: e1)
+            volts = core.mul(raw, 2.0)
+            high = core.gt(volts, 240.0)
+            e3 = errors.raise_if(high, io.timeout, "too high", err: e2)
+            e4 = visa.close(dmm2, err: e3)
+            at = time.now(after: e4)
+            size, e5 = string.to_f64(resource)
+            err = errors.merge(e4, e5)
+        }
+
+        layout {
+            node dmm view standard
+            node raw view standard
+            node volts view standard
+            node high view standard
+            node e3 view standard
+            node e4 view standard
+            node at view standard
+            node size view standard
+            node err view standard
+        }
+        LCF
+        cargo build --locked -p labcraft-cli
+        ./target/debug/labcraft-cli check "$RUNNER_TEMP/p" || true
+        for theme in light dark; do
+          ./target/debug/labcraft-cli diagram --svg --theme $theme --out "$RUNNER_TEMP/out/$theme" "$RUNNER_TEMP/p" header
+        done
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: ${{ matrix.side }}
+        path: ${{ runner.temp }}/out
+
+  bless:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: Tests of the drawing
+      run: cargo test --locked -p labcraft-diagram --lib
+    - name: Write the snapshots again
+      if: ${{ !cancelled() }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        LABCRAFT_BLESS=1 cargo test --locked -p labcraft-harness
+        git add -A tests/harness/snapshots
+        git diff --cached --binary > "$RUNNER_TEMP/snapshots.patch"
+        git diff --cached --stat
+    - uses: actions/upload-artifact@v4
+      if: ${{ !cancelled() }}
+      with:
+        name: snapshots
+        path: ${{ runner.temp }}/snapshots.patch
