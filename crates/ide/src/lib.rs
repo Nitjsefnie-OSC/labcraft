@@ -563,11 +563,11 @@ pub struct Ide {
     /// The editing commands sent, by function, and the call to remember among the recent insertions once it is done.
     edits: Vec<(String, Reply, Option<String>)>,
     /// The command of a field in place, by function: its answer closes the field, or leaves it open with the refusal
-    /// (notation 2.6).
-    field_edits: Vec<(String, Reply)>,
-    /// The `value.rename` of the `Inspector`, by function, and the value it renames: a node selected by that value stays
-    /// selected by its new name.
-    value_renames: Vec<(String, Reply, String)>,
+    /// (notation 2.6). With what it renames ([`renames`]).
+    field_edits: Vec<(String, Reply, Option<String>)>,
+    /// The renames of the `Inspector`, by function, and the value or the terminal that each renames ([`renames`]): what is
+    /// selected by that name stays selected by its new one.
+    inspector_renames: Vec<(String, Reply, String)>,
     /// A `string.format` inserted, by function and name: its template field opens once the drawing holds it.
     templates: Vec<(String, String)>,
     /// A `core.with_unit` or a `core.unitless` inserted, by function and name: the list of the units opens below it once
@@ -799,7 +799,7 @@ impl Ide {
             pending: Vec::new(),
             edits: Vec::new(),
             field_edits: Vec::new(),
-            value_renames: Vec::new(),
+            inspector_renames: Vec::new(),
             copying: Vec::new(),
             pasting: Vec::new(),
             paste_asked: None,
@@ -2137,11 +2137,10 @@ impl Ide {
                 false
             }
         });
-        self.value_renames.retain(|(function, reply, value)| match reply.take() {
+        self.inspector_renames.retain(|(function, reply, from)| match reply.take() {
             None => true,
             Some(Ok(result)) => {
-                let name = result.get("names").and_then(|names| names.get("value")).and_then(Value::as_str);
-                relabelled.extend(name.map(|name| (function.clone(), vec![(value.clone(), name.to_owned())])));
+                relabelled.push((function.clone(), renamed_by(&result, Some(from))));
                 false
             }
             Some(Err(error)) => {
@@ -2178,10 +2177,13 @@ impl Ide {
         // A field in place: closed when its command is done, open with the message when it refuses (notation 2.6).
         let drawn = &mut self.drawn;
         let mut refused = false;
-        self.field_edits.retain(|(function, reply)| match reply.take() {
+        self.field_edits.retain(|(function, reply, from)| match reply.take() {
             None => true,
             Some(answer) => {
                 refused |= answer.is_err();
+                if let Ok(result) = &answer {
+                    relabelled.push((function.clone(), renamed_by(result, from.as_ref())));
+                }
                 match (drawn.get_mut(function), answer) {
                     (Some(drawn), Ok(_)) => drawn.canvas.close_field(),
                     (Some(drawn), Err(error)) => drawn.canvas.field_refused(&error.message),
@@ -2256,23 +2258,26 @@ impl Ide {
             }
         }
         // A node named by its line that a command gave a label stays selected by its label (decision of the owner,
-        // 2026-11-17), and one whose value the `Inspector` renamed by its new name.
+        // 2026-11-17), and a node or a terminal that the user renamed by its new name.
         for (function, renamed) in relabelled {
             if let Some(inspected) = self.inspected.get_mut(&function) {
                 inspected.follow(&renamed);
             }
             let Some(window) = view.window_of(&function) else { continue };
             let selection = &window.selection;
-            if renamed.is_empty()
-                || selection.function != function
-                || !selection.nodes.iter().any(|name| renamed.iter().any(|(from, _)| from == name))
+            if selection.function != function
+                || !selection.nodes.iter().chain(&selection.terminals).any(|name| renamed.iter().any(|(from, _)| from == name))
             {
                 continue;
             }
-            let nodes =
-                selection.nodes.iter().map(|name| renamed.iter().find(|(from, _)| from == name).map_or_else(|| name.clone(), |(_, to)| to.clone()));
-            let wires = selection.wires.iter().filter(|wire| !wire.wire.contains('@')).cloned().collect();
-            let asked = Selection { nodes: nodes.collect(), wires, terminals: selection.terminals.clone() };
+            let now = |names: &[String]| -> Vec<String> {
+                let now = |name: &String| renamed.iter().find(|(from, _)| from == name).map_or(name, |(_, to)| to).clone();
+                names.iter().map(now).collect()
+            };
+            // A wire named by a name that is gone would refuse the whole selection.
+            let stays = |wire: &str| !wire.contains('@') && !renamed.iter().any(|(from, _)| wire_names(wire, from));
+            let wires = selection.wires.iter().filter(|wire| stays(&wire.wire)).cloned().collect();
+            let asked = Selection { nodes: now(&selection.nodes), wires, terminals: now(&selection.terminals) };
             self.ask_select(host, &function, asked);
         }
         let mut again = Vec::new();
@@ -4797,7 +4802,7 @@ impl Ide {
             || self.panels.values().any(labcraft_panel::Panel::entering)
             || !self.panel_edits.is_empty()
             || !self.edits.is_empty()
-            || !self.value_renames.is_empty()
+            || !self.inspector_renames.is_empty()
             || self.type_views.values().any(type_view::TypeView::writing)
             || self.renaming.waiting()
             || self.new_function.waiting()
@@ -5410,7 +5415,7 @@ impl Ide {
                     .then(|| params.get("file").and_then(Value::as_str))
                     .flatten()
                     .and_then(|file| view.functions.iter().find(|listed| listed.file == file).map(|listed| listed.function.clone()));
-                let renames = params.get("value").and_then(Value::as_str).filter(|_| id == "value.rename").map(str::to_owned);
+                let renames = renames(&id, |key| params.get(key));
                 // What the window shows because the user asked is a jump, from where they are (ide.md 3).
                 if matches!(id.as_str(), "view.show_function" | "view.show_file") && !params.contains_key("jump") {
                     params.insert("jump".to_owned(), jumps::from(self.standing(view).as_ref()));
@@ -5418,7 +5423,7 @@ impl Ide {
                 self.opening.asks(&id, &params, view);
                 let reply = host.send(&id, Value::Object(params)).asked_in(self.messages.here.clone());
                 match (edited, renames) {
-                    (Some(function), Some(value)) => self.value_renames.push((function, reply, value)),
+                    (Some(function), Some(from)) => self.inspector_renames.push((function, reply, from)),
                     (Some(function), None) => self.edits.push((function, reply, None)),
                     (None, _) => self.pending.push((id, reply)),
                 }
@@ -5738,6 +5743,32 @@ fn renamed_nodes(result: &Value) -> Vec<(String, String)> {
         .filter_map(|renamed| Some((renamed.get("from")?.as_str()?.to_owned(), renamed.get("to")?.as_str()?.to_owned())))
         .filter(|(from, _)| from.starts_with('@'))
         .collect()
+}
+
+/// What a command of a field renames, as a selection names it: a value or a label (`value.rename`), or a terminal of the
+/// frame (`signature.rename`). `param` gives a parameter of the command.
+fn renames<'a>(id: &str, param: impl Fn(&str) -> Option<&'a Value>) -> Option<String> {
+    let key = match id {
+        "value.rename" => "value",
+        "signature.rename" => "terminal",
+        _ => return None,
+    };
+    param(key)?.as_str().map(str::to_owned)
+}
+
+/// The names that the result of a command changed, each with the new one: [`renamed_nodes`], and `from`, which the command
+/// renamed ([`renames`]).
+fn renamed_by(result: &Value, from: Option<&String>) -> Vec<(String, String)> {
+    let names = result.get("names");
+    let to = ["value", "node", "terminal"].iter().find_map(|key| names?.get(key)?.as_str());
+    let own = from.zip(to).map(|(from, to)| (from.clone(), to.to_owned()));
+    renamed_nodes(result).into_iter().chain(own).collect()
+}
+
+/// Whether the name of a wire (`raw -> out.volts`) holds `name`, that of a value or of a terminal (`input gain`).
+fn wire_names(wire: &str, name: &str) -> bool {
+    let name = name.split_once(' ').map_or(name, |(_, name)| name);
+    wire.split(|letter: char| !(letter.is_alphanumeric() || letter == '_')).any(|piece| piece == name)
 }
 
 /// What the canvas of a window shows without drawing again: its arms, its selection when it is of its function, and the
@@ -7256,8 +7287,9 @@ impl Content<'_> {
                 Intent::Field { kind, text } => match file_of(view, function) {
                     Some(file) => {
                         let (id, params) = field_command(&file, kind, &text, self.ide.settings.accept_mismatch);
+                        let renames = renames(id, |key| params.get(key));
                         let reply = self.host.send(id, params);
-                        self.ide.field_edits.push((function.to_owned(), reply));
+                        self.ide.field_edits.push((function.to_owned(), reply, renames));
                     }
                     // Nothing sent: the field must not wait for an answer.
                     None => drawn_canvas_refused(self.ide, function),

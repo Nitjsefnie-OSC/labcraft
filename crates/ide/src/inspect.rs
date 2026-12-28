@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::panels::{Asked, Callable, Callables, counted};
 
-/// The node that the `Inspector` of a function showed last: its number, which the ids of its fields are made of, and the names
-/// that it goes by, the one shown first. The user can rename it, and go on in its next field before the session answers.
+/// The node or the terminal that the `Inspector` of a function showed last: its number, which the ids of its fields are made of,
+/// and the names that it goes by, the one shown first. The user can rename it, and go on in its next field before the session answers.
 #[derive(Debug, Default)]
 pub struct Inspected {
     number: u64,
@@ -20,13 +20,13 @@ pub struct Inspected {
 }
 
 impl Inspected {
-    /// The user renamed nodes of the function, each from a name to another.
+    /// The user renamed nodes or terminals of the function, each from a name to another.
     pub fn follow(&mut self, renamed: &[(String, String)]) {
         let names: Vec<String> = renamed.iter().filter(|(from, _)| self.names.contains(from)).map(|(_, to)| to.clone()).collect();
         self.names.extend(names);
     }
 
-    /// The number of the node `name`, shown now: a new one, unless it is the node shown last.
+    /// The number of the node or the terminal `name`, shown now: a new one, unless it is the one shown last.
     fn number_of(&mut self, name: &str) -> u64 {
         match self.names.iter().position(|known| known == name) {
             // Another node can take the names that it had before.
@@ -117,7 +117,8 @@ fn inspector_of(
         ([], None, [terminal]) => {
             let slot = own.and_then(|own| own_terminal(own, terminal));
             let height = height_of(drawing, terminal);
-            let answers = in_turn(of_terminal(ui, page, drawing, (terminal, height), slot));
+            let number = inspected.entry(function.clone()).or_default().number_of(terminal);
+            let answers = in_turn(of_terminal(ui, page, drawing, (terminal, number, height), slot));
             let had_default = !labcraft_editor::frame_default(drawing, terminal).is_empty();
             let (at, slot) = ((terminal.as_str(), height.map(|height| height.y)), slot.map(|slot| slot.ty.as_str()));
             answers.into_iter().filter_map(|answer| terminal_asked(answer, &file, at, slot, had_default)).collect()
@@ -542,7 +543,7 @@ fn of_terminal(
     ui: &mut egui::Ui,
     page: &mut Page<'_>,
     drawing: &Drawing,
-    (name, height): (&str, Option<Height>),
+    (name, number, height): (&str, u64, Option<Height>),
     slot: Option<&Slot>,
 ) -> Vec<inspector::Answer> {
     let (side, caption) = name.split_once(' ').unwrap_or(("", name));
@@ -575,7 +576,7 @@ fn of_terminal(
     }
     sections.push(Section::plain(vec![Field::danger("remove", format!("Remove this {side}"))]));
     // The fields of each terminal keep their own typed text: a text typed for one never goes to the next selected.
-    ui.push_id(("terminal", name), |ui| page.show(ui, (caption, &format!("{side} of the function")), &sections)).inner
+    ui.push_id(("terminal", number), |ui| page.show(ui, (caption, &format!("{side} of the function")), &sections)).inner
 }
 
 #[cfg(test)]

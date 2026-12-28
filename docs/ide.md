@@ -713,7 +713,7 @@ not read opens on `Text`.
   - one wire: its type, its source and its destination; `Last run`, its value; `Placement`, its route, with "Arrange this
     wire" when it has a `via` line;
   - one terminal of the frame: its name, its type, its default, each a field (`signature.rename`,
-    `signature.set_type`, `signature.set_default`); `Description`; `Placement`, with its height on its edge
+    `signature.set_type`, `signature.set_default`), and it stays selected by its new name; `Description`; `Placement`, with its height on its edge
     (`terminal.move`); then "Remove this input" or "Remove this output" (`signature.remove`). `Description` says what the
     input or the output is, for whoever calls the function: the file writes it with `///` before that parameter or that
     output (`signature.set_doc`), and an empty text removes it. One with a line of more than 200 characters, which

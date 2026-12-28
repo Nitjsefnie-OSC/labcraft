@@ -164,6 +164,65 @@ fn a_click_that_leaves_a_text_typed_writes_the_two() {
     assert!(text.contains("    factor: f64 = 2.0,\n") && text.contains("\n    input factor at "), "{text}");
 }
 
+/// A value or a terminal of the frame renamed stays selected by its new name, on the canvas (F2) as in the field "Name", and the
+/// `Inspector` shows it with its type (ide.md 4, #1161). A text typed in the next field before the answer is written too.
+#[test]
+fn what_is_renamed_stays_selected_by_its_new_name() {
+    let names = |harness: &Harness<'_, State>| {
+        let selection = selection(harness);
+        [selection.nodes, selection.terminals].concat()
+    };
+    let cases = [("terminals", "output out", "output power"), ("terminals", "input gain", "input power"), ("nodes", "raw", "power")];
+    for (kind, before, after) in cases {
+        for on_canvas in [true, false] {
+            let mut harness = on(MAIN, Prefs::default());
+            select(&mut harness, json!({ kind: [before] }));
+            if on_canvas {
+                harness.state_mut().ide.shown_canvas("main").unwrap().0.edit_name();
+                steps(&mut harness, 3);
+            } else {
+                let name = with_role(&harness, "Name", field_role("Name")).expect("the field Name").rect().center();
+                click_at(&mut harness, name, Modifiers::NONE);
+                harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+            }
+            harness.event(egui::Event::Text("power".to_owned()));
+            steps(&mut harness, 1);
+            harness.key_press(Key::Enter);
+            steps(&mut harness, 3);
+            checked_again(&mut harness);
+            let case = format!("{before}, on the canvas: {on_canvas}");
+            assert!(text_of(&harness, path()).contains("power"), "{case}");
+            assert_eq!(names(&harness), [after], "{case}");
+            let field = with_role(&harness, "Name", field_role("Name")).and_then(|node| node.accesskit_node().value());
+            assert_eq!(field.as_deref(), Some("power"), "{case}");
+            assert!(harness.query_by_label("choose").is_none(), "its type is known, {case}");
+        }
+    }
+}
+
+/// The answer of a rename can come while the next field holds a text: that text stays, and is written on the new name.
+#[test]
+fn a_text_typed_after_the_name_of_a_terminal_is_written_on_its_new_name() {
+    let mut harness = on(MAIN, Prefs::default());
+    select(&mut harness, json!({ "terminals": ["input gain"] }));
+    let types = |harness: &mut Harness<'_, State>, field: &str, text: &str| {
+        let at = with_role(harness, field, field_role(field)).expect("the field").rect().center();
+        click_at(harness, at, Modifiers::NONE);
+        harness.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        harness.event(egui::Event::Text(text.to_owned()));
+        steps(harness, 2);
+    };
+    types(&mut harness, "Name", "factor");
+    *harness.state().host.hold.borrow_mut() = Some("signature.rename");
+    types(&mut harness, "Default", "3.0");
+    *harness.state().host.hold.borrow_mut() = None;
+    harness.state().host.release();
+    checked_again(&mut harness);
+    harness.key_press(Key::Enter);
+    steps(&mut harness, 3);
+    assert!(text_of(&harness, path()).contains("    factor: f64 = 3.0,\n"), "{}", text_of(&harness, path()));
+}
+
 fn field_role(field: &str) -> egui::accesskit::Role {
     if field == "Description" { egui::accesskit::Role::MultilineTextInput } else { egui::accesskit::Role::TextInput }
 }
