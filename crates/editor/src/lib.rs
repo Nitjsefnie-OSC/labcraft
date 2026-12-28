@@ -1261,6 +1261,11 @@ impl Canvas {
         {
             return false;
         }
+        // The notch of a loop is a terminal, and holds nothing to empty either: what its click selected under it stays.
+        let from_a_notch = self.drawing.as_ref().and_then(|drawing| drawing.ports.get(wiring.from)).is_some_and(|port| port.notch);
+        if from_a_notch && self.port_focus.is_none() {
+            return false;
+        }
         // The arrows may have moved the focus meanwhile: Delete empties the terminal that has it.
         self.port_focus = self.port_focus.or(Some(wiring.from));
         true

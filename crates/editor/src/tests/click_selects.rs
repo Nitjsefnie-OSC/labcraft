@@ -312,6 +312,11 @@ fn a_notch_of_a_loop_holds_nothing_that_delete_removes() {
         if held.canvas.give_up_wire() {
             removed.push((what, "its wire given up", held.canvas.wires_of_terminal(None)));
         }
+        // On `wire`, one click starts it and selects what is under the notch, which Delete leaves too.
+        let mut held = Held::new(&drawn, ClickTerminal::Wire);
+        held.tap(at, 1.0);
+        assert_eq!(held.canvas.wiring.as_ref().map(|wiring| wiring.from), notch, "{what}: one click starts a wire");
+        assert!(!held.canvas.give_up_wire(), "{what}: Delete goes on to {:?}", held.shown.selection);
     }
     removed.retain(|(_, _, wires)| !wires.is_empty());
     assert!(removed.is_empty(), "{removed:#?}");
