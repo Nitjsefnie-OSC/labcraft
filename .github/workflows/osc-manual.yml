@@ -6,10 +6,12 @@
 #   - changes
 #   - lint
 #   - test [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
+#   - stack [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
 #   - release [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
 #   - web [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
 #   - checks [no checkout step - no Provenance step added, none invented] [keeps its own if: (always()) - evaluated as written on workflow_dispatch too]
 #   - windows [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
+#   - windows-stack [keeps its own if: (needs.changes.outputs.code == 'true') - evaluated as written on workflow_dispatch too]
 # DELIBERATELY EXCLUDED (loud):
 #   - none
 
@@ -42,7 +44,7 @@ jobs:
       run: |
         set -euo pipefail
         echo "tested_target_ref=${{ inputs.target_ref }}"
-        checked_out_sha="$(git rev-parse HEAD)"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
         if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
           exit 1
@@ -69,7 +71,7 @@ jobs:
       run: |
         set -euo pipefail
         echo "tested_target_ref=${{ inputs.target_ref }}"
-        checked_out_sha="$(git rev-parse HEAD)"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
         if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
           exit 1
@@ -125,7 +127,7 @@ jobs:
       run: |
         set -euo pipefail
         echo "tested_target_ref=${{ inputs.target_ref }}"
-        checked_out_sha="$(git rev-parse HEAD)"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
         if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
           exit 1
@@ -145,6 +147,7 @@ jobs:
     - name: Tests
       run: cargo xtask test
       env:
+        CARGO_PROFILE_DEV_DEBUG: '0'
         LABCRAFT_PANEL_SNAPSHOTS: '1'
     - if: failure()
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -155,6 +158,34 @@ jobs:
           crates/*/tests/snapshots/*.diff.png
         if-no-files-found: ignore
         retention-days: 14
+  stack:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "tested_target_ref=${{ inputs.target_ref }}"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
+        if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
+          exit 1
+        fi
+        printf 'checked-out SHA: %s\n' "$checked_out_sha"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: The stack at the ceiling of nesting, without optimization
+      run: cargo xtask stack
   release:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -173,7 +204,7 @@ jobs:
       run: |
         set -euo pipefail
         echo "tested_target_ref=${{ inputs.target_ref }}"
-        checked_out_sha="$(git rev-parse HEAD)"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
         if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
           exit 1
@@ -216,7 +247,7 @@ jobs:
       run: |
         set -euo pipefail
         echo "tested_target_ref=${{ inputs.target_ref }}"
-        checked_out_sha="$(git rev-parse HEAD)"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
         if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
           exit 1
@@ -244,6 +275,7 @@ jobs:
     needs:
     - changes
     - lint
+    - stack
     - test
     - release
     - web
@@ -255,13 +287,14 @@ jobs:
         CHANGES: ${{ needs.changes.result }}
         CODE: ${{ needs.changes.outputs.code }}
         LINT: ${{ needs.lint.result }}
+        STACK: ${{ needs.stack.result }}
         TEST: ${{ needs.test.result }}
         RELEASE: ${{ needs.release.result }}
         WEB: ${{ needs.web.result }}
       run: |
-        echo "changes: $CHANGES (code: $CODE), lint: $LINT, test: $TEST, release: $RELEASE, web: $WEB"
+        echo "changes: $CHANGES (code: $CODE), lint: $LINT, stack: $STACK, test: $TEST, release: $RELEASE, web: $WEB"
         passed() { [ "$1" = success ] || { [ "$CODE" = false ] && [ "$1" = skipped ]; }; }
-        [ "$CHANGES" = success ] && [ "$LINT" = success ] && passed "$TEST" && passed "$RELEASE" && passed "$WEB"
+        [ "$CHANGES" = success ] && [ "$LINT" = success ] && passed "$STACK" && passed "$TEST" && passed "$RELEASE" && passed "$WEB"
   windows:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -280,7 +313,7 @@ jobs:
       run: |
         set -euo pipefail
         echo "tested_target_ref=${{ inputs.target_ref }}"
-        checked_out_sha="$(git rev-parse HEAD)"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
         if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
           exit 1
@@ -291,7 +324,45 @@ jobs:
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       with:
         save-if: ${{ github.ref == 'refs/heads/main' }}
+    - uses: taiki-e/install-action@68a389c788b2cd04016ce8c80ee23b80d2ab3d68
+      with:
+        tool: cargo-nextest@0.9.150
     - name: Command line and viewer tests
-      run: cargo test --locked -p labcraft-cli -p labcraft-libs -p labcraft -- --include-ignored
+      shell: bash
+      env:
+        CARGO_PROFILE_DEV_DEBUG: '0'
+      run: |
+        crates=(--locked -p labcraft-cli -p labcraft-libs -p labcraft)
+        failed=0
+        cargo nextest run "${crates[@]}" --run-ignored all --no-fail-fast -E 'not group(clock)' || failed=1
+        cargo nextest run "${crates[@]}" --run-ignored all --no-fail-fast -E 'group(clock)' || failed=1
+        cargo test "${crates[@]}" --doc -- --include-ignored || failed=1
+        exit "$failed"
+  windows-stack:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "tested_target_ref=${{ inputs.target_ref }}"
+        checked_out_sha="$(git -c safe.directory='*' rev-parse HEAD)"
+        if [[ ! "$checked_out_sha" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "::error::git rev-parse HEAD did not produce a 40-character commit SHA: $checked_out_sha"
+          exit 1
+        fi
+        printf 'checked-out SHA: %s\n' "$checked_out_sha"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
     - name: The stack at the ceiling of nesting, without optimization
       run: cargo xtask stack
