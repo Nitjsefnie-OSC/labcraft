@@ -1,0 +1,65 @@
+# OSC: the time, the memory and the SVG of a column of loops (issue 1049), by the code of `main` and by the head.
+name: OSC time of 1049
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build both
+      run: |
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/head"
+        git checkout -q '${{ inputs.base_ref }}'
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/main"
+    - name: Time
+      shell: bash
+      run: |
+        set +e -uo pipefail
+        T=$RUNNER_TEMP
+        cat > "$T/column.py" <<'PY'
+        import sys
+        n, kind, path = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+        reader = {"error": "time.wait(1 ms, err: e{})", "data": "core.neg(n{})"}[kind]
+        lines, places = [], []
+        for k in range(n):
+            y = 80 + 344 * k
+            lines += [f"    n{k}, e{k} = loop carry v = a, carry e = err {{", f"        w{k} = core.neg(v)", "        next e = time.wait(1 ms, err: e)", f"        next v = w{k}", "        until c", "    }", f"    r{k} = {reader.format(k)}"]
+            places += [f"    node n{k} at (160, {y})", f"    node r{k} at (376, {y + 232})"]
+        text = ["labcraft 1", "", "use core", "use time", "", "fn column(a: f64, c: bool, err: error = none) -> (out: f64) {", *lines]
+        text += ["    out = core.neg(a)", "}", "", "layout {", *places, "}", ""]
+        open(path, "w", encoding="utf-8", newline="\n").write("\n".join(text))
+        PY
+        for n in 250 500 1000; do for kind in error data; do
+          d=$T/p/$kind-$n; mkdir -p "$d"; python3 "$T/column.py" $n $kind "$d/column.lcf"
+          for side in main head; do for turn in 1 2; do
+            rm -rf "$T/o"
+            /usr/bin/time -f '%e s, %M KiB' -o "$T/used" timeout 200 "$T/$side" diagram --svg --theme light --out "$T/o" "$d" > "$T/log" 2>&1; code=$?
+            echo "TIME $kind $n $side turn $turn: $(tail -n 1 "$T/used"), exit $code, SVG $(du -cb "$T/o" | tail -n 1 | cut -f1) bytes"
+          done; done
+        done; done
