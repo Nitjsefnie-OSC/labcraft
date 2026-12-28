@@ -1232,10 +1232,9 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                 let start = from.node.name;
                 // The value that the name of the wire reads in that body (R-3), or that gives this name to the wire of an end inside.
                 let value = inside_end.map(|end| end.value).or_else(|| bindings.read(start, body)).filter(|_| !from.node.is_label);
-                let to_inside = node.filter(|node| in_selection(node));
                 let from_inside = match (label, value.and_then(|id| bindings.values.get(id))) {
                     (Some(label), _) => surrounded(label),
-                    (None, Some(value)) if is_made(value) => true,
+                    (None, Some(value)) => is_made(value),
                     // It can be a second name of the wire, given in a body that this one does not see: that of a value surrounded, when no
                     // other value has it on this wire.
                     (None, None) if held_values.contains(&start) => {
@@ -1245,9 +1244,9 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                             None => left.names(from, to) != Some(true),
                         }
                     }
-                    // A line surrounded can stand between the two names, and then the name is one of another wire.
-                    (None, _) => to_inside.is_none() && left.get_or_insert_with(|| outputs.once_gone(in_selection)).loses(from, to, node),
+                    (None, None) => false,
                 };
+                let to_inside = node.filter(|node| in_selection(node));
                 let in_frame = body == frame;
                 if from_inside && to_inside.is_none() {
                     continue;
