@@ -347,3 +347,15 @@ fn a_node_that_its_name_alone_does_not_wire_leaves_it_to_the_collect() {
     };
     gives(&program("i"), replace("x", "b"), &program("x"));
 }
+
+/// `off -> b` is the wire into the selector: the `collect` of the loop that gives a `b` too reads another value.
+#[test]
+fn a_wire_into_a_selector_is_removed_beside_a_loop_that_gives_the_name() {
+    gives(&a_match_and_a_loop("off", "on"), disconnect("off -> b"), &a_match_and_a_loop("?", "on"));
+}
+
+/// `on -> b` names two wires, into the selector and into the `collect`: `edit.ambiguous` (commands.md 9.2).
+#[test]
+fn a_wire_that_two_nodes_of_the_name_read_is_ambiguous() {
+    refused(&a_match_and_a_loop("on", "on"), disconnect("on -> b"), "edit.ambiguous");
+}
