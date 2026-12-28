@@ -995,6 +995,54 @@ pub(crate) fn settle_routes(clip: &Edit, judge: &dyn Judge, items: &mut Vec<Kept
     Ok(())
 }
 
+/// Takes out of the `layout` section each entry of `moved`, which a command has renamed, that designates a wire that another entry designates
+/// already (`LC5007`), whatever names of its value the two write. One that names several wires, or none, and one past the budget of
+/// [`Namesakes`], stay.
+pub(crate) fn one_per_wire(edit: &mut Edit, judge: &dyn Judge, moved: &HashSet<Id>) -> Result<(), EditError> {
+    let gone = named_twice(edit, judge, moved)?;
+    if let Some(layout) = &mut edit.file.layout {
+        layout.items.retain(|item| !gone.contains(&item.id));
+    }
+    Ok(())
+}
+
+/// The entries that [`one_per_wire`] takes out.
+fn named_twice(edit: &Edit, judge: &dyn Judge, moved: &HashSet<Id>) -> Result<HashSet<Id>, EditError> {
+    let mut gone: HashSet<Id> = HashSet::new();
+    let Some(layout) = &edit.file.layout else { return Ok(gone) };
+    let end_of = |item: &LayoutItem| match &item.kind {
+        LayoutKind::Wire { to, .. } => Some((to.node.is_label, to.node.name)),
+        _ => None,
+    };
+    let ends: HashSet<(bool, Name)> = layout.items.iter().filter(|item| moved.contains(&item.id)).filter_map(end_of).collect();
+    let asked: Vec<&LayoutItem> = layout.items.iter().filter(|item| end_of(item).is_some_and(|end| ends.contains(&end))).collect();
+    if asked.len() <= ends.len() {
+        // Each is alone at its end.
+        return Ok(gone);
+    }
+    let function = edit.body_function()?;
+    let entries_of = entry_index(function, &index(function));
+    let outputs = OutputWires::of(edit, judge, function, &layout.items);
+    let mut left = Left::of(&outputs, &entries_of);
+    let mut named: HashSet<((bool, Name), usize, usize, Option<Terminal>)> = HashSet::new();
+    // The entries that the command left as they were first: of two entries of one wire, the one renamed goes.
+    for is_moved in [false, true] {
+        for item in asked.iter().filter(|item| moved.contains(&item.id) == is_moved) {
+            let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
+            let end = (to.node.is_label, to.node.name);
+            let Some(found) = left.designated(from, to) else { continue };
+            let Some(wire) = found.wire else { continue };
+            if outputs.takes(from, to, entries_of.get(&end).and_then(|nodes| nodes.get(found.node))) {
+                continue;
+            }
+            if !named.insert((end, found.node, wire, found.input)) && is_moved {
+                gone.insert(item.id);
+            }
+        }
+    }
+    Ok(gone)
+}
+
 /// The `layout` section of `edit`: the entries of `items`, or none.
 pub(crate) fn set_layout(edit: &mut Edit, items: Vec<Kept>) {
     let items: Vec<LayoutItem> = items.into_iter().map(|kept| kept.item).collect();
