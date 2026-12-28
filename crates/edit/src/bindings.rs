@@ -1063,7 +1063,7 @@ impl<'n> Namesakes<'_, '_, 'n> {
         };
         // The name of the only input adds nothing.
         let input = to.terminal.filter(|terminal| all.count > 1 || terminal.name().is_none());
-        let input = input.map(|terminal| if matched.count == 1 { self.edge(&reached, terminal, matched.wire) } else { terminal });
+        let input = input.map(|terminal| if false { self.edge(&reached, terminal, matched.wire) } else { terminal });
         // Of several wires, the last one depends on the order of a set, and `Matches` names a wire even when none matches.
         let wire = (matched.count == 1).then_some(matched.wire);
         Some(Designated { count: matched.count, wire, input, unnamed: unnamed.count, reaches: !reached.ends.is_empty(), node: matched.node })
