@@ -880,3 +880,15 @@ fn an_entry_by_another_name_goes_when_the_second_name_moves_into_a_function() {
         keeps(body, &[&entry, own], "function.extract", params(), &[own]);
     }
 }
+
+#[test]
+fn probe_the_entry_of_a_value_of_an_arm_stays_when_the_output_beside_an_input_goes() {
+    let shared = "labcraft 1\n\nuse core\n\nfn h(v: i32, n: i32) -> (v: i32, w: i32) {\n    q = core.neg(n)\n    v = q\n    w = match v {\n        1 => {\n            v = core.abs(n)\n            yield v\n        }\n        _ => yield n\n    }\n}\n";
+    keeps(shared, &["wire n -> v via (120, 24) (120, 40)", "wire q -> v via (120, 24) (120, 40)", "wire v -> w via (120, 24) (120, 40)"], "signature.remove", json!({ "terminal": "output v" }), &["wire n -> v via (120, 24) (120, 40)", "wire v -> w via (120, 24) (120, 40)"]);
+}
+
+#[test]
+fn probe_shared_rename() {
+    let shared = "labcraft 1\n\nuse core\n\nfn h(v: i32, n: i32) -> (v: i32, w: i32) {\n    q = core.neg(n)\n    v = q\n    w = match v {\n        1 => {\n            v = core.abs(n)\n            yield v\n        }\n        _ => yield n\n    }\n}\n";
+    keeps(shared, &["wire n -> v via (120, 24) (120, 40)", "wire q -> v via (120, 24) (120, 40)", "wire v -> w via (120, 24) (120, 40)"], "signature.rename", json!({ "terminal": "output v", "name": "total" }), &["wire n -> v via (120, 24) (120, 40)", "wire q -> total via (120, 24) (120, 40)", "wire v -> w via (120, 24) (120, 40)"]);
+}
