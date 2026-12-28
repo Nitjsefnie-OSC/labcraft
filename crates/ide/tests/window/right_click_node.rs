@@ -225,6 +225,27 @@ fn a_node_on_a_branch() {
     undone(&mut harness);
 }
 
+/// The same branch by Alt and a drag, dropped on the empty canvas (notation 2.6, #1163): it starts where the drag did, and
+/// the node falls where the wire was dropped.
+#[test]
+fn a_node_on_a_branch_dropped_on_the_empty_canvas() {
+    let mut harness = on_three();
+    let at = on_the_wire(&harness);
+    let to = at + egui::vec2(-24.0, 88.0);
+    let to_screen = screen_of(&harness, "a", "a, core.add");
+    drag_holding(&mut harness, to_screen(at), to_screen(to), Modifiers::ALT);
+    type_then_enter(&mut harness, "abs");
+    let written = body(&harness);
+    assert!(written.contains("    abs = core.abs(a)\n") && written.contains("    y = core.mul(a, 2.0)\n"), "{written}");
+    assert_eq!(place(&harness, "abs"), on_grid(framed(&harness, to)));
+    let text = text_of(&harness, FILE);
+    let from = framed(&harness, at);
+    let route = format!("    wire a -> abs via ({}, {})\n", on_grid(from).0, from.y.round() as i64);
+    assert!(text.contains(&route), "no `{route}` in {text}");
+    redrawn(&mut harness);
+    undone(&mut harness);
+}
+
 /// The menus as a person sees them, for the pull request.
 #[test]
 fn the_entries_come_first() {

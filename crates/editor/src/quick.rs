@@ -61,7 +61,8 @@ pub struct Quick {
     pub source: Source,
     /// A right-click opened it: "Paste" is at its bottom (notation 2.7).
     pub paste: bool,
-    /// The bends of a wire by clicks, which the node chosen keeps (notation 2.7, "A wire by clicks").
+    /// The bends of a wire by clicks, which the node chosen keeps (notation 2.7, "A wire by clicks"), and where a branch
+    /// starts (notation 2.4).
     pub bends: Option<Bends>,
     /// The open wire that the wire was taken up from (notation 2.7, "An open wire"): the node chosen removes it first, in
     /// the same step.
@@ -82,6 +83,18 @@ pub struct Bends {
     pub frames: Vec<FrameBends>,
     /// How many the file cannot keep where the wire goes: said once the insertion is done.
     pub left_out: usize,
+}
+
+impl Bends {
+    /// What the node chosen keeps of `wiring`, when it goes in the frame `body`, the reader of the wire or its source: the
+    /// bends, or the start of a branch that has none. None for another wire.
+    pub(crate) fn of(drawing: &Drawing, wiring: &wiring::Wiring, body: usize) -> Option<Bends> {
+        let port = drawing.ports.get(wiring.from)?;
+        let (source, reader) = if port.input { (body, port.body) } else { (port.body, body) };
+        let (frames, left_out) =
+            if wiring.bends.is_empty() { (vec![wiring.start_to(drawing, port.group?, reader)?], 0) } else { wiring.frames(drawing, source, reader) };
+        Some(Bends { value: if port.input { String::new() } else { port.value.clone() }, frames, left_out })
+    }
 }
 
 /// The bends of a wire in one frame: the structure that it goes into from there, none in the frame of its reader, and
@@ -278,13 +291,7 @@ impl Canvas {
             };
             let open = wiring.open.as_ref().map(|open| open.end.clone());
             let leave = at.and_then(|at| wiring.leave(&drawing, body, at).ok()).map(|(leave, _)| leave);
-            // The bends kept: the node goes in the frame under the pointer, the reader of the wire or its source.
-            let bends = (!wiring.bends.is_empty()).then(|| {
-                let (source, reader) = if port.input { (body, port.body) } else { (port.body, body) };
-                let value = if port.input { String::new() } else { port.value.clone() };
-                let (frames, left_out) = wiring.frames(&drawing, source, reader);
-                Bends { value, frames, left_out }
-            });
+            let bends = Bends::of(&drawing, &wiring, body);
             return Some(Quick { bends, open, leave, ..Quick::new(source, at, within, to_screen(unit)) });
         }
         let found = self.index.find(&drawing, &shown.selection);
@@ -296,7 +303,7 @@ impl Canvas {
             let source = Source::of_wire(&drawing, &found, group, near, None)?;
             return Some(Quick::new(source, None, crate::InFrame::default(), near.map_or(rect.center(), to_screen)));
         }
-        // One node selected: autopatch from its first output, the node to its right.
+        // One node selected: autopatch from its first output, the node to its right, in a frame that sees its value.
         if autopatch
             && found.groups.is_empty()
             && found.nodes.len() == 1
@@ -304,13 +311,16 @@ impl Canvas {
             && let Some(node) = drawing.placed.get(*placed)
         {
             let unit = Pos2::new((node.x + node.width) as f32 / 100.0 + BESIDE, node.y as f32 / 100.0);
-            let (within, at) = self.frame_under(&drawing, &visible, unit);
-            let at = Some(at);
-            let output = drawing.ports.iter().position(|port| port.placed == Some(*placed) && !port.input && !port.order && !port.name.is_empty());
+            let (within, at, _) = self.frame_seeing(&drawing, &visible, unit, node.body);
+            // Not a value that a structure gives its body, which the frame around it does not see.
+            let output = drawing
+                .ports
+                .iter()
+                .position(|port| port.placed == Some(*placed) && !port.input && !port.order && !port.frame && !port.name.is_empty());
             let source = output
                 .and_then(|output| Some(Source::Node { name: drawing.ports.get(output)?.name.clone(), wanted: Wanted::of_port(&drawing, output)? }))
                 .unwrap_or(Source::Nothing);
-            return Some(Quick::new(source, at, within, to_screen(unit)));
+            return Some(Quick::new(source, Some(at), within, to_screen(unit)));
         }
         // The whole list, under the pointer, else at the focus, else in the middle of the view.
         let focus = select::focus_rect(&drawing, &found).map(|area| area.center());

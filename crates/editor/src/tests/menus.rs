@@ -233,7 +233,7 @@ fn the_entries_that_add_a_node_show_the_key_that_does_the_same() {
 }
 
 /// The middle of the last segment of the wire that `layout` names `name`, and its group.
-fn on_wire_named(drawn: &Drawing, name: &str) -> (Pos2, usize) {
+pub(super) fn on_wire_named(drawn: &Drawing, name: &str) -> (Pos2, usize) {
     let found = drawn.groups.iter().enumerate().find_map(|(group, found)| {
         let wire = found.wire.as_ref()?;
         let rank = wire.entries.iter().position(|entry| entry.as_deref() == Some(name))?;

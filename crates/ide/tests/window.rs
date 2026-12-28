@@ -1667,17 +1667,23 @@ fn make_a_function_from_the_context_menu_asks_its_name() {
 
 /// A drag of the primary button from `from` to `to`, over a few frames.
 fn drag_from(harness: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2) {
-    let button =
-        |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    drag_holding(harness, from, to, Modifiers::NONE);
+}
+
+/// [`drag_from`], `modifiers` held from its start to its drop.
+fn drag_holding(harness: &mut Harness<'_, State>, from: egui::Pos2, to: egui::Pos2, modifiers: Modifiers) {
+    let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers };
     for events in [
         vec![egui::Event::PointerMoved(from), button(from, true)],
         vec![egui::Event::PointerMoved(from + (to - from) / 2.0)],
         vec![egui::Event::PointerMoved(to)],
         vec![egui::Event::PointerMoved(to), button(to, false)],
     ] {
+        harness.input_mut().events.push(egui::Event::ModifiersChanged(modifiers));
         harness.input_mut().events.extend(events);
         steps(harness, 1);
     }
+    harness.input_mut().events.push(egui::Event::ModifiersChanged(Modifiers::NONE));
     steps(harness, 4);
 }
 
@@ -1786,6 +1792,30 @@ fn space_on_a_node_selected_inserts_its_next_node_wired_to_it() {
     type_then_enter(&mut harness, "abs");
     let text = text_of(&harness, "/p/main.lcf");
     assert!(text.contains("    a = core.mul(x, 2.0)\n    abs = core.abs(a)\n    y = core.add(a, 1.0)\n"), "{text}");
+}
+
+/// Space with `t` selected, the last node of a loop, 48 from whose right side is past the edge of the loop: the node falls in
+/// the loop, which sees `t`, wired to it, in one step (notation 2.6, #1164).
+#[test]
+fn space_on_a_node_at_the_right_edge_of_a_loop_stays_in_the_loop() {
+    // The loop gives nothing: no name of an output keeps room at its right edge.
+    let text = "labcraft 1\n\nuse core\n\nfn main(xs: [f64], k: f64) -> (y: f64) {\n    #all: _ = for x in xs {\n        t = core.mul(x, k)\n    }\n    y = core.abs(k)\n}\n";
+    let mut harness = harness(fake_with(&[("/p/main.lcf", text)]));
+    steps(&mut harness, 4);
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let t = drawing.placed.iter().find(|placed| placed.name == "t").unwrap();
+    let (left, _, width, _) = drawing.bodies[t.body].frame;
+    assert!(t.x + t.width + 4_800 > left + width, "past the edge of the loop: {} and {}", t.x + t.width, left + width);
+    let (on_t, _) = canvas_element(&harness, "t, core.mul");
+    click_at(&mut harness, on_t, Modifiers::NONE);
+    harness.key_press(Key::Space);
+    steps(&mut harness, 3);
+    type_then_enter(&mut harness, "abs");
+    let after = text_of(&harness, "/p/main.lcf");
+    let line = "        t = core.mul(x, k)\n";
+    assert_eq!(after.split("\nlayout {").next(), Some(text.replace(line, &format!("{line}        abs = core.abs(t)\n")).as_str()));
+    undo(&mut harness);
+    assert_eq!(text_of(&harness, "/p/main.lcf"), text, "one step");
 }
 
 /// Space with a wire selected: the node goes into it (`node.add` with `into`), placed automatically (notation 2.6); the

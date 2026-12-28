@@ -708,13 +708,18 @@ impl Wiring {
     }
 
     /// The start of a branch of the wire of `group` at `at`, whose value the terminal `source` gives, to a node that comes in
-    /// the frame `reader`: the wire that `wire.route` names in the frame of the junction, and its points, the junction, then
-    /// across from a vertical, as [`Wiring::branch_route`] goes. None where no branch starts, and for a structure that the
-    /// value enters already: that wire has its own route.
+    /// the frame `reader`, as [`Wiring::start_to`] gives it. None where no branch starts.
     pub fn start_of_branch(drawing: &Drawing, source: usize, group: usize, at: Pos2, reach: f32, reader: usize) -> Option<crate::quick::FrameBends> {
-        let wiring = Wiring::branch_from(drawing, source, group, at, reach)?;
-        let (branch, wire) = (wiring.branch?, drawing.groups.get(group)?.wire.as_ref()?);
-        let (into, mut via) = wiring.frames_crossed(drawing, branch.body, reader).0.pop()?;
+        Wiring::branch_from(drawing, source, group, at, reach)?.start_to(drawing, group, reader)
+    }
+
+    /// The start of this wire, a branch of the wire of `group`, to a node that comes in the frame `reader`: the wire that
+    /// `wire.route` names in the frame of the junction, and its points, the junction, then across from a vertical toward the
+    /// pointer, as [`Wiring::branch_route`] goes. None for a wire that is no branch, and for a structure that the value
+    /// enters already: that wire has its own route.
+    pub fn start_to(&self, drawing: &Drawing, group: usize, reader: usize) -> Option<crate::quick::FrameBends> {
+        let (branch, wire) = (self.branch?, drawing.groups.get(group)?.wire.as_ref()?);
+        let (into, mut via) = self.frames_crossed(drawing, branch.body, reader).0.pop()?;
         if let Some(structure) = &into {
             // By any of its inputs: `k -> y` names the edge that `k` crosses, `k -> y.k`, and a carry `k -> y.acc` too.
             let entry = format!("{} -> {structure}", wire.value);
@@ -725,7 +730,8 @@ impl Wiring {
         }
         if branch.vertical {
             let (x, y) = *via.first()?;
-            via.push((x + crate::rerouting::unit(ACROSS), y));
+            let across = if hundredths(self.at).0 >= branch.at.0 { ACROSS } else { -ACROSS };
+            via.push((x + crate::rerouting::unit(across), y));
         }
         Some((into, via))
     }

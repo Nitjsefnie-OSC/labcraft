@@ -470,13 +470,14 @@ bear the name of a value. While the command of a field is on its way, no other f
 **Quick insertion.** One catalog, the one of the panel `Palette`, opened where the work is:
 
 - **a wire dropped on the empty canvas**: the list holds what takes the type of the wire; the node chosen falls where
-  the wire was dropped, already wired, in one step (`node.add` and `wire.connect`, one `commands.batch`);
+  the wire was dropped, already wired, in one step (`node.add` and `wire.connect`, one `commands.batch`); a branch starts
+  where its drag did;
 - **Space on the empty canvas**: the whole list; the node falls under the pointer, or at the focus when the pointer is
   not on the canvas;
 - **a right-click on the empty canvas**: the same, with "Paste" at its bottom, which pastes there;
 - **Space with a node selected (autopatch)**: the node falls to the right of the one selected, without moving the
-  others, and its first input that takes the first output of the selected node is wired to it. Setting: "autopatch
-  from the keyboard", on by default; off, Space works as on the empty canvas;
+  others, in a frame that sees its value, and its first input that takes the first output of the selected node is wired
+  to it. Setting: "autopatch from the keyboard", on by default; off, Space works as on the empty canvas;
 - **Space with a wire selected**: the node goes into the wire (`node.add` with `into`), into a branch selected when only some
   are, its ghost shown where it will fall (2.5);
 - **Space with a terminal in focus**: as a wire drawn from it and dropped on the empty canvas, the node falling beside the

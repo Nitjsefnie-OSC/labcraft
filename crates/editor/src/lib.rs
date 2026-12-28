@@ -2812,7 +2812,13 @@ impl Canvas {
             {
                 let (_, at, body) = self.frame_body(drawing, visible, wiring.at);
                 let leave = wiring.leave(drawing, body, at).ok().map(|(leave, _)| leave);
-                input.intents.push(Intent::QuickInsert(Box::new(Quick { source, leave, ..self.quick_at(drawing, visible, wiring.at, false) })));
+                let bends = Bends::of(drawing, &wiring, body);
+                input.intents.push(Intent::QuickInsert(Box::new(Quick {
+                    source,
+                    bends,
+                    leave,
+                    ..self.quick_at(drawing, visible, wiring.at, false)
+                })));
             }
             return;
         };

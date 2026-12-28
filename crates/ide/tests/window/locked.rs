@@ -477,19 +477,7 @@ fn drags_the_terminal(harness: &mut Harness<'_, State>) {
     let at = egui::pos2(x.x as f32, x.y as f32) / 100.0;
     let to_screen = screen_of(harness, "a", "a, helper");
     let (from, to) = (to_screen(at), to_screen(at + egui::vec2(0.0, 16.0)));
-    let button = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::ALT };
-    for events in [
-        vec![egui::Event::PointerMoved(from), button(from, true)],
-        vec![egui::Event::PointerMoved(from + (to - from) / 2.0)],
-        vec![egui::Event::PointerMoved(to)],
-        vec![egui::Event::PointerMoved(to), button(to, false)],
-    ] {
-        harness.input_mut().events.push(egui::Event::ModifiersChanged(Modifiers::ALT));
-        harness.input_mut().events.extend(events);
-        steps(harness, 1);
-    }
-    harness.input_mut().events.push(egui::Event::ModifiersChanged(Modifiers::NONE));
-    steps(harness, 4);
+    drag_holding(harness, from, to, Modifiers::ALT);
 }
 
 fn resets_the_block(harness: &mut Harness<'_, State>) {

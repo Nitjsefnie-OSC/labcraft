@@ -26,6 +26,7 @@ mod lit;
 mod menus;
 mod open;
 mod output_stub;
+mod quick;
 mod reframing;
 mod scrolling;
 mod small_zoom;
