@@ -780,6 +780,12 @@ impl Workspace for Overlay<'_> {
     }
 }
 
+/// How many drawings the judges of this thread made.
+#[cfg(test)]
+thread_local! {
+    static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A file, a text of it and its drawing, none when it does not draw.
 type Pictured = (String, String, Option<Arc<labcraft_diagram::Drawing>>);
 
@@ -1306,6 +1312,8 @@ impl SessionJudge<'_> {
     }
 
     fn draw(&self, file: &str, text: &str) -> Option<labcraft_diagram::Drawing> {
+        #[cfg(test)]
+        DRAWN.set(DRAWN.get() + 1);
         let session = self.session;
         let mut files = self.memory.clone();
         files.insert(session.root.join(file), text.as_bytes().to_vec());
