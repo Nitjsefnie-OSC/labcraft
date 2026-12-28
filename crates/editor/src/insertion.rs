@@ -391,10 +391,35 @@ impl Catalog {
     }
 
     /// The score of `call` and its library for a search, as the list ranks them (the panel `Palette` too): None when the
-    /// query does not match.
+    /// query does not match. A function of [`BY_OPERATOR`] that neither finds is found by its operator, or by a word, which
+    /// ranks as a name in `core` does.
     pub fn search(query: &str, call: &str, library: &str) -> Option<i64> {
-        [score(query, call), score(query, library)].into_iter().flatten().max()
+        [score(query, call), score(query, library)].into_iter().flatten().max().or_else(|| {
+            let (_, operator, words) = BY_OPERATOR.iter().find(|(named, ..)| *named == call)?;
+            let by_word = words.iter().filter_map(|word| score(query, &format!("core.{word}")));
+            score(query, operator).into_iter().chain(by_word).max()
+        })
     }
+}
+
+/// The functions of `core` that a search also finds by an operator, as other languages write it, and by words
+/// (notation 2.6).
+const BY_OPERATOR: [(&str, &str, &[&str]); 10] = [
+    ("core.add", "+", &["add", "plus"]),
+    ("core.sub", "-", &["subtract", "minus"]),
+    ("core.mul", "*", &["multiply", "times"]),
+    ("core.div", "/", &["divide"]),
+    ("core.lt", "<", &["less than"]),
+    ("core.le", "<=", &["less or equal"]),
+    ("core.gt", ">", &["greater than"]),
+    ("core.ge", ">=", &["greater or equal"]),
+    ("core.eq", "==", &["equal"]),
+    ("core.ne", "!=", &["not equal"]),
+];
+
+/// The operator that a search finds `call` by, shown beside its name.
+pub fn operator_of(call: &str) -> Option<&'static str> {
+    BY_OPERATOR.iter().find(|(named, ..)| *named == call).map(|&(_, operator, _)| operator)
 }
 
 /// The fuzzy score of quick insertion and of the panel `Palette`: the letters of the query in order, a start of a word

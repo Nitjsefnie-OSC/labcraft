@@ -145,6 +145,31 @@ fn one_list_opens_from_space_a_right_click_and_a_wire() {
     shot(&mut harness, "list_recent");
 }
 
+/// Notation 2.6: the operator typed puts its function first, in the list and in the list of `Palette`, and the row shows it.
+#[test]
+fn an_operator_finds_its_function_in_the_list_and_in_the_palette() {
+    let mut harness = on(&format!("{H}{LAYOUT}"), Prefs { palette_list: true, ..Prefs::default() });
+    let empty = unit(&harness, EMPTY);
+    click_at(&mut harness, empty, Modifiers::NONE);
+    key(&mut harness, Key::Space);
+    harness.input_mut().events.push(egui::Event::Text("<=".to_owned()));
+    steps(&mut harness, 3);
+    assert!(shows(&harness, "core.le") && !shows(&harness, "core.lt"));
+    // The search field holds the operator too, in a galley of its own.
+    let painted = |harness: &Harness<'_, State>, text: &str| {
+        harness.output().shapes.iter().filter(|found| matches!(&found.shape, egui::Shape::Text(shape) if shape.galley.text() == text)).count()
+    };
+    assert_eq!(painted(&harness, "<="), 2, "in the field and in the row");
+    shot(&mut harness, "list_operator");
+    harness.key_press(Key::Enter);
+    steps(&mut harness, 4);
+    assert!(body(&harness).contains("    le = core.le()\n"));
+    palette_search(&mut harness, "*");
+    assert!(shows(&harness, "core.mul") && !shows(&harness, "core.le"));
+    assert_eq!(painted(&harness, "*"), 2, "in the field and in the row");
+    shot(&mut harness, "palette_operator");
+}
+
 /// Scenario 2, point 1: ten rows at least, below the pointer near the top and above it near the bottom, and again once a
 /// search cut the list short.
 #[test]

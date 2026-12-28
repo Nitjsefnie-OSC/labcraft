@@ -416,3 +416,35 @@ fn a_search_finds_the_structures_among_the_functions() {
     assert_eq!(rows("hand"), ["handle"]);
     assert_eq!(calls(&catalog, &catalog.rows("for", None, &[])).first().map(String::as_str), Some("format"));
 }
+
+/// The table of notation 2.6, written by hand: each operator puts its function first, and each word finds it.
+#[test]
+fn a_function_of_core_is_found_by_its_operator_and_its_words() {
+    let table: [(&str, &str, &[&str]); 10] = [
+        ("core.add", "+", &["add", "plus"]),
+        ("core.sub", "-", &["subtract", "minus"]),
+        ("core.mul", "*", &["multiply", "times"]),
+        ("core.div", "/", &["divide"]),
+        ("core.lt", "<", &["less than"]),
+        ("core.le", "<=", &["less or equal"]),
+        ("core.gt", ">", &["greater than"]),
+        ("core.ge", ">=", &["greater or equal"]),
+        ("core.eq", "==", &["equal"]),
+        ("core.ne", "!=", &["not equal"]),
+    ];
+    let named = |library: &str, name: &str| listed(library, name, "function", "", json!({}));
+    let others = [named("core", "core.min"), named("core", "core.neg"), named("time", "time.wait"), named("", "add")];
+    let entries: Vec<Listed> = table.iter().map(|(call, ..)| named("core", call)).chain(others).collect();
+    let catalog = Catalog::new(&entries);
+    let found = |query: &str| calls(&catalog, &catalog.rows(query, None, &[]));
+    for (call, operator, words) in table {
+        assert_eq!(found(operator).first().map(String::as_str), Some(call), "`{operator}`");
+        for word in words {
+            assert!(found(word).iter().any(|other| other == call), "`{word}`: {:?}", found(word));
+        }
+    }
+    assert_eq!(found("-5"), ["constant -5"]);
+    // A name goes before a word that starts as it does, and `add` of the project is not `core.add`.
+    assert_eq!(found("min"), ["core.min", "core.sub"]);
+    assert_eq!(found("+"), ["core.add"]);
+}

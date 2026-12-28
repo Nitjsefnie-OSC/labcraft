@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use egui::{Align2, FontId, Key, Pos2, Rect, RichText, TextWrapMode, Vec2, WidgetText};
 use labcraft_diagram::StructureKind;
-use labcraft_editor::insertion::{Catalog, Entry, EntryKind, Row, SlotTy, Wanted, by_library, constant_type};
+use labcraft_editor::insertion::{Catalog, Entry, EntryKind, Row, SlotTy, Wanted, by_library, constant_type, operator_of};
 use labcraft_editor::sources::take_key;
 use labcraft_editor::{CTRL, Quick, Source, Theme};
 use labcraft_types::FitKey;
@@ -382,8 +382,9 @@ impl QuickList {
                 let right =
                     ui.painter().text(Pos2::new(rect.max.x - 8.0, rect.center().y), Align2::RIGHT_CENTER, library, FontId::proportional(11.0), weak);
                 let mut x = rect.min.x + 36.0;
+                let operator = entry.and_then(|entry| operator_of(&entry.call)).unwrap_or_default().to_owned();
                 let names = entry.map(names_alone).unwrap_or_default();
-                for (text, size, colour) in [(title, 13.0, ui.visuals().text_color()), (names, 11.5, weak)] {
+                for (text, size, colour) in [(title, 13.0, ui.visuals().text_color()), (operator, 13.0, weak), (names, 11.5, weak)] {
                     let room = right.min.x - 8.0 - x;
                     if text.is_empty() || room <= 0.0 {
                         continue;

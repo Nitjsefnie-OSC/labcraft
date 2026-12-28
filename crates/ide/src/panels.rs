@@ -774,7 +774,13 @@ pub fn palette(ui: &mut egui::Ui, callables: &mut Callables, shows: Shows<'_>) -
             for callable in callables {
                 // Not selectable: the drag of a row would select its text.
                 let sense = if entry_of(&catalog, callable).is_some() { egui::Sense::drag() } else { egui::Sense::hover() };
-                let response = ui.add(egui::Label::new(RichText::new(call_of(callable)).monospace()).selectable(false).sense(sense));
+                let call = call_of(callable);
+                let response = ui.add(egui::Label::new(RichText::new(&call).monospace()).selectable(false).sense(sense));
+                if let Some(operator) = insertion::operator_of(&call) {
+                    let beside = response.rect.right_center() + egui::vec2(8.0, 0.0);
+                    let font = egui::TextStyle::Monospace.resolve(ui.style());
+                    ui.painter().text(beside, egui::Align2::LEFT_CENTER, operator, font, ui.visuals().weak_text_color());
+                }
                 dragged(ui, response, callable, &catalog, ghost, file);
             }
         }

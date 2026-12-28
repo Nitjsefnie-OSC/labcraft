@@ -488,8 +488,12 @@ bear the name of a value. While the command of a field is on its way, no other f
 The list holds the functions that the project can call (its own, its libraries', those of `core`), the struct types
 and the variants that hold values (a construction), and a constant: text that reads as a constant (`240 V`,
 `"MEAS?"`) puts "constant `240 V`" first (`constant.add`). The search is fuzzy, on the name and the name of the
-library. The order is deterministic and works offline: first what takes the type (when a wire filters), among those
-first the ones whose first required input takes it, then what this user inserted most recently, then the alphabet.
+library. It also finds ten functions of `core` by an operator and by words: `core.add` by `+`, "add" and "plus",
+`core.sub` by `-`, "subtract" and "minus", `core.mul` by `*`, "multiply" and "times", `core.div` by `/` and "divide",
+`core.lt` by `<` and "less than", `core.le` by `<=` and "less or equal", `core.gt` by `>` and "greater than", `core.ge` by
+`>=` and "greater or equal", `core.eq` by `==` and "equal", `core.ne` by `!=` and "not equal". An operator typed alone puts
+its function first; text that reads as a constant (`-5`) is still a constant.
+The order is deterministic and works offline: first what takes the type (when a wire filters), among those first the ones whose first required input takes it, then what this user inserted most recently, then the alphabet.
 The recent insertions are kept on the machine of the user; no model ranks the list and nothing asks the network. The filter is the predicate of `wire.connect`, so the list never offers what the drop would refuse.
 What it shows at rest, its rows and its height are in 2.7. The arrows move in the list, Enter inserts, Escape closes. The node gets
 its name at once (N-14), and the `use` it needs is added (`node.add`). A call of `queue.new` or `notifier.new`
@@ -721,8 +725,8 @@ pointer:
   of buttons.
 - **Once something is typed**, the titles go and the best answers come first, as 2.6 orders them, the structures among
   them by their name.
-- **A row** shows the icon of the function, its name, its signature with the names alone, `err` left out, and its
-  library; the whole signature, with its types, is on hover.
+- **A row** shows the icon of the function, its name, its operator if it has one (2.6), its signature with the names
+  alone, `err` left out, and its library; the whole signature, with its types, is on hover.
 - **Its height** shows ten rows at least when the window holds them; with no room below the pointer, it opens upward.
 - **From a wire**, the structures that take its value stay, the others are greyed: `handle` for an error; `match` for a
   boolean, an integer, a text or an enumeration; `for` for an array; `events` for a notifier. The functions that take it

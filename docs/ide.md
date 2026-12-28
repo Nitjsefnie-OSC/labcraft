@@ -688,8 +688,8 @@ not read opens on `Text`.
   without its library under the title of the group (`add` under `core`) and the call in a search (`core.add`), a box of
   the size of a block of a primitive until its block comes; a type, or a function
   that gives no block, is a neutral box with its name, for good; and **list**, a line
-  each. *(proposed)* (#445): a third, **blocks only**, the same grid, tighter, the name on hover. When the view that has the
-  focus is `Panel`, the palette lists the kinds of the elements instead (section 3), as a grid in two groups, Controls
+  each, with the operator of a function that has one (notation 2.6).
+  *(proposed)* (#445): a third, **blocks only**, the same grid, tighter, the name on hover. When the view that has the focus is `Panel`, the palette lists the kinds of the elements instead (section 3), as a grid in two groups, Controls
   then Indicators, each kind drawn as it is on the panel at its least size, its name under it, or as a list of their
   names, chosen in the menu … after its title and kept for the user (#513).
   The structures are the first group of the functions, `Structures`, open: five tiles, `match`, `handle`, `for`, `loop` and
