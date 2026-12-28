@@ -60,23 +60,23 @@ pub(crate) fn index(function: &Function) -> Index {
     found
 }
 
-/// `index` as the entries of `layout` read it (spec 11): of several lines of one name, a line that only gives a new name or that has
-/// a label leaves the name to the others, as [`crate::refs::designates`] says. A command that is given that name reads `index`,
+/// `index` as the entries of `layout` read it (spec 11): of several lines of one name, a line that is no node or that has a label
+/// leaves the name to the others, as [`crate::refs::designates`] says. A command that is given that name reads `index`,
 /// where it names several lines.
 pub(crate) fn entry_index(function: &Function, index: &Index) -> Index {
     let values = scope::value_names(function);
     let mut found = index.clone();
     for ((is_label, _), locs) in found.iter_mut().filter(|(_, locs)| locs.len() > 1) {
-        let keeps = |line: &Statement| (*is_label || line.label.is_none()) && !scope::only_names(line, &values);
-        locs.retain(|loc| scope::statement(function, loc).is_some_and(keeps));
+        let keeps = |loc: &Loc, line: &Statement| (*is_label || line.label.is_none()) && !scope::is_no_node(function, loc, line, &values);
+        locs.retain(|loc| scope::statement(function, loc).is_some_and(|line| keeps(loc, line)));
     }
     found
 }
 
-/// The names that the lines of several nodes have, those with a label included. A line that only gives a new name is no node.
+/// The names that the lines of several nodes have, those with a label included, each a node ([`scope::is_no_node`]).
 pub(crate) fn names_of_several(function: &Function) -> HashSet<Name> {
     let values = scope::value_names(function);
-    let is_node = |loc: &&Loc| scope::statement(function, loc).is_some_and(|line| !scope::only_names(line, &values));
+    let is_node = |loc: &&Loc| scope::statement(function, loc).is_some_and(|line| !scope::is_no_node(function, loc, line, &values));
     let several = |((is_label, name), locs): ((bool, Name), Vec<Loc>)| (!is_label && locs.iter().filter(is_node).count() > 1).then_some(name);
     index(function).into_iter().filter_map(several).collect()
 }

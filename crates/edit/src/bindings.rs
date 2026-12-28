@@ -738,9 +738,7 @@ impl<'e> OutputWires<'e> {
         let Some(line) = scope::statement(self.function, node) else { return NodeReads::default() };
         let reads_nothing = match &line.kind {
             StatementKind::Binding { value: Rhs::Operand(Operand::Path(_)), .. } => true,
-            StatementKind::Binding { value: Rhs::Operand(_), .. } => {
-                node.body.is_empty() && scope::line_name(line).is_some_and(|name| self.outputs.contains(&name))
-            }
+            StatementKind::Binding { value: Rhs::Operand(_), .. } => scope::gives_an_output(self.function, node, line),
             _ => false,
         };
         if reads_nothing { NodeReads::default() } else { self.found().node_reads(self.edit, node, line) }

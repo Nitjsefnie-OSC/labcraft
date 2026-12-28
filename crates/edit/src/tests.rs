@@ -1638,6 +1638,36 @@ fn a_constant_whose_name_a_line_gives_to_a_wire_keeps_its_entry_when_it_moves() 
     }
 }
 
+/// The same for a line that gives the output `e` a constant or an array: it makes no node (spec 5.1, R-4), and the line of the arm binds a value
+/// of its own (R-3), so `node e` is the entry of the node of the arm. That node, placed, takes a label, since two lines have its name
+/// (commands.md 9.2), and its entries go along; a `node e` left behind would name nothing (`LC5004`). The wire to the output keeps its end.
+/// A node that gives the output has the name too: `node e` is then the entry of neither, and stays.
+#[test]
+fn a_node_that_has_the_name_of_an_output_keeps_its_entry_when_it_is_placed() {
+    let program = |line: &str, given: &str, entries: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, z: f64, on: bool) -> (d: f64, e: f64) {{\n    d = match on {{\n        true => {{\n            {line}\n            \
+             yield x\n        }}\n        false => yield x\n    }}\n    e = {given}\n}}\n\nlayout {{\n{entries}}}\n"
+        )
+    };
+    let (before, after) = ("    node e at (24, 40)\n", "    node #e at (32, 56)\n");
+    let (sized, sized_after) = ("    node e at (24, 40) size (96, 48)\n", "    node #e at (32, 56) size (96, 48)\n");
+    let (routed, routed_after) = (
+        "    node e at (24, 40)\n    wire x -> e via (8, 88)\n    wire z -> e.0 via (200, 88)\n",
+        "    node #e at (32, 56)\n    wire x -> #e via (8, 88)\n    wire z -> e.0 via (200, 88)\n",
+    );
+    for (line, given, before, after) in [
+        ("e = 1.5", "2.5", before, after),
+        ("e = 1.5", "Mode.Fast", before, after),
+        ("e = \"text\"", "[1.0, 2.5]", sized, sized_after),
+        ("e = core.abs(x)", "[z, 2.5]", routed, routed_after),
+        ("e = 1.5", "core.abs(x)", before, "    node #e at (32, 56)\n    node e at (24, 40)\n"),
+    ] {
+        // `labcraft 1`, a blank, `use core`, a blank, the header, the `match`, its first arm: the node of the arm is on line 8.
+        moves(&program(line, given, before), placing("@8", 32, 56), vec![], &program(&format!("#e: {line}"), given, after));
+    }
+}
+
 /// Spec 11: `d = x`, in an arm, only gives a wire a second name, so `wire x -> d` ends at the call. The call placed takes a label,
 /// since two lines have its name (commands.md 9.2), and is designated by it from then on: the wire keeps its route.
 #[test]

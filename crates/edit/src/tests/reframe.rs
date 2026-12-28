@@ -571,6 +571,31 @@ fn a_constant_moved_with_at_keeps_its_size_beside_the_routes_of_a_structure() {
     ]);
 }
 
+/// Spec 11: `e = 2.5` gives the output `e` a constant, which makes no node (R-4), so `node e` is the entry of the constant of the arm. The
+/// constant takes a label as it moves, since two lines have its name (commands.md 9.2): no `node e` stays, which would name nothing (`LC5004`),
+/// and with `at` the size goes along.
+#[test]
+fn a_constant_that_has_the_name_of_an_output_leaves_no_entry_behind() {
+    let program = |first: &str, second: &str, layout: &str| {
+        format!(
+            "fn p(ok: bool) -> (e: f64) {{\n    _ = match ok {{\n        true => {{\n{first}        }}\n        false => {{\n{second}        }}\n    }}\n    \
+             e = 2.5\n}}\n{layout}"
+        )
+    };
+    let before = program("            e = \"text\"\n", "", "\nlayout {\n    node e at (40, 80) size (96, 48)\n}\n");
+    let after = |layout: &str| program("", "            #e: e = \"text\"\n", layout);
+    let into_the_other_arm = || reframe(&["@6"], Some("@4"), Some("false"));
+    each_gives(vec![
+        ("without a place", before.clone(), into_the_other_arm(), after("")),
+        (
+            "with a place",
+            before,
+            with_at(into_the_other_arm(), Point { x: 48, y: 120 }),
+            after("\nlayout {\n    node #e at (48, 120) size (96, 48)\n}\n"),
+        ),
+    ]);
+}
+
 /// In the body of the function, a line named as an output gives that output (R-2): a value of that name moved there would
 /// wire the output, which only a wire does (notation 2.4), so the move is refused, as `value.rename` refuses that name.
 #[test]

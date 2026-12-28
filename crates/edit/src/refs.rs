@@ -152,14 +152,14 @@ pub(crate) fn find_nodes(edit: &Edit, function: &Function, name: &NodeName) -> V
 }
 
 /// Whether `name` designates in the `layout` section the node at `loc`, which it names, and no other (spec 11). Another line of the
-/// name leaves it to that node when it only gives a new name ([`scope::only_names`]) or has a label, by which alone the section
+/// name leaves it to that node when it designates none ([`scope::is_no_node`]) or has a label, by which alone the section
 /// designates it.
 pub(crate) fn designates(edit: &Edit, function: &Function, name: &NodeName, loc: &Loc) -> bool {
     let found = find_nodes(edit, function, name);
     let values = if found.len() > 1 { scope::value_names(function) } else { HashSet::new() };
     let by_name = !name.is_label && name.line.is_none();
-    let leaves = |statement: &Statement| (by_name && statement.label.is_some()) || scope::only_names(statement, &values);
-    found.contains(loc) && found.iter().all(|other| other == loc || scope::statement(function, other).is_some_and(leaves))
+    let leaves = |other: &Loc, line: &Statement| (by_name && line.label.is_some()) || scope::is_no_node(function, other, line, &values);
+    found.contains(loc) && found.iter().all(|other| other == loc || scope::statement(function, other).is_some_and(|line| leaves(other, line)))
 }
 
 /// Whether `statement` bears the name `wanted`: as its label when `is_label`, else as the name of its line, which a
