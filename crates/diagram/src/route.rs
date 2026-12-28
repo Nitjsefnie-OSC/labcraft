@@ -1509,13 +1509,11 @@ pub fn automatic(plan: &Plan, ends: &[Option<Ends>], channels: &dyn Channels) ->
     if let Some(frame) = channels.at(1, &[(0, 0)]).and_then(|found| found.first().map(|here| here.whole)) {
         left[0].update(0, ys.len().saturating_sub(1), frame);
     }
+    // What the trees do not hold yet: its heights, then its names and its block. They take it when a vertical asks, and most
+    // bodies have none that does.
+    let mut waiting: Vec<((i64, i64), [i64; 2])> = Vec::new();
     for (channel, before) in befores.iter().enumerate() {
-        for &((top, bottom), names, block) in before {
-            let (start, end) = (y_at(top - near), y_at(bottom + near));
-            for (tree, value) in left.iter_mut().zip([names, block]) {
-                tree.update(start, end, value);
-            }
-        }
+        waiting.extend(before.iter().map(|&((top, bottom), names, block)| ((top - near, bottom + near), [names, block])));
         let Some(groups) = by_channel.remove(&channel) else { continue };
         // The room at the heights of each vertical, then at those of each group.
         let heights: Vec<(i64, i64)> = groups
@@ -1531,9 +1529,17 @@ pub fn automatic(plan: &Plan, ends: &[Option<Ends>], channels: &dyn Channels) ->
             .iter()
             .zip(&heights)
             .map(|(here, &(top, bottom))| {
-                let from_left = |which: usize| {
+                let mut from_left = |which: usize| {
+                    if before_is_empty {
+                        return None;
+                    }
+                    for ((top, bottom), values) in waiting.drain(..) {
+                        for (tree, value) in left.iter_mut().zip(values) {
+                            tree.update(y_at(top), y_at(bottom), value);
+                        }
+                    }
                     let most = left.get(which).map_or(i64::MIN, |tree| tree.query(y_at(top), y_at(bottom)));
-                    (most != i64::MIN && !before_is_empty).then_some(most)
+                    (most != i64::MIN).then_some(most)
                 };
                 let start = here.names.or_else(|| from_left(0)).unwrap_or(here.whole);
                 let room = here.room.map(|room| {
@@ -1588,10 +1594,7 @@ pub fn automatic(plan: &Plan, ends: &[Option<Ends>], channels: &dyn Channels) ->
                     *entry = Some(x);
                 }
                 if let Some(vertical) = plan.verticals.get(index) {
-                    let (start, end) = (y_at(vertical.y0 - gap + 1), y_at(vertical.y1 + gap - 1));
-                    for tree in &mut left {
-                        tree.update(start, end, x);
-                    }
+                    waiting.push(((vertical.y0 - gap + 1, vertical.y1 + gap - 1), [x; 2]));
                 }
             }
         }
