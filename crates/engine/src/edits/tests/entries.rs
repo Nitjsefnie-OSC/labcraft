@@ -671,10 +671,26 @@ fn a_wire_routed_takes_the_place_of_its_entry_by_another_name() {
             &["wire x -> t.a via (8, 8)", "wire v -> t via (200, 64)"],
         ),
     ];
-    for (lines, before, wire, after) in rows {
-        let now = keeps(&one(lines), before, "wire.route", json!({ "wire": wire, "via": [[200, 64]] }), after);
-        assert_eq!(check(&now), Vec::<String>::new(), "{now}");
+    let mut wrong = Vec::new();
+    for (at, (lines, before, wire, after)) in rows.into_iter().enumerate() {
+        let done = std::panic::catch_unwind(|| {
+            println!("ROW {at} BEFORE {:?}", check(&with(&one(lines), before)));
+            let now = keeps(&one(lines), before, "wire.route", json!({ "wire": wire, "via": [[200, 64]] }), after);
+            assert_eq!(check(&now), Vec::<String>::new(), "{now}");
+        });
+        println!("ROW {at} ok: {}", done.is_ok());
+        if done.is_err() {
+            wrong.push(at);
+        }
     }
+    assert!(wrong.is_empty(), "wrong rows: {wrong:?}");
+}
+
+/// Probe: "Arrange this wire" takes the entry of the wire away, whatever name of the value it writes.
+#[test]
+fn probe_arrange_takes_an_entry_by_another_name() {
+    let one = "labcraft 1\n\nuse core\n\nfn h(x: f64) -> (y: f64) {\n    v = x\n    t = core.neg(x)\n    y = t\n}\n";
+    keeps(one, &["wire v -> t via (160, 24)"], "layout.arrange", json!({ "wires": ["x -> t"] }), &[]);
 }
 
 /// Commands.md 6.7: the entries of a node go with it, also when a node of another arm has its name (#1020), and so do those of a node
