@@ -713,8 +713,19 @@ impl<'e> OutputWires<'e> {
 
     /// Whether the value `id`, by its index among those of the function, is on a wire that the output `output` takes.
     pub fn is_taken(&self, id: usize, output: Name) -> bool {
+        self.found().wires.get(&id).is_some_and(|wire| self.takes_wire(*wire, output))
+    }
+
+    /// Whether the output `output` takes the wire `wire`, or an element of its array does.
+    pub fn takes_wire(&self, wire: usize, output: Name) -> bool {
+        self.found().given.get(&output).is_some_and(|given| given.sources.wires.contains(&wire))
+    }
+
+    /// The wire of a value of the function ([`Bindings::wires`]), also of one that no reader of its name sees (R-2).
+    pub fn wire_of(&self, value: &Value) -> Option<usize> {
         let found = self.found();
-        found.given.get(&output).zip(found.wires.get(&id)).is_some_and(|(given, wire)| given.sources.wires.contains(wire))
+        let id = found.bindings.values.iter().position(|other| other.name == value.name && other.bound == value.bound)?;
+        found.wires.get(&id).copied()
     }
 
     /// The wires once a command has put other nodes in the place of the lines that `is_gone` takes, with those inside them: for the entries that
