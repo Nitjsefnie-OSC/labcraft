@@ -2741,7 +2741,6 @@ impl Ide {
         let operated = self.operated_run(function);
         let pane = &mut self.operator.pane;
         let intents = egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| pane.show(ui, &elements, theme, true)).inner;
-        self.operator.follow_typing(&elements);
         let mut why = None;
         for intent in intents {
             if let labcraft_panel::Intent::Say(text) = intent {
