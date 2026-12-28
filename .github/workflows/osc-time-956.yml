@@ -1,0 +1,93 @@
+# OSC: the time of the commands on many outputs, by the code of `main`, by the head before and by the new head, on one runner.
+name: OSC time of a copy with many holes
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      before_ref:
+        description: '40-character commit SHA of the head before'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build the three
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        build() { cargo build --release --locked -p labcraft-cli; cp target/release/labcraft-cli "$RUNNER_TEMP/$1"; }
+        build after
+        git checkout -q '${{ inputs.before_ref }}'
+        build before
+        git checkout -q '${{ inputs.base_ref }}'
+        build main
+    - name: Time
+      shell: bash
+      run: |
+        cat > "$RUNNER_TEMP/time.py" <<'PY'
+        import json, os, shutil, subprocess, sys, time
+        tmp = os.environ["RUNNER_TEMP"]
+        def text(n):
+            arms = "".join(f"        {k} => {{\n            d = x\n            yield d\n        }}\n" for k in range(n))
+            last = "        _ => {\n            d = core.add(x, 1)\n            yield d\n        }\n"
+            return f"labcraft 1\n\nuse core\n\nfn f(x: f64, n: i64) -> (y: f64) {{\n    m = match n {{\n{arms}{last}    }}\n    y = m\n}}\n\nlayout {{\n    node d at (16, 24)\n    node m at (40, 80)\n}}\n"
+        empty = "labcraft 1\n\nuse core\n\nfn g(x: f64) -> (y: f64) {\n    y = core.neg(x)\n}\n"
+        def run(side, n):
+            folder = f"{tmp}/run"
+            shutil.rmtree(folder, ignore_errors=True)
+            os.mkdir(folder)
+            open(f"{folder}/f.lcf", "w").write(text(n))
+            open(f"{folder}/g.lcf", "w").write(empty)
+            server = subprocess.Popen([f"{tmp}/{side}", "mcp", "--project", folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            count = 0
+            def ask(method, params):
+                nonlocal count
+                count += 1
+                server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": count, "method": method, "params": params}) + "\n")
+                server.stdin.flush()
+                while True:
+                    line = server.stdout.readline()
+                    if not line:
+                        return {"end": True}
+                    answer = json.loads(line)
+                    if answer.get("id") == count:
+                        return answer
+            ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+            if n == 1:
+                tools = ask("tools/list", {})
+                print(json.dumps([t for t in tools["result"]["tools"] if "fragment" in json.dumps(t) or "command" in t["name"]])[:3000])
+            server.stdin.close(); server.wait()
+            for name, params in (("copy", {"file": "f.lcf", "nodes": ["m"]}),):
+                start = time.time()
+                done = subprocess.run([f"{tmp}/{side}", "exec", "--project", folder, "fragment.copy", json.dumps(params)], capture_output=True, text=True)
+                print(f"TIME {name} {side} {n}: {time.time() - start:.2f} s, exit {done.returncode}, holes {done.stdout.count('= ?')}, {hash(done.stdout) if False else len(done.stdout)} bytes, {done.stderr[:200]!r}", flush=True)
+        for n in (1, 2000, 6000, 12000, 20000):
+            for turn in range(2):
+                for side in ("main", "before", "after"):
+                    run(side, n)
+        PY
+        python3 "$RUNNER_TEMP/time.py"
