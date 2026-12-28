@@ -4,6 +4,7 @@
 
 use serde_json::{Value, json};
 
+use super::kept_entries::check;
 use super::{Author, ok, refused, session, text, wires_of};
 
 /// `e` is read in an arm of `m` (`a`): the wire of `e` outside, up to the edge of `m`, is `e -> m` as long as it is alone.
@@ -466,6 +467,44 @@ fn the_routes_of_a_carry_inlined_stay_one_per_wire() {
         json!({ "structure": "acc", "carry": "acc" }),
         &["wire k -> m.k via (100, 60) (120, 60)"],
     );
+}
+
+/// Spec 11: the names of a value are those of one wire, so the entry renamed goes also when the other one writes another name of its value
+/// (#1193). It stays beside an entry of another value that has one of these names where a body binds it again (R-3).
+#[test]
+fn a_carry_inlined_leaves_one_entry_for_a_wire_with_two_names() {
+    let small = |carry: &str, read: &str| {
+        format!(
+            "labcraft 1\n\nuse core\n\nfn h(n: i32) -> (y: i32) {{\n    h = n\n    b = for i in 0..3, carry f = {carry} {{\n{read}        next f = i\n    }}\n    y = n\n}}\n"
+        )
+    };
+    let params = json!({ "structure": "b", "carry": "f" });
+    let inlined = |carry: &str, read: &str, before: &[&str], after: &[&str]| {
+        let now = keeps(&small(carry, read), before, "structure.inline_carry", params.clone(), after);
+        let found = check(&now);
+        assert!(found.iter().all(|said| !said.starts_with("LC50")), "{found:?}\n{now}");
+    };
+    // Into the loop, and to a node of its body.
+    for (carry, other) in [("h", "n"), ("n", "h")] {
+        inlined(
+            carry,
+            &format!("        s = [f, {other}]\n"),
+            &[&format!("wire {carry} -> b.f via (8, 8)"), &format!("wire {other} -> b.{other} via (16, 16)")],
+            &[&format!("wire {other} -> #for_node.{other} via (16, 16)")],
+        );
+    }
+    inlined("h", "        s = [f, n]\n", &["wire f -> s via (8, 8)", "wire n -> s via (16, 16)"], &["wire n -> s via (16, 16)"]);
+    // The value goes to the range of the loop too, so an entry names its input.
+    let ranged = small("h", "        s = [f, n]\n").replace("0..3", "0..n");
+    let entries = ["wire h -> b.f via (8, 8)", "wire n -> b.n via (16, 16)"];
+    keeps(&ranged, &entries, "structure.inline_carry", params.clone(), &["wire n -> #for_node.n via (16, 16)"]);
+    // Two inputs of a call are two wires.
+    let call = "        s = core.add(f, n)\n";
+    inlined("h", call, &["wire f -> s.a via (8, 8)", "wire n -> s.b via (16, 16)"], &["wire h -> s.a via (8, 8)", "wire n -> s.b via (16, 16)"]);
+    // The `n` of the body, which stands for another value there, keeps its entry, and so does the wire of `h`.
+    let hidden = small("h", "        n = core.neg(i)\n        s = [f, n]\n");
+    let entries = ["wire f -> s via (8, 8)", "wire n -> s via (16, 16)"];
+    keeps(&hidden, &entries, "structure.inline_carry", params.clone(), &["wire h -> s via (8, 8)", "wire n -> s via (16, 16)"]);
 }
 
 /// After the code review of #808: a carry that the body did not read leaves no notch, and the route of its initial value
