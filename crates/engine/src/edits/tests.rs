@@ -5939,6 +5939,81 @@ fn the_route_to_an_output_by_a_name_that_goes_does_not_stay() {
     }
 }
 
+/// A function `f` whose loop gives the wire of `rec` the second name `q`. An arm holds the constant `q`, another value (R-3), and
+/// the lines `beside`. `first` and `last` are lines before the loop and after the arm. With the program, the constant as a command names it.
+fn beside_a_constant_of_a_second_name(first: &str, beside: &str, last: &str) -> (String, String) {
+    let program = format!(
+        "labcraft 1\n\nuse core\n\nfn f(c: bool, rec: f64) -> (y: f64, z: f64) {{\n{first}    l = loop carry s = 0.0 {{\n        q = rec\n        \
+         next s = core.add(q, s)\n        until true\n    }}\n    y = match c {{\n        true => {{\n            q = 1.5\n{beside}            yield q\n        \
+         }}\n        false => yield l\n    }}\n{last}}}\n"
+    );
+    let line = program.lines().position(|line| line == "            q = 1.5").map_or(0, |at| at + 1);
+    (program, format!("@{line}"))
+}
+
+/// Spec 11 and commands.md 9.8: `wire q -> d` names the wire from `rec` to the node `d`, by the name that the loop gives it. The constant `q` of the
+/// arm made a function, neither end of that wire goes, and its entry stays.
+#[test]
+fn the_route_to_a_node_stays_when_a_constant_that_has_the_name_of_its_start_is_extracted() {
+    let (program, constant) = beside_a_constant_of_a_second_name("    d = core.neg(rec)\n", "", "    z = core.abs(d)\n");
+    let found = routes_after(&program, &["q -> d"], "function.extract", json!({ "file": "f.lcf", "nodes": [constant], "name": "made" }));
+    assert_eq!(found, (Vec::new(), wire_lines(&["q -> d"]), Vec::new()));
+}
+
+/// Spec 11 and commands.md 9.6: `wire q -> z` names the wire from `rec` to the output `z`, and `wire q -> d` that to the node `d`. The constant `q`
+/// of the arm put in a new `match`, neither end of these wires goes, and their entries stay. `check` then finds the hole of the other arm.
+#[test]
+fn the_routes_stay_when_a_constant_that_has_the_name_of_their_start_is_surrounded() {
+    for (first, last, entry) in [("", "    z = rec\n", "q -> z"), ("    d = core.neg(rec)\n", "    z = core.abs(d)\n", "q -> d")] {
+        let (program, constant) = beside_a_constant_of_a_second_name(first, "", last);
+        let params = json!({ "file": "f.lcf", "nodes": [constant], "kind": "match", "selector": "c" });
+        let (before, wires, _) = routes_after(&program, &[entry], "structure.surround", params);
+        assert_eq!((before, wires), (Vec::new(), wire_lines(&[entry])), "{entry}");
+    }
+}
+
+/// Spec 11: of several wires, "an entry without a terminal designates the one that reaches an input without a name". `wire q -> z` matches the
+/// wire from `rec` to the output `z` and that from the constant `q` to the input `x` of the node `z`: it names the first. The constant made a
+/// function, the entry stays (commands.md 9.8).
+#[test]
+fn the_route_to_an_output_stays_beside_a_node_that_reads_another_value_of_the_name() {
+    let (program, constant) = beside_a_constant_of_a_second_name("", "            z = core.neg(q)\n", "    z = rec\n");
+    let found = routes_after(&program, &["q -> z"], "function.extract", json!({ "file": "f.lcf", "nodes": [constant], "name": "made" }));
+    assert_eq!(found, (Vec::new(), wire_lines(&["q -> z"]), Vec::new()));
+}
+
+/// Spec 11: an input of a structure bears "the name of the outer value that crosses its edge", and that of an arm the name of its notifier. A value
+/// pasted takes a suffix, "and its readers in the fragment follow" (commands.md 6.7): the entry that names such an input follows too, at both ends.
+/// `check` finds nothing in the function, in the text copied from it, nor in the function once that text is pasted there.
+#[test]
+fn a_paste_renames_the_input_that_an_entry_names_by_a_value_pasted() {
+    let crossing = "    a = core.abs(1.0)\n    m = for item in [1.0, 2.0] {\n        b = core.mul(a, item)\n        collect b\n    }\n";
+    let notifier = "    q = notifier.new(initial: false)\n    #w: _ = loop {\n        e = events {\n            q(v) => yield v\n        }\n        until e\n    }\n";
+    let mut wrong = Vec::new();
+    for (library, lines, nodes, entry, pasted) in
+        [("core", crossing, ["a", "m"], "a -> m.a", "a2 -> m2.a2"), ("notifier", notifier, ["q", "#w"], "q -> e.q", "q2 -> e2.q2")]
+    {
+        let (mut session, memory) = session();
+        let said = |session: &mut Session| -> Vec<String> {
+            let report = ok(session, "library.check", json!({}));
+            let found = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["file"] != "g.lcf");
+            found.map(|found| format!("{}: {}", found["code"], found["message"])).collect()
+        };
+        let layout = format!("layout {{\n    wire {entry} via (120, 96)\n}}\n");
+        memory.put("/p/f.lcf", format!("labcraft 1\n\nuse {library}\n\nfn f() -> () {{\n{lines}}}\n\n{layout}"));
+        let copied = ok(&mut session, "fragment.copy", json!({ "file": "f.lcf", "nodes": nodes }))["text"].clone();
+        memory.put("/p/clipboard.lcf", copied.as_str().unwrap_or_default());
+        let before = said(&mut session);
+        ok(&mut session, "fragment.paste", json!({ "file": "f.lcf", "text": copied, "at": [40, 400] }));
+        let (after, found) = (said(&mut session), text(&memory, "/p/f.lcf"));
+        let wires: Vec<&str> = found.lines().filter_map(|line| line.strip_prefix("    wire ")?.split(" via ").next()).collect();
+        if !before.is_empty() || !after.is_empty() || wires != [entry, pasted] {
+            wrong.push(format!("=== {entry}: before {before:?}, after {after:?}\n{found}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of 2 rows\n{}", wrong.len(), wrong.join("\n"));
+}
+
 /// A node moved into another frame (commands.md 6.7, `node.reframe`): the end and the bends of its open wire go as far as it
 /// does, and the size of a constant goes with its position when it is placed automatically.
 #[test]

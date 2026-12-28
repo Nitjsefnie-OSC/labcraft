@@ -611,16 +611,20 @@ impl Carried<'_, '_, '_> {
         let by_name = self.bound_inside.contains(&name);
         // An output that a node gives, or a second name of the wire, given in a body that its end does not see.
         let by_name_alone = by_name && (self.top.contains(&name) || !self.bound_outside.contains(&name));
+        let is_gone = self.is_held;
         let made = match start {
             _ if from.node.is_label => label.is_some(),
             Some(id) => is_inside(id),
-            None => by_name_alone,
+            // The value that has the name inside can be another one than the wire of the node carries, which a value outside names (R-3).
+            None => {
+                let stays = |node| self.left.get_or_insert_with(|| outputs.once_gone(is_gone)).reaches(from, node);
+                by_name_alone && (end.is_some() || !node.is_some_and(stays))
+            }
         };
         let leaves = if at_output {
             // The value that the body of the function reads by the name is asked about first. Else the entry stays while a value that stays names
             // its wire.
             let read = self.bindings.read(name, &[]).filter(|id| outputs.is_taken(*id, to.node.name));
-            let is_gone = self.is_held;
             let left = self.left.get_or_insert_with(|| outputs.once_gone(is_gone));
             read.is_some_and(is_inside) || left.names(from, to).map_or(end.is_some() || by_name_alone, |is_named| !is_named)
         } else {
@@ -666,9 +670,18 @@ impl<'o, 'e, 'n> Left<'o, 'e, 'n> {
     /// The wires that the entry `from -> to` matches, but for that to an output: those to any node that the end of the entry can mean count.
     /// None past the budget of [`Namesakes`].
     fn designated(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<Designated> {
+        self.namesakes(to).designated(from, to)
+    }
+
+    /// [`Namesakes::end`].
+    fn end(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<&'n Loc> {
+        self.namesakes(to).end(from, to)
+    }
+
+    fn namesakes(&mut self, to: &TerminalRef) -> &mut Namesakes<'o, 'e, 'n> {
         let (outputs, end) = (self.outputs, (to.node.is_label, to.node.name));
         let nodes = self.entries_of.get(&end).map(Vec::as_slice).unwrap_or_default();
-        self.nodes.entry(end).or_insert_with(|| outputs.namesakes(nodes)).designated(from, to)
+        self.nodes.entry(end).or_insert_with(|| outputs.namesakes(nodes))
     }
 
     /// Whether a wire is left for the entry. Past the budget, one can be.
@@ -1046,8 +1059,8 @@ pub(crate) fn names_in_text(edit: &Edit, function: &Function) -> Vec<String> {
 
 /// Renames, in one pass, each line of the function of `edit` whose name `values` maps, with each reader that sees one
 /// of these lines (not the carry, the pattern or the clause of a structure that hides it, R-3), each label that
-/// `labels` maps with the `after:` that wait for it, their entries of `layout`, and the outputs of the function, which tell a
-/// `wire` entry that ends at one ([`end_of`]).
+/// `labels` maps with the `after:` that wait for it, their entries of `layout`, with the input that a `wire` entry names by such a value, and
+/// the outputs of the function, which tell a `wire` entry that ends at one ([`end_of`]).
 fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, labels: &HashMap<Name, Name>) -> Result<(), EditError> {
     let function = edit.body_function()?.clone();
     // The names that the lines of each body bind.
@@ -1088,6 +1101,23 @@ fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, 
                 crate::places::rename_read(read, name, *to);
             }
         }
+    };
+    // The entries whose input has the name of a value that crosses the edge of a structure there, or of the notifier of an arm (spec 11), each
+    // with the name that this value takes.
+    let inputs_renamed: HashMap<Id, Name> = {
+        let entries = || edit.file.layout.iter().flat_map(|layout| &layout.items);
+        let entries_of = entry_index(&function, &index(&function));
+        let outputs = OutputWires::of(edit, judge, &function, entries());
+        let mut left = Left::of(&outputs, &entries_of);
+        let input_renamed = |item: &LayoutItem| {
+            let LayoutKind::Wire { from, to, .. } = &item.kind else { return None };
+            let Some(Terminal::Name(input)) = to.terminal else { return None };
+            let renamed = *values.get(&input)?;
+            let node = left.end(from, to)?;
+            let follows = enters_by_its_name(scope::statement(&function, node)?, input) && sees_line(input, &node.body);
+            follows.then_some((item.id, renamed))
+        };
+        entries().filter_map(input_renamed).collect()
     };
     let places = value_places(edit, judge, &function, |name, _| values.contains_key(&name));
     let target = edit.body_function_mut()?;
@@ -1148,6 +1178,9 @@ fn rename_all(edit: &mut Edit, judge: &dyn Judge, values: &HashMap<Name, Name>, 
             LayoutKind::Wire { from, to, .. } => {
                 of(&mut from.node);
                 of(&mut to.node);
+                if let Some(input) = inputs_renamed.get(&item.id) {
+                    to.terminal = Some(Terminal::Name(*input));
+                }
             }
             LayoutKind::OpenWire { from, .. } => *from = values.get(from).copied().unwrap_or(*from),
         }

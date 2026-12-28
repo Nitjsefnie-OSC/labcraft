@@ -1235,8 +1235,16 @@ fn rewrite_layout(edit: &mut Edit, judge: &dyn Judge, before: &Before, gone: &Ha
                 let from_inside = match (label, value.and_then(|id| bindings.values.get(id))) {
                     (Some(label), _) => surrounded(label),
                     (None, Some(value)) => is_made(value),
-                    // It can be a second name of the wire, given in a body that this one does not see.
-                    (None, None) => held_values.contains(&start),
+                    // It can be a second name of the wire, given in a body that this one does not see: that of a value surrounded, when no
+                    // other value has it on this wire.
+                    (None, None) if held_values.contains(&start) => {
+                        let left = left.get_or_insert_with(|| outputs.once_gone(in_selection));
+                        match node {
+                            Some(node) => !left.reaches(from, node),
+                            None => left.names(from, to) != Some(true),
+                        }
+                    }
+                    (None, None) => false,
                 };
                 let to_inside = node.filter(|node| in_selection(node));
                 let in_frame = body == frame;

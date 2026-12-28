@@ -496,6 +496,17 @@ struct NodeReads<'e> {
     ends: HashMap<Name, bool>,
 }
 
+impl NodeReads<'_> {
+    /// The wires of `wires` that the node reads, through the shorter list: many bodies can bind one name, and a large node can read many wires.
+    fn wires_among(&self, wires: &HashSet<usize>) -> Vec<usize> {
+        if self.wires.len() < wires.len() {
+            self.wires.keys().copied().filter(|wire| wires.contains(wire)).collect()
+        } else {
+            wires.iter().copied().filter(|wire| self.wires.contains_key(wire)).collect()
+        }
+    }
+}
+
 #[derive(Default)]
 struct WireReads<'e> {
     reads: Vec<WireRead<'e>>,
@@ -675,7 +686,7 @@ impl<'e> OutputWires<'e> {
     pub fn once_gone<'g>(&self, is_gone: &'g dyn Fn(&Loc) -> bool) -> WiresLeft<'_, 'e, 'g> {
         let values = &self.found().bindings.values;
         let wires = self.found().bindings.wires_without(self.function, is_gone);
-        let mut named: HashMap<Name, HashSet<usize>> = HashMap::new();
+        let (mut named, mut named_before): (HashMap<Name, HashSet<usize>>, HashMap<Name, HashSet<usize>>) = Default::default();
         for (id, value) in values.iter().enumerate() {
             let goes = match &value.bound {
                 Bound::Line(loc, _) | Bound::Head(loc, _) => is_gone(loc),
@@ -683,9 +694,10 @@ impl<'e> OutputWires<'e> {
             };
             if !goes {
                 named.entry(value.name).or_default().extend(wires.get(&id));
+                named_before.entry(value.name).or_default().extend(self.found().wires.get(&id));
             }
         }
-        WiresLeft { outputs: self, is_gone, wires, named, taken: HashMap::new(), known: HashMap::new() }
+        WiresLeft { outputs: self, is_gone, wires, named, named_before, taken: HashMap::new(), known: HashMap::new() }
     }
 
     /// Pays for the walk of `node` that [`OutputWires::takes`] makes for the first entry whose end depends on what the node reads. False past
@@ -773,7 +785,8 @@ impl<'e> OutputWires<'e> {
 
     /// Whether the entry `value -> output`, without a terminal, follows the label of `node`, which then tells it from the output (spec 11):
     /// the node reads the value by that name, no entry with a terminal takes that wire to a node of the name, and the value reaches one
-    /// input of the node in all, or exactly one without a name. Beside such an entry with a terminal, two entries could name one wire
+    /// input of the node in all, or exactly one without a name. When the node reads another value of the name than the output takes, two wires
+    /// match the entry, and an input of the node that has a name leaves it to the output, which has none. Beside such an entry with a terminal, two entries could name one wire
     /// (`LC5007`). With more inputs, the label could name several wires (`LC5006`). The elements of an array count as one input. `check` also
     /// counts one value given several times to a variant or to a variadic parameter as one wire. Which parameter an argument fills is not
     /// asked here, so each argument counts, and such an entry stays at the output.
@@ -788,18 +801,14 @@ impl<'e> OutputWires<'e> {
         if let Some(known) = node.ends.get(&value) {
             return *known;
         }
-        // Through the shorter list: many bodies can bind the name, and a large node can read many wires.
-        let read: Vec<usize> = if node.wires.len() < wires.len() {
-            node.wires.keys().copied().filter(|wire| wires.contains(wire)).collect()
-        } else {
-            wires.iter().copied().filter(|wire| node.wires.contains_key(wire)).collect()
-        };
+        let read = node.wires_among(wires);
         let named_already = with_terminal.is_some_and(|named| read.iter().any(|wire| named.contains(wire)));
         let ends = !named_already && {
             let taken: Vec<&Taken> = read.iter().filter_map(|wire| node.wires.get(wire)).map(|wire| wire.taken(self)).collect();
             let named: usize = taken.iter().map(|wire| wire.named).sum();
             let unnamed: usize = taken.iter().map(|wire| wire.unnamed).sum();
-            taken.iter().any(|wire| wire.names.contains(&value)) && (unnamed == 1 || (unnamed == 0 && named == 1))
+            let at_output = || found.given.get(&output).is_some_and(|given| read.iter().any(|wire| given.sources.wires.contains(wire)));
+            taken.iter().any(|wire| wire.names.contains(&value)) && (unnamed == 1 || (unnamed == 0 && named == 1 && at_output()))
         };
         node.ends.insert(value, ends);
         ends
@@ -830,12 +839,22 @@ pub(crate) struct WiresLeft<'o, 'e, 'g> {
     wires: HashMap<usize, usize>,
     /// The wires of the values that stay, by their names.
     named: HashMap<Name, HashSet<usize>>,
+    /// The same, each wire as it was with the lines that go.
+    named_before: HashMap<Name, HashSet<usize>>,
     /// The wires that each output takes, or the element of its array at a place.
     taken: HashMap<(Name, Option<u32>), HashSet<usize>>,
     known: HashMap<ToOutput, Option<bool>>,
 }
 
 impl WiresLeft<'_, '_, '_> {
+    /// Whether a value that stays gives the name of `from` to a wire that the node at `node` reads, by any name: an entry from there to that node
+    /// can name that wire. False past the budget of [`Namesakes`].
+    pub fn reaches(&self, from: &TerminalRef, node: &Loc) -> bool {
+        let Some(wires) = self.named_before.get(&from.node.name).filter(|_| self.outputs.affords(node)) else { return false };
+        let mut nodes = self.outputs.nodes.borrow_mut();
+        !nodes.entry(node.clone()).or_insert_with_key(|node| self.outputs.node_reads(node)).wires_among(wires).is_empty()
+    }
+
     /// Whether the entry `from -> to`, which ends at an output, names the wire of that output by a value that stays. None when no value has the
     /// name on that wire before the lines go, in a file under repair, or when no line gives the output.
     pub fn names(&mut self, from: &TerminalRef, to: &TerminalRef) -> Option<bool> {

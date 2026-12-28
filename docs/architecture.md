@@ -2301,9 +2301,10 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   lines by their label and their name, and through it those that the entries of `layout` name (spec 11: a line that only gives a
   new name leaves the name to a node). Whether an entry ends at an output that has the name of a node is asked of one table of the
   wires, each with every name that a line `x = y` gives it (`OutputWires`, `bindings.rs`). When the line of the output reads the
-  value by another name, an entry without a number ends at the node that reads the value by the name of the entry, and follows its
+  value by another name, an entry without a number ends at the node that reads that value by the name of the entry, and follows its
   label, where the label then names one wire that no other entry names: no entry with a terminal carries that wire to a node of the
-  name, and the value reaches one input of the node, or one input without a name. For an entry without a number, `check`
+  name, and the value reaches one input of the node, or one input without a name. A node that reads another value of that name by a named
+  input leaves the entry to the output. For an entry without a number, `check`
   counts one value given several times to an array, to a variant or to a variadic parameter as one wire; here only the elements of an
   array count as one input, so beside the other two the entry stays at the output. Any other entry of a value that goes to the
   output stays there, unless it names an input that the output does not have, or numbers an element that does not read the
@@ -2323,7 +2324,9 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   (`Bindings::read`, R-3), but for two questions, which are asked of the wire, since any of its names can be in the entry:
   whether the wire ends at a structure from inside (`InsideEnds`, `bindings.rs`), and whether a value that stays still names
   the wire that an output takes once the nodes have gone (`WiresLeft`): when none does, `function.extract` takes the route
-  to that output away. The text of a name decides in two cases only: where the reader sees no value of the name, and where a
+  to that output away. The same is asked of the wires that a node reads (`WiresLeft::reaches`) when the node sees no value of the
+  name and the nodes that go bind it. The text of a name decides in two cases only: where no value of the name that stays is on such
+  a wire, and where a
   line `v = w` that goes gave a wire that name and the entry ends at a node; in a copy, it also picks the entries that the
   text written is asked about. One list of what the nodes read from outside gives the holes of a copy and the inputs of
   `function.extract`, which shares `clip` with the copy. The text

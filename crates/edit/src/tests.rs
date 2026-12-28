@@ -1952,7 +1952,7 @@ fn a_wire_that_a_node_reads_by_a_second_name_ends_at_that_node() {
 }
 
 /// Spec 11: the wire keeps its end at the output `y` when the line of the output reads its name, whatever the node `y` of the arm reads;
-/// when that node reads the value by another name than that of the entry; when only a node inside it reads that name, bound inside it too;
+/// when that node reads the value by another name than that of the entry; when it reads another value of that name, by a named input; when only a node inside it reads that name, bound inside it too;
 /// when the entry numbers an element of the output; when the node only has a unit, an error category or an element of the name of the
 /// value (R-1, R-5); and when the line that gives the output is itself the node, in a file under repair whose lines wait for one another.
 /// A line of the arm that only gives a new name, or that reads a field, is no node, and leaves the wire to the output. So does a node whose
@@ -1994,6 +1994,15 @@ fn a_wire_that_the_node_does_not_take_keeps_its_end_at_the_output() {
         ("an error category", plain, by_z("errors.make(z.w)"), "z -> y"),
         ("an element", plain, format!("    m = x\n{element}}}\n\npanel {{\n    control x: numeric\n"), "x -> y"),
         ("an input that another entry names", plain, by_z("core.neg(z)"), "m -> y.x via (8, 32)\n    wire z -> y"),
+        (
+            "another value of the name",
+            plain,
+            beside(
+                "            k = core.abs(1.0)\n            NODE = core.neg(k)\n",
+                "    w = match c {\n        true => {\n            k = m\n            yield k\n        }\n        false => yield x\n    }\n    y = m\n",
+            ),
+            "k -> y",
+        ),
         ("two arguments", plain, beside("            NODE = core.add(m, m)\n", "    w = m\n    y = w\n"), "m -> y"),
         (
             "two arguments, by two names",
