@@ -13,6 +13,7 @@ use labcraft_format::{format, is_name, read, write};
 use labcraft_graph::{Decl, File, Path, PathAt, Signature};
 use labcraft_types::{Interner, Limits, Name};
 
+use crate::model::Edit;
 use crate::{EditError, Edited, Files, Judge, cut};
 
 /// The kind of what is renamed.
@@ -301,4 +302,14 @@ pub fn new_type(name: &str, definition: &str, doc: Option<&str>, limits: &Limits
     }
     let formatted = format(text.as_bytes(), &mut Interner::new(), limits);
     formatted.text.ok_or_else(|| EditError::invalid("definition", format!("the type would not read: {}", why(&formatted.report))))
+}
+
+/// The text of the new type `path`, which [`new_type`] made, with the `use` of each library that its definition names
+/// (commands.md 9.2).
+pub fn import_definition(path: &str, text: &str, judge: &dyn Judge, limits: &Limits) -> Result<String, EditError> {
+    let mut edit = Edit::read_type(path, text, limits)?;
+    let Decl::Type(declared) = &edit.file.decl else { return Err(EditError::internal("a new type that is not one")) };
+    let definition = declared.ty.clone();
+    crate::imports::use_libraries_of(&mut edit, judge, &definition);
+    edit.finish()
 }

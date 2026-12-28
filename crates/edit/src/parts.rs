@@ -353,19 +353,6 @@ fn remove_target(edit: &mut Edit, statement: &mut Statement, at: usize) -> Resul
     Ok(())
 }
 
-/// A type of a library (`visa.Session`, `[visa.Session]`) needs its `use` line in the file: it is added.
-pub(crate) fn use_library_of(edit: &mut Edit, ty: &TypeExpr) {
-    let library = match ty {
-        TypeExpr::Named(named) if !named.path.rest.is_empty() => Some(named.path.first),
-        TypeExpr::Array(array) => return use_library_of(edit, &array.element),
-        _ => None,
-    };
-    if let Some(library) = library {
-        let library = edit.text(library).to_owned();
-        crate::add::add_use(edit, &library);
-    }
-}
-
 /// A type written as the text writes it (`f64[V]`), read by the grammar; an element parameter's (`element bool`) is none.
 pub(crate) fn read_type(edit: &mut Edit, text: &str) -> Option<TypeExpr> {
     read_param_type(edit, text).ok().filter(|(_, element)| !element).map(|(ty, _)| ty)
@@ -497,7 +484,7 @@ pub(crate) fn add_carry(
     let ty = match ty {
         Some(text) => {
             let found = read_type(edit, text).ok_or_else(|| EditError::invalid("type", format!("`{}` is not a type", shown(text))))?;
-            use_library_of(edit, &found);
+            crate::imports::use_libraries_of(edit, judge, &found);
             Some(found)
         }
         None => None,
@@ -1286,7 +1273,7 @@ fn gather_into_carry(
     } else {
         let ty = shown_type.as_deref().and_then(|text| read_type(edit, text));
         if let Some(ty) = &ty {
-            use_library_of(edit, ty);
+            crate::imports::use_libraries_of(edit, judge, ty);
         }
         (ty, Operand::Hole(edit.id()))
     };

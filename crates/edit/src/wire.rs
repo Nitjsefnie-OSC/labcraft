@@ -767,7 +767,7 @@ pub(crate) fn pass(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, value: Name, p
             } else {
                 let ty = ty.and_then(|text| crate::parts::read_type(edit, text));
                 if let Some(ty) = &ty {
-                    crate::parts::use_library_of(edit, ty);
+                    crate::imports::use_libraries_of(edit, judge, ty);
                 }
                 (ty, Operand::Hole(edit.id()))
             };

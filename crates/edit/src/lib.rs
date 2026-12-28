@@ -76,7 +76,7 @@ pub use select::{Kept, Named, selectable, still_selectable};
 pub use signature::doc_of;
 pub use signature::{Terminal, new_function};
 pub use surround::{element_of, match_arms};
-pub use whole::{new_type, rename_function, rename_type};
+pub use whole::{import_definition, new_type, rename_function, rename_type};
 
 #[cfg(test)]
 mod tests;

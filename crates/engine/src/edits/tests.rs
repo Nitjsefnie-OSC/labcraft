@@ -3193,6 +3193,160 @@ fn a_constant_of_a_sub_library_of_a_lib_path_brings_the_use_of_the_sub_library()
     assert_eq!(added["summary"]["errors"], 0, "{added}");
 }
 
+/// The codes of the errors that `check` gives on the whole project.
+#[track_caller]
+fn error_codes(session: &mut Session) -> Vec<String> {
+    let report = ok(session, "library.check", json!({}));
+    let errors = report["diagnostics"].as_array().into_iter().flatten().filter(|found| found["severity"] == "error");
+    errors.map(|found| found["code"].as_str().unwrap_or_default().to_owned()).collect()
+}
+
+/// `type.create` gives a file that names a type of another library its `use` line, which spec 4 ("Scope") asks for, as
+/// `type.set_alias` does for the same type (commands.md 6.7). By hand, from those and spec 5.2: the `use` line comes before
+/// the documentation, and a type of the library of the file is named alone, with no `use`.
+#[test]
+fn a_new_type_that_names_a_library_brings_its_use() {
+    let project = [("driver/Mode.lct", "labcraft 1\n\ntype Mode = enum { Fast, Slow }\n"), ("a/b/Gain.lct", "labcraft 1\n\ntype Gain = f64\n")];
+    for (ty, library) in [("driver.Mode", "driver"), ("a.b.Gain", "a.b")] {
+        let (mut session, memory) = bench(&project);
+        memory.put("/p/Alias.lct", "labcraft 1\n\ntype Alias = bool\n");
+        ok(&mut session, "type.set_alias", json!({ "file": "Alias.lct", "type": ty }));
+        assert_eq!(text(&memory, "/p/Alias.lct"), format!("labcraft 1\n\nuse {library}\n\ntype Alias = {ty}\n"));
+        assert_eq!(error_codes(&mut session), [""; 0], "{ty}");
+    }
+    let (mut session, memory) = bench(&project);
+    ok(&mut session, "type.create", json!({ "path": "driver/Alias.lct", "definition": "Mode" }));
+    assert_eq!(text(&memory, "/p/driver/Alias.lct"), "labcraft 1\n\ntype Alias = Mode\n");
+    assert_eq!(error_codes(&mut session), [""; 0]);
+
+    let mut wrong = Vec::new();
+    for (path, definition, doc, after) in [
+        ("Alias.lct", "driver.Mode", "", "use driver\n\ntype Alias = driver.Mode\n"),
+        ("Alias.lct", "a.b.Gain", "", "use a.b\n\ntype Alias = a.b.Gain\n"),
+        ("Alias.lct", "[driver.Mode]", "How fast.", "use driver\n\n/// How fast.\ntype Alias = [driver.Mode]\n"),
+        ("Step.lct", "struct { mode: driver.Mode }", "", "use driver\n\ntype Step = struct { mode: driver.Mode }\n"),
+        ("driver/Alias.lct", "a.b.Gain", "", "use a.b\n\ntype Alias = a.b.Gain\n"),
+    ] {
+        let (mut session, memory) = bench(&project);
+        ok(&mut session, "type.create", json!({ "path": path, "definition": definition, "doc": doc }));
+        let (given, codes) = (text(&memory, &format!("/p/{path}")), error_codes(&mut session));
+        if given != format!("labcraft 1\n\n{after}") || !codes.is_empty() {
+            wrong.push(format!("=== `{definition}` in {path}, errors {codes:?}\n{given}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A library of a lib path that no file uses yet is known too, to a file that is not written yet, as in
+/// `a_constant_of_a_library_of_a_lib_path_brings_its_use_and_an_unknown_one_none`.
+#[test]
+fn a_new_type_that_names_a_library_of_a_lib_path_brings_its_use_and_an_unknown_one_none() {
+    let memory = Arc::new(Memory::new());
+    memory.put("/p/One.lct", "labcraft 1\n\ntype One = bool\n");
+    memory.put("/lib/a/b/Gain.lct", "labcraft 1\n\ntype Gain = f64\n");
+    let ws: Arc<dyn Workspace> = memory.clone();
+    let mut session = Session::new(ws, config(vec![PathBuf::from("/lib")]), false).unwrap_or_else(|error| panic!("{error:?}"));
+    ok(&mut session, "type.create", json!({ "path": "Alias.lct", "definition": "a.b.Gain" }));
+    assert_eq!(text(&memory, "/p/Alias.lct"), "labcraft 1\n\nuse a.b\n\ntype Alias = a.b.Gain\n");
+    ok(&mut session, "type.create", json!({ "path": "Other.lct", "definition": "q.Gain" }));
+    assert_eq!(text(&memory, "/p/Other.lct"), "labcraft 1\n\ntype Other = q.Gain\n");
+}
+
+/// A type of a sub-library written in a signature or a carry brings the `use` of the sub-library: `use a.b` for `a.b.Gain`,
+/// not `use a` (spec 4, "Scope"; commands.md 6.7 and 9.2), as `type.add_member` does for the same type. `LIB` stands for
+/// the library: each row is run first with `power`, a library of one name, then with `a.b`. By hand, from those rows, spec
+/// 5.2 and N-14 (`gain2`, the carry that takes `gain` out of its loop).
+#[test]
+fn a_type_of_a_sub_library_in_a_signature_or_a_carry_brings_the_use_of_the_sub_library() {
+    const GAIN: &str = "labcraft 1\n\ntype Gain = enum { Low, High }\n";
+    const LEAVES: &str = "fn f() -> (y: bool) {\n    _ = loop {\n        gain = pick()\n        until true\n    }\n    y = is_low()\n}\n";
+    const LAST: &str =
+        "fn f() -> (y: bool) {\n    gain2 = loop {\n        gain = pick()\n        last gain\n        until true\n    }\n    y = is_low(gain2)\n}\n";
+    const CARRIED: &str = "use LIB\n\nfn f() -> (y: bool) {\n    gain2 = loop carry gain2: LIB.Gain = ? {\n        gain = pick()\n        next gain2 = gain\n        until true\n    }\n    y = is_low(gain2)\n}\n";
+    let project = [("power/Gain.lct", GAIN), ("a/b/Gain.lct", GAIN), ("a/level.lcf", "labcraft 1\n\nfn level(x: f64) -> () {}\n")];
+
+    let (mut session, memory) = bench(&project);
+    memory.put("/p/Step.lct", "labcraft 1\n\ntype Step = struct { low: f64 }\n");
+    ok(&mut session, "type.add_member", json!({ "file": "Step.lct", "name": "gain", "type": "a.b.Gain" }));
+    assert_eq!(text(&memory, "/p/Step.lct"), "labcraft 1\n\nuse a.b\n\ntype Step = struct { low: f64, gain: a.b.Gain }\n");
+    assert_eq!(error_codes(&mut session), [""; 0]);
+
+    for library in ["power", "a.b"] {
+        let ty = format!("{library}.Gain");
+        let written = |text: &str| format!("labcraft 1\n\n{}", text.replace("LIB", library));
+        let mut wrong = Vec::new();
+        for (file, before, id, mut params, after) in [
+            (
+                "f.lcf",
+                "fn f(x: f64) -> () {}\n",
+                "signature.set_type",
+                json!({ "terminal": "input x", "type": ty }),
+                "use LIB\n\nfn f(x: LIB.Gain) -> () {}\n",
+            ),
+            (
+                "f.lcf",
+                "fn f(x: f64) -> () {}\n",
+                "signature.add",
+                json!({ "terminal": "input gain", "type": ty }),
+                "use LIB\n\nfn f(x: f64, gain: LIB.Gain) -> () {}\n",
+            ),
+            // Inside the arguments of a type.
+            (
+                "f.lcf",
+                "fn f(x: f64) -> () {}\n",
+                "signature.set_type",
+                json!({ "terminal": "input x", "type": format!("queue<{ty}>") }),
+                "use LIB\n\nfn f(x: queue<LIB.Gain>) -> () {}\n",
+            ),
+            // In a file of `a`, where `use a` is the library that uses itself.
+            (
+                "a/level.lcf",
+                "fn level(x: f64) -> () {}\n",
+                "signature.set_type",
+                json!({ "terminal": "input x", "type": ty }),
+                "use LIB\n\nfn level(x: LIB.Gain) -> () {}\n",
+            ),
+            (
+                "a/level.lcf",
+                "fn level(x: f64) -> () {}\n",
+                "signature.add",
+                json!({ "terminal": "input gain", "type": ty }),
+                "use LIB\n\nfn level(x: f64, gain: LIB.Gain) -> () {}\n",
+            ),
+            // The `use` that the type needs is there: nothing to add.
+            (
+                "f.lcf",
+                "use LIB\n\nfn f(x: f64, gain: LIB.Gain) -> () {}\n",
+                "signature.set_type",
+                json!({ "terminal": "input x", "type": ty }),
+                "use LIB\n\nfn f(x: LIB.Gain, gain: LIB.Gain) -> () {}\n",
+            ),
+            (
+                "f.lcf",
+                "fn f() -> () {\n    #l: _ = loop {\n        until true\n    }\n}\n",
+                "structure.add_carry",
+                json!({ "structure": "#l", "name": "gain", "type": ty }),
+                "use LIB\n\nfn f() -> () {\n    #l: gain = loop carry gain: LIB.Gain = ? {\n        until true\n    }\n}\n",
+            ),
+            ("f.lcf", LEAVES, "wire.connect", json!({ "from": "gain", "to": "y.gain", "through": "carry" }), CARRIED),
+            ("f.lcf", LAST, "structure.set_passage", json!({ "structure": "gain2", "part": "last gain2", "to": "carry" }), CARRIED),
+        ] {
+            let (mut session, memory) = bench(&project);
+            memory.put("/p/pick.lcf", written("use LIB\n\nfn pick() -> (gain: LIB.Gain) {\n    gain = LIB.Gain.Low\n}\n"));
+            memory.put("/p/is_low.lcf", written("use LIB\n\nfn is_low(gain: LIB.Gain) -> (low: bool) {\n    low = true\n}\n"));
+            memory.put(format!("/p/{file}"), written(before));
+            params["file"] = json!(file);
+            ok(&mut session, id, params);
+            let (given, codes) = (text(&memory, &format!("/p/{file}")), error_codes(&mut session));
+            // A carry that starts from a hole has errors of its own (`LC2101`, `LC4003`): only those of a `use` count.
+            if given != written(after) || codes.iter().any(|code| ["LC2004", "LC2005", "LC2021"].contains(&code.as_str())) {
+                wrong.push(format!("=== {id} in {file}, errors {codes:?}\n{given}"));
+            }
+        }
+        assert!(wrong.is_empty(), "types of `{library}`:\n{}", wrong.join("\n"));
+    }
+}
+
 /// Commands.md 9.11: `constant.add` and `constant.set` take a function reference too (`measure = one`, spec 4): `f`, a
 /// function of the same library, bare; `core.add`, of another library, qualified, with its `use` (9.2). One step each, and
 /// undo gives back the text that was not canonical, byte for byte. A bare name that is no function stays refused: the

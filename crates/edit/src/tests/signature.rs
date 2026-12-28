@@ -570,6 +570,18 @@ fn a_type_of_a_library_renames_a_value_named_after_it() {
     refused("fn f(visa: f64) -> (y: f64) {\n    y = visa\n}\n", set_type(input("visa"), "visa.Session"), "name.taken");
 }
 
+#[test]
+fn a_type_of_a_sub_library_renames_a_value_named_after_the_library_around_it() {
+    // With `use a.b`, no value bears the name `a` (R-1); `a` itself is not imported (spec 4).
+    let edited = gives(
+        "fn f(x: f64) -> (y: f64) {\n    a = x\n    y = a\n}\n",
+        add(input("t"), "queue<a.b.T>", None, None),
+        "use a.b\n\nfn f(x: f64, t: queue<a.b.T>) -> (y: f64) {\n    a2 = x\n    y = a2\n}\n",
+    );
+    let renamed: Vec<(&str, &str)> = edited.renamed.iter().map(|renamed| (renamed.from.as_str(), renamed.to.as_str())).collect();
+    assert_eq!(renamed, [("a", "a2")]);
+}
+
 // signature.set_type and signature.set_default
 
 #[test]

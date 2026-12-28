@@ -96,6 +96,23 @@ pub(crate) fn import_types(
     given: Option<&str>,
     edited: &mut Edited,
 ) -> Result<(), EditError> {
+    let paths = paths_of_types(edit, types);
+    import(edit, judge, &paths, given, &given.map(str::to_owned).into_iter().collect(), edited)
+}
+
+/// Adds the `use` line of each library that a type of the signature or of a carry names. [`follow`] renames the value named
+/// after one, once the command is done.
+pub(crate) fn use_libraries_of(edit: &mut Edit, judge: &dyn Judge, ty: &TypeExpr) {
+    for path in paths_of_types(edit, std::slice::from_ref(ty)) {
+        // The first name of a type is never a value.
+        if let Some(library) = judge.library_of_path(&edit.path, &path, false) {
+            crate::add::add_use(edit, &library);
+        }
+    }
+}
+
+/// The paths of two names or more that types write, inside their arguments too, as [`paths_of_operand`] gives those of a constant.
+fn paths_of_types(edit: &Edit, types: &[TypeExpr]) -> BTreeSet<String> {
     let mut paths = BTreeSet::new();
     let mut work: Vec<&TypeExpr> = types.iter().collect();
     // A type nests as deep as the grammar let it: walked with a list, not by recursion.
@@ -114,7 +131,7 @@ pub(crate) fn import_types(
             }
         }
     }
-    import(edit, judge, &paths, given, &given.map(str::to_owned).into_iter().collect(), edited)
+    paths
 }
 
 /// Imports the libraries of the enumerations that the patterns of an arm name (`structure.add_arm`,

@@ -266,10 +266,10 @@ fn refuse_element_terminal(terminal: &Terminal, default: bool, variadic: bool) -
 
 /// A type in text as a parameter writes it, read by the grammar, with the `use` its library needs; and whether it is
 /// an element parameter's (`element bool`, spec 10.1).
-fn type_of(edit: &mut Edit, text: &str) -> Result<(TypeExpr, bool), EditError> {
+fn type_of(edit: &mut Edit, judge: &dyn Judge, text: &str) -> Result<(TypeExpr, bool), EditError> {
     let (ty, element) = crate::parts::read_param_type(edit, text)
         .map_err(|_| EditError::invalid("type", format!("`{}` is not a type of the language (spec 3.2)", cut(text))))?;
-    crate::parts::use_library_of(edit, &ty);
+    crate::imports::use_libraries_of(edit, judge, &ty);
     Ok((ty, element))
 }
 
@@ -361,7 +361,7 @@ pub(crate) fn add(
     edited: &mut Edited,
 ) -> Result<(), EditError> {
     free_name(edit, judge, terminal, terminal.name(), None, true, "terminal")?;
-    let (ty, element) = type_of(edit, ty)?;
+    let (ty, element) = type_of(edit, judge, ty)?;
     if element {
         refuse_element_terminal(terminal, default.is_some(), false)?;
     }
@@ -726,7 +726,7 @@ pub(crate) fn rename_everywhere(
 /// body nor the callers change: `check` judges what reads the input and what the calls give it.
 pub(crate) fn set_type(edit: &mut Edit, judge: &dyn Judge, terminal: &Terminal, ty: &str) -> Result<(), EditError> {
     let at = find(edit, terminal)?;
-    let (ty, element) = type_of(edit, ty)?;
+    let (ty, element) = type_of(edit, judge, ty)?;
     if element {
         let param = edit.body_function()?.signature.params.get(at).filter(|_| matches!(terminal, Terminal::Input(_)));
         let (default, variadic) = param.map_or((false, false), |param| (param.default.is_some(), param.variadic));

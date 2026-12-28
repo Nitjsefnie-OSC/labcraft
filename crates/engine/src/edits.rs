@@ -1678,6 +1678,22 @@ pub(crate) fn create_type(session: &mut Session, author: &Author, command: &Comm
     crate::files::refuse_case_twin(session, &path, &shown, "path", None)?;
     let name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
     let text = labcraft_edit::new_type(&name, params.text("definition")?, params.str("doc"), &session.config.limits).map_err(command_error)?;
+    let root = session.root.clone();
+    session.checked(&root)?;
+    let text = {
+        let kept = session.kept_root().ok_or_else(|| CommandError::internal("the check of the root is not kept"))?;
+        // The judge reads the new file, which the disk does not have yet.
+        let memory = BTreeMap::from([(path.clone(), text.clone().into_bytes())]);
+        let judge = SessionJudge {
+            session,
+            kept: (&kept.checked).into(),
+            memory: &memory,
+            typed: Default::default(),
+            drawn: Default::default(),
+            with_use_known: Default::default(),
+        };
+        labcraft_edit::import_definition(&shown, &text, &judge, &session.config.limits).map_err(command_error)?
+    };
     if text.len() as u64 > session.config.limits.max_file_size {
         return Err(CommandError::of("file.too_large", "definition", "the new type would be over the limit of `--max-file-size`"));
     }
