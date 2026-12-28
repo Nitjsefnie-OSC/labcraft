@@ -156,9 +156,10 @@ pub(crate) fn find_nodes(edit: &Edit, function: &Function, name: &NodeName) -> V
 /// designates it.
 pub(crate) fn designates(edit: &Edit, function: &Function, name: &NodeName, loc: &Loc) -> bool {
     let found = find_nodes(edit, function, name);
-    let values = if found.len() > 1 { scope::value_names(function) } else { HashSet::new() };
+    let (values, outputs) =
+        if found.len() > 1 { (scope::value_names(function), scope::output_names(function)) } else { (HashSet::new(), HashSet::new()) };
     let by_name = !name.is_label && name.line.is_none();
-    let leaves = |other: &Loc, line: &Statement| (by_name && line.label.is_some()) || scope::is_no_node(function, other, line, &values);
+    let leaves = |other: &Loc, line: &Statement| (by_name && line.label.is_some()) || scope::is_no_node(other, line, &values, &outputs);
     found.contains(loc) && found.iter().all(|other| other == loc || scope::statement(function, other).is_some_and(|line| leaves(other, line)))
 }
 

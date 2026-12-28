@@ -537,7 +537,7 @@ impl<'e> OutputWires<'e> {
         function: &'e Function,
         entries: impl IntoIterator<Item = &'i LayoutItem>,
     ) -> OutputWires<'e> {
-        let outputs: HashSet<Name> = function.signature.outputs.iter().map(|output| output.name).collect();
+        let outputs = scope::output_names(function);
         let with_terminal = entries
             .into_iter()
             .filter_map(|item| match &item.kind {
@@ -738,7 +738,7 @@ impl<'e> OutputWires<'e> {
         let Some(line) = scope::statement(self.function, node) else { return NodeReads::default() };
         let reads_nothing = match &line.kind {
             StatementKind::Binding { value: Rhs::Operand(Operand::Path(_)), .. } => true,
-            StatementKind::Binding { value: Rhs::Operand(_), .. } => scope::gives_an_output(self.function, node, line),
+            StatementKind::Binding { value: Rhs::Operand(_), .. } => scope::gives_an_output(node, line, &self.outputs),
             _ => false,
         };
         if reads_nothing { NodeReads::default() } else { self.found().node_reads(self.edit, node, line) }

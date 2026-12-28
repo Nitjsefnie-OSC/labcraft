@@ -64,10 +64,10 @@ pub(crate) fn index(function: &Function) -> Index {
 /// leaves the name to the others, as [`crate::refs::designates`] says. A command that is given that name reads `index`,
 /// where it names several lines.
 pub(crate) fn entry_index(function: &Function, index: &Index) -> Index {
-    let values = scope::value_names(function);
+    let (values, outputs) = (scope::value_names(function), scope::output_names(function));
     let mut found = index.clone();
     for ((is_label, _), locs) in found.iter_mut().filter(|(_, locs)| locs.len() > 1) {
-        let keeps = |loc: &Loc, line: &Statement| (*is_label || line.label.is_none()) && !scope::is_no_node(function, loc, line, &values);
+        let keeps = |loc: &Loc, line: &Statement| (*is_label || line.label.is_none()) && !scope::is_no_node(loc, line, &values, &outputs);
         locs.retain(|loc| scope::statement(function, loc).is_some_and(|line| keeps(loc, line)));
     }
     found
@@ -75,8 +75,8 @@ pub(crate) fn entry_index(function: &Function, index: &Index) -> Index {
 
 /// The names that the lines of several nodes have, those with a label included, each a node ([`scope::is_no_node`]).
 pub(crate) fn names_of_several(function: &Function) -> HashSet<Name> {
-    let values = scope::value_names(function);
-    let is_node = |loc: &&Loc| scope::statement(function, loc).is_some_and(|line| !scope::is_no_node(function, loc, line, &values));
+    let (values, outputs) = (scope::value_names(function), scope::output_names(function));
+    let is_node = |loc: &&Loc| scope::statement(function, loc).is_some_and(|line| !scope::is_no_node(loc, line, &values, &outputs));
     let several = |((is_label, name), locs): ((bool, Name), Vec<Loc>)| (!is_label && locs.iter().filter(is_node).count() > 1).then_some(name);
     index(function).into_iter().filter_map(several).collect()
 }
