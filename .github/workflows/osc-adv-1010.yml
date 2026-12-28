@@ -1,0 +1,75 @@
+name: OSC adv 1010
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'SHA of the test alone'
+        required: true
+        type: string
+      head_ref:
+        description: 'SHA with the change'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [test-alone, change]
+    name: ${{ matrix.which }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      SHA: ${{ matrix.which == 'change' && inputs.head_ref || inputs.target_ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.which == 'change' && inputs.head_ref || inputs.target_ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "tested_target_ref=$SHA"
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - name: Build
+      run: cargo test --locked -p labcraft --bin labcraft --no-run && cargo build --locked -p labcraft --bin labcraft
+    - name: The window on a damaged file and on a later one
+      run: |
+        set +e
+        sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers libvulkan1 xvfb libxkbcommon-x11-0 imagemagick
+        Xvfb :99 -screen 0 1400x860x24 -nolisten tcp > /tmp/xvfb.txt 2>&1 &
+        for _ in $(seq 100); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
+        export DISPLAY=:99 LABCRAFT_NO_UPDATE_CHECK=1
+        mkdir -p "$RUNNER_TEMP/shots"
+        shot() {
+          name=$1 text=$2; shift 2
+          export LABCRAFT_CONFIG_DIR="$RUNNER_TEMP/config-$name"
+          mkdir -p "$LABCRAFT_CONFIG_DIR"; printf '%b' "$text" > "$LABCRAFT_CONFIG_DIR/config.toml"
+          timeout -k 5 40 target/debug/labcraft "$@" & pid=$!
+          for at in 1 2 3 4 5; do sleep 3; import -window root "$RUNNER_TEMP/shots/$name-$at.png"; done
+          kill "$pid"; wait "$pid"
+          ls "$LABCRAFT_CONFIG_DIR"
+        }
+        shot damaged-start '[window'
+        shot damaged-project '[window' examples/first_bench.lcf
+        shot damaged-no-project '[window' "$RUNNER_TEMP"
+        shot values-start 'recent = 3\n'
+        shot later-start 'schema_version = 99\n'
+        shot later-project 'schema_version = 99\n' examples/first_bench.lcf
+        true
+    - uses: actions/upload-artifact@v4
+      if: always()
+      with:
+        name: shots-${{ matrix.which }}
+        path: ${{ runner.temp }}/shots
+    - name: Tests of the program
+      run: timeout -k 10 600 cargo test --locked -p labcraft --bin labcraft
