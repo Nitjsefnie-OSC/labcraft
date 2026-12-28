@@ -1166,19 +1166,22 @@ fn structure_wire(edit: &Edit, judge: &dyn Judge, function: &Function, from: &st
             })
         })
     };
-    let alone_collect = *part == Part::Alone
-        && !node_name.is_label
-        && node_name.line.is_none()
-        && collect_end(edit, function, &node_name.text).ok().flatten().is_some();
+    let collected = (*part == Part::Alone && !node_name.is_label && node_name.line.is_none())
+        .then(|| collect_end(edit, function, &node_name.text).ok().flatten())
+        .flatten();
     let until = *part == Part::Alone || *part == Part::Name("until".to_owned());
-    let structural = arm.is_some() || matches!(part, Part::Next(_)) || alone_collect || (until && is_loop());
+    let structural = arm.is_some() || matches!(part, Part::Next(_)) || collected.is_some() || (until && is_loop());
     if !structural {
         return Ok(None);
     }
-    let end = resolve_end(edit, judge, function, &name, None, arm).map_err(|error| match error.parameter {
-        Some("to") => error.of("wire"),
-        _ => error,
-    })?;
+    let end = match collected.filter(|_| arm.is_none()) {
+        // The wire is there already: another node of the name does not hide it.
+        Some(end) => end,
+        None => resolve_end(edit, judge, function, &name, None, arm).map_err(|error| match error.parameter {
+            Some("to") => error.of("wire"),
+            _ => error,
+        })?,
+    };
     let no_wire = || EditError::new("edit.unknown", format!("no wire `{from} -> {to}` in this function")).of("wire");
     let Some(value) = edit.names.find(from) else { return Err(no_wire()) };
     match end {
@@ -1659,9 +1662,32 @@ pub(crate) fn resolve_end(
         && *part == Part::Alone
         && let Some(end) = collect_end(edit, function, &node_name.text)?
     {
+        return alone(edit, judge, function, node_name, end);
+    }
+    node_end(edit, judge, function, node_name, part, node(edit, function, node_name, "to")?)
+}
+
+/// `end`, the `collect` or the `last` that a bare name names by the output of its loop, unless the name is also that of a node which
+/// takes a wire by its name alone (9.2, "Names that fail").
+fn alone(edit: &Edit, judge: &dyn Judge, function: &Function, name: &NodeName, end: End) -> Result<End, EditError> {
+    let own = match &end {
+        End::Slot(line, _) => Some(loop_of(line)?),
+        _ => None,
+    };
+    let others: Vec<String> = crate::refs::find_nodes(edit, function, name)
+        .into_iter()
+        .filter(|loc| Some(loc) != own.as_ref() && node_end(edit, judge, function, name, &Part::Alone, loc.clone()).is_ok())
+        .map(|loc| edit.lines.get(&loc).map_or_else(|| name.shown(), |line| format!("@{line}")))
+        .collect();
+    if others.is_empty() {
         return Ok(end);
     }
-    let loc = node(edit, function, node_name, "to")?;
+    let message = format!("`{}` names an output of a loop and another node: name that node by its line or by a label", name.shown());
+    Err(EditError::new("edit.ambiguous", message).of("to").expecting(others))
+}
+
+/// The input `part` of the node at `loc`, which `node_name` names.
+fn node_end(edit: &Edit, judge: &dyn Judge, function: &Function, node_name: &NodeName, part: &Part, loc: Loc) -> Result<End, EditError> {
     let statement = scope::statement(function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
     let unknown = |what: &str, known: Vec<String>| {
         EditError::new("edit.unknown", format!("`{}` has no input {what}", node_name.shown())).of("to").expecting(known)

@@ -1,8 +1,8 @@
 //! The forms of #300: a wire out of a loop beside the reader, an output bound by the node of its name, the reads of an
 //! input of the name of an output (R-2).
 
-use super::{FILE, connect, gives, refused, text};
-use crate::{Files, Op, Passage, Renamed, Through, apply};
+use super::{FILE, Table, connect, disconnect, gives, refused, text};
+use crate::{Files, Judge, Op, Passage, Renamed, Through, apply};
 use labcraft_types::Limits;
 
 fn replace(from: &str, to: &str) -> Op {
@@ -300,4 +300,50 @@ fn the_values_beside_a_unit_and_a_category_take_a_wire() {
     gives(&before, connect("code", "e.code"), &unit_and_category("io.timeout, code", "?, [V]"));
     gives(&before, connect("why", "e.message"), &unit_and_category("io.timeout, message: why", "?, [V]"));
     gives(&before, connect("raw", "v.x"), &unit_and_category("io.timeout", "raw, [V]"));
+}
+
+/// `b = match …` in the body of the function, at line 4, and a loop in an arm of `s` whose `collect` gives a `b` too.
+fn a_match_and_a_loop(selector: &str, collected: &str) -> String {
+    format!(
+        "fn f(off: bool, on: bool, x: f64) -> (y: f64, z: [bool]) {{\n    b = match {selector} {{\n        true => yield x\n        false => yield 0.0\n    }}\n    s = match on {{\n        true => {{\n            b = for i in 0..3 {{\n                collect {collected}\n            }}\n            yield b\n        }}\n        false => yield [on]\n    }}\n    y = b\n    z = s\n}}\n"
+    )
+}
+
+/// A name of a node and of the output of a loop in another body is `edit.ambiguous` (commands.md 9.2, "Names that fail"), for a wire
+/// and for a constant; the line of the node settles it.
+#[test]
+fn the_output_of_a_loop_and_a_node_of_its_name_are_ambiguous() {
+    let before = a_match_and_a_loop("on", "on");
+    let constant = |to: &str| Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        value: "true".to_owned(),
+        replace: true,
+        accept_mismatch: false,
+        arm: None,
+    };
+    assert_eq!(Table.errors(FILE, &text(&before)), []);
+    for op in [replace("off", "b"), constant("b")] {
+        let error = refused(&before, op, "edit.ambiguous");
+        assert_eq!((error.parameter, error.expected), (Some("to"), vec!["@4".to_owned()]));
+    }
+    gives(&before, replace("off", "@4"), &a_match_and_a_loop("off", "on"));
+    gives(&before, constant("@4"), &a_match_and_a_loop("true", "on"));
+}
+
+/// A wire that is there names the `collect` still, by the value that it carries.
+#[test]
+fn a_wire_into_a_collect_is_removed_beside_a_node_of_the_name() {
+    gives(&a_match_and_a_loop("on", "off"), disconnect("off -> b"), &a_match_and_a_loop("on", "?"));
+}
+
+/// A node with several inputs takes no wire by its name alone, so it leaves that name to the `collect`.
+#[test]
+fn a_node_that_its_name_alone_does_not_wire_leaves_it_to_the_collect() {
+    let program = |collected: &str| {
+        format!(
+            "use core\n\nfn f(c: bool, x: f64, xs: [f64]) -> (y: [f64], z: f64) {{\n    b = for i in xs {{\n        collect {collected}\n    }}\n    y = b\n    z = match c {{\n        true => {{\n            b = core.add(x, x)\n            yield b\n        }}\n        false => yield x\n    }}\n}}\n"
+        )
+    };
+    gives(&program("i"), replace("x", "b"), &program("x"));
 }
