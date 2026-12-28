@@ -2559,7 +2559,6 @@ impl Ide {
         self.led = None;
         self.outcomes.remove(&function);
         self.messages.take_back_run();
-        self.operator.take_back_refusal();
         self.run_from.clone_from(&self.messages.here);
         if !given.by_operator() {
             self.prefs_changed |= self.areas.bring_forward(Arc::make_mut(&mut self.workspace), &Pane::Run);
