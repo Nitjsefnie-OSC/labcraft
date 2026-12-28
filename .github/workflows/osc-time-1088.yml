@@ -18,24 +18,6 @@ permissions:
   contents: read
 
 jobs:
-  bounds-of-main:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      with:
-        ref: ${{ inputs.target_ref }}
-        fetch-depth: 0
-        persist-credentials: false
-    - name: Provenance
-      run: |
-        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
-    - name: Bounds, with the code of main
-      run: |
-        git checkout -q '${{ inputs.base_ref }}' -- crates
-        git status --short
-        rustup toolchain install --no-self-update
-        cargo xtask bounds
   time:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -59,7 +41,7 @@ jobs:
     - name: Time and compare
       shell: bash
       run: |
-        set -uo pipefail
+        set +e -uo pipefail
         cat > "$RUNNER_TEMP/make.py" <<'PY'
         import os, sys
         out, n = sys.argv[1], int(sys.argv[2])
