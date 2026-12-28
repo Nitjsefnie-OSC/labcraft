@@ -736,3 +736,18 @@ fn each_view_has_its_help() {
     steps(&mut harness, 6);
     assert!(help_starts(&harness, "What a type of the project is made of"), "{:?}", texts(&harness));
 }
+
+/// A click on a problem opens its function, also one in a folder, and not another function of its name.
+#[test]
+fn a_click_on_a_problem_opens_its_function_in_a_folder() {
+    let of = |value: &str| format!("labcraft 1\n\nuse core\n\nfn limits(x: f64) -> (y: f64) {{\n    y = core.add({value}, 1.0)\n}}\n");
+    let shown = |files: &[(&str, &str)]| {
+        let mut harness = on_files(files, Prefs::default());
+        let at = problem(&harness, "unknown value `low`");
+        click_at(&mut harness, at, Modifiers::NONE);
+        steps(&mut harness, 5);
+        harness.state().host.snapshot().view.main.function.clone()
+    };
+    let (alone, with_another) = (shown(&[("/p/psu/limits.lcf", &of("low"))]), shown(&[("/p/limits.lcf", &of("x")), ("/p/psu/limits.lcf", &of("low"))]));
+    assert_eq!((alone.as_deref(), with_another.as_deref()), (Some("psu.limits"), Some("psu.limits")));
+}
