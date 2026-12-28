@@ -941,7 +941,9 @@ file and calls a command uses one vocabulary.
     list of wires (`view.select`, `layout.arrange`), an item is the name, or `{ "wire": "got -> kept", "arm": "voltage(v)" }`
     when the name alone does not tell it apart: two arms yield the same value to the same output, or the selector reads it
     too (the name alone, like `x -> m.0`, is then the selector). A `collect` or a `last` whose
-    output is also an output of the function is named by it no more: that name names the output;
+    output is also an output of the function is named by it no more: that name names the output. Where another node bears
+    the name and takes a wire by it alone (the selector of a `match`), the name is `edit.ambiguous` for a command that
+    writes an input, and `expected` gives the line of that node (`@4`); a wire that is there is named by it still;
   - the `until` of a loop `n`, by `n.until`, which stays one name when `n` is also an output of the function (`until`
     is a keyword, so no carry bears that name), or by `n` alone when no `collect` or `last` of `n` gives an output named
     `n`: one that does is what `n` alone names. The `until` of a `for`
