@@ -107,17 +107,19 @@ impl Prefs {
     }
 }
 
-/// What the window lost with the `config.toml` of [`Prefs`] when it opened, said once (ide.md 2).
+/// What the window lost with the `config.toml` of [`Prefs`] when it opened, said once (ide.md 2). The folder comes last: the
+/// status bar cuts the end of a long line.
 fn lost_at_opening(report: &LoadReport) -> Option<String> {
-    if let Some(moved) = &report.broken_moved_to {
+    if let Some((name, folder)) = report.broken_moved_to.as_deref().and_then(|moved| moved.file_name().zip(moved.parent())) {
         return Some(format!(
-            "The layout of the window and the recent projects start again: their file did not read as TOML, and is now `{}`",
-            moved.display()
+            "`{}` holds your old layout and recent projects: the file did not read as TOML, and was moved aside in `{}`",
+            name.display(),
+            folder.display()
         ));
     }
     let keys: Vec<String> = report.section_errors.iter().map(|error| format!("`{}`", error.section)).collect();
     let folder = report.dir.as_deref().filter(|_| !keys.is_empty())?;
-    Some(format!("Not read in `{}`, so back to the default: {}", folder.join(craft_settings::store::CONFIG_FILE).display(), keys.join(", ")))
+    Some(format!("Not read, so back to the default: {}, in `{}`", keys.join(", "), folder.join(craft_settings::store::CONFIG_FILE).display()))
 }
 
 /// Why this window will not write its `config.toml`, as long as it is open (ide.md 2).
@@ -133,15 +135,15 @@ mod tests {
     use std::process::ExitCode;
 
     /// What the window says when it opens on `config`, the text of its `config.toml`: what it lost, and why it will not write
-    /// the file. What differs at each run has a fixed name: `DIR` for the folder, `FILE` for its `config.toml`, `MOVED` for a
-    /// file moved aside.
+    /// the file. What differs at each run has a fixed name: `DIR` for the folder, `FILE` for its `config.toml`, `MOVED` for the
+    /// name of a file moved aside.
     fn said_on(name: &str, config: &str) -> (Option<String>, Option<String>) {
         let folder = std::env::temp_dir().join(format!("labcraft-config-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("config.toml"), config).unwrap();
         let (_, report) = SettingsStore::<Prefs>::open(Location::Dir(folder.clone()));
-        let moved = report.broken_moved_to.as_ref().map(|moved| moved.display().to_string());
-        let there = moved.as_ref().is_none_or(|moved| std::fs::read_to_string(moved).unwrap() == config);
+        let moved = report.broken_moved_to.as_ref().map(|moved| moved.file_name().unwrap().display().to_string());
+        let there = moved.as_ref().is_none_or(|moved| std::fs::read_to_string(folder.join(moved)).unwrap() == config);
         std::fs::remove_dir_all(&folder).unwrap();
         assert!(there, "the file named holds the text");
         let plain = |text: String| {
@@ -154,14 +156,14 @@ mod tests {
     /// #1010: a `config.toml` that does not read is moved aside, and the window says where.
     #[test]
     fn a_damaged_file_of_the_window_is_said_with_its_new_name() {
-        let said = "The layout of the window and the recent projects start again: their file did not read as TOML, and is now `MOVED`";
+        let said = "`MOVED` holds your old layout and recent projects: the file did not read as TOML, and was moved aside in `DIR`";
         assert_eq!(said_on("damaged", "[window"), (Some(said.to_owned()), None));
     }
 
     /// #1010: the values that do not read are named, and only they.
     #[test]
     fn the_values_of_the_window_back_to_their_defaults_are_named() {
-        let said = "Not read in `FILE`, so back to the default: `recent`, `viewer_taken`";
+        let said = "Not read, so back to the default: `recent`, `viewer_taken`, in `FILE`";
         assert_eq!(said_on("values", "schema_version = 1\nrecent = 3\nviewer_taken = \"no\"\n"), (Some(said.to_owned()), None));
         assert_eq!(said_on("sound", "schema_version = 1\nrecent = [\"/p\"]\nviewer_taken = true\n"), (None, None));
     }
