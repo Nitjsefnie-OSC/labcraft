@@ -1,0 +1,79 @@
+name: OSC stop a target by a signal
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        required: true
+        type: string
+      minutes:
+        default: '25'
+        type: string
+permissions:
+  contents: read
+jobs:
+  stop:
+    name: ${{ matrix.target }} SIG${{ matrix.signal }}
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [channels, edit]
+        signal: [INT, USR1]
+    runs-on: ubuntu-latest
+    timeout-minutes: 70
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.target_ref }}
+          persist-credentials: false
+      - run: git rev-parse HEAD
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq gdb
+      - working-directory: fuzz
+        run: rustup toolchain install --no-self-update && cargo install cargo-fuzz --version 0.13.2 --locked
+      - working-directory: fuzz
+        run: cargo fuzz build ${{ matrix.target }}
+      - name: Stop it again and again
+        working-directory: fuzz
+        env:
+          TARGET: ${{ matrix.target }}
+          SIGNAL: ${{ matrix.signal }}
+          MINUTES: ${{ inputs.minutes }}
+          ASAN_OPTIONS: detect_odr_violation=0
+        run: |
+          set +e
+          bin=$(find target -path "*release/$TARGET" -type f | head -1)
+          mkdir -p out seeds
+          head -c 200 ../examples/$(ls ../examples | head -1) > seeds/one 2>/dev/null || printf 'abcdefgh12345678' > seeds/one
+          worker() {
+              local w=$1 n=0 hung=0 stop=$((SECONDS + MINUTES * 60))
+              while [ $SECONDS -lt $stop ]; do
+                  n=$((n + 1))
+                  mkdir -p "corpus$w"
+                  "./$bin" "corpus$w" seeds -max_len=65536 -timeout=60 -print_final_stats=1 > "out/$w.log" 2>&1 &
+                  pid=$!
+                  for _ in $(seq 300); do grep -q INITED "out/$w.log" && break; sleep 0.1; done
+                  sleep "0.$((RANDOM % 900 + 100))"
+                  kill -"$SIGNAL" $pid
+                  for _ in $(seq 650); do kill -0 $pid 2> /dev/null || break; sleep 0.1; done
+                  if kill -0 $pid 2> /dev/null; then
+                      hung=$((hung + 1))
+                      cp "out/$w.log" "out/hung-$w-$n.log"
+                      [ $hung -le 4 ] && sudo timeout 120 gdb -p $pid -batch -ex 'set pagination off' -ex 'thread apply all bt 45' > "out/hung-$w-$n.gdb" 2>&1
+                      kill -9 $pid
+                  fi
+                  wait $pid; echo $? >> "out/$w.status"
+              done
+              echo "worker $w: $n stops, $hung hung" | tee -a out/count
+          }
+          for w in 1 2 3 4; do worker $w & done
+          wait
+          echo "== exit statuses"; cat out/*.status | sort | uniq -c
+          echo "RESULT $TARGET SIG$SIGNAL"; cat out/count
+          for f in $(ls out/hung-*.gdb 2>/dev/null | head -2); do echo "::group::$f"; tail -5 "${f%.gdb}.log"; tail -n 130 "$f"; echo "::endgroup::"; done
+          exit 0
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: stop-${{ matrix.target }}-${{ matrix.signal }}
+          path: fuzz/out
