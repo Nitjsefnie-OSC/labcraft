@@ -1,0 +1,116 @@
+# OSC: the time of fragment.paste on texts with many refused loop names (issue 907) and on texts that read many names
+# they do not bind, by up to three commits on one runner, with a profile of the last.
+name: OSC time of a paste with many names
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA to time and profile'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA to compare with, or empty'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Build
+      shell: bash
+      env:
+        CARGO_PROFILE_RELEASE_DEBUG: '1'
+        CARGO_PROFILE_RELEASE_STRIP: 'none'
+        RUSTFLAGS: '-C force-frame-pointers=yes'
+        BASE: ${{ inputs.base_ref }}
+      run: |
+        set -euo pipefail
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/after"
+        if [ -n "$BASE" ]; then
+          git checkout -q "$BASE"
+          cargo build --release --locked -p labcraft-cli
+          cp target/release/labcraft-cli "$RUNNER_TEMP/before"
+        fi
+    - name: Time
+      shell: bash
+      run: |
+        cat > "$RUNNER_TEMP/time.py" <<'PY'
+        import hashlib, json, os, shutil, subprocess, sys, time
+        tmp = os.environ["RUNNER_TEMP"]
+        sides = [side for side in ("before", "after") if os.path.exists(f"{tmp}/{side}")]
+        def case(kind, n):
+            panel = ""
+            if kind == "loops":
+                panel = "\npanel {\n" + "".join(f"    control a{i}: button\n" for i in range(n)) + "}\n"
+                body = "".join(f"    #l{i}: _ = for a{i} in v {{\n        w = core.neg(a{i})\n    }}\n" for i in range(n))
+            elif kind == "free":
+                body = "".join(f"    x{i} = core.neg(u{i})\n" for i in range(n))
+            elif kind == "waits":
+                body = "".join(f"    x{i} = core.neg(1.0, after: #m{i})\n" for i in range(n))
+            into = f"labcraft 1\n\nuse core\n\nfn f(x: f64) -> (y: f64) {{\n    y = core.neg(x)\n}}\n{panel}"
+            return into, f"labcraft 1\n\nuse core\n\nfn clipboard() -> () {{\n{body}}}\n"
+        def run(side, kind, n, profile=False):
+            folder = f"{tmp}/run"
+            shutil.rmtree(folder, ignore_errors=True)
+            os.mkdir(folder)
+            into, text = case(kind, n)
+            open(f"{folder}/f.lcf", "w").write(into)
+            command = [f"{tmp}/{side}", "mcp", "--project", folder]
+            if profile:
+                command = ["perf", "record", "-q", "-F", "499", "--call-graph", "fp", "-o", f"{tmp}/perf-{kind}.data", "--"] + command
+            server = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+            count = 0
+            def ask(method, params):
+                nonlocal count
+                count += 1
+                server.stdin.write(json.dumps({"jsonrpc": "2.0", "id": count, "method": method, "params": params}) + "\n")
+                server.stdin.flush()
+                while True:
+                    line = server.stdout.readline()
+                    if not line:
+                        return {"end": True}
+                    answer = json.loads(line)
+                    if answer.get("id") == count:
+                        return answer
+            ask("initialize", {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+            tool = next(t["name"] for t in ask("tools/list", {})["result"]["tools"] if "paste" in t["name"])
+            start = time.time()
+            answer = ask("tools/call", {"name": tool, "arguments": {"file": "f.lcf", "text": text, "at": [0, 0]}})
+            took = time.time() - start
+            server.stdin.close(); server.wait()
+            after = open(f"{folder}/f.lcf").read()
+            said = json.dumps(answer.get("result", answer), sort_keys=True)
+            wrong = said[:300] if after == into else ""
+            print(f"TIME {kind} {side} {n}: {took:.2f} s, text {len(text) // 1024} KiB, file {hashlib.sha256(after.encode()).hexdigest()[:12]}, answer {hashlib.sha256(said.encode()).hexdigest()[:12]} {wrong}", flush=True)
+        for kind in ("loops", "free", "waits"):
+            for n in (500, 1000, 2000, 4000, 8000):
+                for turn in range(2 if n < 4000 else 1):
+                    for side in sides:
+                        run(side, kind, n)
+        if len(sys.argv) > 1:
+            for kind in ("loops", "free"):
+                run("after", kind, 4000, True)
+        PY
+        (sudo apt-get update -q && sudo apt-get install -y -q "linux-tools-$(uname -r)" linux-tools-common) > /dev/null 2>&1 || true
+        sudo sysctl -q kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0; if perf --version; then python3 "$RUNNER_TEMP/time.py" profile; else python3 "$RUNNER_TEMP/time.py"; fi
+        for kind in loops free; do
+          [ -f "$RUNNER_TEMP/perf-$kind.data" ] || continue
+          echo "== PROFILE $kind"
+          perf report -i "$RUNNER_TEMP/perf-$kind.data" --no-children --percent-limit 2 -g none --stdio 2>/dev/null | grep -v '^#' | head -25
+          echo "== WITH CALLEES $kind"
+          perf report -i "$RUNNER_TEMP/perf-$kind.data" --children --percent-limit 4 -g none --stdio 2>/dev/null | grep -v '^#' | grep -i "labcraft" | cut -c1-200 | head -50
+        done
