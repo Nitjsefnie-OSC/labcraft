@@ -1,0 +1,116 @@
+# OSC: the preview of a drag just under its budget, commit by commit, on one runner for each leg.
+name: OSC time of 964
+
+on:
+  workflow_dispatch:
+    inputs:
+      legs:
+        description: 'JSON array of legs, each a list of commit SHAs separated by spaces, the first the one to compare with'
+        required: true
+        type: string
+      rounds:
+        description: 'How often each commit is timed'
+        required: false
+        default: '15'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    strategy:
+      fail-fast: false
+      matrix:
+        commits: ${{ fromJSON(inputs.legs) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
+      CASES: preview-of-a-node-under-the-budget preview-of-20-nodes-under-the-budget preview-of-a-node-of-wide-wires preview-of-10-nodes-of-wide-wires
+    steps:
+    - name: Build each commit
+      shell: bash
+      env:
+        COMMITS: ${{ matrix.commits }}
+      run: |
+        set -euo pipefail
+        grep -m1 'model name' /proc/cpuinfo
+        (sudo apt-get update -qq && sudo apt-get install -y -qq valgrind) > "$RUNNER_TEMP/apt" 2>&1 || { tail -5 "$RUNNER_TEMP/apt"; exit 1; }
+        git clone -q --filter=blob:none https://github.com/Nitjsefnie-OSC/labcraft "$RUNNER_TEMP/src"
+        cd "$RUNNER_TEMP/src"
+        git remote add upstream https://github.com/corail-labs/labcraft
+        mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/out"
+        for sha in $COMMITS; do
+          git fetch -q upstream "$sha" 2> /dev/null || git fetch -q origin "$sha"
+          git checkout -q --force "$sha"
+          printf 'BUILD %s at %s\n' "$(git log -1 --format='%h %cs %s')" "$(date +%T)"
+          rustup toolchain install --no-self-update > /dev/null 2>&1
+          if ! cargo test --locked --release -p labcraft-harness --test bounds --no-run --message-format=json > "$RUNNER_TEMP/build.json" 2> "$RUNNER_TEMP/build.log"; then
+            echo "BUILD FAILED $sha"; tail -30 "$RUNNER_TEMP/build.log"; continue
+          fi
+          program=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "bounds" and .executable != null) | .executable' "$RUNNER_TEMP/build.json" | tail -1)
+          cp "$program" "$RUNNER_TEMP/bin/$sha"
+        done
+    - name: Time them in turn
+      shell: bash
+      env:
+        COMMITS: ${{ matrix.commits }}
+        ROUNDS: ${{ inputs.rounds }}
+      run: |
+        set -uo pipefail
+        cd "$RUNNER_TEMP/src"
+        python3 - <<'PY'
+        import os, re, statistics, subprocess
+        temp = os.environ["RUNNER_TEMP"]
+        commits = [c for c in os.environ["COMMITS"].split() if os.path.exists(f"{temp}/bin/{c}")]
+        cases = os.environ["CASES"].split()
+        args = ["one_case", "--exact", "--ignored", "--nocapture", "--test-threads=1"]
+        name = re.search(rb'const CASE: &str = "([A-Z_]+)"', open("tests/harness/tests/bounds.rs", "rb").read())[1].decode()
+        def once(commit, case, before=()):
+            done = subprocess.run([*before, f"{temp}/bin/{commit}", *args], env={**os.environ, name: f"{case}:preview"}, capture_output=True, text=True)
+            found = re.search(r"bounds: ([0-9.e-]+)", done.stdout)
+            return float(found[1]) * 1000 if done.returncode == 0 and found else None
+        times = {}
+        for turn in range(int(os.environ["ROUNDS"])):
+            order = commits if turn % 2 == 0 else commits[::-1]
+            for commit in order:
+                for case in cases:
+                    took = once(commit, case)
+                    if took is not None:
+                        times.setdefault((commit, case), []).append(took)
+        counts = {}
+        for commit in commits:
+            for case in cases:
+                if (commit, case) not in times:
+                    continue
+                out = f"{temp}/out/{commit[:8]}-{case}"
+                once(commit, case, ["valgrind", "--tool=callgrind", f"--callgrind-out-file={out}"])
+                for kind, more in (("inclusive", ["--inclusive=yes"]), ("own", ["--auto=no"])):
+                    text = subprocess.run(["callgrind_annotate", "--threshold=99", *more, out], capture_output=True, text=True).stdout
+                    open(f"{out}.{kind}.txt", "w").write(text)
+                    if kind == "inclusive":
+                        for line in text.splitlines():
+                            hit = re.match(r"\s*([\d,]+) .*routes_where_they_stand", line)
+                            if hit:
+                                counts[commit, case] = int(hit[1].replace(",", ""))
+                                break
+        for case in cases:
+            print(f"CASE {case}")
+            base = None
+            for commit in commits:
+                got = times.get((commit, case))
+                if not got:
+                    print(f"  {commit[:8]} no time")
+                    continue
+                middle, least, count = statistics.median(got), min(got), counts.get((commit, case))
+                base = base or (middle, count)
+                title = subprocess.run(["git", "log", "-1", "--format=%s", commit], capture_output=True, text=True).stdout.strip()
+                share = f"{count / base[1]:.3f}" if count and base[1] else "-"
+                print(f"  {commit[:8]} median {middle:.3f} ms (x{middle / base[0]:.2f}) least {least:.3f} ms, instructions {count} (x{share})  {title}")
+        PY
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+      if: always()
+      with:
+        name: callgrind-${{ strategy.job-index }}
+        path: ${{ runner.temp }}/out
