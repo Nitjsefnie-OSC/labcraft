@@ -1,7 +1,7 @@
 //! The forms of #300: a wire out of a loop beside the reader, an output bound by the node of its name, the reads of an
 //! input of the name of an output (R-2).
 
-use super::{FILE, Table, connect, disconnect, gives, refused, text};
+use super::{FILE, Table, connect, disconnect, gives, into, refused, text};
 use crate::{Files, Judge, Op, Passage, Renamed, Through, apply};
 use labcraft_types::Limits;
 
@@ -310,7 +310,7 @@ fn a_match_and_a_loop(selector: &str, collected: &str) -> String {
 }
 
 /// A name of a node and of the output of a loop in another body is `edit.ambiguous` (commands.md 9.2, "Names that fail"), for a wire
-/// and for a constant; the line of the node settles it.
+/// and for a constant; the line of the node or of the `collect` settles it.
 #[test]
 fn the_output_of_a_loop_and_a_node_of_its_name_are_ambiguous() {
     let before = a_match_and_a_loop("on", "on");
@@ -325,8 +325,10 @@ fn the_output_of_a_loop_and_a_node_of_its_name_are_ambiguous() {
     assert_eq!(Table.errors(FILE, &text(&before)), []);
     for op in [replace("off", "b"), constant("b")] {
         let error = refused(&before, op, "edit.ambiguous");
-        assert_eq!((error.parameter, error.expected), (Some("to"), vec!["@4".to_owned()]));
+        assert_eq!((error.parameter, error.expected), (Some("to"), vec!["@4".to_owned(), "@11".to_owned()]));
     }
+    gives(&before, replace("off", "@11"), &a_match_and_a_loop("on", "off"));
+    gives(&before, constant("@11"), &a_match_and_a_loop("on", "true"));
     gives(&before, replace("off", "@4"), &a_match_and_a_loop("off", "on"));
     gives(&before, constant("@4"), &a_match_and_a_loop("true", "on"));
 }
@@ -346,4 +348,44 @@ fn a_node_that_its_name_alone_does_not_wire_leaves_it_to_the_collect() {
         )
     };
     gives(&program("i"), replace("x", "b"), &program("x"));
+}
+
+/// `v` is a loop in an arm, whose `last` stands on line 9, and a node of one input in the other, on line 15.
+fn a_last_and_a_node(last: &str, read: &str) -> String {
+    format!(
+        "use core\n\nfn f(c: bool, x: f64, k: f64, xs: [f64]) -> (y: f64) {{\n    r = match c {{\n        true => {{\n            v = loop {{\n                last {last}\n                until c\n            }}\n            yield v\n        }}\n        false => {{\n            v = core.abs({read})\n            yield v\n        }}\n    }}\n    y = r\n}}\n"
+    )
+}
+
+/// A `last` is named by its own line, as a node is (commands.md 9.2): alone, the name of both is `edit.ambiguous`.
+#[test]
+fn a_last_is_named_by_its_line() {
+    let before = a_last_and_a_node("x", "x");
+    assert_eq!(Table.errors(FILE, &text(&before)), []);
+    let error = refused(&before, replace("k", "v"), "edit.ambiguous");
+    assert_eq!((error.parameter, error.expected), (Some("to"), vec!["@9".to_owned(), "@15".to_owned()]));
+    gives(&before, replace("k", "@9"), &a_last_and_a_node("k", "x"));
+    gives(&before, replace("k", "@15"), &a_last_and_a_node("x", "k"));
+    // The line of an `until` names nothing.
+    refused(&before, replace("c", "@10"), "edit.unknown");
+}
+
+/// A node goes into the wire of a `last` whose name another node has: the line of the `last` moves with the new node.
+#[test]
+fn a_node_goes_into_the_wire_of_a_last_beside_a_node_of_its_name() {
+    let after = a_last_and_a_node("abs", "x").replace("            v = loop {\n", "            v = loop {\n                abs = core.abs(x)\n");
+    gives(&a_last_and_a_node("x", "x"), into("core.abs", "x -> v"), &after);
+}
+
+/// Two loops that give one name: `expected` has the line of each `collect`.
+#[test]
+fn the_collects_of_two_loops_are_named_by_their_lines() {
+    let program = |first: &str, second: &str| {
+        format!(
+            "fn f(c: bool, x: f64, xs: [f64]) -> (y: [f64]) {{\n    r = match c {{\n        true => {{\n            v = for i in xs {{\n                collect {first}\n            }}\n            yield v\n        }}\n        false => {{\n            v = for i in xs {{\n                collect {second}\n            }}\n            yield v\n        }}\n    }}\n    y = r\n}}\n"
+        )
+    };
+    let error = refused(&program("i", "i"), replace("x", "v"), "edit.ambiguous");
+    assert_eq!((error.parameter, error.expected), (Some("to"), vec!["@7".to_owned(), "@13".to_owned()]));
+    gives(&program("i", "i"), replace("x", "@13"), &program("i", "x"));
 }
