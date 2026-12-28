@@ -1,0 +1,116 @@
+# OSC: a run in real time keeps the computer awake (issue 1033): the tests of the engine by the commit that adds only the
+# tests, and what the system holds during and after a run by the head, on the three systems.
+name: OSC awake of 1033
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the head'
+        required: true
+        type: string
+      tests_ref:
+        description: '40-character commit SHA of the commit that adds only the tests'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: ['${{ inputs.tests_ref }}', '${{ inputs.target_ref }}']
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.ref }}
+        persist-credentials: false
+    - name: Tests
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+        rustup toolchain install --no-self-update
+        set +e
+        cargo test --locked -p labcraft-engine --lib -- runs::tests
+        echo "TESTS $(git rev-parse --short HEAD): exit $?"
+  held:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        persist-credentials: false
+    - name: Build
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+        rustup toolchain install --no-self-update
+        cargo build --locked -p labcraft-cli
+    - name: What the system holds
+      shell: bash
+      run: |
+        set +e -uo pipefail
+        P=$RUNNER_TEMP/p; mkdir -p "$P"
+        printf 'labcraft 1\n\nuse time\n\n/// Waits 12 s.\nfn rest() -> (err: error) {\n    err = time.wait(12 s)\n}\n' > "$P/rest.lcf"
+        list() {
+          echo "HELD $1"
+          case "$RUNNER_OS" in
+            Linux) systemd-inhibit --list --no-pager 2>&1 ;;
+            macOS) pmset -g assertions 2>&1 ;;
+            Windows) powercfg //requests 2>&1 ;;
+          esac | sed 's/^/HELD   /'
+        }
+        X=target/debug/labcraft-cli
+        list "before"
+        "$X" run "$P" rest --real-time > "$P/ok.txt" 2>&1 & pid=$!
+        sleep 5; list "during"
+        wait $pid; echo "RUN exit $?"; cat "$P/ok.txt"
+        list "after its end"
+        "$X" run "$P" rest > "$P/sim.txt" 2>&1; echo "RUN deterministic exit $?"
+        if [ "$RUNNER_OS" != Windows ]; then
+          "$X" run "$P" rest --real-time > "$P/abort.txt" 2>&1 & pid=$!
+          sleep 5; list "during the run to abort"
+          kill -INT $pid; wait $pid; echo "RUN aborted exit $?"; cat "$P/abort.txt"
+          list "after the abort"
+        fi
+        # An agent's session goes on after its run: `mcp` holds nothing once the run is over.
+        cat > "$P/agent.py" <<'PY'
+        import json, subprocess, sys, time
+        exe, folder, show = sys.argv[1:4]
+        p = subprocess.Popen([exe, "mcp", folder], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+        def ask(n, method, params):
+            p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": n, "method": method, "params": params}) + "\n"); p.stdin.flush()
+            while True:
+                line = p.stdout.readline()
+                if not line: sys.exit("mcp ended")
+                answer = json.loads(line)
+                if answer.get("id") == n: return answer
+        ask(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "probe", "version": "1"}})
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n"); p.stdin.flush()
+        tools = [t["name"] for t in ask(2, "tools/list", {})["result"]["tools"]]
+        print("RUN tools", [t for t in tools if "run" in t], flush=True)
+        def call(n, name, arguments):
+            text = json.dumps(ask(n, "tools/call", {"name": name, "arguments": arguments}))
+            print("RUN", name, text[:400], flush=True)
+        call(3, "run_start", {"function": "rest", "mode": "real_time", "wait": "0 s", "trace": "none"})
+        time.sleep(4); print("HELD during a run of mcp", flush=True); subprocess.run(show, shell=True)
+        call(4, "run_abort", {})
+        time.sleep(1); print("HELD after its abort, mcp still there", flush=True); subprocess.run(show, shell=True)
+        p.stdin.close(); p.wait(20)
+        PY
+        case "$RUNNER_OS" in
+          Linux) show='systemd-inhibit --list --no-pager' ;; macOS) show='pmset -g assertions' ;; Windows) show='powercfg /requests' ;;
+        esac
+        py=python3; [ "$RUNNER_OS" = Windows ] && py=python
+        $py "$P/agent.py" "$X" "$P" "$show"
+        exit 0
