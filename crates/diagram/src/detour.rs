@@ -544,13 +544,16 @@ struct Search<'a> {
     nodes: (Option<usize>, Option<usize>),
     /// The height below which the wire stays out: the main chain, but for an error.
     floor: Option<i64>,
+    /// Whether it looks for the short way of a wire that goes back a little: no stretch within 8 of a wire of another value,
+    /// at any length, and from the short ways of its value all along.
+    back: bool,
 }
 
 impl<'a> Search<'a> {
     fn new(scene: &'a Scene<'a>, body: &'a Body, wire: usize, trunk: &'a [&'a [(i64, i64)]]) -> Option<Search<'a>> {
         let Ends { from, to, .. } = scene.ends.get(wire).copied().flatten()?;
         let &(source, error) = scene.sources.get(wire)?;
-        Some(Search { scene, body, trunk, from, to, source, nodes: *scene.nodes.get(wire)?, floor: scene.axis.filter(|_| !error) })
+        Some(Search { scene, body, trunk, from, to, source, nodes: *scene.nodes.get(wire)?, floor: scene.axis.filter(|_| !error), back: false })
     }
 
     /// The way of least cost in a window around the two ends, fourfold as wide each time that it holds none, up to all that
@@ -593,14 +596,14 @@ impl<'a> Search<'a> {
         reach.around < self.widest() && outside < reach.cost
     }
 
-    /// The way of least cost between the heights of the two ends, when it keeps 8 from the other wires and is shorter than
-    /// `first`, the route of the wire, by more than [`route::SHORTER_BY`]. It crosses the main chain only where the ends stand
-    /// on its two sides, so the chain bounds it no further.
+    /// The way of least cost between the heights of the two ends, of those that keep 8 from the wires of other values, when it
+    /// is shorter than `first`, the route of the wire, by more than [`route::SHORTER_BY`]. It crosses the main chain only
+    /// where the ends stand on its two sides, so the chain bounds it no further.
     fn between_its_ends(&self, first: &[(i64, i64)], left: &mut usize) -> Option<Vec<(i64, i64)>> {
         let ends = self.ends();
         let around = WINDOW * style::wire_gap();
         let window = Extent { x: (ends.x.0 - around, ends.x.1 + around), y: ends.y };
-        let way = Search { floor: None, ..*self }.inside(&window, left, Cost(i64::MAX)).ok()??.points;
+        let way = Search { floor: None, back: true, ..*self }.inside(&window, left, Cost(i64::MAX)).ok()??.points;
         // The wires of other values that either may cross or run beside.
         let gap = style::wire_gap();
         let near = first.iter().chain(&way).map(|&(x, y)| Extent { x: (x - gap, x + gap), y: (y - gap, y + gap) }).reduce(Extent::join)?;
@@ -885,14 +888,17 @@ impl<'a> Window<'a> {
         Ok(true)
     }
 
-    /// Where a way starts: past the source, and at each place of the trunk of its value past there.
+    /// Where a way starts: past the source, and at each place of the trunk of its value past there. One that goes back starts
+    /// left of there too, on what never left the heights of its two ends: a short way, not a route over the nodes.
     fn starts(&self, known: &mut Known, left: &mut usize) -> Result<(), Stop> {
         let (xs, ys) = (&self.horizontals.places, &self.verticals.places);
         for (index, points) in (0u32..).zip(self.search.trunk) {
             let mut cost = Cost::NONE;
+            let mut between = self.search.back;
             for pair in points.windows(2) {
                 let &[a, b] = pair else { continue };
                 let horizontal = a.1 == b.1;
+                between &= self.area.y.0 <= a.1 && a.1 <= self.area.y.1;
                 let (places, line, from, to) =
                     if horizontal { (xs, ys.binary_search(&a.1), a.0, b.0) } else { (ys, xs.binary_search(&a.0), a.1, b.1) };
                 if let Ok(line) = line {
@@ -900,7 +906,7 @@ impl<'a> Window<'a> {
                     *left = left.checked_sub(high.saturating_sub(low)).ok_or(Stop::OutOfSteps)?;
                     for (at, &place) in places.iter().enumerate().take(high).skip(low) {
                         let (across, down) = if horizontal { (at, line) } else { (line, at) };
-                        if across >= self.start.0 {
+                        if between || across >= self.start.0 {
                             self.reach(known, self.state(across, down, horizontal), cost.along((place - from).abs()), Before::Trunk(index));
                         }
                     }
@@ -1012,8 +1018,12 @@ impl<'a> Window<'a> {
                 *step += times * (high - low);
             }
         }
-        // The blocks on it, in order, those that overlap in one.
-        let mut blocks: Vec<Span> = on.blocks.iter().filter(|(_, across)| across.0 <= at && at <= across.1).map(|&(along, _)| along).collect();
+        // The blocks on it, in order, those that overlap in one. For a wire that goes back, a wire of another value is one to
+        // what runs beside it, its ends aside.
+        let beside = on.beside.iter().filter(|&&(_, other, own)| self.search.back && !own && (other - at).abs() < gap);
+        let beside = beside.map(|&(along, ..)| (along.0 + 1, along.1 - 1));
+        let on_it = on.blocks.iter().filter(|(_, across)| across.0 <= at && at <= across.1).map(|&(along, _)| along);
+        let mut blocks: Vec<Span> = on_it.chain(beside).collect();
         blocks.sort_unstable();
         let mut from = 0;
         for along in blocks {
@@ -1291,6 +1301,45 @@ mod tests {
         let there = [(250, 208), (390, 208)];
         case.add_beside(there);
         assert_eq!(case.around(&[&over, &there])[0], over);
+    }
+
+    /// A wire of another value stands at 284, where the way under the source comes down to the reader, from 4 above the height of
+    /// the reader on. The way comes down 8 left of it, at 276, and crosses it: 158 long and the crossing, against 658 and the
+    /// crossing for the way over.
+    #[test]
+    fn a_wire_that_goes_back_takes_the_next_way_when_the_cheapest_runs_beside_another_wire() {
+        let (mut case, over) = back_under(300, 292);
+        let there = [(284, 248), (284, 340)];
+        case.add_beside(there);
+        let next = [(300, 150), (308, 150), (308, 216), (276, 216), (276, 252), (292, 252)];
+        assert_eq!(case.around(&[&over, &there])[0], next);
+    }
+
+    /// One value goes back to two readers, 32 under its source and 16 under the first, or as far above it. They share the way
+    /// of the nearer one down to its height, whichever of the two wires comes first, with one junction there.
+    #[test]
+    fn two_readers_under_their_source_share_one_way_back() {
+        for (lower_first, above) in [(false, false), (true, false), (false, true), (true, true)] {
+            let turned = |y: i64| if above { 400 - y } else { y };
+            let hundredths = |points: &[(i64, i64)]| -> Vec<(i64, i64)> { points.iter().map(|&(x, y)| (100 * x, 100 * turned(y))).collect() };
+            let down = |y: Span| if above { (turned(y.1), turned(y.0)) } else { y };
+            let blocks = [((100, 300), (100, 200)), ((292, 332), (232, 272)), ((292, 332), (288, 328))].map(|(x, y)| block(x, down(y)));
+            let heights = if lower_first { [308, 252] } else { [252, 308] };
+            let mut case = Case::new(blocks.to_vec(), &heights.map(|y| [(300, turned(150)), (292, turned(y))]));
+            case.nodes = heights.map(|y| (Some(0), Some(if y == 252 { 1 } else { 2 }))).to_vec();
+            case.sources[1] = case.sources[0];
+            let routed = |ways: [Vec<(i64, i64)>; 2], junction: (i64, i64)| Routed {
+                wires: vec![0, 1],
+                branches: ways.iter().map(|way| hundredths(way)).collect(),
+                junctions: hundredths(&[junction]),
+                right: vec![false; 2],
+                via: false,
+            };
+            let over = heights.map(|y| vec![(300, 150), (308, 150), (308, 84), (92, 84), (92, y), (292, y)]);
+            let back = heights.map(|y| vec![(300, 150), (308, 150), (308, 216), (284, 216), (284, y), (292, y)]);
+            let (found, _) = around_nodes(&case.scene(), vec![routed(over, (92, 252))], |routes| routes);
+            assert_eq!(found, [routed(back, (284, 252))], "the lower first: {lower_first}, above: {above}");
+        }
     }
 
     /// A wire that goes back takes no step from one that crosses a node, however many blocks the search of that one reads, and
