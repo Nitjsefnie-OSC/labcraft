@@ -1,0 +1,113 @@
+name: OSC adv 917
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: 'SHA of the base with the probe'
+        required: true
+        type: string
+      head_ref:
+        description: 'SHA of the change with the probe'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+jobs:
+  window:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+        which: [base, change]
+    name: ${{ matrix.which }} ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      SHA: ${{ matrix.which == 'change' && inputs.head_ref || inputs.target_ref }}
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ matrix.which == 'change' && inputs.head_ref || inputs.target_ref }}
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "tested_target_ref=$SHA"
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Install Rust
+      run: rustup toolchain install --no-self-update
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      with:
+        shared-key: osc-adv-917
+    - name: Build
+      run: cargo build --locked -p labcraft
+    - name: Xvfb and a Vulkan driver
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends mesa-vulkan-drivers libvulkan1 libxkbcommon-x11-0 xvfb
+        Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp > /tmp/xvfb.txt 2>&1 &
+        for _ in $(seq 100); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.1; done
+        echo DISPLAY=:99 >> "$GITHUB_ENV"
+    - name: The window, with the animations of the system on and off
+      shell: python
+      run: |
+        import ctypes, os, pathlib, subprocess, tempfile, time
+        windows = os.name == "nt"
+        exe = pathlib.Path("target/debug/labcraft" + (".exe" if windows else "")).resolve()
+        HEAD = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    a = core.add(x, 1.0)\n"
+        FILES = [HEAD + "    y = core.mul(a, 2.0)\n}\n",
+                 HEAD + "    b = core.neg(a)\n    y = core.mul(b, 2.0)\n}\n",
+                 HEAD + "    b = core.neg(a)\n    c = core.neg(b)\n    y = core.mul(c, 2.0)\n}\n"]
+        def animations(on, config):
+            if windows:
+                assert ctypes.windll.user32.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(int(on)), 3), ctypes.GetLastError()
+                got = ctypes.c_int(-1)
+                ctypes.windll.user32.SystemParametersInfoW(0x1042, 0, ctypes.byref(got), 0)
+                print("  SPI_GETCLIENTAREAANIMATION:", got.value)
+            else:
+                (config / "gtk-3.0").mkdir(exist_ok=True)
+                (config / "gtk-3.0/settings.ini").write_text(f"[Settings]\ngtk-enable-animations={'true' if on else 'false'}\n")
+        def probes(log):
+            return [line for line in log.read_text(errors="replace").splitlines() if line.startswith("PROBE")]
+        def scenario(name, on, chosen=None, flip=False):
+            print(f"== {name}", flush=True)
+            root = pathlib.Path(tempfile.mkdtemp())
+            for part in ("project", "config", "labcraft"):
+                (root / part).mkdir()
+            main = root / "project/main.lcf"
+            main.write_bytes(FILES[0].encode())
+            if chosen is not None:
+                (root / "labcraft/settings.toml").write_text(f"[appearance]\nreduced_motion = {chosen}\n")
+            animations(on, root / "config")
+            env = dict(os.environ, LABCRAFT_CONFIG_DIR=str(root / "labcraft"), LABCRAFT_NO_UPDATE_CHECK="1", XDG_CONFIG_HOME=str(root / "config"))
+            log = root / "stderr.txt"
+            with log.open("wb") as err:
+                window = subprocess.Popen([str(exe), str(main)], stderr=err, stdout=err, env=env)
+            time.sleep(25)
+            for step in ([1, 2] if flip else [1]):
+                if step == 2:
+                    animations(not on, root / "config")
+                    time.sleep(4)
+                before = len(probes(log))
+                main.write_bytes(FILES[step].encode())
+                for _ in range(200):
+                    time.sleep(0.1)
+                    if len(probes(log)) > before:
+                        break
+                time.sleep(1)
+                print("  edit", step, probes(log)[before:] or "NO DRAWING", "exit", window.poll(), flush=True)
+            window.kill()
+            window.wait()
+            rest = [line for line in log.read_text(errors="replace").splitlines() if not line.startswith("PROBE")]
+            print("  stderr:", rest[:6], flush=True)
+        scenario("animations on, nothing chosen", True)
+        scenario("animations off, nothing chosen", False)
+        scenario("animations off, reduced_motion = false chosen", False, "false")
+        scenario("animations on, reduced_motion = true chosen", True, "true")
+        if windows:
+            scenario("animations on, then off while the window is open", True, flip=True)
