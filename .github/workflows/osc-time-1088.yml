@@ -1,0 +1,108 @@
+# OSC: the time of many routes to one node, by the code of `main` and by the head, and their drawings compared; and the
+# bounds with the tests of the head on the code of `main`.
+name: OSC time of 1088
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  bounds-of-main:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Bounds, with the code of main
+      run: |
+        git checkout -q '${{ inputs.base_ref }}' -- crates
+        git status --short
+        rustup toolchain install --no-self-update
+        cargo xtask bounds
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build both
+      run: |
+        rustup toolchain install --no-self-update
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/head"
+        git checkout -q '${{ inputs.base_ref }}'
+        cargo build --release --locked -p labcraft-cli
+        cp target/release/labcraft-cli "$RUNNER_TEMP/main"
+    - name: Time and compare
+      shell: bash
+      run: |
+        set -uo pipefail
+        cat > "$RUNNER_TEMP/make.py" <<'PY'
+        import os, sys
+        out, n = sys.argv[1], int(sys.argv[2])
+        xs = ", ".join(["x"] * n)
+        def write(name, main, reader, other=None):
+            d = f"{out}/{name}"; os.makedirs(d)
+            # Points that differ, so that a route given to another wire shows in the drawing.
+            entries = "".join(f"    wire x -> {reader(k)} via ({8 + 8 * (k % 50)}, {8 + 8 * (k % 30)})\n" for k in range(n))
+            open(f"{d}/f.lcf", "w").write(f"labcraft 1\n\nuse array\nuse core\nuse string\n\n{main}\n\nlayout {{\n{entries}}}\n")
+            if other: open(f"{d}/g.lcf", "w").write(other)
+        array = f"fn f(x: f64) -> (n: i32) {{\n    d = [{xs}]\n    n = array.len(d)\n}}"
+        write("array", array, lambda k: f"d.{k}")
+        write("repeated", array, lambda k: "d")
+        write("arms", f"fn f(a: f64, c: bool) -> (y: [f64]) {{\n    y = match c {{\n        true => {{\n            x = core.neg(a)\n            d = [{xs}]\n            yield d\n        }}\n        false => {{\n            d = [a]\n            yield d\n        }}\n    }}\n}}", lambda k: f"d.{k}")
+        write("variadic", f"fn f(x: string) -> (y: string) {{\n    d = string.concat({xs})\n    y = d\n}}", lambda k: f"d.parts.{k}")
+        params = ", ".join(f"p{k}: f64" for k in range(n))
+        write("call", f"fn f(x: f64) -> (y: f64) {{\n    d = g({xs})\n    y = d\n}}", lambda k: f"d.p{k}", f"labcraft 1\n\nfn g({params}) -> (y: f64) {{\n    y = p0\n}}\n")
+        PY
+        used() { /usr/bin/time -f '%e s, %M KiB' -o "$RUNNER_TEMP/used" timeout 240 "$@" > "$RUNNER_TEMP/log" 2>&1; echo "$(tail -n 1 "$RUNNER_TEMP/used"), exit $?"; }
+        T=$RUNNER_TEMP
+        bad=0
+        python3 "$T/make.py" "$T/s" 60
+        for name in array repeated arms variadic call; do
+          "$T/head" check "$T/s/$name" | tail -n 2
+          for side in main head; do "$T/$side" diagram --svg --theme light --out "$T/svg/$side/$name" "$T/s/$name" f > /dev/null 2>&1; done
+        done
+        for dir in examples libs; do
+          for side in main head; do "$T/$side" diagram --svg --theme light --out "$T/svg/$side/$dir" "$dir" > /dev/null 2>&1; done
+        done
+        echo "SVG files: main $(find "$T/svg/main" -type f | wc -l), head $(find "$T/svg/head" -type f | wc -l)"
+        diff -rq "$T/svg/main" "$T/svg/head" && echo "SVG the same" || bad=1
+        python3 "$T/make.py" "$T/b20" 20000
+        python3 "$T/make.py" "$T/b60" 60000
+        for size in b20 b60; do
+          for side in main head; do
+            [ "$size-$side" = b60-main ] && continue
+            for name in array repeated arms variadic call; do
+              echo "TIME $size $name $side diagram: $(used "$T/$side" diagram --max-diagram-nodes 100000 --svg --out "$T/o" "$T/$size/$name" f)"
+            done
+            for turn in 1 2 3; do
+              rm -rf "$T/run"; cp -r "$T/$size/array" "$T/run"
+              echo "TIME $size array $side function.extract turn $turn: $(used "$T/$side" exec --project "$T/run" function.extract '{"file":"f.lcf","nodes":["d"],"name":"made"}'), files $(cat "$T"/run/*.lcf | sha256sum | cut -c1-12)"
+            done
+          done
+        done
+        exit $bad
