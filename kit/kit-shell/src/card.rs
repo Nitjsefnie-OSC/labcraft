@@ -31,7 +31,7 @@ impl Card {
         let note = self.shown.as_ref()?;
         let mut follow = None;
         let mut close = false;
-        let modal = egui::Modal::new(egui::Id::unique("kit-shell-card")).show(ctx, |ui| {
+        let modal = crate::dialog::show(ctx, egui::Modal::new(egui::Id::unique("kit-shell-card")), |ui| {
             ui.set_max_width(crate::dialog::width(ctx, 420.0));
             ui.label(RichText::new(&note.label).strong());
             ui.label(&note.line);

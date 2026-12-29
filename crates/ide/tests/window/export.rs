@@ -24,24 +24,32 @@ fn edges(shape: &egui::Shape, found: &mut Vec<egui::Color32>) {
     }
 }
 
-/// The circles, the box and the buttons have an edge that is seen on the ground of the dialog, in the dark theme too.
+/// The circles, the box and the buttons of a dialog have an edge that is seen on its ground, in the dark theme too.
 #[test]
-fn the_controls_of_the_dialog_have_an_edge_that_is_seen() {
+fn the_controls_of_a_dialog_have_an_edge_that_is_seen() {
     use kit_shell::theme::{Look, Tokens};
+    /// The name of its pictures, the way to it in the menus, and its controls.
+    type Dialog = (&'static str, &'static [&'static str], &'static [(&'static str, Role)]);
+    let dialogs: [Dialog; 2] = [
+        ("export", &["File", ENTRY], &[("SVG", Role::RadioButton), ("Cancel", Role::Button), ("Export…", Role::Button)]),
+        ("about", &["Help", "About LabCraft"], &[("See it on the web", Role::Button), ("Close", Role::Button)]),
+    ];
     for theme in ["light", "dark"] {
-        let mut harness = harness_with(fake(), prefs_with("appearance.theme", json!(theme)));
-        open(&mut harness, &["File", ENTRY]);
-        shot(&mut harness, &format!("export-{theme}"));
-        let tokens = Tokens::new(Look::Studio, theme == "dark");
-        for (label, role) in [("SVG", Role::RadioButton), ("Cancel", Role::Button), ("Export…", Role::Button)] {
-            let control = with_role(&harness, label, role).unwrap().rect().expand(1.0);
-            let mut found = Vec::new();
-            for clipped in &harness.output().shapes {
-                if control.contains_rect(clipped.shape.visual_bounding_rect()) {
-                    edges(&clipped.shape, &mut found);
+        for (name, path, controls) in dialogs {
+            let mut harness = harness_with(fake(), prefs_with("appearance.theme", json!(theme)));
+            open(&mut harness, path);
+            shot(&mut harness, &format!("{name}-{theme}"));
+            let tokens = Tokens::new(Look::Studio, theme == "dark");
+            for (label, role) in controls {
+                let control = with_role(&harness, label, *role).unwrap().rect().expand(1.0);
+                let mut found = Vec::new();
+                for clipped in &harness.output().shapes {
+                    if control.contains_rect(clipped.shape.visual_bounding_rect()) {
+                        edges(&clipped.shape, &mut found);
+                    }
                 }
+                assert!(found.contains(&tokens.edge), "{label}, {theme}: {found:?}");
             }
-            assert!(found.contains(&tokens.edge), "{label}, {theme}: {found:?}");
         }
     }
 }
