@@ -685,6 +685,30 @@ fn the_menu_detaches_a_constant_and_attaches_it_again() {
     in_one_step(&mut harness, &named, &inline);
 }
 
+/// The comments of a constant go above the line that reads it, under its own; an input has no label, so that of the constant goes and the
+/// status bar says it (#911). The menu and the drag do the same.
+#[test]
+fn a_constant_attached_brings_its_comments_and_leaves_its_label() {
+    let read = |label: &str, name: &str| {
+        waits(&format!("    // From the manual.\n    {label}{name} = 200 ms // settling\n    // Twice.\n    err = time.wait({name}) // then read\n"))
+    };
+    let inline = waits("    // Twice.\n    // From the manual.\n    // settling\n    err = time.wait(200 ms) // then read\n");
+    for (label, by_drag) in [("#settling: ", false), ("", false), ("", true)] {
+        let named = read(label, "duration");
+        let mut harness = on(&named);
+        let at = on_constant(&harness, ERR, "200 ms");
+        if by_drag {
+            let home = at_home(&harness, ERR, "200 ms", "err.duration");
+            drag(&mut harness, at, home, None);
+        } else {
+            from_the_menu(&mut harness, at, ATTACH, None);
+        }
+        let said = messages::announced(&harness);
+        assert_eq!(said.iter().any(|said| said == "label `settling` removed"), !label.is_empty(), "{label:?}, {said:?}");
+        in_one_step(&mut harness, &named, &inline);
+    }
+}
+
 /// Nothing reads the line `duration = w`, so the drawing does not show its name, which is taken all the same (N-14). The
 /// constant detached by the menu, or by the drag of its box, takes the next name, on the line that this name gives it (spec
 /// 5.2); the drag alone gives the constant a place, in `layout`.
