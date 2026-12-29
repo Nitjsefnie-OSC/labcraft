@@ -806,6 +806,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "color_quant"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3d7b894f5411737b7867f4827955924d7c254fc9f4d91a6aad6b097804b1018b"
+
+[[package]]
 name = "colored"
 version = "2.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -990,9 +996,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-cms"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "md-5",
+ "rayon",
+]
+
+[[package]]
 name = "craft-codepage"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+
+[[package]]
+name = "craft-color"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "serde",
+]
+
+[[package]]
+name = "craft-color-transform"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "craft-cms",
+ "craft-color",
+ "serde",
+]
+
+[[package]]
+name = "craft-dds"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "rayon",
+]
 
 [[package]]
 name = "craft-dialogs"
@@ -1124,6 +1165,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "craft-image-codecs"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "bytemuck",
+ "craft-color",
+ "craft-color-transform",
+ "craft-dds",
+ "craft-jpeg",
+ "craft-metadata",
+ "craft-tiff",
+ "crc32fast",
+ "flate2",
+ "half",
+ "image",
+ "image-webp",
+ "jpeg-encoder",
+ "png 0.18.1",
+ "rayon",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tiff",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "craft-jpeg"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "craft-keymap"
 version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
@@ -1155,6 +1232,18 @@ dependencies = [
  "egui",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "craft-metadata"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "brotli-decompressor",
+ "chrono",
+ "craft-tiff",
+ "quick-xml 0.41.0",
+ "serde",
 ]
 
 [[package]]
@@ -1265,9 +1354,13 @@ version = "0.1.0"
 source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
 dependencies = [
  "craft-geom",
+ "craft-image-codecs",
  "craft-pathops",
  "craft-xml",
+ "data-url",
  "flate2",
+ "gif",
+ "image-webp",
  "kurbo 0.13.1",
  "quick-xml 0.41.0",
  "resvg 0.48.1",
@@ -1315,6 +1408,16 @@ dependencies = [
  "serde_json",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "craft-tiff"
+version = "0.1.0"
+source = "git+https://github.com/storytold/craft-libs?rev=ff8a123a22505de2853f6a9331390632c1b8e893#ff8a123a22505de2853f6a9331390632c1b8e893"
+dependencies = [
+ "serde",
+ "thiserror 2.0.21",
+ "tiff",
 ]
 
 [[package]]
@@ -2628,6 +2731,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "gif"
+version = "0.14.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ee8cfcc411d9adbbaba82fb72661cc1bcca13e8bba98b364e62b2dba8f960159"
+dependencies = [
+ "color_quant",
+ "weezl",
+]
+
+[[package]]
 name = "gl"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3191,10 +3304,25 @@ checksum = "85ab80394333c02fe689eaf900ab500fbd0c2213da414687ebf995a65d5a6104"
 dependencies = [
  "bytemuck",
  "byteorder-lite",
+ "color_quant",
+ "gif",
  "moxcms",
  "num-traits",
  "png 0.18.1",
+ "qoi",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
+]
+
+[[package]]
+name = "image-webp"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "525e9ff3e1a4be2fbea1fdf0e98686a6d98b4d8f937e1bf7402245af1909e8c3"
+dependencies = [
+ "byteorder-lite",
+ "quick-error",
 ]
 
 [[package]]
@@ -3393,6 +3521,12 @@ dependencies = [
  "getrandom 0.4.3",
  "libc",
 ]
+
+[[package]]
+name = "jpeg-encoder"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
 
 [[package]]
 name = "js-sys"
@@ -3651,6 +3785,7 @@ dependencies = [
 name = "labcraft-engine"
 version = "0.9.0-dev"
 dependencies = [
+ "craft-svg",
  "labcraft-check",
  "labcraft-diagram",
  "labcraft-edit",
@@ -3660,7 +3795,6 @@ dependencies = [
  "labcraft-runtime",
  "labcraft-trace",
  "labcraft-types",
- "resvg 0.48.1",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -4060,6 +4194,16 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_repr",
+]
+
+[[package]]
+name = "md-5"
+version = "0.10.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d89e7ee0cfbedfc4da3340218492196241d89eefb6dab27de5df917a6d2e78cf"
+dependencies = [
+ "cfg-if",
+ "digest 0.10.7",
 ]
 
 [[package]]
@@ -5321,6 +5465,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d55d956fa96f5ec02be2e13af0e20391a5aa83d6a074e3ad368959d0fab299ea"
 
 [[package]]
+name = "qoi"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f6d64c71eb498fe9eae14ce4ec935c555749aef511cca85b5568910d6e48001"
+dependencies = [
+ "bytemuck",
+]
+
+[[package]]
 name = "quick-error"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5552,12 +5705,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67e3803f97b999e80cbf7c6ecdd07a8102204d92e1633cf48783720c521196bd"
 dependencies = [
  "bytemuck",
+ "gif",
+ "image-webp",
  "log",
  "pico-args",
  "rgb",
  "svgtypes 0.16.2",
  "tiny-skia 0.12.0",
  "usvg 0.48.1",
+ "zune-jpeg",
 ]
 
 [[package]]

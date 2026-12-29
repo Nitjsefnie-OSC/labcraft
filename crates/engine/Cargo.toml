@@ -23,7 +23,7 @@ sha2 = { workspace = true }
 toml_edit = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-resvg = { workspace = true }
+craft-svg = { workspace = true }
 
 [dev-dependencies]
 toml = { workspace = true }

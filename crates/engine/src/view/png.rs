@@ -1,6 +1,7 @@
 //! The PNG of a picture (`docs/ide.md`, 2), drawn from its SVG with the font Hack.
 
-use resvg::{tiny_skia, usvg};
+use craft_svg::tree::draw::{resvg, tiny_skia};
+use craft_svg::tree::usvg;
 
 /// Pixels for a unit of the drawing.
 const SCALE: f32 = 2.0;
