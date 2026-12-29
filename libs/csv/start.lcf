@@ -1,0 +1,138 @@
+labcraft 1
+
+use array
+use bytes
+use core
+use errors
+use file
+use string
+
+/// Makes a file ready for its rows, once, at the start of a program. A file that does not exist, or is empty, gets the
+/// UTF-8 mark, the header and `\n`, all of it or nothing. One that starts with this header already does not change,
+/// with or without the mark, its line ended with `\n` or `\r\n`. Any other is `csv.other_header`, and does not change
+/// either.
+fn start(
+    /// The file, from the project folder when the path is relative.
+    path: string,
+    /// The names of the columns, in order, the unit in the name: `voltage [V]`.
+    header: [string],
+    /// What stands between two values; not empty, and without `"`, `\n` or `\r`.
+    separator: string = ",",
+    err: error = none,
+) -> (err: error) {
+    line = row(header, separator)
+    // The mark is what makes a spreadsheet read the file as UTF-8.
+    mark = bytes.from_array([0xEF, 0xBB, 0xBF])
+    there, _, e1 = file.exists(path, err: err)
+    data, e2 = match there {
+        true => {
+            content, e3 = file.read_bytes(path, err: e1)
+            yield (content, e3)
+        }
+        false => {
+            nothing = bytes.from_string("")
+            yield (nothing, e1)
+        }
+    }
+    size = bytes.len(data)
+    // An error leaves `data` empty, and then nothing is written.
+    e_out = match size {
+        0 => {
+            text = string.concat(line, "\n")
+            encoded = bytes.from_string(text)
+            whole = bytes.concat(mark, encoded)
+            e4 = file.append_bytes(path, whole, err: e2)
+            yield e4
+        }
+        _ => {
+            most = core.min(size, 3)
+            first, e5 = bytes.slice(data, 0, most, err: e2)
+            marked = core.eq(first, mark)
+            // Only the start of the file is looked at, for a log can hold months of rows.
+            own = bytes.from_string(line)
+            skipped = core.select(marked, 3, 0)
+            rest = core.sub(size, skipped)
+            width = bytes.len(own)
+            with_end = core.add(width, 2)
+            wanted = core.max(with_end, 1000)
+            length = core.min(rest, wanted)
+            head, e6 = bytes.slice(data, skipped, length, err: e5)
+            e7, same = for ending in ["\n", "\r\n"], carry e = e6, carry found = false {
+                candidate = string.concat(line, ending)
+                expected = bytes.from_string(candidate)
+                long = bytes.len(expected)
+                taken = core.min(long, length)
+                begin, e8 = bytes.slice(head, 0, taken, err: e)
+                equal = core.eq(begin, expected)
+                next e = e8
+                next found = core.or(found, equal)
+            }
+            e9 = match same {
+                true => yield e7
+                false => {
+                    // The header of the file ends at the first end of line outside quotes, or with the file. When it
+                    // goes on past `head`, it is cut before its last character, which may not be whole.
+                    complete = core.eq(length, rest)
+                    closing = core.select(complete, "\n", "")
+                    last_end = bytes.from_string(closing)
+                    seen = bytes.concat(head, last_end)
+                    values = bytes.to_array(seen)
+                    count = array.len(values)
+                    end, _ = for
+                        b in values,
+                        i in 0..count,
+                        carry last_start = 0,
+                        carry inside = false
+                    {
+                        is_newline = core.eq(b, 0x0A)
+                        is_quote = core.eq(b, 0x22)
+                        is_return = core.eq(b, 0x0D)
+                        is_end = core.or(is_newline, is_return)
+                        top = core.and(b, 0xC0)
+                        goes_on = core.eq(top, 0x80)
+                        within = core.ne(inside, is_quote)
+                        outside = core.not(within)
+                        stop = core.and(is_end, outside)
+                        next inside = within
+                        next last_start = core.select(goes_on, last_start, i)
+                        until stop
+                    }
+                    title, e10 = bytes.slice(head, 0, end, err: e7)
+                    given, unread = bytes.to_string(title)
+                    message = handle unread {
+                        ok => {
+                            differs = string.format("the header of the file is `{given}`, not `{line}`", given: given, line: line)
+                            open = string.format("the header of the file, `{line}`, has no end of line", line: line)
+                            unended = core.eq(given, line)
+                            said = core.select(unended, open, differs)
+                            yield said
+                        }
+                        _ => {
+                            unreadable = string.format("the header of the file is not UTF-8 text, so it is not `{line}`", line: line)
+                            yield unreadable
+                        }
+                    }
+                    other = errors.make(csv.other_header, message: message)
+                    both = errors.merge(e10, other)
+                    yield both
+                }
+            }
+            yield e9
+        }
+    }
+    err = e_out
+}
+
+terminals {
+    left 3
+    left 2 header
+    bottom 2 separator
+}
+
+icon 48 32 {
+    path "M5 9a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-14z" width 2
+    path "M5 13h14" width 2
+    path "M10 7v18" width 2
+    path "M36 9l0 14" width 2
+    path "M29 16l14 0" width 2
+}

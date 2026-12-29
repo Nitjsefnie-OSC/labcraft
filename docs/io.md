@@ -382,7 +382,7 @@ reading the lines of a serial port (CTS, DSR, RI, CD; DTR and RTS are set by `dt
 listening TCP server, UDP broadcast, the discovery of devices (USB VID and PID, which `serial2` does not give), a bench
 where some devices are simulated and others real (below), wildcards in `--allow-hardware`, patterns in the requests of a
 simulated device, SRQ as events (not promised: the events have no instrument source, spec 6.5), a dedicated interface for the simulation files (the `Text` view is enough), and
-reading a file into a declared type (`csv`, `json`, `config` of Q-15), which needs the generics of M2.
+reading a file into a declared type (from CSV, `json`, `config` of Q-15), which needs the generics of M2.
 
 **`visa` in LabCraft** ([libs/visa](../libs/visa/README.md)): `visa.query` is marked `atomic`, so the
 runtime holds its session from its write to its read (spec 8.1), and

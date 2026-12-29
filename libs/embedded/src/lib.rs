@@ -114,7 +114,7 @@ mod tests {
     #[test]
     fn the_libraries_are_those_of_the_folder() {
         let names: Vec<&str> = LIBRARIES.iter().map(|library| library.name).collect();
-        assert_eq!(names, ["console", "file", "net", "scpi", "serial", "visa", "visa.sim"]);
+        assert_eq!(names, ["console", "csv", "file", "net", "scpi", "serial", "visa", "visa.sim"]);
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
         for library in LIBRARIES {
             let on_disk: BTreeSet<String> = std::fs::read_dir(root.join(library.folder()))

@@ -1,0 +1,13 @@
+# The CSV library shipped with LabCraft, written in LabCraft over `file`, `string` and `bytes`: rows of texts,
+# quoted as RFC 4180 says.
+name = "csv"
+version = "0.1.0"
+description = "Rows of texts in CSV: a file started with its header, a line appended to it, a file read back"
+always = []
+resources = []
+categories = ["csv.invalid_quote", "csv.other_header"]
+
+[mask]
+band = "CSV"
+color = "#2F6F62"
+stroke = "#2F6F62"

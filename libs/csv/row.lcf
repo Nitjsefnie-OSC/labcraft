@@ -1,0 +1,60 @@
+labcraft 1
+
+use array
+use core
+use string
+
+/// The values as one line of CSV (RFC 4180), with no end of line: a value that holds the separator, a `"`, a `\n` or a
+/// `\r` is written between quotes, each `"` of it doubled. No value gives an empty line, and one empty value `""`, so
+/// that `csv.read` tells them apart.
+fn row(
+    /// The values of the line, in order; write a number with `string.format` first.
+    values: [string],
+    /// What stands between two values; not empty, and without `"`, `\n` or `\r`.
+    separator: string = ",",
+) -> (line: string) {
+    count = array.len(values)
+    single = core.eq(count, 1)
+    fields = for value in values, i in 0..count {
+        by_newline = string.split(value, "\n")
+        by_quote = string.split(value, "\"")
+        a = array.len(by_quote)
+        by_return = string.split(value, "\r")
+        by_separator = string.split(value, separator)
+        b = array.len(by_separator)
+        ab = core.add(a, b)
+        c = array.len(by_newline)
+        d = array.len(by_return)
+        cd = core.add(c, d)
+        empty = core.eq(value, "")
+        alone = core.and(single, empty)
+        first = core.eq(i, 0)
+        before = core.select(first, "", separator)
+        parts = core.add(ab, cd)
+        special = core.gt(parts, 4)
+        quoted = core.or(special, alone)
+        field = match quoted {
+            true => {
+                // Each part between quotes of its own: two parts side by side give the doubled quote.
+                pieces = for part in by_quote {
+                    piece = string.concat("\"", part, "\"")
+                    collect piece
+                }
+                joined = string.join(pieces)
+                yield joined
+            }
+            false => yield value
+        }
+        text = string.concat(before, field)
+        collect text
+    }
+    line = string.join(fields)
+}
+
+terminals {
+    left 3
+}
+
+icon 48 32 {
+    text "a,b" at (24, 21.4) size 16
+}

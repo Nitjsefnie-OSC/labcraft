@@ -162,7 +162,7 @@ file is checked once, under the outermost folder given.
 4. the `dependencies` of the library that holds the file, then of each library that holds it, then of `FOLDER` (spec
    4.3);
 5. `DIR/lib`, for each `--lib-path DIR`, in the order given;
-6. the libraries shipped with LabCraft (`visa`, `scpi`, `net`, `serial`, `file`, `console`, and the primitives
+6. the libraries shipped with LabCraft (`visa`, `scpi`, `net`, `serial`, `file`, `csv`, `console`, and the primitives
    `bytes`, `queue` and `notifier`, added after M0: rule 1), whose declarations are built into the tool, so that `check` works in any folder
    and in the WASM build.
 

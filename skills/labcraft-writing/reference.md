@@ -9,7 +9,8 @@ The reference of the skill `labcraft-writing`: what a program can say, and the r
   its path from the root (`drivers/psu` is `use drivers.psu`), and nothing can `use` the root, which has no
   name: a type shared with a sub-folder is declared in that sub-folder.
 - The **shipped libraries** need no folder: `core`, `string`, `array`, `errors`, `time`, `ui` (the
-  primitives), and `visa` and `scpi` (instruments). `functions_list` gives all their signatures.
+  primitives), `visa` and `scpi` (instruments), and `csv` (a log in a file: `csv.start` with its
+  header, then `csv.append_row`; `csv.read`). `functions_list` gives all their signatures.
 - A file starts with `labcraft 1`, then its `use` lines, then a `///` comment, then its one declaration. A
   `.lct` file holds a `type` and nothing else; a `.lcf` file holds a `fn`, then an optional `panel` section.
 - Names: a letter or `_`, then letters, digits or `_`. A value cannot take the name of a library its file
@@ -314,7 +315,7 @@ reading = handle e3 {
 Categories that the shipped libraries give: `visa.resource_not_found`, `visa.invalid_session`, `io.timeout`,
 `io.closed` (a session used after its `close`) (VISA codes), `io.invalid_text` (an answer that is not UTF-8), `io.too_long` (an answer or a block above 16 MiB),
 `io.unsupported` (`visa.set_serial` on a TCP session), `scpi.instrument_error` (from `scpi.check_errors`), `scpi.unexpected_response` (from
-`scpi.wait_complete` and `scpi.query_block`), `string.parse`,
+`scpi.wait_complete` and `scpi.query_block`), `csv.other_header` (from `csv.start`), `csv.invalid_quote` (from `csv.read`), `string.parse`,
 `array.index_out_of_range`, `array.negative_size`, `array.unequal_rows`, `core.invalid_function`.
 
 ## 9. The panel

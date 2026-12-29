@@ -1621,6 +1621,7 @@ resources ([cli.md](cli.md) 3), and its `[mask]` (11.3).
 | `visa` | `open`, `close`, `write`, `read`, `query` (text). Shipped in `libs/visa`, with its simulator: the `SIM::` resources answer as the instruments described in TOML files (D-17). Real instruments over TCP (`::SOCKET`) and serial (`ASRL`), a simulated instrument by its real name; `read_bytes`, `write_bytes`, `set_serial`. Written in LabCraft over `net`, `serial` and `visa.sim` (the simulator, its part in Rust), names resolved by `visa.resolve` ([io.md](io.md), [libs/visa/README.md](../libs/visa/README.md)) |
 | `scpi` | `query_f64`, `check_errors` (`SYST:ERR?`). Written in LabCraft over `visa`, shipped in `libs/scpi`. `query_i32`, `wait_complete` (`*OPC?`), `event_status` (`*ESR?`), `status_byte` (`*STB?`), `query_block` (a binary block `#…`) |
 | `net`, `serial`, `file` | TCP and UDP, serial ports, files and folders: native, shipped in `libs/`, with the consent of [io.md](io.md) 4 |
+| `csv` | `start`, `append_row`, `read`, `row`: a header and rows of texts in CSV files, quoted as RFC 4180 says. Written in LabCraft over `file`, shipped in `libs/csv` ([libs/csv/README.md](../libs/csv/README.md)) |
 | `console` | `write_line`: the text output of a program, shown where each host shows it ([io.md](io.md) 5) |
 | `time` | `now`, `wait`, `elapsed` |
 | `ui` | `get`, `set`: panel elements read and written live (section 10) |
@@ -1629,7 +1630,7 @@ resources ([cli.md](cli.md) 3), and its `[mask]` (11.3).
 Still to come: `config`, reading a configuration file into a declared type (Q-15), in the theme Libraries, with
 the generics of M2.
 
-`visa`, `scpi`, `net`, `serial`, `file` and `console` are not part of the language (section 1): they are libraries shipped with
+`visa`, `scpi`, `net`, `serial`, `file`, `csv` and `console` are not part of the language (section 1): they are libraries shipped with
 LabCraft, outside the crates of the tool ([roadmap](roadmap.md)). `bytes` is a primitive, like `string`, added after
 M0, so it ranks after the folders of a project ([cli.md](cli.md) 3, rule 1); so do `queue` and `notifier`, primitives
 too (14.1, new words). The signatures of the functions
@@ -3384,8 +3385,8 @@ already, so that the next query reads its own answer, and an error of that read 
 block is not read. Bytes that do not all come within the timeout of the session, a block shorter than its length
 included, are the `io.timeout` of `visa.read_bytes`: a real instrument cannot tell a short block from a slow one, and
 nothing more is read, so what came of the answer may still wait in the session, for the next read to take. All are written in LabCraft over `visa`, `string` and `bytes`, as `query_f64` is. The functions
-of `net`, `serial` and `file` are on their pages: [libs/net](../libs/net/README.md), [libs/serial](../libs/serial/README.md),
-[libs/file](../libs/file/README.md).
+of `net`, `serial`, `file` and `csv` are on their pages: [libs/net](../libs/net/README.md),
+[libs/serial](../libs/serial/README.md), [libs/file](../libs/file/README.md), [libs/csv](../libs/csv/README.md).
 
 `scpi` is written in LabCraft over `visa`, in `libs/scpi`:
 `query_f64` is a `visa.query` followed by `string.to_f64`.
@@ -3394,8 +3395,8 @@ of `net`, `serial` and `file` are on their pages: [libs/net](../libs/net/README.
 `color` and the `stroke` of their blocks. Each function of theirs ends with a `terminals` section, 40 × 32 with no top
 side (`left 3`, the command or the value on the second place of the left or the right side, the options of
 `visa.set_serial` on its bottom side, which `top 8` makes 72 wide), and an `icon 48 32` section (11.1), as visual
-notation 3.2 draws them. The functions of `net`, `serial`, `file` and `console` have theirs in the same way,
-with the bands `NET`, `SER`, `FILE` and `CONS`; `top 9` makes `serial.open` 80 wide.
+notation 3.2 draws them. The functions of `net`, `serial`, `file`, `csv` and `console` have theirs in the same
+way, with the bands `NET`, `SER`, `FILE`, `CSV` and `CONS`; `top 9` makes `serial.open` 80 wide.
 
 ### A.4 Libraries of the examples
 

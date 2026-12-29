@@ -1,0 +1,138 @@
+labcraft 1
+
+use array
+use core
+use errors
+use file
+use string
+
+/// The lines of a CSV file as rows of texts (RFC 4180), the first one apart, the quotes of each value removed. A line
+/// ends with `\n` or `\r\n`; an empty line is an empty row, and nothing follows the end of the last line. The rows can
+/// differ in length. A quote that is never closed, or text beside the quotes of a value, is `csv.invalid_quote`. An empty
+/// file, or an error, gives an empty header and no rows.
+fn read(
+    /// The file, from the project folder when the path is relative.
+    path: string,
+    /// What stands between two values; not empty, and without `"`, `\n` or `\r`.
+    separator: string = ",",
+    err: error = none,
+) -> (
+    /// The values of the first line.
+    header: [string],
+    /// A row for each line after the first.
+    rows: [[string]],
+    err: error,
+) {
+    text, e1 = file.read_text(path, err: err)
+    // The parts at odd places are between two quotes. With a `"` in the place of each, `outside` holds the separators and
+    // the ends of lines that count, and no others.
+    parts = string.split(text, "\"")
+    count = array.len(parts)
+    half = core.remainder(count, 2)
+    kept = for part in parts, i in 0..count {
+        odd = core.remainder(i, 2)
+        inside = core.eq(odd, 1)
+        piece = core.select(inside, "\"", part)
+        collect piece
+    }
+    open = core.eq(half, 0)
+    e2 = errors.raise_if(open, csv.invalid_quote, message: "a quote is not closed", err: e1)
+    outside = string.join(kept)
+    // Each `\r\n` as `\n`, and one more `\n` at the end.
+    chunks = string.split(outside, "\r\n")
+    ended = for chunk in chunks {
+        with_end = string.concat(chunk, "\n")
+        collect with_end
+    }
+    plain = string.join(ended)
+    lines = string.split(plain, "\n")
+    // The last line is empty, from the `\n` added; so is the one before when the file ends with an end of line.
+    size = array.len(lines)
+    fewer = core.sub(size, 2)
+    most = core.sub(size, 1)
+    tail, e3 = array.get(lines, fewer, err: e2)
+    complete = core.eq(tail, "")
+    height = core.select(complete, fewer, most)
+    // `place` is that of the next part between quotes.
+    _, e_out, found = for line in lines, i in 0..height, carry place = 1, carry e = e3 {
+        cells = string.split(line, separator)
+        quotes = string.split(line, "\"")
+        width = array.len(quotes)
+        values, place2, e4 = match width {
+            1 => {
+                blank = core.eq(line, "")
+                given = match blank {
+                    false => yield cells
+                    true => yield []
+                }
+                yield (given, place, e)
+            }
+            _ => {
+                number = core.add(i, 1)
+                message = string.format("row {number}: text beside the quotes of a value", number: number)
+                next_place, e5, given = for cell in cells, carry p = place, carry f = e {
+                    around = string.split(cell, "\"")
+                    marks = array.len(around)
+                    value, p2, e6 = match marks {
+                        1 => yield (cell, p, f)
+                        _ => {
+                            beside = string.join(around)
+                            loose = core.ne(beside, "")
+                            e7 = errors.raise_if(loose, csv.invalid_quote, message: message, err: f)
+                            // Two marks side by side are a doubled quote, so the parts of one value have a `"` between them.
+                            pairs = core.sub(marks, 1)
+                            p3, e8, pieces = for j in 0..pairs, carry q = p, carry g = e7 {
+                                first = core.eq(j, 0)
+                                before = core.select(first, "", "\"")
+                                part, e9 = array.get(parts, q, err: g)
+                                piece = string.concat(before, part)
+                                next g = e9
+                                next q = core.add(q, 2)
+                                collect piece
+                            }
+                            joined = string.join(pieces)
+                            yield (joined, p3, e8)
+                        }
+                    }
+                    next f = e6
+                    next p = p2
+                    collect value
+                }
+                yield (given, next_place, e5)
+            }
+        }
+        next e = e4
+        next place = place2
+        collect values
+    }
+    first_row, others, e_last = handle e_out {
+        ok => {
+            top, below, e10 = match height {
+                0 => yield ([], [], none)
+                _ => {
+                    titles, e11 = array.get(found, 0)
+                    remaining, e12 = array.slice(found, 1, err: e11)
+                    yield (titles, remaining, e12)
+                }
+            }
+            yield (top, below, e10)
+        }
+        _(failed) => yield ([], [], failed)
+    }
+    header = first_row
+    rows = others
+    err = e_last
+}
+
+terminals {
+    left 3
+    left 2 separator
+}
+
+icon 48 32 {
+    path "M5 9a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-14z" width 2
+    path "M5 13h14" width 2
+    path "M10 7v18" width 2
+    path "M34 16a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" width 2
+    path "M45 16c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" width 2
+}

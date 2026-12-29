@@ -195,6 +195,7 @@ The order can change; [docs/roadmap.md](docs/roadmap.md) says what each release 
 | [skills/](skills/README.md) | Skills for agents: writing, debugging and testing a program, which the MCP server serves through `guide_read` |
 | [libs/visa/README.md](libs/visa/README.md) | The `visa` library: its functions, its sessions, and what it guarantees on them (atomic calls, one command at a time, release after an abort); written in LabCraft over `net` and `serial` |
 | [libs/visa/simulation.md](libs/visa/simulation.md) | Simulated instruments of `visa`: the format of simulation files, how an instrument answers, the files shipped in `libs/visa/sim/` |
+| [libs/csv/README.md](libs/csv/README.md) | The `csv` library: a log of measures in a CSV file, with its header, that opens in a spreadsheet, and such a file read back |
 | [libs/net](libs/net/README.md), [libs/serial](libs/serial/README.md), [libs/file](libs/file/README.md), [libs/console](libs/console/README.md) | TCP and UDP, serial ports, files and the console: the libraries of real I/O, with their simulated devices |
 | [examples/](examples/) | Example programs (`.lcf` functions, `.lct` types), from a multimeter check to a test station state machine, `modbus_tcp`, a protocol written in LabCraft on `net` and `bytes`, `first_bench`, a bench over TCP and serial, `soak`, a soak test run from its front panel, and `soak_bench`, the same test as three loops |
 | [docs/glossary.md](docs/glossary.md) | Terms used across the documents |

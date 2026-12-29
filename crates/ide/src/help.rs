@@ -498,6 +498,7 @@ const PAGES: &[(&str, &str)] = &[
     ("queue", "docs/language-spec-v0.md#a5-queue-and-notifier"),
     ("notifier", "docs/language-spec-v0.md#a5-queue-and-notifier"),
     ("console", "libs/console/README.md"),
+    ("csv", "libs/csv/README.md"),
     ("file", "libs/file/README.md"),
     ("net", "libs/net/README.md"),
     ("serial", "libs/serial/README.md"),

@@ -813,6 +813,13 @@ has two parts, what the function works on at the left and what it does at the ri
 (`append_text`, `append_bytes`), `question-mark` (`exists`), `list` (`list`), `plus` (`create_folder`), `trash`
 (`delete`) and `cursor-text` (`rename`). That of `console.write_line` is `terminal-2` alone.
 
+**The blocks of `csv`.** As those of `file`: the band `CSV`, one colour, `#2F6F62`, a block of 40 × 32 (`left 3`) and an
+icon on a grid of 48 × 32. `start`, `append_row` and `read` show `table` at the left, then the `plus` of
+`file.create_folder`, and the `row-insert-bottom` and the `eye` that `file` has for the same verbs; `row`, which works on
+no file, shows the text `a,b`. The path takes the first place of the left side and `err` the last; the header of `start`
+and the values of `append_row` are on the second, their separator on the bottom side. `read` has its separator on the
+second place, and gives the header, the rows and `err` from the top of the right side.
+
 **The blocks of `net` and `serial`.** As those of `visa`: their masks (spec 11.3) give their band, `NET` and
 `SER` (`SERIAL` would be cut in a block of 40), its `color` and the `stroke` of their blocks in one colour, `#5B4B8A`
 and `#5F6B2E`, on the neutral body; a block is 40 × 32 (`left 3`), with an icon on a grid of 48 × 32. The connection,
