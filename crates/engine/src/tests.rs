@@ -1917,6 +1917,69 @@ fn when_an_outer_loop_moves_the_inner_ones_go_to_their_last_iteration() {
     assert_eq!((series.key.as_str(), texts, series.curve), (inner.as_str(), vec!["1", "2"], true));
 }
 
+/// The height at which an SVG writes the text `text`, in hundredths, which it writes once.
+fn height_of(svg: &str, text: &str) -> i64 {
+    let lines: Vec<&str> = svg.lines().filter(|line| line.contains(&format!(">{text}<"))).collect();
+    assert_eq!(lines.len(), 1, "`{text}` once: {svg}");
+    let (_, y) = lines[0].split_once(" y=\"").unwrap();
+    (y.split_once('"').unwrap().0.parse::<f64>().unwrap() * 100.0) as i64
+}
+
+/// ide.md 2: in a picture with values, each loop says which iteration it shows, `3/5`, the last one too, without the arrows of its
+/// selector, which nobody can click there; one whose title fills its header says it over its frame.
+#[test]
+fn a_picture_with_values_says_which_iteration_of_each_loop_it_shows() {
+    let (mut session, counting) = session();
+    // The title is wider than what the loop holds, so its header has no room beside it. By hand: `v` is 0 to 2.
+    let narrow = "labcraft 1\n\nuse core\n\nfn narrow(the_first_row_of_the_table: i32) -> (out: [i32]) {\n    \
+                  out = for i in the_first_row_of_the_table..3 {\n        v = core.add(i, 0)\n        collect v\n    }\n}\n";
+    for (path, text) in [("/p/spin.lcf", counting_to(5)), ("/p/grid.lcf", GRID.to_owned()), ("/p/narrow.lcf", narrow.to_owned())] {
+        counting.memory.put(path, text);
+    }
+    ok(&mut session, "view.open", json!({ "folder": "." }));
+    let run = |session: &mut Session, function: &str, args: Value| {
+        ok(session, "view.show_function", json!({ "function": function }));
+        assert_eq!(ok(session, "run.start", json!({ "function": function, "args": args }))["status"], "ok");
+        session.look_at_trace();
+        session.view().main.overlay.clone().unwrap().loops.iter().map(|(key, ..)| key.clone()).collect::<Vec<_>>()
+    };
+    let choose = |session: &mut Session, function: &str, iterations: Value| {
+        ok(session, "view.set_state", json!({ "function": function, "state": { "iterations": iterations } }));
+    };
+    let export = |session: &mut Session, function: &str, values: bool| {
+        ok(session, "diagram.export", json!({ "function": function, "path": "picture.svg", "values": values }));
+        String::from_utf8(counting.memory.get("/p/picture.svg").unwrap()).unwrap()
+    };
+    // The last iteration, then the second: `m` is 5, then 2.
+    let spin = run(&mut session, "spin", json!({}));
+    let last = export(&mut session, "spin", true);
+    choose(&mut session, "spin", json!({ spin[0].as_str(): 1 }));
+    let second = export(&mut session, "spin", true);
+    for (svg, said, m) in [(&last, "5/5", "5"), (&second, "2/5", "2")] {
+        let canvas = session.view().main.drawing.clone().unwrap();
+        let of = canvas.placed.iter().find(|placed| !placed.holds.is_empty()).unwrap();
+        assert!((of.y..of.y + of.height).contains(&height_of(svg, said)), "in the header: {svg}");
+        assert!(svg.contains(&format!("<g data-value=\"m\"><title>{m}.0</title>")), "{svg}");
+        assert!(svg.contains(">\u{D7} 5<") && !svg.contains('\u{2039}') && !svg.contains('\u{203A}'), "{svg}");
+    }
+    // Without the values, the picture of the code.
+    let plain = export(&mut session, "spin", false);
+    assert!(!plain.contains("/5<") && !plain.contains('\u{D7}'), "{plain}");
+    // Each of two loops, one in the other.
+    let grid = run(&mut session, "grid", json!({}));
+    choose(&mut session, "grid", json!({ grid[0].as_str(): 1, grid[1].as_str(): 0 }));
+    let nested = export(&mut session, "grid", true);
+    assert!(nested.contains(">2/3<") && nested.contains(">1/2<"), "{nested}");
+    // No room in the header, for a selector on the canvas either.
+    let long = run(&mut session, "narrow", json!({ "the_first_row_of_the_table": 0 }));
+    choose(&mut session, "narrow", json!({ long[0].as_str(): 1 }));
+    let canvas = session.view();
+    assert!(canvas.main.overlay.as_ref().unwrap().selectors.is_empty());
+    let top = canvas.main.drawing.as_ref().unwrap().placed.iter().find(|placed| !placed.holds.is_empty()).unwrap().y;
+    let above = export(&mut session, "narrow", true);
+    assert!(height_of(&above, "2/3") < top, "over the frame, whose top is {top}: {above}");
+}
+
 /// Notation 3.1 (#963): a construction shown with a hole stays its block when an agent writes the constant, until
 /// `view.set_state` folds it, which does nothing while a hole is there; a `match` that takes its name is in its tabs.
 #[test]
