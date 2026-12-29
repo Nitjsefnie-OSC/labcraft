@@ -123,13 +123,17 @@ fn the_mark_of_an_open_wire_leaves_the_other_wires_of_its_value() {
         let [mark] = &drawing.marks[..] else { panic!("{:?}", drawing.marks) };
         assert_eq!(mark.code, "LC5025");
         let [group] = open_of(&drawing)[..] else { panic!("one open wire") };
-        assert_eq!(mark.shapes, group.shapes, "{name}");
+        let (wire, over) = mark.shapes.split_at(group.shapes.len());
+        assert_eq!(wire, group.shapes, "{name}");
+        // It leaves a terminal of its frame, an input or a carry, under its name (notation 5), which stays over it.
+        assert!(!["v", "a"].contains(&name) || over.iter().any(|shape| matches!(shape, Shape::Text { .. })), "{name}: {over:?}");
     }
     // Of two open wires of one value, each error marks its own.
     let main = format!("{PLAIN}\nlayout {{\n    wire w -> ? at (300, 300)\n    wire w -> ? at (300, 340)\n}}\n");
     let (checked, _) = checked(&[("main.lcf", &main)]);
     let mut drawing = drawing_of(&main);
     crate::mark(&mut drawing, checked.report.diagnostics());
-    let marked: Vec<_> = drawing.marks.iter().map(|mark| &mark.shapes).collect();
-    assert_eq!(marked, open_of(&drawing).into_iter().map(|group| &group.shapes).collect::<Vec<_>>());
+    let open = open_of(&drawing);
+    assert_eq!(drawing.marks.len(), open.len());
+    assert!(drawing.marks.iter().zip(open).all(|(mark, group)| mark.shapes.starts_with(&group.shapes)), "{:?}", drawing.marks);
 }

@@ -3009,6 +3009,48 @@ fn outlines_the_node_on(inputs: &str, body: &str, code: &str, line: u32) {
     assert_eq!((*x, *y, *width, *height), around, "{main}");
 }
 
+/// The only mark, of `code`, in the SVG of a function: its `<g>`.
+fn mark_in_svg(signature: &str, body: &str, code: &str) -> String {
+    let main = format!("labcraft 1\n\nuse core\n\nfn main{signature} {{\n{body}}}\n");
+    let (checked, _) = checked(&[("main.lcf", &main)]);
+    let mut drawing = drawing_that_says(&[("main.lcf", &main)], &[code]);
+    crate::mark(&mut drawing, checked.report.diagnostics());
+    let svg = crate::svg(&drawing, crate::Theme::Light);
+    assert_eq!(svg.matches("<g data-code").count(), 1, "{svg}");
+    let mark = &svg[svg.find("<g data-code").unwrap()..];
+    mark[..mark.find("</g>").unwrap()].to_owned()
+}
+
+/// Notation 5, `docs/cli.md` 7.2: a wire in error runs under the name of each terminal of a frame, its unit and the constant of its
+/// default, as any wire: its mark draws them again over it, and no other name.
+#[test]
+fn a_wire_in_error_runs_under_the_names_of_its_terminals() {
+    let sum = "        s = core.add(x, c)\n";
+    let in_loop = format!("    y = for x in xs {{\n{sum}        last s\n    }}\n");
+    let in_arm = format!("    y = match n {{\n        0 => {{\n    {sum}            yield s\n        }}\n        _ => yield x\n    }}\n");
+    let collected = "    latest = for r in readings {\n        s = core.mul(r, gain)\n        collect s\n    }\n";
+    for (signature, body, code, over, not) in [
+        ("(readings: [f64], gain: f64) -> (latest: f64)", collected, "LC3003", &["latest"][..], &["gain", "readings", "r"][..]),
+        ("(c: f64[A], x: f64[V] = 2.0 V) -> (y: f64[V])", "    y = core.add(x, c)\n", "LC3002", &["x", "[V]", "c", "[A]"], &["y"]),
+        ("(xs: [f64[V]], c: f64[A]) -> (y: f64[V])", &in_loop, "LC3002", &["x", "c"], &["y", "xs"]),
+        ("(n: i32, x: f64[V], c: f64[A]) -> (y: f64[V])", &in_arm, "LC3002", &["x", "c"], &["y", "n"]),
+    ] {
+        let mark = mark_in_svg(signature, body, code);
+        let texts: Vec<&str> = mark
+            .split('<')
+            .filter(|part| part.starts_with("text") || part.starts_with("tspan"))
+            .filter_map(|part| part.split_once('>'))
+            .map(|(_, text)| text.trim())
+            .collect();
+        for name in over {
+            assert_eq!(texts.iter().filter(|text| *text == name).count(), 1, "{name} once in {texts:?}: {mark}");
+        }
+        assert!(not.iter().all(|name| !texts.contains(name)), "{texts:?}: {mark}");
+        assert!(mark.rfind("<path") < mark.find("<text"), "the names over the wires: {mark}");
+        assert_eq!(mark.contains(">2.0"), signature.contains("= 2.0"), "the constant of the default: {mark}");
+    }
+}
+
 /// Whether the mark of the unit error of `node`, which adds a volt that it reads from `x` and the ampere `c`, is its two wires drawn
 /// again up to it, and nothing else (`docs/cli.md`, 7.2).
 fn marks_both_wires(outputs: &str, body: &str, node: &str) -> bool {
@@ -3025,7 +3067,8 @@ fn marks_both_wires(outputs: &str, body: &str, node: &str) -> bool {
     let [mark] = &drawing.marks[..] else { panic!("{:?}", drawing.marks) };
     let again =
         |(shape, path): (&Shape, &Vec<(i64, i64)>)| matches!(shape, Shape::Wire { points, style } if points == path && style.token == "mark.invalid");
-    mark.shapes.len() == wires.len() && mark.shapes.iter().zip(&wires).all(again)
+    let marked: Vec<&Shape> = mark.shapes.iter().filter(|shape| matches!(shape, Shape::Wire { .. })).collect();
+    marked.len() == wires.len() && marked.into_iter().zip(&wires).all(again)
 }
 
 /// `docs/cli.md` 7.2: the mark of an error is each wire that it names, by the name that the reader at fault reads, which the group need
