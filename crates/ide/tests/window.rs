@@ -4021,8 +4021,19 @@ fn the_lines_of_a_run_show_beside_its_end() {
     let answer = "labcraft 1\n\nuse core\n\nfn answer() -> (y: f64) {\n    y = core.add(1.0, 2.0)\n}\n";
     harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "answer.lcf", "text": answer })).unwrap();
     run_in_palette(&mut harness, "view.show_function {\"function\": \"answer\"}");
-    run_in_palette(&mut harness, "view.move_panel {\"panel\": \"console\", \"area\": \"right\"}");
-    steps(&mut harness, 4);
+    // `Console` is in front when it goes: `Run` takes its place, before any run brings it there.
+    for area in ["left", "right"] {
+        click_role(&mut harness, "Console", egui::accesskit::Role::Tab);
+        steps(&mut harness, 3);
+        assert_eq!(zones(&harness).bottom.active, Some(labcraft_ide::Pane::Console));
+        run_in_palette(&mut harness, &format!("view.move_panel {{\"panel\": \"console\", \"area\": \"{area}\"}}"));
+        steps(&mut harness, 4);
+        assert_eq!(zones(&harness).bottom.active, Some(labcraft_ide::Pane::Run), "{area}");
+        if area == "left" {
+            run_in_palette(&mut harness, "view.move_panel {\"panel\": \"console\", \"area\": \"bottom\"}");
+            steps(&mut harness, 3);
+        }
+    }
     *harness.state().host.scripted.borrow_mut() = [console_report("running", 1), console_report("ok", 2)].into_iter().collect();
     harness.key_press(Key::F5);
     for _ in 0..200 {
