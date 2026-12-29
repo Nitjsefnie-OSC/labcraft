@@ -14,7 +14,6 @@ pub fn width(ctx: &egui::Context, most: f32) -> f32 {
 /// Shows `modal` with what `add` puts in it, its controls with [`edges`].
 pub fn show<T>(ctx: &egui::Context, modal: egui::Modal, add: impl FnOnce(&mut egui::Ui) -> T) -> egui::ModalResponse<T> {
     modal.show(ctx, |ui| {
-        edges(ui);
         add(ui)
     })
 }
