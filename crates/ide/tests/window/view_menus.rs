@@ -784,6 +784,42 @@ fn copy_of_a_line_of_the_console_takes_its_whole_text() {
     }
 }
 
+/// ide.md 4: a line wider than the view is cut with `…` and read whole under the pointer, in the bottom area and in the right one; a line
+/// that fits has no tooltip.
+#[test]
+fn a_line_wider_than_the_console_is_read_whole_under_the_pointer() {
+    let long = format!("{}the end", "the wait is over: 0.0000045 s; ".repeat(9));
+    let lines = [json!({ "t_ms": 2.0, "text": long }), json!({ "t_ms": 5.0, "text": "short" })];
+    let shown = |harness: &Harness<'_, State>, text: &str| harness.query_all_by_label(text).map(|node| node.rect()).collect::<Vec<_>>();
+    for theme in THEMES {
+        for area in ["bottom", "right"] {
+            let mut harness = console_of(themed(theme), &lines);
+            run_in_palette(&mut harness, &format!("view.move_panel {{\"panel\": \"console\", \"area\": \"{area}\"}}"));
+            steps(&mut harness, 4);
+            shot(&mut harness, &format!("console-long-line-{area}-{theme}"));
+            for (text, whole) in [("short", 1), (long.as_str(), 2)] {
+                let [line] = shown(&harness, text)[..] else { panic!("one row {text}") };
+                hover(&mut harness, line.left_center() + egui::vec2(6.0, 0.0), Modifiers::NONE);
+                steps(&mut harness, 40);
+                assert_eq!(shown(&harness, text).len(), whole, "{area}, {theme}: {text}");
+            }
+            shot(&mut harness, &format!("console-long-line-whole-{area}-{theme}"));
+        }
+    }
+}
+
+/// ide.md 4: the rows are as close as the lines of a text, so the place of a row in a long list is where it is drawn.
+#[test]
+fn the_rows_of_the_console_are_as_close_as_the_lines_of_a_text() {
+    let lines: Vec<_> = (0..60).map(|index| json!({ "t_ms": 6.0, "text": format!("line {index}") })).collect();
+    let mut harness = console_of(Prefs::default(), &lines);
+    let height = harness.ctx.global_style().text_styles[&egui::TextStyle::Monospace].clone();
+    let height = harness.ctx.fonts_mut(|fonts| fonts.row_height(&height));
+    let apart = row(&harness, "line 59").y - row(&harness, "line 58").y;
+    assert!((apart - height).abs() <= 1.0, "{apart} apart, a line of text is {height} high");
+    shot(&mut harness, "console-rows");
+}
+
 /// ide.md 4: the menu open on a line while the run writes more lines, which scroll it away, still copies the line clicked.
 #[test]
 fn copy_takes_the_line_clicked_though_more_lines_came() {

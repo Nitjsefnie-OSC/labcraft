@@ -4002,13 +4002,14 @@ fn the_console_shows_the_lines_of_the_run_with_their_times_and_a_new_run_empties
         }
         shot(&mut harness, &format!("console-two-lines-{theme}"));
         // The function runs again: `Console` stays in front and starts empty, and says so until a line comes.
-        *harness.state().host.scripted.borrow_mut() = [console_report("running", 0)].into_iter().collect();
+        *harness.state().host.scripted.borrow_mut() = std::iter::repeat_n(console_report("running", 0), 200).collect();
         harness.key_press(Key::F5);
         steps(&mut harness, 6);
         for label in ["a", "b"] {
             assert!(harness.query_by_label(label).is_none(), "{label}: emptied by the new run");
         }
         assert!(has_tab(&harness, "Console"), "no count when it holds no line");
+        assert!(harness.query_by_label("This run has written no line with console.write_line yet").is_some(), "the run goes on");
         shot(&mut harness, &format!("console-empty-{theme}"));
     }
 }
