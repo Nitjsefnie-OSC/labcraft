@@ -824,13 +824,8 @@ fn the_terminal_of_a_carry_changes_its_type() {
     }
 }
 
-/// A click on the square of a `collect`, then Delete, removes it with its output; on the square of an outer value, Delete removes nothing
-/// and the status bar says why (notation 2.6, #1098).
-#[test]
-fn delete_on_a_square_removes_the_part_or_says_why() {
-    const LOOP: &str = "labcraft 1\n\nuse core\n\nfn main(xs: [f64], k: f64) -> (y: f64) {\n    all, y = for x in xs {\n        w = core.mul(x, k)\n        collect w\n        last w\n    }\n}\n";
-    let mut harness = harness(fake_with(&[("/p/main.lcf", LOOP)]));
-    steps(&mut harness, 4);
+/// The middle on the screen of the square of a terminal of `main`, whose terminals `xs` and `y` give the scale.
+pub(super) fn square_at(harness: &Harness<'_, State>, found: &dyn Fn(&labcraft_diagram::Port) -> bool) -> egui::Pos2 {
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
     // From the units of the drawing to the screen, by the two terminals of the function that AccessKit names.
     let port = |found: &dyn Fn(&labcraft_diagram::Port) -> bool| {
@@ -838,15 +833,22 @@ fn delete_on_a_square_removes_the_part_or_says_why() {
         egui::vec2(port.x as f32, port.y as f32) / 100.0
     };
     let (xs, y) = (port(&|port| port.name == "xs" && port.placed.is_none()), port(&|port| port.name == "output y"));
-    let (xs_shown, _) = canvas_element(&harness, "input xs, [f64]");
-    let (y_shown, _) = canvas_element(&harness, "output y, f64");
+    let (xs_shown, _) = canvas_element(harness, "input xs, [f64]");
+    let (y_shown, _) = canvas_element(harness, "output y, f64");
     let zoom = (y_shown.x - xs_shown.x) / (y.x - xs.x);
-    let middle = |square: (i64, i64, i64, i64)| {
-        let at = egui::vec2((square.0 + square.2 / 2) as f32, (square.1 + square.3 / 2) as f32) / 100.0;
-        xs_shown + (at - xs) * zoom
-    };
-    let square = |found: &dyn Fn(&labcraft_diagram::Port) -> bool| middle(drawing.ports.iter().find(|port| found(port)).unwrap().square.unwrap());
-    let (outer, collect) = (square(&|port| port.notch && port.caption == "k"), square(&|port| port.part == "collect all"));
+    let square = drawing.ports.iter().find(|port| found(port)).unwrap().square.unwrap();
+    let at = egui::vec2((square.0 + square.2 / 2) as f32, (square.1 + square.3 / 2) as f32) / 100.0;
+    xs_shown + (at - xs) * zoom
+}
+
+/// A click on the square of a `collect`, then Delete, removes it with its output; on the square of an outer value, Delete removes nothing
+/// and the status bar says why (notation 2.6, #1098).
+#[test]
+fn delete_on_a_square_removes_the_part_or_says_why() {
+    const LOOP: &str = "labcraft 1\n\nuse core\n\nfn main(xs: [f64], k: f64) -> (y: f64) {\n    all, y = for x in xs {\n        w = core.mul(x, k)\n        collect w\n        last w\n    }\n}\n";
+    let mut harness = harness(fake_with(&[("/p/main.lcf", LOOP)]));
+    steps(&mut harness, 4);
+    let (outer, collect) = (square_at(&harness, &|port| port.notch && port.caption == "k"), square_at(&harness, &|port| port.part == "collect all"));
     click_at(&mut harness, outer, egui::Modifiers::NONE);
     steps(&mut harness, 2);
     harness.key_press(egui::Key::Delete);
