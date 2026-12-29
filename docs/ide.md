@@ -106,12 +106,13 @@ In the drawing, `▤` is the icon of `Project`, `▦` of `Palette`, `⌕` of `Se
   setting "hints in the status bar" (`view.gesture_hints`, on by default) hides it, for the user who knows the
   gestures. Keyboard shortcuts are not named there: the command palette and the shortcuts window list them.
 
-**Exporting a diagram.** `File > Export the diagram…`, also in the command palette, writes the function shown in an SVG file
+**Exporting a diagram.** `File > Export the diagram…`, also in the command palette, writes the function shown in a PNG or an SVG file
 (`diagram.export`, [commands.md](commands.md) 6.5): the whole function, whatever the zoom, with every arm of its structures,
-no selection and no pin, and the settings of the canvas (color by type, the standard view and the rest of `appearance`). A dialog asks for the theme, light the
-first time and the last one chosen after that, and for `Values of the last run`, on when the canvas shows them and greyed when it does not; then the
-dialog of the system asks for the file, `<function>.svg`. The session writes it, and the status bar says where it is, or
-why it could not be written. The entry is greyed, with its reason, when no function is shown, when the function does not draw
+no selection and no pin, and the settings of the canvas (color by type, the standard view and the rest of `appearance`). A dialog asks for the format, PNG the first time, and
+the theme, light the first time, each the last one chosen after that, and for `Values of the last run`, on when the canvas shows them and greyed when it does not; then the
+dialog of the system asks for the file, `<function>.png` or `<function>.svg`. The PNG is drawn from the SVG with Hack alone, so that it reads the same on every computer, and a
+character that Hack lacks shows as a missing glyph. It has 2 pixels for a unit; past 16,384 pixels on a side or 64 million in all, the scale goes
+down, and the status bar says so. The session writes the file, and the status bar says where it is, or why it could not be written. The entry is greyed, with its reason, when no function is shown, when the function does not draw
 now, since its last drawing is not the file, and on the web page, which writes no file.
 
 **The areas.** Each view is always at the place where the user left it (`craft-ui`, docking).

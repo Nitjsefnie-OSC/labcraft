@@ -56,7 +56,7 @@ pub enum Wanted {
     Folder,
     /// The trace of a run, which is only read: any file.
     Trace,
-    /// The picture of a diagram: a `.svg`.
+    /// The picture of a diagram: a `.png` or a `.svg`.
     Picture,
     /// The manifest `labcraft.toml` of a library, which only `library.set_mask` writes (commands.md 6.7).
     Manifest,
@@ -264,8 +264,8 @@ fn judge_extension(path: &Path, shown: &str, exists: bool, is_folder: bool, para
         Wanted::FileOrFolder => Err(invalid(parameter, format!("`{shown}` is neither a folder nor a `.lcf` or `.lct` file"))),
         _ if is_folder => Err(invalid(parameter, format!("`{shown}` is a folder, not a file"))),
         Wanted::Trace => Ok(()),
-        Wanted::Picture if extension.as_deref() == Some("svg") => Ok(()),
-        Wanted::Picture => Err(invalid(parameter, format!("`{shown}` does not end with `.svg`"))),
+        Wanted::Picture if matches!(extension.as_deref(), Some("png" | "svg")) => Ok(()),
+        Wanted::Picture => Err(invalid(parameter, format!("`{shown}` does not end with `.png` or `.svg`"))),
         Wanted::File if program || simulation => Ok(()),
         Wanted::Simulation if simulation => Ok(()),
         Wanted::Simulation => Err(invalid(parameter, format!("`{shown}` is not a simulation file: the extension is `.toml`"))),

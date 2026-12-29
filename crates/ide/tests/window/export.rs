@@ -2,7 +2,7 @@
 
 use egui::accesskit::Role;
 use egui_kittest::kittest::NodeT as _;
-use labcraft_engine::view::export::Export;
+use labcraft_engine::view::export::{Export, Format};
 
 use super::menus::open;
 use super::*;
@@ -14,18 +14,24 @@ fn says(harness: &Harness<'_, State>, text: &str) -> bool {
     harness.query_all_by_label_contains(text).next().is_some()
 }
 
-/// The theme chosen is kept for the next export, and no run is shown here, so its values are greyed.
+/// The format and the theme chosen are kept for the next export, and no run is shown here, so its values are greyed.
 #[test]
 fn the_dialog_asks_the_app_for_the_picture_of_the_function_shown() {
     let mut harness = harness(fake());
     open(&mut harness, &["File", ENTRY]);
     assert!(with_role(&harness, VALUES, Role::CheckBox).unwrap().accesskit_node().is_disabled());
-    click_role(&mut harness, "Dark", Role::RadioButton);
     shot(&mut harness, "export");
     click_role(&mut harness, "Export…", Role::Button);
-    let asked = [Outward::ExportDiagram("main".to_owned(), Export { dark: true, values: false })];
+    let mut asked = vec![Outward::ExportDiagram("main".to_owned(), Export { format: Format::Png, dark: false, values: false })];
     assert_eq!(harness.state().outward, asked);
-    assert!(harness.state().ide.prefs().export_dark);
+    harness.state_mut().ide.ask("ide.export_diagram");
+    steps(&mut harness, 3);
+    click_role(&mut harness, "SVG", Role::RadioButton);
+    click_role(&mut harness, "Dark", Role::RadioButton);
+    click_role(&mut harness, "Export…", Role::Button);
+    asked.push(Outward::ExportDiagram("main".to_owned(), Export { format: Format::Svg, dark: true, values: false }));
+    assert_eq!(harness.state().outward, asked);
+    assert!(harness.state().ide.prefs().export_dark && harness.state().ide.prefs().export_svg);
     harness.state_mut().ide.ask("ide.export_diagram");
     steps(&mut harness, 3);
     click_role(&mut harness, "Cancel", Role::Button);
@@ -33,6 +39,11 @@ fn the_dialog_asks_the_app_for_the_picture_of_the_function_shown() {
     assert_eq!(harness.state().outward, asked);
     for (result, said) in [
         (Ok(json!({ "written": "/x/main.svg" })), "Exported to `/x/main.svg`"),
+        (Ok(json!({ "written": "/x/main.png", "scale": 2.0 })), "Exported to `/x/main.png`"),
+        (
+            Ok(json!({ "written": "/x/wide.png", "scale": 0.512 })),
+            "Exported to `/x/wide.png`, at 0.51 pixels for a unit instead of 2: the diagram is too large for more",
+        ),
         (Err(labcraft_engine::CommandError::new("file.unwritable", "`/y/main.svg` cannot be written: no")), "`/y/main.svg` cannot be written: no"),
     ] {
         harness.state_mut().ide.exporting(labcraft_ide::Reply::ready(result));

@@ -15,9 +15,44 @@ use crate::params::Params;
 use crate::paths::{self, Wanted};
 use crate::session::Session;
 
-/// How a picture is drawn: its theme, and the values of the run that the window shows.
+/// The form of the file of a picture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Format {
+    #[default]
+    Png,
+    Svg,
+}
+
+impl Format {
+    /// The extension of its files, without the dot.
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Png => "png",
+            Format::Svg => "svg",
+        }
+    }
+}
+
+/// The pixels for a unit of a PNG, but one that would be too large.
+pub const PNG_SCALE: f64 = 2.0;
+
+/// A PNG drawn, with its pixels for a unit.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Png {
+    pub bytes: Vec<u8>,
+    pub scale: f64,
+}
+
+/// Draws a PNG from an SVG with its colours as values. The PNG holds a text chunk, [`SCHEMA_KEY`] with the schema of the SVG.
+pub type ToPng = fn(&str) -> Result<Png, String>;
+
+/// What names the schema of a picture: an attribute of an SVG, the keyword of a text chunk of a PNG.
+pub const SCHEMA_KEY: &str = "data-schema";
+
+/// How a picture is drawn: its format, its theme, and the values of the run that the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Export {
+    pub format: Format,
     pub dark: bool,
     pub values: bool,
 }
@@ -37,17 +72,19 @@ pub(crate) fn command(session: &mut Session, params: &Params) -> Result<Value, C
     } else {
         refuse_case_twin(session, &path, &shown, "path", None)?;
     }
-    let export = Export { dark: params.str("theme") == Some("dark"), values: params.bool("values") };
+    let format = if path.extension().is_some_and(|extension| extension == "png") { Format::Png } else { Format::Svg };
+    let export = Export { format, dark: params.str("theme") == Some("dark"), values: params.bool("values") };
     let function = params.text("function")?.to_owned();
     export_at(session, &function, &path, &shown, export)
 }
 
-/// Whether the file at `path` starts as an SVG of a diagram does, with its schema.
+/// Whether the file at `path` starts as the picture of a diagram does, with its schema.
 fn is_an_export(session: &Session, path: &Path) -> bool {
     const START: u64 = 1024;
     let mut start = Vec::new();
     let read = session.workspace().open(path, 0).and_then(|file| file.take(START).read_to_end(&mut start));
-    read.is_ok() && String::from_utf8_lossy(&start).contains(&format!("data-schema=\"{SCHEMA}\""))
+    let start = String::from_utf8_lossy(&start);
+    read.is_ok() && [format!("{SCHEMA_KEY}=\"{SCHEMA}\""), format!("{SCHEMA_KEY}\0{SCHEMA}")].iter().any(|schema| start.contains(schema))
 }
 
 /// The picture of `function` in the file at `path`, whole or not at all: one that the save dialog of the window chose
@@ -55,14 +92,25 @@ fn is_an_export(session: &Session, path: &Path) -> bool {
 pub(crate) fn export_at(session: &mut Session, function: &str, path: &Path, shown: &str, export: Export) -> Result<Value, CommandError> {
     super::read_again_if_stale(session);
     let svg = svg_of(session, function, export)?;
+    let (bytes, scale) = match export.format {
+        Format::Svg => (svg.into_bytes(), None),
+        Format::Png => {
+            let to_png = session.to_png.ok_or_else(|| CommandError::of("params.invalid", "path", "this viewer draws no PNG: give a `.svg`"))?;
+            let png = to_png(&svg).map_err(|why| CommandError::of("file.unwritable", "path", format!("`{shown}` cannot be drawn: {why}")))?;
+            (png.bytes, Some(png.scale))
+        }
+    };
     let write = || {
         if let Some(folder) = path.parent() {
             session.workspace().create_folders(folder)?;
         }
-        session.workspace().write(path, svg.as_bytes())
+        session.workspace().write(path, &bytes)
     };
     write().map_err(|error| unwritable("path", shown, &error))?;
-    Ok(json!({ "written": shown }))
+    Ok(match scale {
+        Some(scale) => json!({ "written": shown, "scale": scale }),
+        None => json!({ "written": shown }),
+    })
 }
 
 fn svg_of(session: &Session, name: &str, export: Export) -> Result<String, CommandError> {

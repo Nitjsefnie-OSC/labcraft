@@ -727,18 +727,18 @@ fn catalog() -> Vec<Command> {
         Command {
             id: "diagram.export",
             label: "Write diagram",
-            summary: "Write the diagram of a function in an SVG file of the project",
-            description: "The whole function as the viewer draws it, with the settings of the reader (`view.standard_everywhere` and those of `appearance`), every arm of a `match`, a `handle` and an `events` drawn, in one theme. The SVG holds its colours as values, with no CSS variable, for a tool that is not a browser. The file is written whole or not at all; one that exists is replaced only when it is such an SVG. A function that does not draw now is refused.",
+            summary: "Write the diagram of a function in a PNG or an SVG file of the project",
+            description: "The whole function as the viewer draws it, with the settings of the reader (`view.standard_everywhere` and those of `appearance`), every arm of a `match`, a `handle` and an `events` drawn, in one theme. An SVG holds its colours as values, with no CSS variable, for a tool that is not a browser; a PNG is drawn from it with the font Hack, at 2 pixels for a unit, or less when it would be too large. The file is written whole or not at all; one that exists is replaced only when it is such a picture. A function that does not draw now is refused.",
             params: object(
                 &[
                     ("function", string("A function of the open folder or of a shipped library.")),
-                    ("path", string("The file to write, of the project, whose name ends with `.svg`.")),
+                    ("path", string("The file to write, of the project, whose name ends with `.png` or `.svg`, which gives its format.")),
                     ("theme", one_of("The theme of its colours.", &["light", "dark"], "light")),
                     ("values", boolean("The values of the run that the viewer shows over the function.", false)),
                 ],
                 &["function", "path"],
             ),
-            result: "`{ written }`",
+            result: "`{ written, scale }`: `scale`, the pixels for a unit, of a PNG alone",
             errors: EXPORT_ERRORS,
             effects: &[Effect::Files],
             long: false,

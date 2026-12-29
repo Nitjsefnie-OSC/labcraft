@@ -214,6 +214,10 @@ fn write_svg(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme, colours
     attribute("width", &width, &mut out);
     attribute("height", &height, &mut out);
     attribute("font-family", FONT_FAMILY, &mut out);
+    if matches!(colours, Colours::Values { .. }) {
+        // As `white-space: pre` below, for a tool that does not read it.
+        attribute("xml:space", "preserve", &mut out);
+    }
     attribute("data-schema", SCHEMA, &mut out);
     attribute("data-function", &drawing.function, &mut out);
     if drawing.undrawn {
