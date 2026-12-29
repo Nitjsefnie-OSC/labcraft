@@ -1309,6 +1309,31 @@ fn diagram_export_refuses_what_it_cannot_draw_or_would_lose() {
     assert_eq!(counting.memory.get("/p/new.svg"), Some(written));
 }
 
+/// `diagram.export` writes a function of a shipped library that no window has shown, as `docs/commands.md` 6.5 says, and
+/// the window shows nothing of it.
+#[test]
+fn diagram_export_writes_a_function_of_a_shipped_library_that_no_window_has_shown() {
+    let mut session = session_with_tool();
+    ok(&mut session, "view.open", json!({ "folder": "." }));
+    let shown = |session: &Session| (session.view().main.function.clone(), session.view().opened.clone());
+    let before = shown(&session);
+    let export = |session: &mut Session, function: &str, path: &str| {
+        session.execute("diagram.export", &json!({ "function": function, "path": path })).map_err(|error| (error.code, error.message))
+    };
+    assert_eq!(export(&mut session, "tool.f", "first.svg"), Ok(json!({ "written": "first.svg" })));
+    assert_eq!(shown(&session), before);
+    // A name that the library does not have, and one of no library.
+    for name in ["tool.none", "none.f"] {
+        let unknown = format!("unknown function `{name}`: not a function of the folder open nor of a shipped library");
+        assert_eq!(export(&mut session, name, "none.svg"), Err(("params.invalid", unknown)));
+    }
+    // The picture is the one that it gives once the window shows the function.
+    ok(&mut session, "view.show_function", json!({ "function": "tool.f" }));
+    assert_eq!(export(&mut session, "tool.f", "then.svg"), Ok(json!({ "written": "then.svg" })));
+    let picture = |path: &str| std::io::read_to_string(session.workspace().open(Path::new(path), 0).unwrap()).unwrap();
+    assert_eq!(picture("/p/first.svg"), picture("/p/then.svg"));
+}
+
 /// The save dialog of the window gives a path anywhere on the disk; one that cannot be written says so.
 #[test]
 fn a_picture_goes_where_the_window_says() {
