@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use labcraft_diagram::Shape;
 use labcraft_engine::{Config, Memory, Session};
 use labcraft_trace::{Expected, ExpectedNode, ExpectedWire, ReadLimits, Reader};
 use labcraft_types::Limits;
@@ -539,6 +540,33 @@ fn the_values_of_each_run_draw_their_snapshot() {
     }
 }
 
+/// A run of the function that `params` name, its drawing, and the values of the run over it.
+fn drawn_run(memory: &Arc<Memory>, params: &Json) -> (labcraft_diagram::Drawing, labcraft_diagram::Overlay) {
+    #[cfg(not(target_arch = "wasm32"))]
+    let report = session(memory).execute("run.start", params).unwrap();
+    #[cfg(target_arch = "wasm32")]
+    let report = labcraft_engine::run_to_end(&session(memory), params).unwrap();
+    assert_eq!(report["status"], "ok", "{report}");
+    let file = report["trace"]["file"].as_str().unwrap();
+    let (loaded, function, drawing) = drawing_of_case(memory, params);
+    let mut diagnostics = labcraft_types::Report::new(0);
+    let path = std::path::PathBuf::from(format!("/{file}"));
+    let (read, part) = labcraft_engine::drawings::read_trace(
+        &**memory,
+        &path,
+        file,
+        Some(&drawing),
+        &function,
+        &loaded,
+        labcraft_engine::drawings::DEFAULT_TRACE_SIZE,
+        None,
+        &mut diagnostics,
+    );
+    assert_eq!((part.ignored, part.stale.len()), (0, 0), "{part:?}");
+    let overlay = read.map(|(trace, judged)| labcraft_diagram::values(&drawing, &trace, &judged, &labcraft_diagram::Choice::default()));
+    (drawing, overlay.unwrap())
+}
+
 /// What a node does not bind is worked out from the trace (notation 6.1), at the last iteration of the loop: by hand, for
 /// `values` = [1.0, 2.0, 4.0] and `start` = `Reading.Value(10.0)`, at iteration 2 the element `x` is 4.0 and the index `i`
 /// is 2; the carry `t` is its `next` of iteration 1, 1.0 + 2.0 = 3.0, and the `next t` of iteration 2 is 3.0 + 4.0 =
@@ -579,30 +607,8 @@ fn walk(
 "
         .to_vec(),
     );
-    let params = serde_json::json!({ "function": "walk", "folder": "walk" });
-    #[cfg(not(target_arch = "wasm32"))]
-    let report = session(&memory).execute("run.start", &params).unwrap();
-    #[cfg(target_arch = "wasm32")]
-    let report = labcraft_engine::run_to_end(&session(&memory), &params).unwrap();
-    assert_eq!(report["status"], "ok", "{report}");
-    let file = report["trace"]["file"].as_str().unwrap();
-    let (loaded, function, drawing) = drawing_of_case(&memory, &params);
-    let mut diagnostics = labcraft_types::Report::new(0);
-    let path = std::path::PathBuf::from(format!("/{file}"));
-    let (read, part) = labcraft_engine::drawings::read_trace(
-        &*memory,
-        &path,
-        file,
-        Some(&drawing),
-        &function,
-        &loaded,
-        labcraft_engine::drawings::DEFAULT_TRACE_SIZE,
-        None,
-        &mut diagnostics,
-    );
-    assert_eq!((part.ignored, part.stale.len()), (0, 0), "{part:?}");
-    let overlay = read.map(|(trace, judged)| labcraft_diagram::values(&drawing, &trace, &judged, &labcraft_diagram::Choice::default()));
-    let values: Vec<(String, String)> = overlay.unwrap().bubbles.into_iter().map(|bubble| (bubble.wire, bubble.title)).collect();
+    let (_, overlay) = drawn_run(&memory, &serde_json::json!({ "function": "walk", "folder": "walk" }));
+    let values: Vec<(String, String)> = overlay.bubbles.into_iter().map(|bubble| (bubble.wire, bubble.title)).collect();
     let expected = [
         ("values", "[1.0,2.0,4.0]"),
         ("start", r#"{"Reading.Value":[10.0]}"#),
@@ -618,6 +624,44 @@ fn walk(
         ("t", "7.0"),
     ];
     assert_eq!(values, expected.map(|(wire, title)| (wire.to_owned(), title.to_owned())));
+}
+
+/// The outline of a bubble stays off the name under it (notation 6.1), up to the top of its tallest letter: an `l` is
+/// 1556/2048 of its size, 7.60 units above the baseline at size 10, and a capital 1493/2048.
+#[test]
+fn a_bubble_stays_off_the_name_under_it() {
+    let memory = repository();
+    memory.put(
+        "/highest/highest.lcf",
+        b"labcraft 1
+
+use core
+
+fn highest(limits: [f64]) -> (best: f64) {
+    best = for limit in limits, carry top = 0.0 {
+        t = core.max(top, limit)
+        next top = t
+    }
+}
+"
+        .to_vec(),
+    );
+    let params = serde_json::json!({ "function": "highest", "folder": "highest", "args": { "limits": [3.0, 5.0] } });
+    let (drawing, overlay) = drawn_run(&memory, &params);
+    for wanted in ["limits", "limit"] {
+        let mut shapes = drawing.loose.iter().chain(drawing.groups.iter().flat_map(|group| &group.shapes));
+        let named = |shape: &&Shape| matches!(shape, Shape::Text { runs, .. } if runs.iter().map(|run| run.text.as_str()).eq([wanted]));
+        let Some(Shape::Text { x, y, size, width, .. }) = shapes.find(named) else { panic!("no name `{wanted}`") };
+        let top_of_l = y - i64::from(*size) * 1556 / 2048;
+        let bubble = overlay.bubbles.iter().find(|bubble| bubble.wire == wanted).unwrap();
+        let outlined = bubble.layer.shapes.iter().find_map(|shape| match shape {
+            Shape::Rect { x, y, width, height, paint, .. } if paint.stroke.is_some() => Some((*x, x + width, y + height + paint.width / 2)),
+            _ => None,
+        });
+        let (left, right, bottom) = outlined.unwrap();
+        assert!(left < x + width && *x < right, "`{wanted}` is not under its bubble: {bubble:?}");
+        assert!(bottom < top_of_l, "the bubble of `{wanted}` ends at {bottom}, its `l` starts at {top_of_l}");
+    }
 }
 
 /// What reading `bytes` for `drawing` says: its diagnostics, by code and line (`docs/cli.md`, 7.4 and 7.6).
