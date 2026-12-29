@@ -68,6 +68,29 @@ fn a_click_on_an_output_two_on_the_canvas_and_one_on_an_input_make_a_wire_with_i
     assert!(intents.contains(&expected), "{intents:?}");
 }
 
+/// The output of a node that only gives the `next` of a loop has no value to name (commands.md 9.2, #1134): a wire starts at it as at another,
+/// by its node. The command names the value, so that no route can name the wire yet: a bend is left out, and said, and so is a junction. Its wire
+/// to the `next` makes it no terminal that an output of the function could take.
+#[test]
+fn a_wire_from_the_output_that_gives_a_next_starts_at_its_node() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(a: f64) -> (total: f64, y: f64) {\n    total, y = for i in 0..5, carry t = 0.0 {\n        twice = core.mul(a, 2.0)\n        next t = core.add(t, a)\n        last twice\n    }\n}\n";
+    let (from, to) = ("@8.result", "twice.a");
+    let ends = |drawing: &Drawing| (port_of(drawing, from, false), port_of(drawing, to, true));
+    let intents = asked_by(text, |drawing| vec![ends(drawing).0, ends(drawing).1]);
+    assert!(intents.contains(&wired(from, to, true, Vec::new())), "{intents:?}");
+    let intents = asked_by(text, |drawing| vec![ends(drawing).0, on_grid(drawing, (40, below(drawing))), ends(drawing).1]);
+    assert!(intents.contains(&wired(from, to, true, Vec::new())), "{intents:?}");
+    assert!(intents.iter().any(|intent| matches!(intent, Intent::Tip(_))), "{intents:?}");
+    let drawing = drawing(text, &ViewState::default());
+    let at = |name: &str, input: bool| drawing.ports.iter().position(|port| port.name == name && port.input == input).unwrap();
+    assert_eq!(signature::makeable(&drawing, at(from, false)), None);
+    let group = drawing.ports[at(from, false)].group.unwrap();
+    let start = drawing.groups[group].wire.as_ref().unwrap().readers[0].1[0];
+    let branch = wiring::Wiring::branch(&drawing, group, Pos2::new(start.0 as f32 / 100.0 + 8.0, start.1 as f32 / 100.0), 4.0).unwrap();
+    let intent = branch.intent(&drawing, at(to, true), true, false, Vec::new());
+    assert!(matches!(&intent, Some(Intent::Wire { from: start, routes, branch: true, .. }) if start == from && routes.is_empty()), "{intent:?}");
+}
+
 /// Backspace takes the last bend away; drawn back from an input, the bends go in the order of the wire, from its value.
 #[test]
 fn backspace_takes_a_bend_away_and_a_wire_back_from_an_input_keeps_the_order_of_its_value() {
