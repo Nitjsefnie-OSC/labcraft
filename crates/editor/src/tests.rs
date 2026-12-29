@@ -295,6 +295,8 @@ fn the_glide_eases_from_the_old_place() {
             holds: Vec::new(),
             name: "a".into(),
             label: String::new(),
+            label_box: None,
+            name_box: None,
             line: 0,
             at: None,
             view: String::new(),
@@ -2422,8 +2424,8 @@ fn main(x: f64) -> (y: f64, t: string) {
 ";
     let drawn = drawing(text, &ViewState::default());
     let placed = |name: &str| drawn.placed.iter().position(|found| found.name == name).unwrap();
-    let texts: Vec<String> = fields::texts_of(&drawn, placed("sum")).into_iter().map(|written| written.text).collect();
-    assert!(texts.iter().any(|text| text == "1.5"), "the pill of the constant: {texts:?}");
+    let pill = drawn.ports.iter().find(|port| port.placed == Some(placed("sum")) && port.literal == "1.5").and_then(|port| port.constant);
+    assert!(pill.is_some(), "the pill of the constant");
     let mut canvas = Canvas::new();
     canvas.set_drawing(drawn.clone(), false);
     assert!(canvas.edit_template("t"), "the template of a `string.format`");
@@ -2453,12 +2455,8 @@ fn a_pill_double_clicked_edits_its_own_input() {
     let text = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    sum = core.add(2.0, 2.0)\n    y = core.mul(x, sum)\n}\n";
     let drawn = drawing(text, &ViewState::default());
     let placed = drawn.placed.iter().position(|found| found.name == "sum").unwrap();
-    let pills: Vec<Rect> = fields::texts_of(&drawn, placed).into_iter().filter(|written| written.text == "2.0").map(|written| written.rect).collect();
-    assert_eq!(pills.len(), 2, "two pills");
-    let port = |name: &str| drawn.ports.iter().find(|port| port.name == name).map(|port| Pos2::new(port.x as f32, port.y as f32) / 100.0).unwrap();
-    let nearest = |to: Pos2| *pills.iter().min_by(|a, b| a.right_center().distance(to).total_cmp(&b.right_center().distance(to))).unwrap();
     for to in ["sum.a", "sum.b"] {
-        let pill = nearest(port(to));
+        let pill = drawn.ports.iter().find(|port| port.name == to).and_then(|port| port.constant).map(fields::units).expect("its pill");
         let (kind, shown, _, _, _) = fields::input_under(&drawn, placed, pill.center(), Vec2::ZERO, fields::INPUT_REACH, &|_| true).unwrap();
         assert_eq!((kind, shown.as_str()), (FieldKind::Constant { to: to.to_owned(), arm: None, held: true }, "2.0"));
     }
@@ -3884,7 +3882,10 @@ fn main(a: f64) -> (r: i64) {
         let intents = double_click(&ctx, &mut canvas, centre_of(&drawn, "r"), 0.2);
         assert!(intents.contains(&Intent::Open { function: "g".to_owned() }), "{intents:?}");
         // Its pill, at its terminal, opens its field.
-        assert!(fields::texts_of(&drawn, placed).iter().any(|written| written.text == "2.0"), "the pill of the constant");
+        assert!(
+            drawn.ports.iter().any(|port| port.placed == Some(placed) && port.literal == "2.0" && port.constant.is_some()),
+            "the pill of the constant"
+        );
         let (ctx, mut canvas) = canvas_of(&drawn);
         let intents = double_click(&ctx, &mut canvas, port_of(&drawn, "r.y", true), 0.2);
         assert!(!intents.iter().any(|intent| matches!(intent, Intent::Open { .. })), "{intents:?}");
@@ -4089,9 +4090,9 @@ const NAMES_CALLEE: &str =
 fn a_double_click_on_a_tag_opens_the_list_of_the_elements_and_a_choice_names_one() {
     let drawn = drawing_of(&[("main.lcf", NAMES_MAIN), ("wait_for.lcf", NAMES_CALLEE)], &ViewState::default());
     let call = drawn.placed.iter().position(|node| node.name == "reads").expect("the call");
-    let tag = fields::texts_of(&drawn, call).into_iter().find(|written| written.text == "halt" && written.capsule != written.rect).expect("the tag");
+    let tag = drawn.ports.iter().filter(|port| port.placed == Some(call)).find_map(|port| port.tag).map(fields::units).expect("the tag");
     let (ctx, mut canvas) = canvas_of(&drawn);
-    let intents = double_click(&ctx, &mut canvas, tag.capsule.center(), 0.2);
+    let intents = double_click(&ctx, &mut canvas, tag.center(), 0.2);
     assert!(!intents.iter().any(|intent| matches!(intent, Intent::Open { .. })), "{intents:?}");
     assert_eq!(canvas.naming.as_ref().map(|naming| naming.to.as_str()), Some("reads.stop"));
     let (_, _, intents) = frame_shown(&ctx, &mut canvas, 0.8, vec![key(egui::Key::ArrowDown, egui::Modifiers::NONE)], &Shown::default());
@@ -4100,7 +4101,7 @@ fn a_double_click_on_a_tag_opens_the_list_of_the_elements_and_a_choice_names_one
     assert_eq!(intents, [Intent::SetElement { to: "reads.stop".to_owned(), element: Some("lamp".to_owned()) }]);
     assert!(canvas.naming.is_none());
     // Escape closes it, naming nothing.
-    double_click(&ctx, &mut canvas, tag.capsule.center(), 1.2);
+    double_click(&ctx, &mut canvas, tag.center(), 1.2);
     assert!(canvas.naming.is_some());
     let (_, _, intents) = frame_shown(&ctx, &mut canvas, 1.8, vec![key(egui::Key::Escape, egui::Modifiers::NONE)], &Shown::default());
     assert!(intents.is_empty() && canvas.naming.is_none(), "{intents:?}");
@@ -4158,12 +4159,12 @@ fn an_element_dropped_on_an_input_that_takes_it_is_named_there() {
     let port = drawn.ports.iter().find(|port| port.name == "reads.stop").expect("the terminal");
     let stop = wiring::centre(port);
     let call = drawn.placed.iter().position(|node| node.name == "reads").expect("the call");
-    let tag = fields::texts_of(&drawn, call).into_iter().find(|written| written.text == "halt" && written.capsule != written.rect).expect("the tag");
+    let tag = drawn.ports.iter().filter(|port| port.placed == Some(call)).find_map(|port| port.tag).map(fields::units).expect("the tag");
 
     let (painted, intents) = element_dropped(&drawn, "lamp", stop, &shown);
     assert_eq!(intents, named("reads.stop", "lamp"));
     assert!(matches!(rings(&painted, "select.stroke")[..], [(_, 2.0)]), "{:?}", rings(&painted, "select.stroke"));
-    assert_eq!(element_dropped(&drawn, "lamp", tag.capsule.center(), &shown).1, named("reads.stop", "lamp"));
+    assert_eq!(element_dropped(&drawn, "lamp", tag.center(), &shown).1, named("reads.stop", "lamp"));
 
     let (painted, intents) = element_dropped(&drawn, "count", stop, &shown);
     assert!(intents.is_empty(), "{intents:?}");

@@ -11,7 +11,7 @@
 //! over the box instead.
 
 use egui::{Pos2, Rect, Vec2};
-use labcraft_diagram::{Area, Drawing, Holds, InBox, Opening, Port, Shape, style};
+use labcraft_diagram::{Area, Drawing, Holds, InBox, Opening, Port, style};
 
 use crate::arrays;
 use crate::select::Index;
@@ -237,43 +237,6 @@ fn source_offers(drawing: &Drawing, index: &Index, placed: usize, kind: &FieldKi
         FieldKind::Patterns { arm, .. } => Some(offers(Some(arm.as_str()))?.opened_on(arm)),
         _ => None,
     }
-}
-
-/// A text of a node, where it is in units.
-pub(crate) struct Written {
-    pub rect: Rect,
-    pub text: String,
-    /// The capsule drawn around it when it is in a pill (`pill.fill`), a tag or a hole, else its own box: the whole pill
-    /// takes a click, not only its text.
-    pub capsule: Rect,
-}
-
-/// The texts of the group of a node.
-pub(crate) fn texts_of(drawing: &Drawing, placed: usize) -> Vec<Written> {
-    let mut found = Vec::new();
-    for group in drawing.groups.iter().filter(|group| group.placed == Some(placed) && group.is_node()) {
-        let capsules: Vec<Rect> = group
-            .shapes
-            .iter()
-            .filter_map(|shape| match shape {
-                Shape::Rect { x, y, width, height, paint, .. } if paint.fill_token() == Some("pill.fill") => {
-                    Some(Rect::from_min_size(Pos2::new(*x as f32, *y as f32) / 100.0, Vec2::new(*width as f32, *height as f32) / 100.0))
-                }
-                _ => None,
-            })
-            .collect();
-        for shape in &group.shapes {
-            if let Shape::Text { x, y, size, width, runs, .. } = shape {
-                let text: String = runs.iter().map(|run| run.text.as_str()).collect();
-                let size = *size as f32 / 100.0;
-                let (left, baseline) = (*x as f32 / 100.0, *y as f32 / 100.0);
-                let rect = Rect::from_min_max(Pos2::new(left, baseline - size), Pos2::new(left + *width as f32 / 100.0, baseline + size * 0.3));
-                let capsule = capsules.iter().copied().find(|capsule| capsule.contains(rect.center())).unwrap_or(rect);
-                found.push(Written { rect, text, capsule });
-            }
-        }
-    }
-    found
 }
 
 /// The outputs of a node that give a value with a name, which `value.rename` changes.
@@ -503,7 +466,7 @@ pub(crate) fn input_field(drawing: &Drawing, port: usize) -> Option<(FieldKind, 
 
 /// The label of a node, `#close`, when it has one.
 fn label_of(drawing: &Drawing, placed: usize) -> Option<String> {
-    drawing.placed.get(placed).map(|found| found.name.clone()).filter(|name| name.starts_with('#'))
+    drawing.placed.get(placed).map(|found| found.label.clone()).filter(|label| !label.is_empty())
 }
 
 impl Canvas {
@@ -617,9 +580,8 @@ impl Canvas {
             return false;
         }
         let Some(drawing) = self.drawing.clone() else { return false };
-        let texts = texts_of(&drawing, placed);
         if let Some(value) = values_of(&drawing, placed).next().map(|port| port.value.clone()) {
-            let at = texts.iter().find(|written| written.text == value).map(|written| written.rect.min);
+            let at = drawing.placed.get(placed).and_then(|found| found.name_box).map(|area| units(area).min);
             let at = at.unwrap_or_else(|| self.corner_of(&drawing, placed));
             self.field = Some(Field::new(FieldKind::Rename { value: value.clone() }, value, at, Some(placed)));
             return true;
@@ -638,10 +600,7 @@ impl Canvas {
         let above = corner - Vec2::new(0.0, 14.0);
         match label_of(&drawing, placed) {
             Some(label) => {
-                let at = texts_of(&drawing, placed)
-                    .into_iter()
-                    .find(|written| written.text.trim_end_matches(':') == label)
-                    .map_or(above, |written| written.rect.min);
+                let at = found.label_box.map_or(above, |area| units(area).min);
                 self.field = Some(Field::new(FieldKind::Rename { value: label.clone() }, label, at, Some(placed)));
             }
             None if found.line > 0 => {
@@ -809,6 +768,7 @@ impl Canvas {
             .then(|| box_under(&drawing, unit, &visible).or_else(|| template_under(&drawing, unit, &visible)))
             .flatten()
             .and_then(|(port, _)| drawing.ports.get(port));
+        let coarse = self.viewport.zoom < labcraft_diagram::style::factor(labcraft_diagram::style::coarse_zoom());
         // The box of a constant on the edge of a body, before the node there: that of a `next` is one of the body.
         let Some(placed) = pill
             .filter(|port| port.frame)
@@ -825,12 +785,17 @@ impl Canvas {
                 // while nodes glide, where the pills are drawn away from their place in the drawing.
                 pill.and_then(|port| port.placed)
             })
+            .or_else(|| {
+                // On its label, above or below its box; not at the coarse zoom, which does not draw it.
+                drawing.placed.iter().enumerate().filter(|_| !coarse).find_map(|(index, node)| {
+                    let label = units(node.label_box?).translate(frame.offset_of(Some(index))).expand(2.0);
+                    (label.contains(unit) && self.index.node_shown(index, &visible)).then_some(index)
+                })
+            })
         else {
             return false;
         };
         let offset = frame.offset_of(Some(placed));
-        let texts = texts_of(&drawing, placed);
-        let under = |text: &str| texts.iter().find(|written| written.text == text && written.rect.translate(offset).expand(2.0).contains(unit));
         // An input: a pill of a constant, a dot of a default, a hole; the template of a `string.format`.
         // Below `zoom.names`, in the box of its node, a terminal is reached by its dot or its box alone (notation 2.6).
         let input = crate::reach_on_a_node(&drawing, &self.index, unit, self.viewport.zoom, &visible, INPUT_REACH)
@@ -842,7 +807,6 @@ impl Canvas {
         }
         // The scroll bar of an enlarged array opens no field: two clicks on its track move its lines twice. Not at the coarse
         // zoom, which does not draw it.
-        let coarse = self.viewport.zoom < labcraft_diagram::style::factor(labcraft_diagram::style::coarse_zoom());
         if frame.offsets.is_none() && !coarse && arrays::on_track(&drawing, unit, &|index| index == placed).is_some() {
             return true;
         }
@@ -890,19 +854,16 @@ impl Canvas {
             );
             return true;
         }
-        // The label of the node, and the name of a value it gives.
-        if let Some(label) = label_of(&drawing, placed)
-            && let Some(written) =
-                texts.iter().find(|written| written.text.trim_end_matches(':') == label && written.rect.translate(offset).expand(2.0).contains(unit))
-        {
-            self.field = Some(Field::new(FieldKind::Rename { value: label.clone() }, label, written.rect.min, Some(placed)));
+        // The label of the node, and the name of the value it gives.
+        let Some(node) = drawing.placed.get(placed) else { return false };
+        let under = |area: Option<Area>| area.map(units).filter(|area| area.translate(offset).expand(2.0).contains(unit));
+        let named = match under(node.label_box) {
+            Some(area) => label_of(&drawing, placed).map(|label| (label, area)),
+            None => under(node.name_box).and_then(|area| Some((values_of(&drawing, placed).next()?.value.clone(), area))),
+        };
+        if let Some((value, area)) = named {
+            self.field = Some(Field::new(FieldKind::Rename { value: value.clone() }, value, area.min, Some(placed)));
             return true;
-        }
-        for value in values_of(&drawing, placed).map(|port| port.value.clone()) {
-            if let Some(written) = under(&value) {
-                self.field = Some(Field::new(FieldKind::Rename { value: value.clone() }, value, written.rect.min, Some(placed)));
-                return true;
-            }
         }
         false
     }

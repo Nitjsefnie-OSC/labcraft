@@ -186,6 +186,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                     (None, String::new())
                 }
             };
+            let boxed = at.constants.get(input).copied().flatten();
             let port = Port {
                 x,
                 y,
@@ -214,7 +215,8 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 meets,
                 bound,
                 literal: terminal.seldom().literal.clone().filter(|_| !the_end).unwrap_or_default(),
-                constant: at.constants.get(input).copied().flatten(),
+                constant: boxed.filter(|_| terminal.constant.is_some()),
+                tag: boxed.filter(|_| terminal.constant.is_none()),
                 in_box: terminal.constant.as_deref().and_then(|constant| crate::constant::in_box(constant, terminal.family, false)),
                 opening: opening(terminal, settled_family),
                 enlarges: terminal.constant.as_ref().is_some_and(|constant| constant.form.enlarges()),
@@ -283,6 +285,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 bound: None,
                 literal: String::new(),
                 constant: None,
+                tag: None,
                 in_box: None,
                 opening: crate::Opening::Field,
                 enlarges: false,
@@ -342,6 +345,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 bound: None,
                 literal: String::new(),
                 constant: None,
+                tag: None,
                 in_box: None,
                 opening: crate::Opening::Field,
                 enlarges: false,
@@ -513,6 +517,7 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                         None => terminal.terminal.seldom().literal.clone().unwrap_or_default(),
                     },
                     constant: written.as_ref().map_or(constant, |(node, _)| node.constant),
+                    tag: None,
                     in_box: match &written {
                         Some((node, _)) => node.in_box,
                         None => terminal

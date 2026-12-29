@@ -647,6 +647,7 @@ fn shapes(
         };
         let unit_glyph =
             matches!(&node.kind, Kind::Call { primitive: Some(PrimitiveLibrary::Core), short, .. } if short == "with_unit" || short == "unitless");
+        let on_node = |(x, y, width, height): Area| (at.x + x, at.y + y, width, height);
         drawing.placed.push(Placed {
             key: node.stable.clone(),
             folded: node.folded,
@@ -661,6 +662,8 @@ fn shapes(
             holds: node.bodies.clone(),
             name: command_names.get(index).cloned().flatten().unwrap_or_default(),
             label: node.label.clone().unwrap_or_default(),
+            label_box: sized.label.map(on_node),
+            name_box: sized.name.map(on_node),
             line: node.line,
             at: node.at,
             view: match node.view {
@@ -693,7 +696,7 @@ fn shapes(
                 Kind::Constant { literal: Some(literal), .. } => literal.clone(),
                 _ => String::new(),
             },
-            constant: sized.value.map(|(x, y, width, height)| (at.x + x, at.y + y, width, height)),
+            constant: sized.value.map(on_node),
             in_box: match &node.kind {
                 Kind::Constant { value, enlarged, .. } => constant::in_box(value, family_of(node), enlarged.is_some()),
                 _ => None,
@@ -961,6 +964,8 @@ pub(crate) fn shift(drawing: &mut Drawing, dx: i64, dy: i64) {
     for placed in &mut drawing.placed {
         (placed.x, placed.y) = (placed.x + dx, placed.y + dy);
         move_box(&mut placed.constant);
+        move_box(&mut placed.label_box);
+        move_box(&mut placed.name_box);
         // The boxes that the editor reads, which `placed.constant` holds or stands beside.
         placed.category.iter_mut().for_each(|category| move_area(&mut category.area));
         placed.home.iter_mut().for_each(|home| move_area(&mut home.area));
@@ -982,6 +987,7 @@ pub(crate) fn shift(drawing: &mut Drawing, dx: i64, dy: i64) {
     for port in &mut drawing.ports {
         (port.x, port.y) = (port.x + dx, port.y + dy);
         move_box(&mut port.constant);
+        move_box(&mut port.tag);
         move_box(&mut port.square);
         port.pills.iter_mut().for_each(|pill| move_area(&mut pill.area));
     }

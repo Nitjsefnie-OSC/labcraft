@@ -6,7 +6,6 @@
 use egui::{DragAndDrop, Pos2, Rect, Response, RichText, Vec2};
 use labcraft_diagram::{DraggedElement, Drawing, ElementInput, Holds};
 
-use crate::fields::texts_of;
 use crate::select::node_rect;
 use crate::sources::{clicked_elsewhere, take_key};
 use crate::wiring::{centre, reason_at};
@@ -42,17 +41,8 @@ pub(crate) fn input_at(
         if point.distance(unit) <= reach {
             return true;
         }
-        // A constant there by mistake, or a hole; the tag: a capsule left of the terminal, level with it.
-        if port.constant.is_some_and(|area| crate::fields::units(area).translate(offset).expand(2.0).contains(unit)) {
-            return true;
-        }
-        texts_of(drawing, input.placed).iter().any(|written| {
-            let capsule = written.capsule.translate(offset);
-            written.capsule != written.rect
-                && capsule.max.x <= point.x + 2.0
-                && (capsule.center().y - point.y).abs() <= 4.0
-                && capsule.expand(2.0).contains(unit)
-        })
+        // A constant there by mistake, or a hole; the tag.
+        [port.constant, port.tag].into_iter().flatten().any(|area| crate::fields::units(area).translate(offset).expand(2.0).contains(unit))
     })
 }
 

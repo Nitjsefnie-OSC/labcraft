@@ -902,6 +902,9 @@ pub struct Port {
     /// input of the function: what the pointer asks. None without one.
     #[cfg_attr(feature = "serde", serde(default))]
     pub constant: Option<Area>,
+    /// Where the tag of the element that it names is drawn (notation 3.1), its whole box. None without one.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub tag: Option<Area>,
     /// How a field edits that constant in its box; None for a hole, and for what a field does not edit there.
     #[cfg_attr(feature = "serde", serde(default))]
     pub in_box: Option<InBox>,
@@ -1571,6 +1574,13 @@ pub struct Placed {
     /// Its label, `#close`, which a named constant has beside its name; empty when the file gives it none.
     #[cfg_attr(feature = "serde", serde(default))]
     pub label: String,
+    /// Where that label is drawn (notation 3.1): what a double-click renames. None without one.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub label_box: Option<Area>,
+    /// Where the name of its value is drawn, for a named constant or a folded construction that shows it. None for another
+    /// node, whose values have their names on their wires.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub name_box: Option<Area>,
     /// The line of the file where it starts, from 1, which the `Text` view highlights when it is selected (notation
     /// 2.5); 0 when the file does not say.
     pub line: u32,

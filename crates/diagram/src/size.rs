@@ -242,10 +242,12 @@ pub struct Sized {
     /// the right side (#680), and how far below the terminal its middle is: 0 on the left and the right, above or below the
     /// block on the top or the bottom side (#568).
     pub reaches: Reaches,
-    /// The box of the constant written on each input, by input, and that of a named constant: `(x, y, width, height)`
-    /// from the top-left of the block (notation 2.7).
+    /// The box of the constant written on each input, or of the tag of the element that it names, by input, and that of a named
+    /// constant: `(x, y, width, height)` from the top-left of the block (notation 2.7, 3.1).
     pub constants: Vec<Option<Area>>,
     pub value: Option<Area>,
+    /// The box of the name of a named constant or a folded construction that shows it, from the top-left of the block.
+    pub name: Option<Area>,
     /// The box of the category of `errors.make` or `errors.raise_if`, from the top-left of the block (notation 2.7).
     pub category: Option<Area>,
     /// For the terminals off their default side (spec 11.2), by input and by output: that side, and the lane of its wire
@@ -301,6 +303,7 @@ impl Sized {
             reaches: Vec::new(),
             constants: Vec::new(),
             value: None,
+            name: None,
             category: None,
             lanes: (Vec::new(), Vec::new()),
             held: Vec::new(),
@@ -913,7 +916,7 @@ fn stack_pills(
             shapes.extend(outside.lead(family, (x, at(near)), |short| (x, at(short))));
             match (outside, constants.get_mut(input)) {
                 (Outside::Wire(_), _) => stands.push((x - start, middle)),
-                (Outside::Constant(_), Some(slot)) => *slot = Some((start, middle - height / 2, width_of, height)),
+                (Outside::Constant(_) | Outside::Tag(_), Some(slot)) => *slot = Some((start, middle - height / 2, width_of, height)),
                 _ => {}
             }
             reach = reach.max(near + height);
@@ -1251,10 +1254,11 @@ impl Sizer {
         // Its first line, enlarged; otherwise its middle, which a box taller than 16 (`node.constant_height`) moves down.
         let middle = if boxed.has_lines() { constant::NODE_HEIGHT / 2 } else { height / 2 };
         let mut shapes = Vec::new();
-        let mut x = 0;
+        let (mut x, mut named) = (0, None);
         if let Some(name) = name {
             let name = Text::new(name, any_text(), large());
             shapes.push(name.at(0, middle, "node.title"));
+            named = Some((0, middle - line_height(large()) / 2, name.width, line_height(large())));
             x = name.width + style::grid();
         }
         shapes.extend(boxed.shapes(x, middle));
@@ -1264,7 +1268,7 @@ impl Sizer {
         shapes.extend(terminal(family, width, middle, 100, ignored));
         let value = Some((x, boxed.top(middle), boxed.width, boxed.height));
         let rows = boxed.rows(x, middle);
-        Sized { right: style::terminal() / 2, outputs: vec![(width, middle)], value, rows, ..Sized::new(width, height, shapes) }
+        Sized { right: style::terminal() / 2, outputs: vec![(width, middle)], value, name: named, rows, ..Sized::new(width, height, shapes) }
     }
 
     /// The pills left of the inputs of a node, outside (notation 3.2): its inline constants, which it draws, each with a
@@ -1319,7 +1323,7 @@ impl Sizer {
                 shapes.extend(outside.lead(family, (end, y), |short| (x - short, y)));
                 match (outside, reaches.get_mut(input), constants.get_mut(input)) {
                     (Outside::Wire(_), Some(pills), _) => pills.push((x - start, 0)),
-                    (Outside::Constant(_), _, Some(slot)) => *slot = Some((start, y - half, width, 2 * half)),
+                    (Outside::Constant(_) | Outside::Tag(_), _, Some(slot)) => *slot = Some((start, y - half, width, 2 * half)),
                     _ => {}
                 }
             }
@@ -1613,7 +1617,7 @@ impl Sizer {
                 match (outside, reaches.get_mut(input), constants.get_mut(input)) {
                     // The pill of its wire, on its last horizontal, which the wire draws.
                     (Outside::Wire(_), Some(pills), _) => pills.push((x - start, 0)),
-                    (Outside::Constant(_), _, Some(slot)) => *slot = Some((start, y - half_of, width_of, 2 * half_of)),
+                    (Outside::Constant(_) | Outside::Tag(_), _, Some(slot)) => *slot = Some((start, y - half_of, width_of, 2 * half_of)),
                     _ => {}
                 }
             }
@@ -1934,7 +1938,7 @@ impl Sizer {
         // (notation 3.1): it is no value, which the row would show; so do the pills of the wires. A constant is in its row.
         let half = style::terminal() / 2;
         let (mut left, mut reaches) = (half, vec![Vec::new(); node.inputs.len()]);
-        for ((terminal_of, pills), &(_, y)) in node.inputs.iter().zip(&mut reaches).zip(&inputs) {
+        for (((terminal_of, pills), slot), &(_, y)) in node.inputs.iter().zip(&mut reaches).zip(&mut constants).zip(&inputs) {
             let outsides: Vec<Outside> = Outside::of(terminal_of).into_iter().filter(|outside| !matches!(outside, Outside::Constant(_))).collect();
             let Some(nearest) = outsides.first() else { continue };
             // The rows are further apart than a pill is high: only those of one terminal meet.
@@ -1943,8 +1947,9 @@ impl Sizer {
                 shapes.extend(outside.shapes(terminal_of.family, start, y));
                 shapes.extend(outside.lead(terminal_of.family, (start + outside.width(), y), |short| (-short, y)));
                 left = left.max(-start);
-                if matches!(outside, Outside::Wire(_)) {
-                    pills.push((-start, 0));
+                match outside {
+                    Outside::Wire(_) => pills.push((-start, 0)),
+                    _ => *slot = Some((start, y - outside.height() / 2, outside.width(), outside.height())),
                 }
             }
         }
