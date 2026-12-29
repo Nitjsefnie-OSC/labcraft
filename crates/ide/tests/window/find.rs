@@ -3,6 +3,7 @@
 
 use egui::accesskit::Role;
 use egui::epaint::Shape;
+use egui_kittest::kittest::NodeT as _;
 
 use super::bars::press;
 #[cfg(feature = "native-windows")]
@@ -230,6 +231,42 @@ fn the_field_fits_a_small_window() {
         assert!(close.right() < inspector.left(), "{view}: {close:?} {inspector:?}");
         shot(&mut harness, &format!("find-small-{view}"));
     }
+}
+
+/// The toolbar has no room in this tab, and the canvas ends at the edge of the tab all the same (#1300): all of it shows, and a node past
+/// that edge is not seen, so that what finds it brings it into view.
+#[test]
+fn the_canvas_is_as_wide_as_what_shows_of_it() {
+    let mut harness = meters("light");
+    harness.set_size(egui::vec2(1000.0, 700.0));
+    steps(&mut harness, 4);
+    let canvas = harness.state_mut().ide.shown_canvas("meter").and_then(|(_, rect)| rect).unwrap();
+    let ground = harness.output().shapes.iter().find(|clipped| matches!(&clipped.shape, Shape::Rect(shape) if shape.rect == canvas));
+    assert_eq!(ground.map(|clipped| clipped.clip_rect), Some(canvas), "what shows of it");
+    let inspector = harness.get_by_role_and_label(Role::Heading, "Inspector").rect();
+    assert!(canvas.right() < inspector.left(), "{canvas:?} {inspector:?}");
+
+    // `y`, the last node of the row, goes just past the edge.
+    let node = |harness: &Harness<'_, State>| {
+        let mut named = harness.query_all_by_label("y, core.max");
+        named.find(|node| node.accesskit_node().role() == Role::ListBoxOption).unwrap().rect()
+    };
+    let by = canvas.right() + 4.0 - node(&harness).left();
+    harness.input_mut().events.extend([
+        egui::Event::PointerMoved(canvas.left_center() + egui::vec2(20.0, 0.0)),
+        egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(by, 0.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        },
+    ]);
+    steps(&mut harness, 40);
+    assert!(node(&harness).left() > canvas.right(), "{:?} {canvas:?}", node(&harness));
+    find(&mut harness, "core.max");
+    assert_eq!(selection(&harness).nodes, ["y"]);
+    assert!(canvas.contains_rect(node(&harness)), "{:?} {canvas:?}", node(&harness));
 }
 
 /// The view `Text` of a function of a shipped library, just shown: no click in it is needed.
