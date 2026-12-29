@@ -336,6 +336,94 @@ fn a_bend_outside_of_a_loop_is_kept_beside_a_carry_of_the_same_value() {
     assert!(intents.contains(&wired("g", "s.b", true, vec![("g -> y.g".to_owned(), vec![(40, low)])])), "{intents:?}");
 }
 
+/// The names in `layout` of the wire that ends at the input `to`, of the arm `arm`, with a bend in its innermost frame and one in each frame
+/// around it, and how many bends are left out: drawn from the value `from` and back from the input, or as a `branch` of the wire of the value.
+fn bent(text: &str, from: &str, (to, arm): (&str, &str), branch: bool) -> (Vec<String>, usize) {
+    let drawing = drawing(text, &ViewState::default());
+    let source = drawing.ports.iter().position(|port| port.name == from && !port.input && !port.notch).unwrap_or_else(|| panic!("no value {from}"));
+    let reader = drawing.ports.iter().position(|port| port.name == to && port.arm == arm && port.input).unwrap_or_else(|| panic!("no input {to}"));
+    let start = |port: usize| wiring::Wiring::new(&drawing, port, wiring::centre(&drawing.ports[port]), wiring::State::Clicks).unwrap();
+    let mut wirings = vec![(start(source), reader), (start(reader), source)];
+    if branch {
+        let group = drawing.ports[source].group.unwrap();
+        let first = drawing.groups[group].wire.as_ref().unwrap().readers[0].1[0];
+        let at = Pos2::new(first.0 as f32 / 100.0 + 8.0, first.1 as f32 / 100.0);
+        wirings = vec![(wiring::Wiring::branch(&drawing, group, at, 4.0).unwrap(), reader)];
+    }
+    let mut found = wirings.into_iter().map(|(mut wiring, end)| {
+        let drop = wiring.drop_on(&drawing, end, wiring::Rules::default());
+        let Some(wiring::Drop::Wire { replace, accept_mismatch, through }) = drop else { panic!("{from} to {to}\n{text}") };
+        let mut body = Some(drawing.ports[if through.is_empty() { reader } else { source }].body);
+        while let Some(at) = body {
+            wiring.bend(&drawing, at, (24, 600));
+            body = drawing.bodies[at].owner.map(|owner| drawing.placed[owner].body);
+        }
+        let left_out = wiring.routes(&drawing, end, &through).1;
+        let intent = wiring.intent(&drawing, end, replace, accept_mismatch, through);
+        let Some(Intent::Wire { routes, .. }) = intent else { panic!("{from} to {to}\n{text}") };
+        (routes.into_iter().map(|(name, _)| name).collect::<Vec<_>>(), left_out)
+    });
+    let first = found.next().unwrap();
+    assert!(found.all(|other| other == first), "{from} to {to}, back from the input\n{text}");
+    first
+}
+
+/// Each bend is written by the name that `layout` has for its wire in that frame, and left out where it has none (spec 11), so that no
+/// `wire.route` is refused, which would take the wire away too (#1321).
+#[test]
+fn a_bend_that_the_file_cannot_hold_is_left_out_and_the_others_are_kept() {
+    let main = |head: &str, lines: &str| format!("labcraft 1\n\nuse core\n\nfn main({head} {{\n{lines}}}\n");
+    let selector = |given: &str| {
+        format!(
+            "    {given} = match mode {{\n        0 => {{\n            a = core.mul(?, 2)\n            yield a\n        }}\n        _ => yield 1\n    }}\n"
+        )
+    };
+    let output = main("mode: i32) -> (y: i32)", &selector("y"));
+    let node = main("mode: i32) -> (y: i32)", &(selector("s") + "    y = core.add(s, 1)\n"));
+    let carry = main(
+        "g: f64, h: f64) -> (y: f64)",
+        "    y = loop carry k = g {\n        b = core.mul(g, h)\n        big = core.gt(b, h)\n        next k = b\n        until big\n    }\n",
+    );
+    let arms = main("c: bool) -> (y: bool)", "    s = match c {\n        true => yield false\n        _ => yield true\n    }\n    y = core.not(s)\n");
+    let last = |given: &str, after: &str| {
+        let lines = format!("    {given} = for x in xs {{\n        n = core.mul(x, g)\n        last x\n    }}\n{after}");
+        main("xs: [f64], g: f64) -> (y: f64)", &lines)
+    };
+    let (renamed, stays) = (last("y", ""), last("s", "    y = core.add(s, g)\n"));
+    let second = main(
+        "mode: i32) -> (y: i32)",
+        "    n = mode\n    s = match n {\n        0 => {\n            a = core.mul(mode, 2)\n            yield a\n        }\n        _ => yield 1\n    }\n    y = core.add(s, 1)\n",
+    );
+    let events = main(
+        "quit: notifier<bool>, d: duration, g: f64) -> (y: f64)",
+        "    s = events {\n        quit => {\n            a = core.mul(g, 2.0)\n            yield a\n        }\n        timeout d => yield g\n    }\n    y = core.neg(s)\n",
+    );
+    for (text, from, to, branch, names, left_out) in [
+        // The selector of the node that gives an output is the input 0, a place, which `wire.route` does not write.
+        (&output, "mode", ("a.a", ""), false, &["mode -> a.a"][..], 1),
+        (&node, "mode", ("a.a", ""), false, &["mode -> s", "mode -> a.a"], 0),
+        // A `next` is named by its carry, as the wire of the first value outside.
+        (&carry, "h", ("y.next.k", ""), false, &["h -> y.h", "h -> y.k"], 0),
+        (&carry, "g", ("y.next.k", ""), false, &["g -> y.g"], 1),
+        // The selector and the `yield` both bear the name of the structure alone.
+        (&arms, "c", ("s", "true"), false, &[], 2),
+        // The loop leaves its name to the output; otherwise it keeps it, for a value that no `last` takes yet. Past it, no name.
+        (&renamed, "n", ("output y", ""), false, &[], 2),
+        (&stays, "n", ("output y", ""), false, &["n -> s"], 1),
+        (&stays, "x", ("output y", ""), false, &[], 2),
+        // The part of a structure bears its name, for a branch too. The frame around is not crossed.
+        (&carry, "big", ("y.until", ""), true, &["big -> y"], 1),
+        // A selector read by a second name of the value counts as one of it.
+        (&second, "mode", ("s", "0"), false, &["mode -> s.mode"], 1),
+        // A source of an `events` is not told from the same value read inside.
+        (&events, "d", ("a.after", ""), false, &["d -> a.after"], 1),
+        (&events, "quit", ("a.after", ""), false, &["quit -> a.after"], 1),
+    ] {
+        let names = names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+        assert_eq!(bent(text, from, to, branch), (names, left_out), "{from} to {to:?}\n{text}");
+    }
+}
+
 /// A branch writes its junction by the name of its wire (notation 2.4), so one of `a` writes none when another arm yields an `a` of its own.
 #[test]
 fn a_branch_to_a_yield_named_as_that_of_another_arm_leaves_its_junction_to_the_drawing() {
