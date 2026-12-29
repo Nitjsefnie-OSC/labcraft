@@ -580,6 +580,72 @@ fn a_download_gives_its_zip_and_a_trap_while_zipping_keeps_the_files() {
     assert!(supervisor.take_download().is_some_and(|zip| zip.is_ok()));
 }
 
+/// #369: once the worker is given up, `Download` gives the files that the page holds, the edits in them and a text that does not parse
+/// yet, as the worker would have written them: byte for byte the zip of the worker before the traps. A command stays refused, and the
+/// files count as saved once the page saved them.
+#[test]
+fn a_download_after_two_traps_gives_the_files_the_page_holds() {
+    poison(&[]);
+    let given = Folder { folders: vec!["empty".to_owned()], ..folder() };
+    let (mut supervisor, mut worker) = opened(given, None);
+    let text = String::from_utf8(function("alpha").bytes).unwrap().replace("core.add(x, x)", "core.add(x, 1.0)");
+    command(&mut supervisor, &mut worker, "file.write", json!({ "path": "alpha.lcf", "text": text })).unwrap();
+    command(&mut supervisor, &mut worker, "file.delete", json!({ "path": "beta.lcf" })).unwrap();
+    let half = command(&mut supervisor, &mut worker, "text.save", json!({ "path": "alpha.lcf", "text": "labcraft 1\n\nfn alpha(" })).unwrap();
+    assert_eq!(half.get("written"), Some(&json!(false)), "{half}");
+    let actions = supervisor.download(Stamp::default());
+    drive(&mut supervisor, &mut worker, actions);
+    let of_the_worker = supervisor.take_download().unwrap().unwrap();
+    for _ in 0..2 {
+        let actions = supervisor.trap();
+        drive(&mut supervisor, &mut worker, actions);
+    }
+    assert!(supervisor.notices().iter().any(|notice| notice.contains("LC0099") && notice.contains("`Download` still saves")));
+    assert!(supervisor.download(Stamp::default()).is_empty(), "no worker is asked");
+    assert_eq!(supervisor.take_download(), Some(Ok(of_the_worker)));
+    let held: Vec<&str> = supervisor.folder().unwrap().files.iter().map(|file| file.path.as_str()).collect();
+    assert!(held.contains(&"alpha.lcf") && held.contains(&".labcraft/recovery/alpha.lcf") && !held.contains(&"beta.lcf"), "{held:?}");
+    assert!(!supervisor.saved());
+    supervisor.mark_saved();
+    assert!(supervisor.saved());
+    assert_eq!(command(&mut supervisor, &mut worker, "history.list", json!({})).unwrap_err().code, "command.not_enabled");
+}
+
+/// A download that waits behind the command of the second trap is written by the page; one in flight at that trap fails, as at a first one,
+/// and the next one works. So does one after a worker that could not start again, which says it when the files changed.
+#[test]
+fn a_download_that_meets_the_last_trap_is_written_or_said() {
+    poison(&[]);
+    let (mut supervisor, mut worker) = opened(folder(), None);
+    let actions = supervisor.trap();
+    drive(&mut supervisor, &mut worker, actions);
+    let (sender, _reply) = Reply::channel();
+    assert!(matches!(supervisor.command("history.list", json!({}), sender).as_slice(), [Action::Send(_)]));
+    assert!(supervisor.download(Stamp::default()).is_empty(), "it waits");
+    assert!(supervisor.trapped().is_empty(), "no third worker");
+    assert!(supervisor.take_download().is_some_and(|zip| zip.is_ok()));
+    assert_eq!(supervisor.take_download(), None, "once");
+
+    let (mut supervisor, mut worker) = opened(folder(), None);
+    let actions = supervisor.trap();
+    drive(&mut supervisor, &mut worker, actions);
+    assert!(matches!(supervisor.download(Stamp::default()).as_slice(), [Action::Send(_)]));
+    assert!(supervisor.trapped().is_empty(), "no third worker");
+    let why = supervisor.take_download().unwrap().unwrap_err();
+    assert!(why.contains("LC0099") && why.contains("ask again"), "{why}");
+    supervisor.download(Stamp::default());
+    assert!(supervisor.take_download().is_some_and(|zip| zip.is_ok()));
+
+    let (mut supervisor, mut worker) = opened(folder(), None);
+    command(&mut supervisor, &mut worker, "file.delete", json!({ "path": "beta.lcf" })).unwrap();
+    assert!(matches!(supervisor.trap().as_slice(), [Action::Send(_)]));
+    assert_eq!(supervisor.trapped(), [Action::Start]);
+    supervisor.not_started("no WASM");
+    assert_eq!(supervisor.notices(), ["the worker of the session could not start: no WASM; `Download` still saves its files"]);
+    supervisor.download(Stamp::default());
+    assert!(supervisor.take_download().is_some_and(|zip| zip.is_ok()));
+}
+
 /// A zip saved counts the files as saved, until they change again; a download that fails changes nothing.
 #[test]
 fn a_zip_saved_counts_the_project_as_saved_until_it_changes() {
