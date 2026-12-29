@@ -651,7 +651,8 @@ the operator window (section 9). It is greyed for a function of a shipped librar
 of the canvas do it. In a detached window, the toggles of its own palette and inspector follow (section 9); the window of
 the project has them on its bars of icons (section 2). After a run that wrote no trace, the `Run` panel says so, and says that a trace still shown, with
 the values on the wires, is of an earlier run. The zoom stays in the status bar. On the web, where running a program is
-planned (#599), `Run` is greyed and says why.
+planned (#599), `Run` is greyed and says why. A toolbar with no room for all its buttons is cut at the edge of the tab,
+and the view under it is as wide as the tab (#1300).
 
 **The view `Type`** (#277) edits a `.lct` as a form, in the tab of the type,
 beside `Text`. A type opens on it; the toggle `Type | Text` keeps its last choice for each file open. A `.lct` that does

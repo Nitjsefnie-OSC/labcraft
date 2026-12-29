@@ -6843,13 +6843,17 @@ fn no_operator_window(view: &Published, function: &str) -> Option<&'static str> 
 }
 
 /// The row of the toolbar of a tab, over the whole width of the tab: a margin around its buttons, and the line under it.
-/// What follows starts at that line, with no space between: a canvas keeps the whole of its tab.
+/// What follows starts at that line, with no space between: a canvas keeps the whole of its tab. A row with no room is cut at the
+/// edge of the tab, and what follows is no wider for it (#1300).
 fn toolbar_row(ui: &mut egui::Ui, buttons: impl FnOnce(&mut egui::Ui)) {
     let gap = std::mem::take(&mut ui.spacing_mut().item_spacing.y);
-    egui::Frame::new().inner_margin(TOOLBAR_MARGIN).show(ui, |ui| {
+    let room = ui.available_rect_before_wrap();
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(room));
+    egui::Frame::new().inner_margin(TOOLBAR_MARGIN).show(&mut row, |ui| {
         ui.spacing_mut().item_spacing.y = gap;
         ui.horizontal(buttons);
     });
+    ui.advance_cursor_after_rect(row.min_rect().intersect(egui::Rect::everything_left_of(room.right())));
     ui.add(egui::Separator::default().spacing(1.0));
     ui.spacing_mut().item_spacing.y = gap;
 }

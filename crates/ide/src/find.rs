@@ -254,11 +254,9 @@ impl Find {
         }
     }
 
-    /// Draws the field at the top right of what shows of `area`, its view, over it. `under`: how far from the top.
+    /// Draws the field at the top right of `area`, its view, over it. `under`: how far from the top.
     pub fn show(&mut self, ui: &mut egui::Ui, area: egui::Rect, under: f32, now: f64) -> Option<Asked> {
         let tokens = Tokens::of(ui.ctx());
-        // A view in a small window is wider than what shows of it.
-        let area = area.intersect(ui.clip_rect());
         let width = SIZE.x.min(area.width() - 2.0 * MARGIN).max(0.0);
         let place = egui::Rect::from_min_size(egui::pos2(area.right() - MARGIN - width, area.top() + under + MARGIN), egui::vec2(width, SIZE.y));
         self.place = Some(place);
