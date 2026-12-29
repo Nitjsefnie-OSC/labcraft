@@ -420,7 +420,24 @@ fn a_section_folded_stays_folded_whatever_is_selected() {
 #[test]
 fn a_value_of_the_last_run_is_written_as_the_panel_run_writes_it() {
     let text = "labcraft 1\n\nuse core\nuse string\n\nfn main(x: f64[V] = 5 V, i: f64[A] = 3 A) -> (p: f64[W], said: string) {\n    p = core.mul(x, i)\n    said = string.concat(\"5 V\", \" 3 A\")\n}\n";
-    let mut harness = on(text, simulated(prefs_with(labcraft_engine::settings::RECORD_VALUES, json!(true))));
+    written_as_the_panel_run(&[(path(), text)], ("p", "p, core.mul"), &[("p", "f64[W]", "15.0 W"), ("said", "string", "\"5 V 3 A\"")]);
+}
+
+/// The same for an array and a struct (#1350): only the `string` has quotes, though it reads as a number.
+#[test]
+fn an_array_and_a_struct_of_the_last_run_are_written_as_the_panel_run_writes_them() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(v: f64[V] = 5 V, name: string = \"15.0 W\") -> (list: [f64[V]], one: Reading) {\n    w = core.add(v, 1 V)\n    list = [v, w]\n    one = Reading { name: name, volt: v }\n}\n";
+    let reading = "labcraft 1\n\ntype Reading = struct {\n    name: string,\n    volt: f64[V],\n}\n";
+    let values = [("list", "[f64[V]]", "[5.0 V, 6.0 V]"), ("one", "Reading", "Reading { name: \"15.0 W\", volt: 5.0 V }")];
+    written_as_the_panel_run(&[(path(), text), ("/p/Reading.lct", reading)], ("w", "w, core.add"), &values);
+}
+
+/// Runs the `main` of `files`, then reads each of `values`, its name, its type and its text, in the panel `Run`, in the inspector
+/// and in the tooltip of its wire. `node` is a node of `main`, by its name and as a reader of the screen says it.
+fn written_as_the_panel_run(files: &[(&str, &str)], (node, label): (&str, &str), values: &[(&str, &str, &str)]) {
+    let mut harness = harness_with(fake_with(files), simulated(prefs_with(labcraft_engine::settings::RECORD_VALUES, json!(true))));
+    harness.state().host.send("view.show_function", json!({ "function": "main" })).take().unwrap().unwrap();
+    steps(&mut harness, 6);
     harness.state().host.session.borrow_mut().keep_texts();
     click_role(&mut harness, "Run", egui::accesskit::Role::Tab);
     harness.key_press(Key::F5);
@@ -433,8 +450,8 @@ fn a_value_of_the_last_run_is_written_as_the_panel_run_writes_it() {
     }
     steps(&mut harness, 4);
     let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
-    let to_screen = screen_of(&harness, "p", "p, core.mul");
-    for (value, ty, written) in [("p", "f64[W]", "15.0 W"), ("said", "string", "\"5 V 3 A\"")] {
+    let to_screen = screen_of(&harness, node, label);
+    for &(value, ty, written) in values {
         assert!(harness.query_all_by_label_contains(&format!("{value} = {written}")).next().is_some(), "the panel Run");
         let wire = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).find(|wire| wire.value == value).unwrap();
         select(&mut harness, json!({ "wires": [wire.named.first().unwrap()] }));
