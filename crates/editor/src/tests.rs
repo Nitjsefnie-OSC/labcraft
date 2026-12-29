@@ -243,6 +243,31 @@ fn a_click_on_a_tab_asks_for_its_arm() {
     );
 }
 
+/// Notation 5.2: in tabs, only the arm shown is seen, so the mark of an error in another arm waits for its arm.
+#[test]
+fn the_mark_of_an_error_shows_with_its_arm() {
+    let text = ARMS.replace("core.mul(a, 2.0)", "core.mul(a, true)");
+    let (checked, names) = checked_of(&[("main.lcf", &text)]);
+    let view = ViewState { tabs: true, ..ViewState::default() };
+    let Drawn::Drawing(mut drawing) = draw(&checked, 0, &names, &view, &DiagramLimits::default()) else { panic!("not drawn") };
+    labcraft_diagram::mark(&mut drawing, checked.report.diagnostics());
+    assert_eq!(drawing.marks.len(), 1, "{:?}", drawing.marks);
+    let structure = drawing.arms[1].structure.clone();
+    let ctx = context();
+    install_fonts(&ctx);
+    let mut canvas = Canvas::new();
+    canvas.set_drawing(Arc::new(drawing), false);
+    canvas.set_viewport(1.0, Vec2::ZERO);
+    let ink = Theme::Light.color("mark.invalid");
+    let mut marked = |arm: usize, time: f64| {
+        let shown = Shown { arms: [(structure.clone(), arm)].into(), ..Shown::default() };
+        frame(&ctx, &mut canvas, &shown, input(time));
+        let (painted, _) = frame(&ctx, &mut canvas, &shown, input(time + 0.05));
+        leaves(&painted).iter().any(|shape| matches!(shape, Painted::Mesh(mesh) if mesh.vertices.iter().any(|vertex| vertex.color == ink)))
+    };
+    assert_eq!([marked(1, 0.0), marked(0, 1.0), marked(2, 2.0)], [true, false, false]);
+}
+
 #[test]
 fn a_new_drawing_glides_then_shows_its_wires() {
     let ctx = context();
