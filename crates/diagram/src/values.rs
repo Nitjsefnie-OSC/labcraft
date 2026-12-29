@@ -22,6 +22,7 @@ use crate::shape::{Drawing, Paint, Shape, Token};
 use crate::short::{DEPTH, Short, head_of, short, whole};
 use crate::size::{self, Text};
 use crate::style;
+use crate::written::Types;
 
 /// The steps that working out one value may take: a carry that its loop passes on unchanged steps back once per
 /// iteration *(proposed)*. Past it, the value is not shown.
@@ -50,6 +51,8 @@ pub struct TracePlan {
     pub bodies: Vec<PlanBody>,
     /// Where values come from; a wire names one by its index.
     pub sources: Vec<Source>,
+    /// What the text of a value takes from its type.
+    pub(crate) types: Types,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -887,7 +890,7 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
         let Some(source) = wire.source else { continue };
         let Some(Some(iters)) = contexts.get(wire.body) else { continue };
         let Some(json) = reading.value(source, iters) else { continue };
-        let worked = || short(&json, &wire.ty).map(|shown| (shown, title_of(&json, &wire.ty)));
+        let worked = || short(&json, &wire.ty).map(|shown| (shown, title_of(&json, &wire.ty, &plan.types)));
         let made = match &json {
             Cow::Borrowed(text) => once.entry((text.as_ptr() as usize, text.len(), wire.ty.as_str())).or_insert_with(worked).clone(),
             Cow::Owned(_) => worked(),
@@ -929,7 +932,7 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
         found.push(Found {
             key: (0, input, 0),
             wire: planned.name.clone(),
-            title: title_of(json, &planned.ty),
+            title: title_of(json, &planned.ty, &plan.types),
             short: shown,
             group: None,
             anchor: plan.anchors.get(input as usize).copied().map(|at| (at, plan.defaulted.get(input as usize).copied().unwrap_or(0))),
@@ -990,8 +993,9 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
 }
 
 /// A value of type `ty` whole, as its tooltip gives it: cut at 200 code points, saying when the trace cut it (notation 6.1).
-fn title_of(json: &str, ty: &str) -> String {
-    let mut title = cut_text(&whole(json, ty)).into_owned();
+pub(crate) fn title_of(json: &str, ty: &str, types: &Types) -> String {
+    let text = types.text(json.trim(), ty).map_or_else(|| whole(json, ty), Cow::Owned);
+    let mut title = cut_text(&text).into_owned();
     if json.contains("\"$len\"") || json.contains("\"$cut\"") {
         title.push_str("\n(cut by the trace)");
     }

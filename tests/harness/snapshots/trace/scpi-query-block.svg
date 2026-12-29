@@ -498,7 +498,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="164" y="555" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="168" y="566.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
-<g data-value="good"><title>{&quot;base64&quot;:&quot;aGVsbG8=&quot;}</title>
+<g data-value="good"><title>68656c6c6f</title>
 <rect x="260.29" y="163" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="264.29" y="174.65" font-size="10" style="fill: var(--node-title)">[5 bytes]</text>
 </g>
@@ -545,7 +545,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="164" y="363" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="168" y="374.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
-<g data-value="zero"><title>{&quot;base64&quot;:&quot;&quot;}</title>
+<g data-value="zero"><title></title>
 <rect x="260.29" y="739" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="264.29" y="750.65" font-size="10" style="fill: var(--node-title)">[0 bytes]</text>
 </g>

@@ -610,8 +610,8 @@ fn walk(
     let (_, overlay) = drawn_run(&memory, &serde_json::json!({ "function": "walk", "folder": "walk" }));
     let values: Vec<(String, String)> = overlay.bubbles.into_iter().map(|bubble| (bubble.wire, bubble.title)).collect();
     let expected = [
-        ("values", "[1.0,2.0,4.0]"),
-        ("start", r#"{"Reading.Value":[10.0]}"#),
+        ("values", "[1.0, 2.0, 4.0]"),
+        ("start", "Reading.Value(10.0)"),
         ("got", "10.0"),
         ("v", "10.0"),
         ("total", "7.0"),

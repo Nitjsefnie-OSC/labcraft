@@ -219,7 +219,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g>
 <text x="327.44" y="71.65" font-size="10" style="fill: var(--ink-muted)">× 0</text>
 </g>
-<g data-value="xs"><title>[1.5,-2.0,4.0]</title>
+<g data-value="xs"><title>[1.5, -2.0, 4.0]</title>
 <rect x="53.54" y="400" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="57.54" y="411.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
@@ -235,7 +235,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="337.5" y="251" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="341.5" y="262.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
-<g data-value="all"><title>[1.5,2.0,4.0]</title>
+<g data-value="all"><title>[1.5, 2.0, 4.0]</title>
 </g>
 <g data-value="x"><title>4.0</title>
 <rect x="177.5" y="227" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

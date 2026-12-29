@@ -84,6 +84,12 @@ impl<'a> Scanner<'a> {
         if self.eat(byte) { Ok(()) } else { Err(Bad) }
     }
 
+    /// The first byte of the next value, which stays to be read.
+    pub fn ahead(&mut self) -> Option<u8> {
+        self.ws();
+        self.peek()
+    }
+
     fn deeper(&mut self) -> Result<(), Bad> {
         self.depth += 1;
         if self.depth > self.max_depth { Err(Bad) } else { Ok(()) }

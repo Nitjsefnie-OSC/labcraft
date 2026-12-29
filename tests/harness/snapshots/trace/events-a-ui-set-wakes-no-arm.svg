@@ -230,7 +230,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g>
 <rect x="349.5" y="136" width="112" height="112" rx="2" style="fill: var(--frame-fill-2); opacity: 0.6"/>
 </g>
-<g data-value="values"><title>[1,2]</title>
+<g data-value="values"><title>[1, 2]</title>
 <rect x="77.62" y="488" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="81.62" y="499.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
@@ -238,7 +238,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="217.5" y="475" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="221.5" y="486.65" font-size="10" style="fill: var(--node-title)">2</text>
 </g>
-<g data-value="seen"><title>[9,0]</title>
+<g data-value="seen"><title>[9, 0]</title>
 </g>
 <g data-value="done"><title>true</title>
 <rect x="505.5" y="299" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

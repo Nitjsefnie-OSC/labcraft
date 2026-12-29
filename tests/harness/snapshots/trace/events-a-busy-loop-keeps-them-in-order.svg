@@ -217,7 +217,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g>
 <rect x="248" y="136" width="232" height="144" rx="2" style="fill: var(--frame-fill-2); opacity: 0.6"/>
 </g>
-<g data-value="seen"><title>{&quot;$len&quot;:66,&quot;$head&quot;:[1,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18]}&#10;(cut by the trace)</title>
+<g data-value="seen"><title>[1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, … 66 elements in all]&#10;(cut by the trace)</title>
 </g>
 <g data-value="done"><title>true</title>
 <rect x="532" y="331" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

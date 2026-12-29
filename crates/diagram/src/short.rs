@@ -39,7 +39,7 @@ pub fn short(json: &str, ty: &str) -> Option<Short> {
 /// The whole text of `json`, a value of type `ty`, as the panel `Run` writes it (cli.md 6.7): a number with its unit, a
 /// duration, a time or a variant is a string of JSON only for its format, and has no quotes, which say `string`. The trace
 /// wrote its digits and its unit with the texts that the panel uses (`labcraft_trace::number`). An array, a struct, and any
-/// other object stay as the trace gave them.
+/// other object stay as the trace gave them: this reads a value whose type [`crate::written::Types`] does not know.
 pub(crate) fn whole<'a>(json: &'a str, ty: &str) -> Cow<'a, str> {
     let raw = json.trim();
     let text = match raw.bytes().next() {
@@ -51,7 +51,7 @@ pub(crate) fn whole<'a>(json: &'a str, ty: &str) -> Cow<'a, str> {
 }
 
 /// `{ "re": "1.0 V", "im": "-0.5 V" }` as `1.0 - 0.5i V`; none for one that the trace cut.
-fn whole_complex(raw: &str) -> Option<String> {
+pub(crate) fn whole_complex(raw: &str) -> Option<String> {
     let mut scanner = Scanner::new(raw, DEPTH);
     scanner.begin_object().ok()?;
     let mut first = true;

@@ -18,6 +18,7 @@ pub mod json;
 pub mod number;
 mod read;
 mod stale;
+pub mod text;
 pub mod value;
 mod write;
 

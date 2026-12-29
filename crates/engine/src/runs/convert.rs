@@ -10,6 +10,7 @@ use labcraft_ir::{ConstValue, literal_number};
 use std::collections::HashMap;
 
 use labcraft_runtime::{Items, Value, VariantValue, grid};
+use labcraft_trace::number::from_base64;
 use labcraft_types::{Interner, LibraryId, NumberKind, Ty, TyId, TypeTable, Unit, parse_unit};
 use serde_json::Value as Json;
 
@@ -164,7 +165,7 @@ impl Converter<'_> {
                 _ => Err(wrong()),
             },
             Ty::Bytes => match json.as_object().and_then(|object| (object.len() == 1).then(|| object.get("base64")).flatten()) {
-                Some(Json::String(text)) => base64(text).map(|bytes| Value::Bytes(Arc::from(bytes))).ok_or_else(wrong),
+                Some(Json::String(text)) => from_base64(text).map(|bytes| Value::Bytes(Arc::from(bytes))).ok_or_else(wrong),
                 _ => Err(wrong()),
             },
             Ty::Timestamp => match json {
@@ -488,40 +489,6 @@ fn depth(json: &Json) -> usize {
     deepest
 }
 
-/// Standard base64, with its padding (RFC 4648, 4).
-fn base64(text: &str) -> Option<Vec<u8>> {
-    let value = |byte: u8| -> Option<u32> {
-        Some(u32::from(match byte {
-            b'A'..=b'Z' => byte - b'A',
-            b'a'..=b'z' => byte - b'a' + 26,
-            b'0'..=b'9' => byte - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return None,
-        }))
-    };
-    let bytes = text.as_bytes();
-    if !bytes.len().is_multiple_of(4) {
-        return None;
-    }
-    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
-    for (index, chunk) in bytes.chunks(4).enumerate() {
-        let last = index + 1 == bytes.len() / 4;
-        let pad = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
-        if pad > 2 || (pad > 0 && !last) {
-            return None;
-        }
-        let mut word = 0_u32;
-        for byte in chunk.iter().take(4 - pad) {
-            word = (word << 6) | value(*byte)?;
-        }
-        word <<= 6 * pad as u32;
-        let three = [(word >> 16) as u8, (word >> 8) as u8, word as u8];
-        out.extend(three.iter().take(3 - pad));
-    }
-    Some(out)
-}
-
 /// RFC 3339 to nanoseconds since 1970-01-01T00:00:00Z, which an i64 holds: `2026-11-08T12:00:00.000000250Z`,
 /// `2026-11-08T13:00:00+01:00`.
 fn rfc3339(text: &str) -> Option<i64> {
@@ -586,15 +553,6 @@ fn rfc3339(text: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn base64_reads_the_examples_of_rfc_4648() {
-        for (text, bytes) in [("", ""), ("Zg==", "f"), ("Zm8=", "fo"), ("Zm9v", "foo"), ("Zm9vYg==", "foob"), ("Zm9vYmFy", "foobar")] {
-            assert_eq!(base64(text).as_deref(), Some(bytes.as_bytes()), "{text}");
-        }
-        assert_eq!(base64("Zg="), None);
-        assert_eq!(base64("Z==="), None);
-    }
 
     /// 2026-11-08 is day 20,765 since 1970-01-01, as Python's `datetime` counts it (`(date(2026, 11, 8) - date(1970, 1, 1)).days`).
     #[test]

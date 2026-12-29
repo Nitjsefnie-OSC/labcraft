@@ -8,11 +8,10 @@
 //! A format (`{u:.3 mV}`) applies to each value inside: decimals, a letter, a sign, a unit and a width go to each number,
 //! a width to each text. The form is that of C++20, with the two differences of 5.4.
 
-use std::fmt::Write as _;
-
 use labcraft_check::{Align, FieldFormat};
 use labcraft_ir::{apply_scale, scale_between};
 use labcraft_trace::number::{complex_text, duration_text, f32_text, f64_text, timestamp_text};
+pub use labcraft_trace::text::{hex, quoted};
 use labcraft_types::{LibraryId, Ty, TyId, Unit};
 
 use crate::convert::Env;
@@ -486,38 +485,6 @@ fn pad(text: &str, format: &FieldFormat<'_>, width: usize, numeric: bool) -> Str
     padded.push_str(text);
     padded.extend(std::iter::repeat_n(fill, after));
     padded
-}
-
-/// A text between its quotes, as the language writes a literal: with its escapes, `\"`, `\\`, `\n`, `\t` and `\r` (14.1); a
-/// control character, which no file holds (section 2), as `\u{1b}`, so that a log stays readable and cannot drive a terminal
-/// (decision of the owner, 2026-11-09: the language does not read that form back yet); every other character as it is.
-pub fn quoted(text: &str) -> String {
-    let mut quoted = String::with_capacity(text.len() + 2);
-    quoted.push('"');
-    for c in text.chars() {
-        match c {
-            '"' => quoted.push_str("\\\""),
-            '\\' => quoted.push_str("\\\\"),
-            '\n' => quoted.push_str("\\n"),
-            '\t' => quoted.push_str("\\t"),
-            '\r' => quoted.push_str("\\r"),
-            control if control.is_control() => {
-                let _ = write!(quoted, "\\u{{{:x}}}", u32::from(control));
-            }
-            other => quoted.push(other),
-        }
-    }
-    quoted.push('"');
-    quoted
-}
-
-/// The bytes in lowercase hexadecimal, two digits a byte: `0a ff` is `0aff`.
-pub fn hex(bytes: &[u8]) -> String {
-    let mut text = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(text, "{byte:02x}");
-    }
-    text
 }
 
 /// `none`; or `io.timeout (-1073807339): no answer`, its code only when it has one, its message only when it is not empty,

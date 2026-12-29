@@ -414,15 +414,15 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g>
 <text x="519.44" y="319.65" font-size="10" style="fill: var(--ink-muted)">× 3</text>
 </g>
-<g data-value="readings"><title>[0.5,1.0,0.75,3.0,0.25]</title>
+<g data-value="readings"><title>[0.5, 1.0, 0.75, 3.0, 0.25]</title>
 <rect x="89.66" y="144" width="94.27" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="93.66" y="155.65" font-size="10" style="fill: var(--node-title)">[5 elements]</text>
 </g>
-<g data-value="small"><title>[0.25,0.5,0.5]</title>
+<g data-value="small"><title>[0.25, 0.5, 0.5]</title>
 <rect x="71.6" y="392" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="75.6" y="403.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
-<g data-value="first"><title>[4.0,1.0]</title>
+<g data-value="first"><title>[4.0, 1.0]</title>
 <rect x="71.6" y="640" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="75.6" y="651.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
@@ -430,7 +430,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="553.5" y="155" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="557.5" y="166.65" font-size="10" style="fill: var(--node-title)">2.25</text>
 </g>
-<g data-value="kept"><title>[0.5,1.0,0.75]</title>
+<g data-value="kept"><title>[0.5, 1.0, 0.75]</title>
 </g>
 <g data-value="at"><title>0.75</title>
 <rect x="553.5" y="203" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
@@ -482,7 +482,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="561.5" y="403" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="565.5" y="414.65" font-size="10" style="fill: var(--node-title)">1.25</text>
 </g>
-<g data-value="kept_small"><title>[0.25,0.5,0.5]</title>
+<g data-value="kept_small"><title>[0.25, 0.5, 0.5]</title>
 </g>
 <g data-value="at_small"><title>0.5</title>
 <rect x="561.5" y="451" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

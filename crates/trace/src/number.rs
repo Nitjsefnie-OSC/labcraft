@@ -315,6 +315,40 @@ pub fn base64(bytes: &[u8]) -> String {
     text
 }
 
+/// The bytes of a [`base64`] text; none for one that is no base64, or has not its padding.
+pub fn from_base64(text: &str) -> Option<Vec<u8>> {
+    let value = |byte: u8| -> Option<u32> {
+        Some(u32::from(match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        }))
+    };
+    let bytes = text.as_bytes();
+    if !bytes.len().is_multiple_of(4) {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for (index, chunk) in bytes.chunks(4).enumerate() {
+        let last = index + 1 == bytes.len() / 4;
+        let pad = chunk.iter().rev().take_while(|byte| **byte == b'=').count();
+        if pad > 2 || (pad > 0 && !last) {
+            return None;
+        }
+        let mut word = 0_u32;
+        for byte in chunk.iter().take(4 - pad) {
+            word = (word << 6) | value(*byte)?;
+        }
+        word <<= 6 * pad as u32;
+        let three = [(word >> 16) as u8, (word >> 8) as u8, word as u8];
+        out.extend(three.iter().take(3 - pad));
+    }
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +502,15 @@ mod tests {
             assert_eq!(base64(bytes.as_bytes()), text);
         }
         assert_eq!(base64(&[0xff, 0xfe]), "//4=");
+    }
+
+    #[test]
+    fn base64_reads_the_examples_of_rfc_4648() {
+        for (text, bytes) in [("", ""), ("Zg==", "f"), ("Zm8=", "fo"), ("Zm9v", "foo"), ("Zm9vYg==", "foob"), ("Zm9vYmFy", "foobar")] {
+            assert_eq!(from_base64(text).as_deref(), Some(bytes.as_bytes()), "{text}");
+        }
+        assert_eq!(from_base64("Zg="), None);
+        assert_eq!(from_base64("Z==="), None);
     }
 
     /// The time of a line, back to the nanoseconds it was written from, and rounded half up past them.

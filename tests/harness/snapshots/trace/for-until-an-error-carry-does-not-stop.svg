@@ -154,13 +154,13 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="447.32" y="77" width="62.18" height="14" rx="7" style="fill: var(--probe-fill); stroke: var(--wire-error); stroke-width: 1"/>
 <text x="451.32" y="87.28" font-size="9" style="fill: var(--wire-error)">io.timeout</text>
 </g>
-<g data-value="values"><title>[1.0,2.0,3.0,4.0]</title>
+<g data-value="values"><title>[1.0, 2.0, 3.0, 4.0]</title>
 <rect x="77.62" y="152" width="94.27" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="81.62" y="163.65" font-size="10" style="fill: var(--node-title)">[4 elements]</text>
 </g>
 <g data-value="err"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:7,&quot;message&quot;:&quot;late&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;error_carry&quot;,&quot;node&quot;:&quot;e1&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/for-until-an-error-carry-does-not-stop/error_carry.lcf&quot;,&quot;line&quot;:10,&quot;call…</title>
 </g>
-<g data-value="seen"><title>[1.0,2.0,3.0]</title>
+<g data-value="seen"><title>[1.0, 2.0, 3.0]</title>
 </g>
 <g data-value="x"><title>3.0</title>
 <rect x="273.5" y="139" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

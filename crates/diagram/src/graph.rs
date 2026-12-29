@@ -4,6 +4,7 @@
 
 use crate::block::Block;
 use crate::constant::{self, Constant, Content, Enlarged, Form};
+use crate::written::Types;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
@@ -1580,6 +1581,16 @@ impl<'a> Builder<'a> {
         }
         found.retain(|_, fields| !fields.is_empty());
         found
+    }
+
+    /// The type of each value of the graph, from where its wire starts, by the text that a trace compares: what the tooltip of a
+    /// value reads it against (notation 6.1).
+    pub(crate) fn value_types(&self, graph: &Graph<'_>) -> Types {
+        let Some(own) = self.own_id else { return Types::default() };
+        let of_nodes = graph.nodes.iter().flat_map(|node| &node.outputs);
+        let of_frames = graph.bodies.iter().flat_map(|body| &body.left).map(|terminal| &terminal.terminal);
+        let wires = of_nodes.chain(of_frames).map(|terminal| (terminal.ty_text.as_str(), terminal.ty));
+        Types::of(self.types(), &self.checked.libraries, (own, self.names), wires)
     }
 
     /// The pills on the wires, of what stands on each ([`Wire::way`]).

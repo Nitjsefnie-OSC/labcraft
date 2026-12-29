@@ -371,7 +371,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 </g>
 <g data-value="n"><title>{&quot;opaque&quot;:&quot;notifier&lt;f64[V]&gt;&quot;}</title>
 </g>
-<g data-value="read"><title>[&quot;5.0 V&quot;,&quot;5.0 V&quot;,&quot;6.0 V&quot;]</title>
+<g data-value="read"><title>[5.0 V, 5.0 V, 6.0 V]</title>
 <rect x="540" y="491" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="544" y="502.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
@@ -381,11 +381,11 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="324" y="491" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="328" y="502.65" font-size="10" style="fill: var(--node-title)">6 V</text>
 </g>
-<g data-value="waited"><title>[&quot;6.0 V&quot;,&quot;7.0 V&quot;,&quot;7.0 V&quot;]</title>
+<g data-value="waited"><title>[6.0 V, 7.0 V, 7.0 V]</title>
 <rect x="484" y="291" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="488" y="302.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
-<g data-value="errs"><title>[null,null,{&quot;category&quot;:&quot;notifier.timeout&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;no value was sent to this notifier before the timeout of this wait&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;set_point&quot;,&quot;node&quot;:&quot;y&quot;,&quot;file&quot;:&quot;tests/acceptance/…</title>
+<g data-value="errs"><title>[none, none, notifier.timeout: no value was sent to this notifier before the timeout of this wait]</title>
 <rect x="484" y="315" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="488" y="326.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>

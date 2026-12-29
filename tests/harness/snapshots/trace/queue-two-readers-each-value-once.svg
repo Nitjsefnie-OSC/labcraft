@@ -382,7 +382,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="116" y="499" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="120" y="510.65" font-size="10" style="fill: var(--node-title)">⟨queue&lt;f64&gt;⟩</text>
 </g>
-<g data-value="first"><title>[1.0,3.0]</title>
+<g data-value="first"><title>[1.0, 3.0]</title>
 <rect x="444" y="475" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="448" y="486.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
@@ -390,7 +390,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="356" y="507" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="360" y="518.65" font-size="10" style="fill: var(--node-title)">3</text>
 </g>
-<g data-value="second"><title>[2.0,4.0]</title>
+<g data-value="second"><title>[2.0, 4.0]</title>
 <rect x="444" y="291" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="448" y="302.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>

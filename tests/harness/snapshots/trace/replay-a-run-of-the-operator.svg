@@ -125,7 +125,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g>
 <rect x="168" y="136" width="112" height="112" rx="2" style="fill: var(--frame-fill-2); opacity: 0.6"/>
 </g>
-<g data-value="seen"><title>[1.5,3.0,-2.0,0.0]</title>
+<g data-value="seen"><title>[1.5, 3.0, -2.0, 0.0]</title>
 </g>
 <g data-value="done"><title>true</title>
 <rect x="324" y="299" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

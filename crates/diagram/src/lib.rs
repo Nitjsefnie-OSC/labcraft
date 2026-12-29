@@ -49,6 +49,7 @@ mod surrounding;
 mod svg;
 pub mod theme;
 pub mod values;
+mod written;
 
 pub use block::PITCH as PLACE_PITCH;
 pub use constant::{LINE, NODE_HEIGHT, below_corner, first_baseline};
@@ -168,7 +169,9 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
     if let labcraft_graph::Decl::Extern(external) = &checked_file.file.decl {
         // A native function has a frame and no body.
         let builder = Builder::new(checked, checked_file, names);
-        let mut drawn = drawing(&builder.empty(external.name, &external.signature), names, view, None);
+        let graph = builder.empty(external.name, &external.signature);
+        let mut drawn = drawing(&graph, names, view, None);
+        drawn.trace.types = builder.value_types(&graph);
         // Nothing of it can be edited, so nothing of it is selected or wired (commands.md 9.2).
         drawn.hints.iter_mut().for_each(|hint| hint.selects = None);
         drawn.ports.clear();
@@ -196,6 +199,7 @@ pub fn draw(checked: &Checked, file: usize, names: &Interner, view: &ViewState, 
                 graph.fields = builder.fields(&graph);
             }
             let mut drawn = drawing(&graph, names, view, Some(&checked.types));
+            drawn.trace.types = builder.value_types(&graph);
             elements::fill(checked, checked_file, function, &graph, names, &mut drawn);
             drawn.imported = checked_file.file.uses.iter().map(|used| names.resolve(used.path.first).to_owned()).collect();
             let library = checked.libraries.get(checked_file.library as usize);

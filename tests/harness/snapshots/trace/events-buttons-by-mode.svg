@@ -265,9 +265,9 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g>
 <rect x="208" y="592" width="112" height="136" rx="2" style="fill: var(--frame-fill-2); opacity: 0.6"/>
 </g>
-<g data-value="which"><title>[1,2,3,3,4,4,0]</title>
+<g data-value="which"><title>[1, 2, 3, 3, 4, 4, 0]</title>
 </g>
-<g data-value="values"><title>[true,true,true,false,true,false,false]</title>
+<g data-value="values"><title>[true, true, true, false, true, false, false]</title>
 </g>
 <g data-value="done"><title>true</title>
 <rect x="372" y="779" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

@@ -157,21 +157,21 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <polyline points="386,61 384,61 384,67 386,67" style="fill: none; stroke: var(--wire-data); stroke-width: 1.2"/>
 <polyline points="393,61 395,61 395,67 393,67" style="fill: none; stroke: var(--wire-data); stroke-width: 1.2"/>
 </g>
-<g data-value="values"><title>[2.5,-1.0,4.0]</title>
+<g data-value="values"><title>[2.5, -1.0, 4.0]</title>
 <rect x="77.62" y="184" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="81.62" y="195.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
-<g data-value="ascending"><title>[-1.0,2.5,4.0]</title>
+<g data-value="ascending"><title>[-1.0, 2.5, 4.0]</title>
 <rect x="393.5" y="171" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="397.5" y="182.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
-<g data-value="descending"><title>[4.0,2.5,-1.0]</title>
+<g data-value="descending"><title>[4.0, 2.5, -1.0]</title>
 <rect x="393.5" y="107" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="397.5" y="118.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
-<g data-value="up"><title>[&quot;0.0 V&quot;,&quot;0.5 V&quot;,&quot;1.0 V&quot;,&quot;1.5 V&quot;,&quot;2.0 V&quot;]</title>
+<g data-value="up"><title>[0.0 V, 0.5 V, 1.0 V, 1.5 V, 2.0 V]</title>
 </g>
-<g data-value="down"><title>[&quot;2.0 V&quot;,&quot;1.5 V&quot;,&quot;1.0 V&quot;,&quot;0.5 V&quot;,&quot;0.0 V&quot;]</title>
+<g data-value="down"><title>[2.0 V, 1.5 V, 1.0 V, 0.5 V, 0.0 V]</title>
 <rect x="393.5" y="53.71" width="24.08" height="9.65" style="fill: var(--canvas-fill)"/>
 <rect x="393.5" y="43" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="397.5" y="54.65" font-size="10" style="fill: var(--node-title)">[5 elements]</text>

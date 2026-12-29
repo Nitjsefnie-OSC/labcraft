@@ -200,14 +200,14 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="16" y="-24" width="549.5" height="20" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="20" y="-10.35" font-size="10" style="fill: var(--node-title)">The run stopped on a fault</text>
 </g>
-<g data-value="big"><title>{&quot;$len&quot;:1000,&quot;$head&quot;:[0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}&#10;(cut by the trace)</title>
+<g data-value="big"><title>[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, … 1000 elements in all]&#10;(cut by the trace)</title>
 </g>
-<g data-value="xs"><title>{&quot;$len&quot;:1000,&quot;$head&quot;:[1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}&#10;(cut by the trace)</title>
+<g data-value="xs"><title>[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, … 1000 elements in all]&#10;(cut by the trace)</title>
 <rect x="294" y="93.71" width="12.04" height="9.65" style="fill: var(--frame-fill-1)"/>
 <rect x="228" y="99" width="98.31" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="232" y="110.65" font-size="10" style="fill: var(--node-title)">[1000 elements]</text>
 </g>
-<g data-value="b"><title>{&quot;$len&quot;:1000,&quot;$head&quot;:[1.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,0.0]}&#10;(cut by the trace)</title>
+<g data-value="b"><title>[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, … 1000 elements in all]&#10;(cut by the trace)</title>
 </g>
 <g data-value="l"><title>1000</title>
 <rect x="380" y="101.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
