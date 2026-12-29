@@ -97,15 +97,15 @@ fn svgs_under(folder: &Path) -> Vec<PathBuf> {
 const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn broken(a: f64) -> (y: f64) {\n    y = core.add(x, a)\n}\n";
 const POWER: &str = "labcraft 1\n\nuse core\n\nfn power(voltage: f64[V], current: f64[A]) -> (p: f64[V]) {\n    p = core.add(voltage, current)\n}\n";
 
-/// Scenario 6, point 2: the SVG of each function of the repository, as `diagram --svg` writes it, is its snapshot,
-/// which the harness also draws from the `diagram` crate, natively and in WASM.
+/// Scenario 6, point 2: the SVG of each function of the repository, as `diagram --svg --one-ink` writes it, is its
+/// snapshot, which the harness also draws from the `diagram` crate, natively and in WASM.
 #[test]
 fn every_function_of_the_repository_is_drawn_as_its_snapshot() {
     let repository = repository();
     let out = Folder::new("snapshots");
     for root in ["examples", "libs", "docs/rfc"] {
         let target = out.0.join(root);
-        let output = run_in(&repository, &["--svg", "--out", target.to_str().unwrap(), root]);
+        let output = run_in(&repository, &["--svg", "--one-ink", "--out", target.to_str().unwrap(), root]);
         assert_eq!(output.status.code(), Some(0), "{root}: {}", String::from_utf8_lossy(&output.stdout));
         let written = svgs_under(&target);
         // The folders of `FILES` (`libs/core`, `libs/string`…) give the blocks of the primitives and no program (spec A.1,
@@ -120,6 +120,30 @@ fn every_function_of_the_repository_is_drawn_as_its_snapshot() {
             let snapshot = repository.join("tests/harness/snapshots/diagram").join(root).join(relative);
             assert!(fs::read(&svg).unwrap() == fs::read(&snapshot).unwrap(), "{root}/{} differs from its snapshot", relative.display());
         }
+    }
+}
+
+/// `--one-ink` (`docs/cli.md`, 7.2): without it, a data wire has the colour of its type, `type.number` for the `f64` of
+/// `power`, with the values of the table of the notation (4.3) in each theme that the SVG holds; with it, no colour of a
+/// type is drawn or defined.
+#[test]
+fn the_data_wires_have_the_colours_of_their_types_or_one_ink() {
+    let folder = Folder::new("colours");
+    folder.file("lib/power.lcf", POWER);
+    let (light, dark) = ("--type-number: #034E41;", "--type-number: #7DA695;");
+    for (theme, defined) in [(&[][..], [true, true]), (&["--theme", "light"][..], [true, false]), (&["--theme", "dark"][..], [false, true])] {
+        let draw = |ink: &[&str]| {
+            let output = folder.run(&[&["--svg", "--out", "d"], theme, ink, &["lib"]].concat());
+            assert_eq!(output.status.code(), Some(0), "{theme:?}: {}", String::from_utf8_lossy(&output.stdout));
+            folder.read("d/power.svg")
+        };
+        let coloured = draw(&[]);
+        let (_, wire) = coloured.split_once("<g data-wire=\"voltage\"").unwrap();
+        let (wire, _) = wire.split_once("</g>").unwrap();
+        assert!(wire.contains("stroke: var(--type-number)") && !wire.contains("wire-data"), "{theme:?}: {wire}");
+        assert_eq!([coloured.contains(light), coloured.contains(dark)], defined, "{theme:?}: {coloured}");
+        let one_ink = draw(&["--one-ink"]);
+        assert!(one_ink.contains("stroke: var(--wire-data)") && !one_ink.contains("--type-"), "{theme:?}: {one_ink}");
     }
 }
 

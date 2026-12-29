@@ -806,9 +806,9 @@ written on a terminal, named ([3.1](visual-notation.md)), the default of an inpu
 
 - **Its box** is 12 high, so that it clears the wires of the places next to its own, 8 above and 8 below. A
   line joins it to its terminal, always, however short. A text is cut at 12 cells, the others at 8; a number is whole in
-  standard view and on a named constant, where nothing crowds it. With "Color wires by type" off and in an export, the
-  shapes stay and the color is the neutral ink, but for an error (a category, a `none` on an error input), which keeps
-  `wire.error`, as its wire does.
+  standard view and on a named constant, where nothing crowds it. With "Color wires by type" off and with
+  `--one-ink` ([cli.md](cli.md), 7.2), the shapes stay and the color is the neutral ink, but for an error (a
+  category, a `none` on an error input), which keeps `wire.error`, as its wire does.
 - **What has none.** An input left to its default keeps its dot (2.5). A struct is a construction, whose fields have
   their constants.
 - **Editing in its box.** A text, a number or a duration is edited in its box itself, written on a terminal, named, or

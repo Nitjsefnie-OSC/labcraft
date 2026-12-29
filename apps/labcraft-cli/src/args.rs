@@ -265,6 +265,8 @@ pub struct DiagramOptions {
     pub check: CheckOptions,
     pub out: PathBuf,
     pub theme: Theme,
+    /// `--one-ink`: the data wires without the colours of their types (`docs/cli.md`, 7.2).
+    pub one_ink: bool,
     pub max_nodes: u64,
     /// The functions asked for, each once, in the order given; none for every function.
     pub functions: Vec<String>,
@@ -301,7 +303,7 @@ pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
             rest.next();
         }
     }
-    let (mut svg, mut out, mut theme, mut max_nodes) = (false, None, Theme::Both, DEFAULT_DIAGRAM_NODES);
+    let (mut svg, mut out, mut theme, mut one_ink, mut max_nodes) = (false, None, Theme::Both, false, DEFAULT_DIAGRAM_NODES);
     let (mut trace, mut max_trace_size) = (None, labcraft_engine::drawings::DEFAULT_TRACE_SIZE);
     let mut lib_paths = Vec::new();
     let common = parse_common(args, |option, rest| match option {
@@ -319,6 +321,10 @@ pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
         }
         "--theme" => {
             theme = rest.next().and_then(|value| Theme::from_name(&value.to_string_lossy())).ok_or("--theme is `light` or `dark`")?;
+            Ok(true)
+        }
+        "--one-ink" => {
+            one_ink = true;
             Ok(true)
         }
         "--max-diagram-nodes" => {
@@ -359,7 +365,7 @@ pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
         return Err("--trace draws the values of a run on one function: give exactly one FUNCTION".to_owned());
     }
     let check = CheckOptions { deny_warnings: false, json: common.json, lib_paths, limits: common.limits, folders: vec![folder] };
-    Ok(DiagramOptions { check, out, theme, max_nodes, functions, trace, max_trace_size })
+    Ok(DiagramOptions { check, out, theme, one_ink, max_nodes, functions, trace, max_trace_size })
 }
 
 /// `check` and `diagram` take folders (`docs/cli.md`, sections 3 and 7), and a file is wrong usage. A path that does not exist is not: it is
@@ -748,7 +754,8 @@ mod tests {
         assert_eq!(options.check.folders, [PathBuf::from(".")]);
         assert_eq!(options.functions, ["check_voltage", "dmm.measure"]);
         assert!(options.check.json && options.theme == Theme::Dark);
-        assert_eq!(options.max_nodes, DEFAULT_DIAGRAM_NODES);
+        assert_eq!((options.max_nodes, options.one_ink), (DEFAULT_DIAGRAM_NODES, false));
+        assert!(diagram(&["--svg", "--one-ink", "--out", "d", "."]).unwrap().one_ink);
         let plain = diagram(&["--svg", "--out", "d", "--lib-path", "x", "--max-diagram-nodes", "100000", "."]).unwrap();
         assert!(plain.functions.is_empty() && plain.theme == Theme::Both && !plain.check.json);
         assert_eq!((plain.max_nodes, plain.check.lib_paths.as_slice()), (MAX_DIAGRAM_NODES, [PathBuf::from("x")].as_slice()));

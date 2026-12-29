@@ -192,7 +192,7 @@ fn a_hole_is_dashed_in_the_ink_of_what_is_wrong() {
     assert!(matches!(boxed.lead((1802, 600), (2602, 600)), Shape::Poly { paint, .. } if paint.stroke_token() == Some("mark.invalid")));
 }
 
-/// Without the mode of colour by type and in an export: the same shapes, in the neutral ink; an error keeps its own (4.3).
+/// Without the mode of colour by type, as with `--one-ink`: the same shapes, in the neutral ink; an error keeps its own (4.3).
 #[test]
 fn without_the_mode_the_shapes_stay_and_the_ink_is_neutral() {
     let inks = |shapes: &[Shape]| -> Vec<&'static str> {

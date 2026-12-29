@@ -9,7 +9,7 @@ use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use labcraft_check::{Checked, check};
-use labcraft_diagram::{DiagramLimits, Drawing, Drawn, MAX_LINES, Overlay, Theme, ViewState, draw, mark, svg_with, undrawn};
+use labcraft_diagram::{Appearance, DiagramLimits, Drawing, Drawn, MAX_LINES, Overlay, Theme, ViewState, draw, mark, svg_with, undrawn};
 use labcraft_trace::Trace;
 use labcraft_types::{CheckCounts, CheckSummary, Code, Diagnostic, Fix, Interner, Limits, Report, Status, cut_text};
 use serde::Serialize;
@@ -305,10 +305,12 @@ fn near(a: &str, b: &str) -> Option<usize> {
     (edits * 3 <= a_len.max(b_len)).then_some(edits)
 }
 
-/// The drawing of each function asked for, in the view state of an exported image (`docs/cli.md`, 7.1).
-pub fn drawings(asked: &[&Function], loaded: &Loaded, limits: &DiagramLimits, report: &mut Report) -> Vec<Drawn3> {
+/// The drawing of each function asked for, in the view state of an exported image (`docs/cli.md`, 7.1), the data in the
+/// colours of its families (notation 4.3) or in `one_ink`, whatever the settings of the reader.
+pub fn drawings(asked: &[&Function], loaded: &Loaded, limits: &DiagramLimits, one_ink: bool, report: &mut Report) -> Vec<Drawn3> {
     let files = files_of(loaded.checked.as_ref());
-    asked.iter().map(|function| drawing_of(function, loaded.checked.as_ref(), &files, &loaded.names, &ViewState::default(), limits, report)).collect()
+    let view = ViewState { appearance: Appearance { by_type: !one_ink, ..Appearance::default() }, ..ViewState::default() };
+    asked.iter().map(|function| drawing_of(function, loaded.checked.as_ref(), &files, &loaded.names, &view, limits, report)).collect()
 }
 
 /// The `trace` part of `labcraft-diagram/1` (`docs/cli.md`, 7.5).
@@ -618,6 +620,7 @@ pub fn svg_command(session: &Session, params: &Params) -> Result<Value, CommandE
         return Err(CommandError::of("params.invalid", "functions", format!("`{empty}` is not the name of a function: names joined by `.`")));
     }
     let theme = params.str("theme").and_then(Theme::from_name).unwrap_or(Theme::Both);
+    let one_ink = params.bool("one_ink");
     let max_nodes = params.u64("max_diagram_nodes").unwrap_or(DiagramLimits::default().max_nodes);
     // The values of a run, from a trace of the project, on one function (`docs/cli.md`, 7.3).
     let trace = match params.str("trace") {
@@ -643,7 +646,7 @@ pub fn svg_command(session: &Session, params: &Params) -> Result<Value, CommandE
         return to_json(&document(&[], &report, CheckCounts::default(), true, None));
     };
     let (asked, mut entries) = asked(&names, &loaded.functions, root, &mut report);
-    let drawn = drawings(&asked, &loaded, &DiagramLimits { max_nodes }, &mut report);
+    let drawn = drawings(&asked, &loaded, &DiagramLimits { max_nodes }, one_ink, &mut report);
     let (overlay, part) = match &trace {
         Some((path, shown)) => {
             let (overlay, part) = trace_over(session.workspace(), path, shown, &asked, &drawn, &loaded, max_trace_size, &mut report);

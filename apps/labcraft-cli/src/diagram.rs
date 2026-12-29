@@ -32,7 +32,7 @@ pub fn run(options: &DiagramOptions) -> ExitCode {
     // The functions asked for, or every one; an unknown name gets `LC7001`, with the nearest names. Two files can give
     // one name (`a.b.lcf` and `a/b.lcf`): both are drawn, each at its path.
     let (asked, mut entries) = drawings::asked(&options.functions, &loaded.functions, &root, &mut report);
-    let drawn = drawings::drawings(&asked, &loaded, &DiagramLimits { max_nodes: options.max_nodes }, &mut report);
+    let drawn = drawings::drawings(&asked, &loaded, &DiagramLimits { max_nodes: options.max_nodes }, options.one_ink, &mut report);
     // The values of a run, on the one function asked for (`docs/cli.md`, 7.3): read beside the drawing.
     let (overlay, part) = match &options.trace {
         Some(path) => {

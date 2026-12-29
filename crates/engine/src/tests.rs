@@ -1261,11 +1261,20 @@ fn diagram_export_writes_the_whole_function_as_the_reader_has_set_the_canvas() {
         assert!(svg.contains(">11.0<") && svg.contains(">22.0<"), "both arms: {svg}");
         assert!(!svg.contains("var(") && !svg.contains("@media"), "{svg}");
     }
-    // With the colours by type off, the shapes are those of `diagram.svg`, which reads no setting.
+    // The shapes are those of `diagram.svg`, in one ink with the colours by type off.
+    let drawn = |session: &mut Session, one_ink: bool| {
+        let report = ok(session, "diagram.svg", json!({ "folder": ".", "functions": ["pick"], "theme": "light", "one_ink": one_ink }));
+        report["diagrams"][0]["image"].as_str().unwrap().to_owned()
+    };
+    let coloured = drawn(&mut session, false);
+    assert_eq!(shapes_of(&light), shapes_of(&coloured));
     ok(&mut session, "settings.set", json!({ "key": "appearance.color_by_type", "value": false }));
     let plain = export(&mut session, json!({ "function": "pick", "path": "doc/pick.svg" }));
-    let drawn = ok(&mut session, "diagram.svg", json!({ "folder": ".", "functions": ["pick"], "theme": "light" }));
-    assert_eq!(shapes_of(&plain), shapes_of(drawn["diagrams"][0]["image"].as_str().unwrap()));
+    let one_ink = drawn(&mut session, true);
+    assert_eq!(shapes_of(&plain), shapes_of(&one_ink));
+    // `diagram.svg` reads no setting: its colours are those of before (notation 4.3, `type.number` for `n` and `y`).
+    assert_eq!(drawn(&mut session, false), coloured);
+    assert!(coloured.contains("var(--type-number)") && !one_ink.contains("--type-"), "{coloured}\n{one_ink}");
     // The function need not be the one shown, and the standard view counts.
     let compact = export(&mut session, json!({ "function": "double", "path": "double.svg" }));
     ok(&mut session, "view.set_standard_view", json!({ "on": true }));

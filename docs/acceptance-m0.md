@@ -369,7 +369,7 @@ agree.
    positions, the nodes it does not place are placed automatically, and its entries that name a
    node that no longer exists (after an agent renamed a value) are ignored with a warning (spec 11).
 2. **The same drawing every time.** Placement and routing are deterministic: the SVG of each example
-   from `labcraft-cli diagram --svg` is a snapshot checked in CI, drawn as its file gives it, and again
+   from `labcraft-cli diagram --svg --one-ink` is a snapshot checked in CI, drawn as its file gives it, and again
    with the preference of the IDE that shows every node in standard view (notation 3), which the test
    harness gives to the `diagram` crate. The
    `diagram` crate built for `wasm32-unknown-unknown` gives the same SVG as the native build. A change of the drawing is a

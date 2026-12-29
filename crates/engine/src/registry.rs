@@ -733,6 +733,7 @@ fn catalog() -> Vec<Command> {
                         json!({ "type": "array", "items": { "type": "string" }, "description": "The functions to draw; all of them by default." }),
                     ),
                     ("theme", one_of("One theme only, instead of both.", &["light", "dark", "both"], "both")),
+                    ("one_ink", boolean("Every data wire in one ink, for a print in black and white, not in the colour of its type.", false)),
                     ("max_diagram_nodes", integer("A function with more nodes is not drawn.", 1, 100_000, Some(20_000))),
                     (
                         "trace",

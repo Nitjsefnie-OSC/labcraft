@@ -128,10 +128,10 @@ pub struct Appearance {
     /// (spec 11.3); a function's own `color` stays.
     pub library_colors: BTreeMap<String, labcraft_graph::Rgb>,
     /// `appearance.color_by_type`: the data wires, their terminals and their names in the colour of their family
-    /// (notation 4.3). Never in an export, which keeps the colours of notation 8.
+    /// (notation 4.3). Without it, one ink: `--one-ink` of `labcraft-cli diagram` (cli.md 7.2), and the snapshots.
     pub by_type: bool,
     /// `appearance.channel_color`: the colour of the wires of a queue or a notifier in place of `wire.channel` of the
-    /// theme (commands.md 9.10). Never in an export either.
+    /// theme (commands.md 9.10). Never in what `labcraft-cli diagram` draws, which reads no setting.
     pub channel_color: Option<labcraft_graph::Rgb>,
 }
 

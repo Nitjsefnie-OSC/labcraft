@@ -5968,7 +5968,7 @@ fn f(a: f64, b: f64, c: f64, d: f64, e: f64, g: f64) -> (n: i64) {
 }
 
 /// Color by type (notation 4.3): in the mode the number wires of `ARMS` (`f64`, `i64`), their terminals and their names
-/// take `type.number`, which the SVG then defines; without it, as in an export, no `type.*` is drawn or defined (8). A
+/// take `type.number`, which the SVG then defines; without it, as with `--one-ink`, no `type.*` is drawn or defined (8). A
 /// name in either paint is still the one that a bubble of a run moves (6.1).
 #[test]
 fn color_by_type_paints_the_number_wires_and_only_its_svg_defines_the_tokens() {

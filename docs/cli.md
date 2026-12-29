@@ -837,7 +837,7 @@ report, with the options below as its parameters.
 
 ```text
 labcraft-cli diagram --svg --out DIR [--json] [--lib-path DIR]... [--theme light|dark]
-                     [--trace FILE] [--max-diagram-nodes N] [--max-trace-size BYTES]
+                     [--one-ink] [--trace FILE] [--max-diagram-nodes N] [--max-trace-size BYTES]
                      [options] FOLDER [FUNCTION]...
 ```
 
@@ -910,6 +910,9 @@ does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` 
   `--theme light` or `--theme dark` writes one theme only, without the media query. The `viewBox` holds
   the frame of the function and 16 units around it, and above the frame the banner of a trace,
   when there is one, which makes the image taller (notation 6.1), and one unit is one pixel at 100%.
+- **The colours of the types.** Each data wire, its terminals and its name have the colour of its type (notation 4.3), as
+  in the window with its settings by default. `--one-ink` draws them all in one neutral ink, for a page printed in black
+  and white. The settings of the user are not read, so that the same command gives the same picture on every computer.
 - **What each shape is**, for an agent and for the tests, in attributes that name the program as the
   reports do (sections 4.2 and 4.3), and only in their forms: an attribute is absent where the reports
   have no form for it.

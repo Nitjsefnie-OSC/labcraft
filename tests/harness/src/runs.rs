@@ -418,8 +418,8 @@ fn without_hashes(svg: &str) -> String {
     })
 }
 
-/// The folder of a case read and checked, its function and its drawing, as `labcraft-cli diagram` and `diagram.svg` draw
-/// it (`engine::drawings`), in the repository in memory.
+/// The folder of a case read and checked, its function and its drawing, as `labcraft-cli diagram --one-ink` draws it
+/// (`engine::drawings`), in the repository in memory.
 fn drawing_of_case(
     memory: &Arc<Memory>,
     params: &Json,
@@ -433,7 +433,7 @@ fn drawing_of_case(
     let mut report = std::mem::replace(&mut loaded.report, labcraft_types::Report::new(0));
     let root = loaded.root.clone().unwrap();
     let (asked, _) = drawings::asked(std::slice::from_ref(&function), &loaded.functions, &root, &mut report);
-    let mut drawn = drawings::drawings(&asked, &loaded, &labcraft_diagram::DiagramLimits::default(), &mut report);
+    let mut drawn = drawings::drawings(&asked, &loaded, &labcraft_diagram::DiagramLimits::default(), true, &mut report);
     let found = asked[0].clone();
     let drawing = drawn.remove(0).0.unwrap_or_else(|| panic!("{function}: not drawn"));
     (loaded, found, drawing)
