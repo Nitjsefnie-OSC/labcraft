@@ -4,6 +4,7 @@
 use egui::accesskit::Role;
 use egui_kittest::kittest::NodeT as _;
 
+use super::bars;
 use super::messages::written;
 use super::project_lines::{keyed, press};
 use super::*;
@@ -183,4 +184,229 @@ fn only_the_lines_in_view_are_drawn() {
     press(&mut harness, Key::End);
     assert!(has_keys(&harness, &last), "{:?} is not {last}", keyed(&harness));
     assert!((1..40).contains(&drawn(&harness)), "{}", drawn(&harness));
+}
+
+/// The function of #1270, whose `?` is on the only node.
+const BAD: &str = "labcraft 1\n\nuse core\n\nfn bad(x: f64[V] = 5 V) -> (y: f64[V]) {\n    y = core.mul(x, ?)\n}\n";
+/// A hole on each of three nodes, with one message, and a warning that names none: the library is imported twice.
+const HOLES: &str = "labcraft 1
+
+use core
+use core
+
+fn holes(x: f64) -> (y: f64) {
+    a = core.add(x, ?)
+    b = core.add(a, ?)
+    c = core.add(b, ?)
+    y = core.add(c, 1.0)
+}
+";
+/// A warning that names no node, in a function of one node.
+const TWO_USES: &str = "labcraft 1\n\nuse core\nuse core\n\nfn two_uses(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n}\n";
+const OF_A: &str = "error LC2101:7:21";
+const OF_B: &str = "error LC2101:8:21";
+const OF_C: &str = "error LC2101:9:21";
+
+/// `holes` shown, with nothing selected. The panel has room for four lines: `broken.lcf` is folded, so those of `a` and `b` are among them.
+fn holes() -> Harness<'static, State> {
+    let mut harness = harness(fake_with(&[("/p/holes.lcf", HOLES)]));
+    steps(&mut harness, 4);
+    click_line(&mut harness, OF_BROKEN);
+    show(&mut harness, "holes");
+    assert!(selection(&harness).is_empty());
+    harness
+}
+
+fn show(harness: &mut Harness<'_, State>, function: &str) {
+    run_in_palette(harness, &format!("view.show_function {{\"function\": \"{function}\"}}"));
+    steps(harness, 4);
+}
+
+/// Clicks a line, and waits for the node that it names.
+fn click_problem(harness: &mut Harness<'_, State>, text: &str) {
+    click_line(harness, text);
+    steps(harness, 6);
+}
+
+fn f8(harness: &mut Harness<'_, State>, modifiers: Modifiers) {
+    bars::press(harness, modifiers, Key::F8);
+    steps(harness, 6);
+}
+
+/// The problem that is lit in the list.
+fn lit(harness: &Harness<'_, State>) -> Option<String> {
+    let mut lines = harness.query_all_by_role(Role::TreeItem);
+    let of_problems = |label: &String| label.starts_with("error") || label.starts_with("warning");
+    lines.find_map(|node| node.accesskit_node().label().filter(|label| of_problems(label) && node.accesskit_node().is_selected() == Some(true)))
+}
+
+fn lit_is(harness: &Harness<'_, State>, text: &str) -> bool {
+    lit(harness).is_some_and(|label| label.starts_with(text))
+}
+
+/// #1270: a click, or Enter, selects the node that the problem names; one that names none only opens the function. A node in view
+/// stays where it is.
+#[test]
+fn a_problem_selects_the_node_that_it_names() {
+    let mut harness = harness(fake_with(&[("/p/bad.lcf", BAD), ("/p/two_uses.lcf", TWO_USES)]));
+    steps(&mut harness, 4);
+    click_problem(&mut harness, "error LC2101:6:21");
+    assert_eq!((function_shown(&harness).as_deref(), selection(&harness).nodes.as_slice()), (Some("bad"), ["y".to_owned()].as_slice()));
+    assert!(canvas_element(&harness, "y, core.mul").1);
+    shot(&mut harness, "problem-selects-its-node");
+
+    // Folded, the other two files leave its line in view.
+    click_line(&mut harness, "bad.lcf  (1 problem)");
+    click_line(&mut harness, OF_BROKEN);
+    click_problem(&mut harness, TWICE);
+    assert_eq!(function_shown(&harness).as_deref(), Some("two_uses"));
+    assert!(!canvas_element(&harness, "y, core.add").1, "it names no node");
+
+    let mut harness = holes();
+    let (before, _) = canvas_element(&harness, "a, core.add");
+    click_problem(&mut harness, OF_B);
+    assert_eq!(selection(&harness).nodes, ["b"]);
+    assert!(has_keys(&harness, OF_B), "{:?}", keyed(&harness));
+    press(&mut harness, Key::ArrowDown);
+    assert_eq!(selection(&harness).nodes, ["b"], "an arrow selects nothing");
+    press(&mut harness, Key::Enter);
+    steps(&mut harness, 6);
+    assert_eq!(selection(&harness).nodes, ["c"]);
+    assert_eq!(canvas_element(&harness, "a, core.add").0, before, "every node was in view");
+}
+
+/// Of a chain longer than the canvas at 100 %, the last node comes into view.
+#[test]
+fn a_node_out_of_view_comes_into_view() {
+    let chain: String = (1..60).map(|n| format!("    n{n} = core.add(n{}, 1.0)\n", n - 1)).collect();
+    let long = format!("labcraft 1\n\nuse core\n\nfn long(x: f64) -> (y: f64) {{\n    n0 = core.add(x, 1.0)\n{chain}    y = core.add(n59, ?)\n}}\n");
+    let mut harness = harness(fake_with(&[("/p/long.lcf", long.as_str())]));
+    show(&mut harness, "long");
+    bars::press(&mut harness, Modifiers::COMMAND, Key::Num1);
+    steps(&mut harness, 4);
+    let in_view = |harness: &Harness<'_, State>| {
+        let left = header(harness, "Project").expect("the tree").rect().right();
+        let right = header(harness, "Inspector").expect("the inspector").rect().left();
+        let mut nodes = harness.query_all_by_label("y, core.add").filter(|node| node.accesskit_node().role() == Role::ListBoxOption);
+        nodes.any(|node| (left..right).contains(&node.rect().center().x))
+    };
+    assert!(!in_view(&harness));
+    // 6 lines before `n0`, then 60 of `n`; `?` is after `    y = core.add(n59, `.
+    click_problem(&mut harness, "error LC2101:66:23");
+    assert_eq!(selection(&harness).nodes, ["y"]);
+    assert!(in_view(&harness));
+}
+
+/// A node with a name that another line has is found by its line, and in tabs its arm shows.
+#[test]
+fn a_problem_finds_its_node_by_its_line_and_shows_its_arm() {
+    let pick = "labcraft 1
+
+use core
+
+fn pick(n: i64, x: f64) -> (y: f64) {
+    y = match n {
+        0 => {
+            up = core.add(x, ?)
+            yield up
+        }
+        _ => {
+            up = core.add(?, x)
+            yield up
+        }
+    }
+}
+";
+    let mut harness = harness(fake_with(&[("/p/pick.lcf", pick)]));
+    steps(&mut harness, 4);
+    click_line(&mut harness, OF_BROKEN);
+    show(&mut harness, "pick");
+    run_in_palette(&mut harness, "view.set_state {\"function\": \"pick\", \"state\": {\"tabs\": true}}");
+    let arm = |harness: &Harness<'_, State>| harness.state().host.session.borrow().view().main.arms.values().copied().next().unwrap_or_default();
+    for (problem, node, rank) in [("error LC2101:12:27", "@12", 1), ("error LC2101:8:30", "@8", 0)] {
+        click_problem(&mut harness, problem);
+        let sent = harness.state().host.sent.borrow().iter().filter(|(id, _)| id.starts_with("view.")).cloned().collect::<Vec<_>>();
+        assert_eq!((selection(&harness).nodes, arm(&harness)), (vec![node.to_owned()], rank), "{sent:?}");
+    }
+}
+
+/// A tab that shows the text alone keeps it, at the place of the problem; one that shows neither goes to its diagram.
+#[test]
+fn a_problem_keeps_the_view_text() {
+    let mut harness = holes();
+    let view = |harness: &Harness<'_, State>| harness.state().host.snapshot().view.tabs.get("holes").map(|tab| tab.view).unwrap_or_default();
+    run_in_palette(&mut harness, "view.set_view {\"function\": \"holes\", \"view\": \"text\"}");
+    steps(&mut harness, 4);
+    click_problem(&mut harness, OF_B);
+    assert_eq!((view(&harness), selection(&harness).is_empty()), (labcraft_engine::view::ViewKind::Text, true));
+    assert!(harness.query_all_by_label_contains("Line 8, column 21").next().is_some());
+    run_in_palette(&mut harness, "view.set_view {\"function\": \"holes\", \"view\": \"block\"}");
+    click_problem(&mut harness, OF_B);
+    assert_eq!((view(&harness), selection(&harness).nodes), (labcraft_engine::view::ViewKind::Diagram, vec!["b".to_owned()]));
+}
+
+/// F8 and Shift+F8 (notation 2.6) go through the problems of the function shown alone, in the order of the list, around its ends,
+/// and give the keyboard to the canvas.
+#[test]
+fn f8_goes_through_the_problems_of_the_function_shown() {
+    let mut harness = holes();
+    for (modifiers, node, line) in [
+        (Modifiers::NONE, "a", OF_A),
+        (Modifiers::NONE, "b", OF_B),
+        (Modifiers::NONE, "c", OF_C),
+        // It names no node: the one before stays selected.
+        (Modifiers::NONE, "c", TWICE),
+        (Modifiers::NONE, "a", OF_A),
+        (Modifiers::SHIFT, "a", TWICE),
+        (Modifiers::SHIFT, "c", OF_C),
+        (Modifiers::SHIFT, "b", OF_B),
+    ] {
+        f8(&mut harness, modifiers);
+        assert_eq!(selection(&harness).nodes, [node], "{line}");
+        assert!(lit_is(&harness, line), "{:?} is not {line}", lit(&harness));
+        assert_eq!(function_shown(&harness).as_deref(), Some("holes"));
+    }
+    press(&mut harness, Key::Delete);
+    let sent = harness.state().host.sent.borrow().iter().rfind(|(id, _)| id == "commands.batch").map(|(_, params)| params.to_string());
+    assert!(sent.is_some_and(|sent| sent.contains("node.delete") && sent.contains("\"b\"")), "the canvas has the keyboard");
+}
+
+/// Shift+F8 starts from the last problem. From a line of the list, F8 goes on from it, unfolds the file and leaves the list.
+#[test]
+fn f8_goes_on_from_the_line_of_the_list() {
+    let mut harness = holes();
+    f8(&mut harness, Modifiers::SHIFT);
+    assert!(lit_is(&harness, TWICE), "{:?}", lit(&harness));
+
+    let mut harness = holes();
+    click_problem(&mut harness, OF_A);
+    assert!(has_keys(&harness, OF_A));
+    f8(&mut harness, Modifiers::NONE);
+    assert_eq!((selection(&harness).nodes, keyed(&harness)), (vec!["b".to_owned()], None));
+    click_line(&mut harness, "holes.lcf  (4 problems)");
+    assert!(line(&harness, OF_A).is_none());
+    f8(&mut harness, Modifiers::NONE);
+    assert!(lit_is(&harness, OF_A), "{:?}", lit(&harness));
+}
+
+/// A problem solved leaves its place to the next one, which F8 does not pass over although its message is the same.
+#[test]
+fn f8_passes_over_no_problem_once_one_is_solved() {
+    let mut harness = holes();
+    f8(&mut harness, Modifiers::NONE);
+    assert_eq!(selection(&harness).nodes, ["a"]);
+    let text = HOLES.replace("core.add(x, ?)", "core.add(x, 1.0)");
+    harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "holes.lcf", "text": text })).unwrap();
+    written(&mut harness);
+    f8(&mut harness, Modifiers::NONE);
+    assert_eq!(selection(&harness).nodes, ["b"]);
+}
+
+/// With no problem in the function shown, the status bar says so; the other functions have some.
+#[test]
+fn f8_says_when_the_function_has_no_problem() {
+    let mut harness = two_files();
+    f8(&mut harness, Modifiers::NONE);
+    assert_eq!(function_shown(&harness).as_deref(), Some("main"));
+    assert!(harness.query_all_by_label_contains("`Problems` lists no problem of `main`").next().is_some());
 }
