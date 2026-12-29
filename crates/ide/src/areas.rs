@@ -499,14 +499,16 @@ impl Areas {
     }
 
     /// Once views have moved: an area that the view it showed has left, `before` the move, shows one that has its icon. The
-    /// dock takes the neighbour, whose icon may be off.
+    /// dock takes the neighbour, whose icon may be off. `Console` leaves `Run` in front, the end of the run beside its lines.
     pub fn settle(&mut self, workspace: &mut Workspace<Pane>, before: &Zones) {
         let zones = Zones::read(workspace.layout());
         self.off.retain(|view| zones.has_icon(view));
         for (area, _, _) in AREAS {
             let zone = zones.zone(*area);
-            let left = before.zone(*area).active.as_ref().is_some_and(|view| !zone.views.contains(view));
-            if left && zone.active.as_ref().is_some_and(|shown| !self.offers(shown)) {
+            let Some(left) = before.zone(*area).active.as_ref().filter(|view| !zone.views.contains(view)) else { continue };
+            if *left == Pane::Console && zone.views.contains(&Pane::Run) && self.offers(&Pane::Run) {
+                let _ = workspace.apply(Action::activate(Pane::Run), false, BY_COMMAND);
+            } else if zone.active.as_ref().is_some_and(|shown| !self.offers(shown)) {
                 self.show_kept(workspace, zone, *area);
             }
         }

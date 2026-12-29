@@ -251,8 +251,8 @@ pub(crate) fn panel(pane: &Pane) -> Option<Text> {
              instruments."
         }
         Pane::Console => {
-            "The lines that the last run of the function wrote with `console.write_line`, as they come, each with its time. A right click on a \
-             line copies it."
+            "The lines that the last run of the function wrote with `console.write_line`, as they come, each with its time. `Copy` in the \
+             menu of a right click copies a line."
         }
         _ => return None,
     };

@@ -871,7 +871,8 @@ not read opens on `Text`.
 - **`Console`**: the lines that the run of the function shown writes with `console.write_line`, as they come, each with its time; a new run of the
   function starts it again ([io.md](io.md) 5). Its tab counts them, as `Console (2)`. A right click on a line has `Copy`, which copies the whole
   text that the program wrote at once, on several lines or not, without its time; a text that the report cuts ([commands.md](commands.md) 5) ends
-  with `…`, in the row and in the copy. Moved to another area, it shows the lines while `Run` shows how the run ends.
+  with `…`, in the row and in the copy. Moved to another area, it leaves
+  `Run` in front where it was, and shows the lines while `Run` shows how the run ends.
 
 ## 5. The command palette
 
