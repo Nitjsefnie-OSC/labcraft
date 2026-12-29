@@ -32,7 +32,7 @@ impl Dialog {
     pub fn show(&mut self, ctx: &egui::Context, last: &mut Last) -> Option<(String, Export)> {
         let function = self.function.clone()?;
         let (mut asked, mut close) = (false, false);
-        let modal = egui::Modal::new(egui::Id::unique("ide-export")).show(ctx, |ui| {
+        let modal = kit_shell::dialog::show(ctx, egui::Modal::new(egui::Id::unique("ide-export")), |ui| {
             ui.set_width(width(ctx, 420.0));
             ui.label(RichText::new("Export the diagram").strong().size(16.0));
             ui.label(RichText::new(format!("The whole of `{function}`, every arm of its structures drawn.")).weak());

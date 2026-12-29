@@ -57,6 +57,8 @@ pub struct Tokens {
     /// Above the panels: buttons, cards, menus, windows.
     pub raised: Color32,
     pub border: Color32,
+    /// Around the controls that stand on `raised`, those of a dialog, where `border` is not seen in the dark theme.
+    pub edge: Color32,
     pub hover: Color32,
     pub text: Color32,
     pub text_weak: Color32,
@@ -95,6 +97,7 @@ impl Tokens {
                 sunken: rgb(0x141518),
                 raised: rgb(0x2a2b31),
                 border: rgb(0x303238),
+                edge: rgb(0x565963),
                 hover: rgb(0x33353c),
                 text: rgb(0xe4e5e9),
                 text_weak: rgb(0xa0a2ab),
@@ -117,6 +120,7 @@ impl Tokens {
                 sunken: rgb(0xffffff),
                 raised: rgb(0xffffff),
                 border: rgb(0xdedfe4),
+                edge: rgb(0xdedfe4),
                 hover: rgb(0xdcdde5),
                 text: rgb(0x1c1d22),
                 text_weak: rgb(0x5d6069),
@@ -139,6 +143,7 @@ impl Tokens {
                 sunken: rgb(0x10151b),
                 raised: rgb(0x222c38),
                 border: rgb(0x2a3542),
+                edge: rgb(0x4b5c70),
                 hover: rgb(0x2c3846),
                 text: rgb(0xdce5ee),
                 text_weak: rgb(0x97a6b8),
@@ -161,6 +166,7 @@ impl Tokens {
                 sunken: rgb(0xffffff),
                 raised: rgb(0xffffff),
                 border: rgb(0xd3dbe4),
+                edge: rgb(0xd3dbe4),
                 hover: rgb(0xd5dde6),
                 text: rgb(0x16202b),
                 text_weak: rgb(0x536070),
@@ -183,6 +189,7 @@ impl Tokens {
                 sunken: rgb(0x131313),
                 raised: rgb(0x2b2a28),
                 border: rgb(0x35332f),
+                edge: rgb(0x5b5850),
                 hover: rgb(0x37352f),
                 text: rgb(0xebe9e4),
                 text_weak: rgb(0xb4b0a6),
@@ -205,6 +212,7 @@ impl Tokens {
                 sunken: rgb(0xffffff),
                 raised: rgb(0xffffff),
                 border: rgb(0xdfddd7),
+                edge: rgb(0xdfddd7),
                 hover: rgb(0xdedcd5),
                 text: rgb(0x1c1c1c),
                 text_weak: rgb(0x5f5b52),
@@ -717,6 +725,8 @@ mod tests {
                 ] {
                     assert!(contrast(fg, bg) >= 4.5, "{fg:?} on {bg:?}: {look:?}, dark {dark}");
                 }
+                // A control of a dialog is seen at least as one of a panel.
+                assert!(contrast(t.edge, t.raised) >= contrast(t.border, t.chrome), "the edge of a control: {look:?}, dark {dark}");
                 for bg in [t.window, t.chrome, t.sunken] {
                     assert!(contrast(t.accent, bg) >= 3.0, "the accent on {bg:?}: {look:?}, dark {dark}");
                 }

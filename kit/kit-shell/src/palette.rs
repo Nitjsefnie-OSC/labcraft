@@ -207,7 +207,7 @@ impl Palette {
             ctx.move_to_top(Palette::layer());
         }
         let mut chosen = None;
-        let modal = Palette::modal().show(ctx, |ui| {
+        let modal = crate::dialog::show(ctx, Palette::modal(), |ui| {
             ui.set_width(crate::dialog::width(ctx, 560.0));
             chosen = match self.form.take() {
                 Some(form) => self.show_form(ui, entries, form),

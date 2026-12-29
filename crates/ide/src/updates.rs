@@ -172,7 +172,7 @@ impl Notice {
         // of another height follows.
         let id = egui::Id::unique("ide-updates");
         let area = egui::Modal::default_area(id).anchor(egui::Align2::CENTER_TOP, [0.0, 120.0]);
-        let modal = egui::Modal::new(id).area(area).show(ctx, |ui| {
+        let modal = kit_shell::dialog::show(ctx, egui::Modal::new(id).area(area), |ui| {
             ui.set_width(kit_shell::dialog::width(ctx, 520.0));
             // The buttons of each state have ids of their own: a click is never taken by the button that a new state
             // puts in the same place.

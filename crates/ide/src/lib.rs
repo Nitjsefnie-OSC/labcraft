@@ -2877,12 +2877,10 @@ impl Ide {
             if fresh {
                 ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, id));
             }
-            egui::Window::new(&title)
-                .id(id)
-                .open(&mut open)
-                .default_size(egui::vec2(640.0, 440.0))
-                .constrain(true)
-                .show(&ctx, |ui| asked = self.operator_body(ui, host, view, &published));
+            egui::Window::new(&title).id(id).open(&mut open).default_size(egui::vec2(640.0, 440.0)).constrain(true).show(&ctx, |ui| {
+                kit_shell::dialog::edges(ui);
+                asked = self.operator_body(ui, host, view, &published);
+            });
             close = !open;
         }
         self.operator.open = true;

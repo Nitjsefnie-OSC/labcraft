@@ -59,7 +59,7 @@ impl Dialog {
         let mut close = false;
         let screen = ctx.content_rect().size();
         let height = (screen.y * 0.8).max(240.0);
-        let modal = egui::Modal::new(egui::Id::unique("ide-settings")).show(ctx, |ui| {
+        let modal = kit_shell::dialog::show(ctx, egui::Modal::new(egui::Id::unique("ide-settings")), |ui| {
             ui.set_width(kit_shell::dialog::width(ctx, WIDTH));
             let top = ui.cursor().top();
             ui.label(RichText::new("Settings").strong().size(16.0));

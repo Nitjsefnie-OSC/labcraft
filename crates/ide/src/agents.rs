@@ -230,7 +230,7 @@ impl Questions {
             self.keep = false;
         }
         let mut answer = None;
-        egui::Modal::new(egui::Id::unique(("ide-agent-question", question.id))).show(ctx, |ui| {
+        kit_shell::dialog::show(ctx, egui::Modal::new(egui::Id::unique(("ide-agent-question", question.id))), |ui| {
             ui.set_width(dialog::width(ctx, 460.0));
             match &question.asks {
                 Asks::Connect => self.connect(ui, &question, &mut answer),
@@ -375,7 +375,7 @@ impl Consents {
     pub fn show(&mut self, ctx: &egui::Context) -> Option<CommandRef> {
         let question = self.asked.first()?.clone();
         let mut chosen = None;
-        egui::Modal::new(egui::Id::unique(("ide-consent", question.id))).show(ctx, |ui| {
+        kit_shell::dialog::show(ctx, egui::Modal::new(egui::Id::unique(("ide-consent", question.id))), |ui| {
             ui.set_width(dialog::width(ctx, 480.0));
             chosen = consent_question(ui, &question);
         });

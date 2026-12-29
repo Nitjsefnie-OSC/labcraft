@@ -300,8 +300,7 @@ fn control(ui: &mut Ui, row: &Row, answers: &mut Vec<Answer>) {
                 }
             };
             if names.len() <= SEGMENTS {
-                let tokens = Tokens::of(ui.ctx());
-                egui::Frame::new().stroke(Stroke::new(1.0, tokens.border)).corner_radius(RADIUS).inner_margin(1).show(ui, |ui| {
+                egui::Frame::new().stroke(ui.visuals().widgets.inactive.bg_stroke).corner_radius(RADIUS).inner_margin(1).show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 1.0;
                         options(ui);

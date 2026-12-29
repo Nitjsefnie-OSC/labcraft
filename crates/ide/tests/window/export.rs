@@ -14,6 +14,38 @@ fn says(harness: &Harness<'_, State>, text: &str) -> bool {
     harness.query_all_by_label_contains(text).next().is_some()
 }
 
+/// The color of the circle of a choice not taken, of the box and of the outline of a button, in the order drawn.
+fn edges(shape: &egui::Shape, found: &mut Vec<egui::Color32>) {
+    match shape {
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|shape| edges(shape, found)),
+        egui::Shape::Circle(circle) if circle.stroke.width > 0.0 => found.push(circle.stroke.color),
+        egui::Shape::Rect(rect) if rect.stroke.width > 0.0 => found.push(rect.stroke.color),
+        _ => {}
+    }
+}
+
+/// The circles, the box and the buttons have an edge that is seen on the ground of the dialog, in the dark theme too.
+#[test]
+fn the_controls_of_the_dialog_have_an_edge_that_is_seen() {
+    use kit_shell::theme::{Look, Tokens};
+    for theme in ["light", "dark"] {
+        let mut harness = harness_with(fake(), prefs_with("appearance.theme", json!(theme)));
+        open(&mut harness, &["File", ENTRY]);
+        shot(&mut harness, &format!("export-{theme}"));
+        let tokens = Tokens::new(Look::Studio, theme == "dark");
+        for (label, role) in [("SVG", Role::RadioButton), ("Cancel", Role::Button), ("Export…", Role::Button)] {
+            let control = with_role(&harness, label, role).unwrap().rect().expand(1.0);
+            let mut found = Vec::new();
+            for clipped in &harness.output().shapes {
+                if control.contains_rect(clipped.shape.visual_bounding_rect()) {
+                    edges(&clipped.shape, &mut found);
+                }
+            }
+            assert!(found.contains(&tokens.edge), "{label}, {theme}: {found:?}");
+        }
+    }
+}
+
 /// The format and the theme chosen are kept for the next export, and no run is shown here, so its values are greyed.
 #[test]
 fn the_dialog_asks_the_app_for_the_picture_of_the_function_shown() {
