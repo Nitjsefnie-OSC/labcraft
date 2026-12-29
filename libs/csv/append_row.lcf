@@ -1,0 +1,35 @@
+labcraft 1
+
+use file
+use string
+
+/// Adds the values at the end of the file as one line of CSV, ended with `\n`, all of it or nothing, creating the file if
+/// it does not exist. The line is that of `csv.row`; the errors are those of `file.append_text`.
+fn append_row(
+    /// The file, from the project folder when the path is relative.
+    path: string,
+    /// The values of the line, in order; write a number with `string.format` first.
+    values: [string],
+    /// What stands between two values; not empty, and without `"`, `\n` or `\r`.
+    separator: string = ",",
+    err: error = none,
+) -> (err: error) {
+    line = row(values, separator)
+    text = string.concat(line, "\n")
+    err = file.append_text(path, text, err: err)
+}
+
+terminals {
+    left 3
+    left 2 values
+    bottom 2 separator
+}
+
+icon 48 32 {
+    path "M5 9a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-14z" width 2
+    path "M5 13h14" width 2
+    path "M10 7v18" width 2
+    path "M44 10v4a1 1 0 0 1 -1 1h-14a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h14a1 1 0 0 1 1 1z" width 2
+    path "M36 19l0 4" width 2
+    path "M38 21l-4 0" width 2
+}

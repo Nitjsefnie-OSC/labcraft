@@ -5,8 +5,8 @@ of this folder, its crate `labcraft-file`.*
 
 `file` reads and writes real files, as text or as bytes, and lists, creates, renames and deletes them: to write the
 results of a test, to read a list of steps. Its functions are native (`extern rust`, spec 4.1). Where a relative path
-leads, and what a run of an agent may touch, is in [io.md 5](../../docs/io.md); reading a file into a declared type
-(`csv`, `json`) waits for the generics of M2.
+leads, and what a run of an agent may touch, is in [io.md 5](../../docs/io.md); rows of texts in a CSV file are
+[`csv`](../csv/README.md), and reading a file into a declared type waits for the generics of M2.
 
 ## Functions
 

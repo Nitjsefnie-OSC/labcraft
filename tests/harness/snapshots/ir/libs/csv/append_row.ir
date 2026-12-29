@@ -1,0 +1,5 @@
+fn csv.append_row(path: string, values: [string], separator: string = ",", err: error = none) -> (err: error)
+  region (path, values, separator, err) -> (err)
+    0 line = call csv.row(values, separator)  runs
+    1 text = primitive string.concat(line, "\n")
+    2 err = native file.append_text(path, text, err)  skip(err: 2)
