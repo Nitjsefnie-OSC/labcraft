@@ -109,6 +109,9 @@ pub const DEFINITION: &str = "ide.go_to_definition";
 pub const USES: &str = "ide.find_uses";
 /// Ctrl+F (ide.md 3): a text in the function shown, on its canvas or in its view `Text`.
 pub const FIND: &str = "ide.find";
+/// F8 and Shift+F8 (notation 2.6): the next problem that `Problems` lists of the function shown, and the one before it.
+pub const NEXT_PROBLEM: &str = "ide.next_problem";
+pub const PREVIOUS_PROBLEM: &str = "ide.previous_problem";
 /// Back and Forward (ide.md 3).
 pub const BACK: &str = "view.back";
 pub const FORWARD: &str = "view.forward";
@@ -526,7 +529,7 @@ pub fn menus(offers: &Offers) -> MenuBar {
         Menu::new("File", groups(offers, file)).role(MenuRole::File),
         Menu::new("Edit", groups(offers, edit)).role(MenuRole::Edit),
         Menu::new("View", groups(offers, view)).role(MenuRole::View),
-        Menu::new("Go", groups(offers, vec![entries(&[BACK, FORWARD]), entries(&[DEFINITION, USES])])),
+        Menu::new("Go", groups(offers, vec![entries(&[BACK, FORWARD]), entries(&[DEFINITION, USES]), entries(&[NEXT_PROBLEM, PREVIOUS_PROBLEM])])),
         Menu::new("Run", groups(offers, run)),
         Menu::new("Help", groups(offers, help)).role(MenuRole::Help),
     ])
@@ -771,7 +774,8 @@ mod tests {
             assert!(edit.iter().any(|found| found == path), "{path}: {edit:?}");
         }
         assert!(!edit.iter().any(|found| found.contains("definition") || found.contains("palette")), "{edit:?}");
-        assert_eq!(paths(&DESKTOP, "Go"), ["Back", "Forward", "-", "Go to definition", "Find every use"]);
+        let go = ["Back", "Forward", "-", "Go to definition", "Find every use", "-", "Next problem", "Previous problem"];
+        assert_eq!(paths(&DESKTOP, "Go"), go);
         let titles: Vec<String> = menus(&DESKTOP).menus.into_iter().map(|menu| menu.title).collect();
         assert_eq!(titles, ["File", "Edit", "View", "Go", "Run", "Help"]);
     }

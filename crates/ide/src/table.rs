@@ -194,6 +194,8 @@ static TABLE: LazyLock<Vec<Row>> = LazyLock::new(|| {
             .keyed(&["F12"]),
         row(USES, "Find every use", "List every use of the call selected, of the element selected, or of the function or the type shown")
             .keyed(&["Shift+F12"]),
+        row(NEXT_PROBLEM, "Next problem", "Go to the next problem of the function shown, on the node that it names").keyed(&["F8"]),
+        row(PREVIOUS_PROBLEM, "Previous problem", "Go to the previous problem of the function shown, on the node that it names").keyed(&["Shift+F8"]),
         // The window.
         row(PALETTE, "Command palette…", "Search every command, and run it").keyed(&["Cmd+Shift+P"]),
         area(Area::Left, "Show the left area, or fold it").keyed(&["Cmd+B"]),

@@ -8,7 +8,7 @@ use kit_shell::icon::Icon;
 use kit_shell::lines::{self, Line, Place, Step, Tone};
 use labcraft_engine::view::{Published, Shown};
 use labcraft_types::printed::{diagnostic_line, printable_line};
-use labcraft_types::{Diagnostic, Severity};
+use labcraft_types::{Diagnostic, Node, Severity};
 
 use crate::context::{line_clicked, line_from, line_menu, right_clicked};
 use crate::help_on::{self, On, Said, Topic};
@@ -59,6 +59,10 @@ pub struct Problems {
     at: Option<(String, Option<usize>)>,
     /// What the help says of that line.
     about: Option<Topic>,
+    /// The node that it names: with `about`, which problem it is, wherever its line goes in the file.
+    names: Option<Node>,
+    /// F8 went to that line: the panel, once it shows, scrolls to it.
+    stepped: bool,
 }
 
 fn id_of(file: &str, nth: Option<usize>) -> Id {
@@ -89,14 +93,20 @@ impl<'a> Held<'a> {
             What::File(_) => None,
             What::Typed(text) => {
                 let function = function_of(published, self.file)?;
-                Some(Asked::ShowAt { function, file: self.file.to_owned(), line: text.line.unwrap_or(1), column: 1 })
+                Some(Asked::ShowAt { function, file: self.file.to_owned(), line: text.line.unwrap_or(1), column: 1, node: None })
             }
             What::Found(diagnostic) => {
                 // By its file: `Diagnostic::function` is a short name, which another function can have.
                 let function = function_of(published, self.file).or_else(|| of_manifest(diagnostic, published));
                 if let Some(function) = function {
                     return Some(match diagnostic.span {
-                        Some(span) => Asked::ShowAt { function, file: self.file.to_owned(), line: span.start.line, column: span.start.column },
+                        Some(span) => Asked::ShowAt {
+                            function,
+                            file: self.file.to_owned(),
+                            line: span.start.line,
+                            column: span.start.column,
+                            node: self.names().cloned(),
+                        },
                         None => Asked::Show { function, preview: false },
                     });
                 }
@@ -137,6 +147,13 @@ impl<'a> Held<'a> {
         }
     }
 
+    fn names(&self) -> Option<&'a Node> {
+        match self.what {
+            What::Found(diagnostic) => diagnostic.node.as_ref(),
+            What::File(_) | What::Typed(_) => None,
+        }
+    }
+
     fn topic(&self) -> Topic {
         match self.what {
             What::File(_) => Topic::Panel(Pane::Problems),
@@ -162,6 +179,31 @@ impl Problems {
         self.folded.clear();
         self.at = None;
         self.about = None;
+        self.names = None;
+    }
+
+    /// F8, or Shift+F8 when `back` (notation 2.6): goes to the problem of `file` after the one gone to last, or before it, around the
+    /// end, as the list has them. Where it leads, as a click on it; none when the list has none of that file.
+    pub fn step(&mut self, published: &Published, shown: &Shown, unparsed: &[Unparsed<'_>], file: &str, back: bool) -> Option<Asked> {
+        let diagnostics: &[Diagnostic] = published.report.as_ref().map_or(&[], |report| report.diagnostics());
+        let files = self.files(published, shown, diagnostics, unparsed);
+        let (&file, problems) = files.get_key_value(file)?;
+        let held = |nth: usize| problems.get(nth).map(|what| Held { file, nth: Some(nth), what: *what });
+        let at = self.at.as_ref().filter(|(of, _)| of == file).and_then(|(_, nth)| *nth);
+        let last = problems.len().saturating_sub(1);
+        let to = if back {
+            at.unwrap_or(0).checked_sub(1).unwrap_or(last).min(last)
+        } else {
+            // Solved, the problem gone to last leaves its place to the next one.
+            let still = |line: &Held<'_>| self.about.as_ref() == Some(&line.topic()) && self.names.as_ref() == line.names();
+            let next = at.map_or(0, |nth| nth + usize::from(held(nth).is_some_and(|line| still(&line))));
+            if next > last { 0 } else { next }
+        };
+        let line = held(to)?;
+        self.folded.remove(file);
+        self.go(&line);
+        self.stepped = true;
+        line.leads(published)
     }
 
     /// The panel. `help`: the key of `Help`, which the menu of a line shows.
@@ -201,6 +243,16 @@ impl Problems {
             }
             let mut held = self.lines(&files);
             let mut reveal = self.follow(ui, &held);
+            if std::mem::take(&mut self.stepped) {
+                reveal = true;
+                // A line that has the keyboard gives it to the one gone to, until the function takes it.
+                let focused = ui.memory(|memory| memory.focused());
+                if held.iter().any(|line| focused == Some(line.id()))
+                    && let Some(line) = held.iter().find(|line| self.is_at(line))
+                {
+                    lines::focus(ui, line.id());
+                }
+            }
             reveal |= self.keys(ui, published, &files, &mut held, &mut asked);
             let (room, seen) = lines::room(ui, held.len());
             let at = held.iter().position(|line| self.is_at(line));
@@ -266,6 +318,7 @@ impl Problems {
     fn go(&mut self, line: &Held<'_>) {
         self.at = Some((line.file.to_owned(), line.nth));
         self.about = Some(line.topic());
+        self.names = line.names().cloned();
     }
 
     /// When the line that had the keyboard is gone: the last one of its file, else the next file, else the last line. `true`: it
@@ -277,6 +330,7 @@ impl Problems {
         let next = of_file.or_else(|| lines.iter().find(|line| line.file > file.as_str())).or(lines.last());
         self.at = None;
         self.about = None;
+        self.names = None;
         let Some(next) = next else { return false };
         self.go(next);
         if had {
@@ -342,7 +396,9 @@ impl Problems {
         let (message, tail) = (held.message(), held.tail());
         let place = self.place(held);
         let at = tail.as_ref().map(|at| format!(":{at}")).unwrap_or_default();
-        let line = Line { depth: place.depth, open: place.open, tail: tail.as_deref(), ..Line::new(Icon::Problems, &message) };
+        // The problem gone to last, whether the keyboard stayed on it or went to its node.
+        let shown = held.nth.is_some() && self.is_at(held);
+        let line = Line { depth: place.depth, open: place.open, tail: tail.as_deref(), shown, ..Line::new(Icon::Problems, &message) };
         let says;
         let line = match held.what {
             What::File(count) => {

@@ -2223,7 +2223,8 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   number of the check it was asked at, which says when it is of an earlier state. What is looked for is a `Sought`, which every menu makes and
   `ide.find_uses` takes as its parameters; with none, `Ide::sought` says what it is. A use clicked is `view.show_function` then
   `view.select`; the canvas centres on it once it draws that selection (`Search::land`, `Canvas::centre_selection`), after
-  the arms that hide it are shown (`Canvas::arms_around`, `view.set_state`). Its lines are drawn and named as those of `Project`.
+  the arms that hide it are shown (`Canvas::arms_around`, `view.set_state`). A problem of `Problems` lands the same way: the drawing
+  says by which name its node is selected (`name_of`), and the canvas moves only when nothing of it is seen. Its lines are drawn and named as those of `Project`.
   The text of the field is a `Query`: a letter typed sets when it is to be asked (`due`), and `Search::follow` asks it, one search at a
   time. An answer to a text that has changed since is dropped, so a slow session is never sent a search for each letter.
 - **The field of `Find…`** is the module `find` of `ide`: one `Find`, over one view of one tab. Over a canvas, it asks `project.search` with

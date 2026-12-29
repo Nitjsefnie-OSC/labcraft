@@ -233,7 +233,8 @@ View
 - **An entry with a state** shows it with a mark: an area shown, a view on the screen, the view of the tab, a setting that
   is on. An area with no view is greyed.
 - **`Go`**, between `View` and `Run`: `Back` and `Forward` (section 3), and `Go to definition` (F12), of the call selected on the canvas (notation 2.6) or of the name
-  at the cursor of the view `Text` (section 7), of the one that had the keyboard last when the tab shows both; then `Find every use` (Shift+F12), listed in `Search` (section 4).
+  at the cursor of the view `Text` (section 7), of the one that had the keyboard last when the tab shows both; then `Find every use` (Shift+F12), listed in `Search` (section 4);
+  then `Next problem` (F8) and `Previous problem` (Shift+F8), of the function shown (section 4, `Problems`).
 - **`Edit`** groups what is not for everything: `Select ▸` (`Select all`, and upstream and downstream), `Surround with ▸`
   (the five structures) and `Structure ▸` (`Add arm…`, `Add carry…`, `Add clause…`, `Continue on error`, `Parallel`). `Find…` (section 3) comes before `Format file`.
 - **`Run`** has `Run` and `Abort`, what a run does (`Record values`, `Real time`), the traces, `Real hardware`, and `Build`,
@@ -885,7 +886,11 @@ not read opens on `Text`.
 - **`Problems`**: the diagnostics of the project, a line for each file with its folder and the number of its problems, and under it a
   line for each problem, errors first: an icon in the colour of its severity, its code, its message, cut where the line ends, then
   its place in the file. The whole message is on hover. A click opens the function and selects the node, or the line in the `Text`
-  view; one on a file folds or unfolds it. The keys go through the lines as in `Project`: the arrows, Home, End, Page Up and Page
+  view; one on a file folds or unfolds it. The node comes into view when it is not, once the arm that hides it is shown; a tab
+  that shows neither the diagram nor the text goes to `Diagram`. A problem that names no node, or whose function does not draw,
+  only opens the function. **F8 and Shift+F8** (`Next problem`, `Previous problem`) go to the problem after the last one gone to, or before it,
+  among those that the list has of the function shown, around its ends, as a click does, and give the function the keyboard.
+  That problem is lit in the list, which scrolls to it. When it is solved, F8 goes to the one that takes its place. The keys go through the lines as in `Project`: the arrows, Home, End, Page Up and Page
   Down, and Enter, which does what a click does. A filter by severity, and one for the function shown. The problems of
   LabCraft itself come first (section 2, "The messages"), whatever the filters, and the header counts them. A
   right click on a line has `Help` (F1), and `Copy`, which copies its place, its code and its message on one line, as `labcraft-cli check` writes them

@@ -10,7 +10,9 @@ use egui::{Id, Key, RichText};
 use kit_shell::icon::{self, Icon};
 use kit_shell::lines::{self, Line, Place, Step, Tone};
 use kit_shell::theme::Tokens;
+use labcraft_diagram::Placed;
 use labcraft_engine::view::{Opened, Published, Selection};
+use labcraft_types::Node;
 use serde_json::{Map, Value, json};
 
 use crate::host::{Host, Reply};
@@ -339,12 +341,11 @@ struct Held {
     place: Place,
 }
 
-/// A use clicked, until its drawing is centred on it.
+/// A use, or a problem of `Problems`, gone to, until its drawing shows it.
 #[derive(Debug)]
 struct Coming {
     function: String,
-    /// As [`Use::select`], on its diagram.
-    select: (Part, String),
+    wanted: Wanted,
     /// As [`Use::arm`].
     arm: Option<usize>,
     until: f64,
@@ -352,6 +353,14 @@ struct Coming {
     turned: bool,
     /// In the middle of the view, seen already or not; else only when it is not seen.
     centred: bool,
+}
+
+#[derive(Debug)]
+enum Wanted {
+    /// As [`Use::select`], on its diagram: selected already, or asked to be.
+    Selected((Part, String)),
+    /// The node that a problem names, and the line of the problem: the drawing says how it is selected.
+    Named(Node, u32),
 }
 
 /// Whether the list takes the keyboard once it is there.
@@ -779,7 +788,16 @@ impl Search {
     /// `select` of `function` was asked to be selected: its drawing is to be `centred` on it once it is, or brought to it if it does not
     /// show.
     pub fn comes(&mut self, function: &str, (select, arm): ((Part, String), Option<usize>), centred: bool, now: f64) {
-        self.coming = Some(Coming { function: function.to_owned(), select, arm, until: now + COMING_SECONDS, turned: false, centred });
+        self.wants(function, Wanted::Selected(select), arm, centred, now);
+    }
+
+    /// The node that a problem on `line` of `function` names is to be selected once it is drawn, and brought into view.
+    pub fn comes_to(&mut self, function: &str, node: Node, line: u32, now: f64) {
+        self.wants(function, Wanted::Named(node, line), None, false, now);
+    }
+
+    fn wants(&mut self, function: &str, wanted: Wanted, arm: Option<usize>, centred: bool, now: f64) {
+        self.coming = Some(Coming { function: function.to_owned(), wanted, arm, until: now + COMING_SECONDS, turned: false, centred });
     }
 
     /// The nodes and the terminals of `function` that the text of the list was found in, by their names: those of the lines listed.
@@ -798,11 +816,26 @@ impl Search {
         self.coming.take_if(|coming| acts || now > coming.until);
     }
 
-    /// What the canvas of `function`, whose selection and arms shown are those of `shown`, does for a use that comes: the arms
-    /// to show first, which hide it, asked once; then the selection centred.
-    pub fn land(&mut self, function: &str, canvas: &mut labcraft_editor::Canvas, shown: &labcraft_editor::Shown) -> Option<Asked> {
+    /// What the canvas of `function`, whose selection and arms shown are those of `shown`, does for a use or a problem that comes:
+    /// the node that a problem names selected; then the arms to show, which hide it, asked once; then the selection in view.
+    /// `drawn`: the drawing is that of the file.
+    pub fn land(&mut self, function: &str, canvas: &mut labcraft_editor::Canvas, shown: &labcraft_editor::Shown, drawn: bool) -> Option<Asked> {
         let coming = self.coming.as_mut().filter(|coming| coming.function == function)?;
-        let (part, name) = &coming.select;
+        let (part, name) = match &coming.wanted {
+            Wanted::Selected(select) => select,
+            Wanted::Named(node, line) => {
+                if !drawn {
+                    return None;
+                }
+                let Some(name) = canvas.drawing().and_then(|drawing| name_of(node, *line, &drawing.placed)) else {
+                    self.coming = None;
+                    return None;
+                };
+                let nodes = vec![name.clone()];
+                coming.wanted = Wanted::Selected((Part::Node, name));
+                return Some(Asked::Select(function.to_owned(), labcraft_editor::Selection { nodes, ..Default::default() }));
+            }
+        };
         let selected = if *part == Part::Node { &shown.selection.nodes } else { &shown.selection.terminals };
         if !matches!(selected.as_slice(), [only] if only == name) {
             return None;
@@ -840,6 +873,15 @@ pub(crate) fn line(ui: &mut egui::Ui, id: Id, text: &mut String, hint: &str, tak
         output.state.store(ui.ctx(), id);
     }
     output.response.response
+}
+
+/// The name by which `view.select` takes the node that a problem on `line` names: the drawing calls a node by its line when it has no
+/// name, or one that another line has. None when the drawing has no such node.
+fn name_of(node: &Node, line: u32, placed: &[Placed]) -> Option<String> {
+    // A diagnostic writes a label without its `#`.
+    let bears = |placed: &&Placed| node.name.as_deref() == Some(placed.name.trim_start_matches('#'));
+    let found = placed.iter().find(|placed| placed.line == line).or_else(|| placed.iter().find(bears))?;
+    Some(found.name.clone()).filter(|name| !name.is_empty())
 }
 
 /// Whether the window of the function of a use has it selected, alone.

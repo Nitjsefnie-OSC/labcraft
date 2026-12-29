@@ -469,7 +469,7 @@ there ([ide.md](ide.md) 3 and 4).
 | Alt+Left, Alt+Right; on macOS, Ctrl+- and Ctrl+Shift+- | Back and Forward: to the function where the last jump started, with its selection, and to where Back left ([ide.md](ide.md) 3) |
 | Ctrl+P | The palette of the project: functions, types and files; `>` commands, `@` nodes, `:` a line ([ide.md](ide.md) 5) *(planned)* |
 | Ctrl+Tab, Ctrl+Shift+Tab | The tabs in the order of their use, Control on macOS too ([ide.md](ide.md) 3) *(planned)* |
-| F8, Shift+F8 | Moves the focus to the next or the previous diagnostic, on what it names (2.5) |
+| F8, Shift+F8 | `Next problem`, `Previous problem`: moves the focus to the next or the previous diagnostic of the function shown, on what it names (2.5), in the order of `Problems` and around its end; its node is selected, and brought into view when it is not ([ide.md](ide.md) 4) |
 | Backspace, a wire started by a click or by W | Takes its last bend away, and nothing else (2.7) |
 | Escape | Cancels the gesture in progress; otherwise goes up one level (a terminal to its node, a node inside a structure to that structure); otherwise clears the selection |
 | Tab, the arrows, Enter, W, Ctrl+arrows | Moving around and wiring without a pointer (below) |

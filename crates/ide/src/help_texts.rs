@@ -244,8 +244,8 @@ pub(crate) fn panel(pane: &Pane) -> Option<Text> {
              outputs there."
         }
         Pane::Problems => {
-            "The errors, which keep a function from running, and the warnings, which do not. Click a line to go to its place; {key:ide.help} \
-             on a line says what it means."
+            "The errors, which keep a function from running, and the warnings, which do not. Click a line to go to its node; \
+             {key:ide.next_problem} goes to the next one of the function shown. {key:ide.help} on a line says what it means."
         }
         Pane::Run => {
             "How the last run of the function ended, and what it gave. Choose here what it runs on: a simulated bench or the real \

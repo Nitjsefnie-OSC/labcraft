@@ -44,8 +44,10 @@ pub enum Asked {
     /// click in `Problems`.
     ShowTypeAt { file: String, at: Option<(u32, u32)> },
     /// Show this function, and in its view `Text` this place of its file, lines and columns from 1: a click in
-    /// `Problems`.
-    ShowAt { function: String, file: String, line: u32, column: u32 },
+    /// `Problems`. `node`: the one that the problem names, selected on the diagram.
+    ShowAt { function: String, file: String, line: u32, column: u32, node: Option<labcraft_types::Node> },
+    /// Select this on the canvas of this function, which a window shows.
+    Select(String, labcraft_editor::Selection),
     /// A use of the list of `Search`: its function shown, its node selected in the middle of the canvas; `keep`, in a tab that stays and
     /// takes the keyboard.
     ShowUse { found: Box<crate::search::Use>, keep: bool },
