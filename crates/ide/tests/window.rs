@@ -4431,6 +4431,64 @@ fn the_panel_of_a_run_that_ends_at_once_shows_its_values() {
     assert_eq!(shown.as_deref(), Some("42.50"), "the panel shows the value of the run");
 }
 
+/// As `ONCE`, with a `chart` beside its indicator.
+const TRACED: &str = "labcraft 1
+
+use ui
+
+fn once() -> (y: f64) {
+    y = ui.set(shown, 42.5)
+    drawn = ui.set(trail, y)
+}
+
+panel {
+    indicator shown: numeric(format: \".2\")
+    indicator trail: chart
+}
+";
+
+/// Writes a file of the folder as another editor does, and draws the frames after the check that follows.
+fn written_elsewhere(harness: &mut Harness<'_, State>, path: &str, text: &str) {
+    let checks = harness.state().host.session.borrow().view().checks;
+    harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": path, "text": text })).unwrap();
+    harness.state().host.session.borrow_mut().files_changed();
+    assert!(harness.state().host.session.borrow().view().checks > checks, "checked again");
+    steps(harness, 6);
+}
+
+/// ide.md 3: the values of a run stay on the view `Panel`, the history of a `chart` too, when another file of the project
+/// changes, is added or is deleted; a change of the file of the function, here a comment, gives the starting values back.
+#[test]
+fn the_values_of_a_run_stay_until_its_own_file_changes() {
+    let other = "labcraft 1\n\nfn other() -> (y: f64) {\n    y = 1.0\n}\n";
+    let mut harness = harness_with(fake_with(&[("/p/once.lcf", TRACED), ("/p/other.lcf", other)]), simulated(Prefs::default()));
+    let host = &harness.state().host;
+    host.send("view.show_function", json!({ "function": "once" })).take().unwrap().unwrap();
+    host.send("view.set_view", json!({ "function": "once", "view": "panel" })).take().unwrap().unwrap();
+    steps(&mut harness, 6);
+    assert_eq!(run_until_shown(&mut harness, "shown", "42.50").as_deref(), Some("42.50"));
+    // The window sees the end of the run.
+    steps(&mut harness, 30);
+    let trail = |harness: &Harness<'_, State>| harness.state().ide.panel_values("once").and_then(|values| values.value("trail").cloned());
+    // A `chart` starts from its starting value.
+    assert_eq!(trail(&harness), Some(json!([0.0, 42.5])));
+    let kept = |harness: &Harness<'_, State>, what: &str| {
+        assert_eq!(spoken(harness, "shown").as_deref(), Some("42.50"), "{what}");
+        assert_eq!(trail(harness), Some(json!([0.0, 42.5])), "{what}");
+    };
+    written_elsewhere(&mut harness, "other.lcf", &other.replacen("fn ", "// A comment.\nfn ", 1));
+    kept(&harness, "another file changed");
+    written_elsewhere(&mut harness, "third.lcf", "labcraft 1\n\nfn third() -> (y: f64) {\n    y = 3.0\n}\n");
+    kept(&harness, "a file added");
+    harness.state().host.session.borrow_mut().execute("file.delete", &json!({ "path": "other.lcf" })).unwrap();
+    harness.state().host.session.borrow_mut().files_changed();
+    steps(&mut harness, 6);
+    kept(&harness, "another file deleted");
+    written_elsewhere(&mut harness, "once.lcf", &TRACED.replacen("fn ", "// A comment.\nfn ", 1));
+    assert_eq!(spoken(&harness, "shown").as_deref(), Some("0.00"), "its own file changed");
+    assert_eq!(trail(&harness), None);
+}
+
 /// F5, then the frames until the element `label` says `want`, which it gives, or about 3 s.
 fn run_until_shown(harness: &mut Harness<'_, State>, label: &'static str, want: &str) -> Option<String> {
     harness.key_press(Key::F5);
@@ -4989,7 +5047,9 @@ fn the_operator_window_runs_the_test_from_its_panel() {
     // It says beside its `Run` how the run ended: the window of the project is as it was (ide.md 2 and 4).
     assert!(messages::in_front(&harness, &labcraft_ide::Pane::Problems));
     assert!(!messages::announced(&harness).iter().any(|text| text.starts_with("Run soak")), "{:?}", messages::announced(&harness));
-    // A check drops the values of the run: each control keeps its last value (decision 80).
+    // A change of another file leaves the values of the run (ide.md 3).
+    let last = spoken(&harness, "count").expect("a value");
+    assert_ne!(last, "0.0", "the values of the run stay after it");
     let checks = harness.state().host.session.borrow().view().checks;
     harness
         .state()
@@ -5009,6 +5069,10 @@ fn the_operator_window_runs_the_test_from_its_panel() {
     assert!(view.checks > checks, "checked again");
     assert_eq!(view.operator.as_ref().map(|operator| operator.raised), raised.map(|raised| raised + 1));
     steps(&mut harness, 6);
+    assert_eq!(spoken(&harness, "count"), Some(last), "another file changed");
+    // A change of its own file drops them: each control keeps its last value (decision 80).
+    written_elsewhere(&mut harness, "soak.lcf", &SOAK.replacen("fn ", "// A comment.\nfn ", 1));
+    assert_eq!(spoken(&harness, "count").as_deref(), Some("0.0"), "its own file changed");
     // Run again: the same settings, without a question.
     harness.get_by_label("Run soak").click();
     steps(&mut harness, 2);
