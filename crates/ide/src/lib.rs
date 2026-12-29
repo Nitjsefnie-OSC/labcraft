@@ -2792,6 +2792,19 @@ impl Ide {
         }
     }
 
+    /// What `Console` says of `function` while it has no line.
+    fn console_none(&self, function: Option<&str>) -> &'static str {
+        let Some(function) = function else { return "No function shown" };
+        let starting = self.starting.as_ref().is_some_and(|(of, ..)| of == function);
+        if starting || self.running.as_ref().is_some_and(|running| running.function == function) {
+            "This run has written no line with console.write_line yet"
+        } else if self.outcomes.contains_key(function) {
+            "This run wrote no line with console.write_line"
+        } else {
+            "No run of this function yet"
+        }
+    }
+
     /// What the `Run` panel says of the run of `function` that the window started: going, or how it ended.
     fn run_said(&self, function: Option<&str>, now: f64) -> Option<panels::RunSaid> {
         let function = function?;
@@ -7336,8 +7349,7 @@ impl Content<'_> {
             }
             Pane::Console => {
                 let function = focused.function.as_deref();
-                let ran = self.ide.run_said(function, ui.input(|input| input.time)).is_some();
-                panels::console(ui, function.is_some(), ran, self.ide.console_of(function));
+                panels::console(ui, self.ide.console_none(function), self.ide.console_of(function));
                 None
             }
             Pane::Search => {

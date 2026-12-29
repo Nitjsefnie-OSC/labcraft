@@ -956,31 +956,27 @@ pub fn run(ui: &mut egui::Ui, shown: &Shown, values_shown: bool, panel: &RunPane
 
 /// `Console` (ide.md 4): the lines that the run of the function shown writes with `console.write_line` as they come; running the
 /// function again starts it again (io.md 5). A row for each line where it is shown, its time then its text, in the font of code, and what the run did not
-/// keep. `Copy` of a row takes the whole text that the program wrote with it, without its time.
-pub fn console(ui: &mut egui::Ui, function: bool, ran: bool, console: &Console) {
-    if !function {
-        ui.label(RichText::new("No function shown").weak());
-        return;
-    }
+/// keep. `Copy` of a row takes the whole text that the program wrote with it, without its time. `none`, what it says without a line.
+pub fn console(ui: &mut egui::Ui, none: &str, console: &Console) {
     if console.is_empty() {
-        let said = if ran { "This run wrote no line with console.write_line" } else { "No run of this function yet" };
-        ui.label(RichText::new(said).weak());
+        ui.label(RichText::new(none).weak());
         return;
     }
     // Up to 10,000 lines: only the rows in view are laid out, each frame.
     let count = console.row_count();
     let height = ui.text_style_height(&egui::TextStyle::Monospace);
     let mut copied = None;
+    ui.spacing_mut().item_spacing.y = 0.0;
     let scroll = egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true);
     scroll.show_rows(ui, height, count + usize::from(console.more > 0), |ui, shown| {
-        let spacing = ui.spacing().item_spacing.y;
-        egui::Grid::new("ide-console").num_columns(2).spacing([12.0, spacing]).show(ui, |ui| {
+        egui::Grid::new("ide-console").num_columns(2).spacing([12.0, 0.0]).min_row_height(height).show(ui, |ui| {
             for index in shown.start..shown.end.min(count) {
                 let Some((time, text)) = console.row(index) else { continue };
                 let time = time.map(crate::console::time_text).unwrap_or_default();
                 let top = ui.cursor().top();
                 ui.label(RichText::new(time).monospace().weak());
-                ui.label(RichText::new(text).monospace());
+                // Whole on hover when it is cut.
+                ui.add(egui::Label::new(RichText::new(text).monospace()).truncate());
                 ui.end_row();
                 if line_clicked(ui, top)
                     && let Some(line) = console.line_of(index)

@@ -916,7 +916,8 @@ not read opens on `Text`.
   of `Project`), the panel comes in front of the others of its area, but not of `Console`, where the user reads the lines of the run; an area that is folded stays folded, and the status bar
   says how the run ended (section 2). A run of an agent, or of the operator window, leaves the panels as they are.
 - **`Console`**: the lines that the run of the function shown writes with `console.write_line`, as they come, each with its time; a new run of the
-  function starts it again ([io.md](io.md) 5). Its tab counts them, as `Console (2)`. A right click on a line has `Copy`, which copies the whole
+  function starts it again ([io.md](io.md) 5), and while it goes and has written nothing, the panel says so. A line wider than the panel is cut with `…`, and
+  shows whole on hover. Its tab counts them, as `Console (2)`. A right click on a line has `Copy`, which copies the whole
   text that the program wrote at once, on several lines or not, without its time; a text that the report cuts ([commands.md](commands.md) 5) ends
   with `…`, in the row and in the copy. Moved to another area, it leaves
   `Run` in front where it was, and shows the lines while `Run` shows how the run ends.
