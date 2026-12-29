@@ -60,6 +60,7 @@ jobs:
         LABCRAFT_IDE_SHOT="$RUNNER_TEMP/shots" cargo test --locked -p labcraft-ide --test window -- "$TEST"
         ls -l "$RUNNER_TEMP/shots"
     - uses: actions/upload-artifact@v4
+      if: always()
       with:
         name: shots
         path: ${{ runner.temp }}/shots
