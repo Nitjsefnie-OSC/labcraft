@@ -3,11 +3,12 @@
 //! owner, 2026-11-09). A body that builds an array asks the run for its room first, so that `array.repeat("", 2147483647)`
 //! is the fault `LC8005` rather than the memory of the process (cli.md 6.2).
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 
 use labcraft_types::{NumberKind, Ty};
 
-use super::number::{as_i128, to_kind};
+use super::number::{as_f64, as_i128, to_kind};
 use super::{Call, Host, Outcome, i32_input, input, length_value, output_type, room_for, variadic, wrong};
 use crate::convert::{grid, integer};
 use crate::fault::Fault;
@@ -198,6 +199,92 @@ pub fn slice(call: &mut Call<'_>, host: &mut dyn Host) -> Result<Outcome, Fault>
         _ => return Err(wrong("array.slice")),
     };
     Ok(Outcome::Done(vec![result, Value::NONE]))
+}
+
+/// `count` values evenly spaced from `start` to `stop`, both included; integers give an `f64`.
+pub fn ramp(call: &mut Call<'_>, host: &mut dyn Host) -> Result<Outcome, Fault> {
+    let count = i32_input(call, 2, "array.ramp")?;
+    let Ok(count) = usize::try_from(count) else {
+        return Ok(Outcome::Fail(host.error("array.negative_size", 0, format!("count {count} is negative"))));
+    };
+    let kind = element_kind(call, "array.ramp")?;
+    let end = |at: usize| input(call, at).and_then(|value| as_f64(value).ok_or_else(|| wrong("array.ramp")));
+    let (start, stop) = (end(0)?, end(1)?);
+    let item = |x: f64| to_kind(&Value::F64(x), kind).ok_or_else(|| wrong("array.ramp"));
+    let size = array_size(logical_size(&item(start)?).saturating_mul(u64::try_from(count).unwrap_or(u64::MAX)));
+    room_for(host, size, "array.ramp")?;
+    let last = count.saturating_sub(1);
+    let values = (0..count).map(|index| item(ramp_value(start, stop, index, last))).collect::<Result<Vec<_>, _>>()?;
+    Ok(Outcome::Done(vec![Value::array(values), Value::NONE]))
+}
+
+/// The value at `index` of a ramp whose last index is `last`: both ends are given as they are.
+fn ramp_value(start: f64, stop: f64, index: usize, last: usize) -> f64 {
+    if index == 0 {
+        return start;
+    }
+    if index == last {
+        return stop;
+    }
+    let (index, last) = (index as f64, last as f64);
+    let value = start + index * (stop - start) / last;
+    // Between two finite ends, only a step on the way can pass the range of an `f64`.
+    if value.is_finite() || !start.is_finite() || !stop.is_finite() { value } else { start * (1.0 - index / last) + stop * (index / last) }
+}
+
+/// The kind of the numbers in the output `array`.
+fn element_kind(call: &Call<'_>, name: &str) -> Result<NumberKind, Fault> {
+    match call.env.ty(output_type(call, 0)?) {
+        Ty::Array { element, .. } => call.env.number_kind(*element),
+        _ => None,
+    }
+    .ok_or_else(|| wrong(name))
+}
+
+/// The values in order; `nan` last in both orders, and `-0` below `0`.
+pub fn sort(call: &mut Call<'_>, host: &mut dyn Host) -> Result<Outcome, Fault> {
+    let kind = element_kind(call, "array.sort")?;
+    let descending = matches!(input(call, 1)?, Value::Bool(true));
+    let items = items_of(call, 0, "array.sort")?;
+    room_for(host, array_size(items.size()), "array.sort")?;
+    let number = |item: &Value| match item {
+        // In a `[duration]`, which counts as an `[f64[s]]` (3.5) and which no wire converts.
+        Value::Duration(ns) => to_kind(&Value::F64(*ns as f64 / 1e9), kind),
+        other => to_kind(other, kind),
+    };
+    let mut values = items.items().iter().map(number).collect::<Option<Vec<_>>>().ok_or_else(|| wrong("array.sort"))?;
+    values.sort_by(|a, b| in_order(a, b, descending));
+    Ok(Outcome::Done(vec![Value::array(values)]))
+}
+
+fn in_order(a: &Value, b: &Value, descending: bool) -> Ordering {
+    let ordering = if let Some((a, b)) = as_i128(a).zip(as_i128(b)) {
+        a.cmp(&b)
+    } else {
+        let (a, b) = (as_f64(a).unwrap_or(f64::NAN), as_f64(b).unwrap_or(f64::NAN));
+        if a.is_nan() || b.is_nan() {
+            return a.is_nan().cmp(&b.is_nan());
+        }
+        a.total_cmp(&b)
+    };
+    if descending { ordering.reverse() } else { ordering }
+}
+
+/// The items in the opposite order; of an `[T; 2]`, its rows.
+pub fn reverse(call: &mut Call<'_>, host: &mut dyn Host) -> Result<Outcome, Fault> {
+    let result = match input(call, 0)? {
+        Value::Array(items) => {
+            room_for(host, array_size(items.size()), "array.reverse")?;
+            Value::array(items.items().iter().rev().cloned().collect())
+        }
+        Value::Grid(rows) => {
+            room_for(host, array_size(rows.size()), "array.reverse")?;
+            let items = rows.items().chunks(rows.row_len().max(1)).rev().flatten().cloned().collect();
+            Value::Grid(Arc::new(Grid::new(rows.shape().to_vec().into_boxed_slice(), items).ok_or_else(|| wrong("array.reverse"))?))
+        }
+        _ => return Err(wrong("array.reverse")),
+    };
+    Ok(Outcome::Done(vec![result]))
 }
 
 /// Rows of one length make an `[T; 2]`; rows of different lengths fail, and the message says which row, with both lengths.

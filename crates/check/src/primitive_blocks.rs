@@ -61,9 +61,12 @@ pub const FILES: &[(PrimitiveLibrary, &str, &str)] = &[
     (PrimitiveLibrary::Array, "get", include_str!("../../../libs/array/get.lcf")),
     (PrimitiveLibrary::Array, "len", include_str!("../../../libs/array/len.lcf")),
     (PrimitiveLibrary::Array, "push", include_str!("../../../libs/array/push.lcf")),
+    (PrimitiveLibrary::Array, "ramp", include_str!("../../../libs/array/ramp.lcf")),
     (PrimitiveLibrary::Array, "repeat", include_str!("../../../libs/array/repeat.lcf")),
+    (PrimitiveLibrary::Array, "reverse", include_str!("../../../libs/array/reverse.lcf")),
     (PrimitiveLibrary::Array, "set", include_str!("../../../libs/array/set.lcf")),
     (PrimitiveLibrary::Array, "slice", include_str!("../../../libs/array/slice.lcf")),
+    (PrimitiveLibrary::Array, "sort", include_str!("../../../libs/array/sort.lcf")),
     (PrimitiveLibrary::Array, "sum", include_str!("../../../libs/array/sum.lcf")),
     (PrimitiveLibrary::Array, "to_rows", include_str!("../../../libs/array/to_rows.lcf")),
     (PrimitiveLibrary::Time, "elapsed", include_str!("../../../libs/time/elapsed.lcf")),
@@ -205,7 +208,7 @@ mod tests {
             for output in table.results {
                 outputs.push(match output {
                     PrimitiveOutput::Is(ty) => ty.text(variables.names),
-                    PrimitiveOutput::Slice => "[T]".to_owned(),
+                    PrimitiveOutput::Slice | PrimitiveOutput::Floats => "[T]".to_owned(),
                     PrimitiveOutput::Product | PrimitiveOutput::Quotient | PrimitiveOutput::Root => {
                         generics.push("R: Number".to_owned());
                         "R".to_owned()

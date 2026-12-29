@@ -1,0 +1,24 @@
+labcraft 1
+
+/// The elements in the opposite order.
+/// The block of a primitive of `array` (appendix A.2): this file gives its terminals and its icon; its signature
+/// is that of appendix A.2, which this one follows as far as the grammar writes it.
+extern rust(crate: "labcraft-runtime", function: "array.reverse")
+fn reverse<T>(array: [T]) -> (array: [T])
+
+terminals {
+    top 4
+    left 4
+    right 1 array
+    fill "#475569"
+    stroke "#475569"
+}
+
+icon 32 {
+    path "M12.4 4.3h-2v10h2" width 1.556
+    path "M17.6 4.3h2v10h-2" width 1.556
+    path "M24.956 15.35l2.956 2.956l-2.956 2.956" width 1.556
+    path "M20.522 18.306l7.389 0" width 1.556
+    path "M19.044 22.739l-2.956 2.956l2.956 2.956" width 1.556
+    path "M16.089 25.694l6.65 0" width 1.556
+}

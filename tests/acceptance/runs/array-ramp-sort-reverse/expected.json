@@ -1,0 +1,59 @@
+{
+  "how": "`array.ramp(0 V, 2 V, 5)` gives 0 + i x 2 / 4 for i from 0 to 4, both ends included (spec A.2): 0, 0.5, 1, 1.5 and 2 V. `array.reverse` gives the same five from the last to the first. `values` takes its default, [2.5, -1.0, 4.0], whose ascending order is -1, 2.5, 4 and whose descending order is 4, 2.5, -1. No `err` input is wired and `count` is not negative, so `err` is none. Outputs in the order of the signature (commands.md 7), each float keeping `.0` (commands.md 5) and a number with a unit a string, the number, a space and the unit (commands.md 5). Nothing waits, so the simulated clock stays at 0 ms (spec 8), and nothing opens a resource; no simulation, so no `instruments` (commands.md 7).",
+  "status": "ok",
+  "outputs": [
+    {
+      "name": "up",
+      "type": "[f64[V]]",
+      "value": [
+        "0.0 V",
+        "0.5 V",
+        "1.0 V",
+        "1.5 V",
+        "2.0 V"
+      ]
+    },
+    {
+      "name": "down",
+      "type": "[f64[V]]",
+      "value": [
+        "2.0 V",
+        "1.5 V",
+        "1.0 V",
+        "0.5 V",
+        "0.0 V"
+      ]
+    },
+    {
+      "name": "ascending",
+      "type": "[f64]",
+      "value": [
+        -1.0,
+        2.5,
+        4.0
+      ]
+    },
+    {
+      "name": "descending",
+      "type": "[f64]",
+      "value": [
+        4.0,
+        2.5,
+        -1.0
+      ]
+    },
+    {
+      "name": "err",
+      "type": "error",
+      "value": null
+    }
+  ],
+  "clock": {
+    "simulated_ms": 0.0
+  },
+  "resources": {
+    "opened": 0,
+    "open": [],
+    "leaked": []
+  }
+}

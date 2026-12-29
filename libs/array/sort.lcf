@@ -1,0 +1,25 @@
+labcraft 1
+
+/// The values in ascending order, or in `descending` order; `nan` goes last in both.
+/// The block of a primitive of `array` (appendix A.2): this file gives its terminals and its icon; its signature
+/// is that of appendix A.2, which this one follows as far as the grammar writes it.
+extern rust(crate: "labcraft-runtime", function: "array.sort")
+fn sort<T: Number>(values: [T], descending: bool = false) -> (array: [T])
+
+terminals {
+    top 4
+    left 4
+    right 1 array
+    fill "#475569"
+    stroke "#475569"
+}
+
+icon 32 {
+    path "M12.4 4.3h-2v10h2" width 1.556
+    path "M17.6 4.3h2v10h-2" width 1.556
+    path "M16.089 17.567l5.172 0" width 1.556
+    path "M16.089 22l5.172 0" width 1.556
+    path "M16.089 26.433l6.65 0" width 1.556
+    path "M24.217 19.783l2.217 -2.217l2.217 2.217" width 1.556
+    path "M26.433 17.567l0 8.867" width 1.556
+}

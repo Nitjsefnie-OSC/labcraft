@@ -785,7 +785,8 @@ the ordinary block, 40 × 40, no band, from their files in `libs/array` and `lib
 and `stroke` alike. `array` is `#475569`, a neutral slate, since an array has the colour of its element, with an icon
 of two parts as those of `string`: the Tabler icon `brackets` at the top, left of the centre, and `hash` (`len`), `eye`
 (`get`), `pencil` (`set`), `row-insert-bottom` (`push`), `plus` (`concat`), `copy` (`repeat`), `scissors` (`slice`),
-`table` (`from_rows`), `layout-rows` (`to_rows`) and `sum` (`sum`) in the bottom right. The array goes straight through:
+`table` (`from_rows`), `layout-rows` (`to_rows`), `sum` (`sum`), `trending-up` (`ramp`), `sort-ascending` (`sort`) and
+`switch-horizontal` (`reverse`) in the bottom right. The array goes straight through:
 an output that is an array takes the first place of the right side, any other value the second. `concat` starts from one
 place and grows by one per value, as `string.concat`. `time` is `#85556A`, with one large icon, `clock` (`now`),
 `stopwatch` (`elapsed`) and `hourglass` (`wait`), and under it the name of the function, a text of the icon, since a

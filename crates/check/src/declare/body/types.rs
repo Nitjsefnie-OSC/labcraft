@@ -604,7 +604,11 @@ fn array_form(form: PrimitiveTy) -> &'static str {
 
 /// Complex numbers have no order (3.5).
 fn is_ordered(primitive: &Primitive) -> bool {
-    primitive.library == PrimitiveLibrary::Core && matches!(primitive.name, "lt" | "le" | "gt" | "ge" | "min" | "max")
+    match primitive.library {
+        PrimitiveLibrary::Core => matches!(primitive.name, "lt" | "le" | "gt" | "ge" | "min" | "max"),
+        PrimitiveLibrary::Array => matches!(primitive.name, "ramp" | "sort"),
+        _ => false,
+    }
 }
 
 /// What the bound of the variables of a primitive takes, as a message says it (3.5).
@@ -2378,7 +2382,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                     | PrimitiveTy::QueueOf(_)
                     | PrimitiveTy::NotifierOf(_)),
                 ) => *form,
-                PrimitiveOutput::Slice => PrimitiveTy::ArrayOf(0),
+                PrimitiveOutput::Slice | PrimitiveOutput::Floats => PrimitiveTy::ArrayOf(0),
                 _ => continue,
             };
             let Some(index) = variable_of(form) else { continue };
@@ -2618,6 +2622,9 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             } else if let Some(element) = self.element_of_argument(param.ty, operand, found) {
                 if primitive.variables.numbers() && self.as_number(element).is_none() && element != TyId::ERROR {
                     self.not_a_number(operand, param.name, found, "an array of numbers");
+                    slot.failed = true;
+                } else if is_ordered(primitive) && self.number_of(element).is_some_and(|(kind, _)| kind.is_complex()) {
+                    self.not_a_number(operand, param.name, found, "an array of real numbers: complex numbers have no order");
                     slot.failed = true;
                 } else if let Some(known) = variable.ty {
                     let value = if primitive.variables.numbers() { self.as_number(element).unwrap_or(element) } else { element };
@@ -2949,6 +2956,12 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 let Some((kind, unit)) = variable(0).and_then(|ty| self.number_of(ty)) else { return TyId::ERROR };
                 let Some(kind) = self.floated_or_say(kind, call.id) else { return TyId::ERROR };
                 self.computed_unit(kind, unit.sqrt(), call.id)
+            }
+            PrimitiveOutput::Floats => {
+                let Some((kind, unit)) = variable(0).and_then(|ty| self.number_of(ty)) else { return TyId::ERROR };
+                let Some(kind) = self.floated_or_say(kind, call.id) else { return TyId::ERROR };
+                let element = self.number(kind, unit);
+                self.array_of(element, call.id)
             }
             PrimitiveOutput::Power => {
                 let Some((kind, unit)) = variable(0).and_then(|ty| self.number_of(ty)) else { return TyId::ERROR };

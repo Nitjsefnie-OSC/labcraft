@@ -51,7 +51,7 @@ impl std::fmt::Debug for Entry {
 fn categories_of(primitive: &Primitive) -> &'static [&'static str] {
     match (primitive.library.as_str(), primitive.name) {
         ("array", "get" | "set" | "slice") => &["array.index_out_of_range"],
-        ("array", "repeat") => &["array.negative_size"],
+        ("array", "repeat" | "ramp") => &["array.negative_size"],
         ("array", "from_rows") => &["array.unequal_rows"],
         ("string", "to_f64" | "to_i32") => &["string.parse"],
         ("bytes", "to_string") => &["bytes.invalid_text"],
@@ -88,7 +88,7 @@ fn output_text(output: PrimitiveOutput, variables: &[&str]) -> String {
         PrimitiveOutput::Root => "√T".to_owned(),
         PrimitiveOutput::Power => "T^exponent".to_owned(),
         PrimitiveOutput::WithUnit => "f64[unit]".to_owned(),
-        PrimitiveOutput::Slice => "[T]".to_owned(),
+        PrimitiveOutput::Slice | PrimitiveOutput::Floats => "[T]".to_owned(),
     }
 }
 
@@ -208,7 +208,9 @@ fn primitive_typed(primitive: &Primitive) -> Typed {
                 PrimitiveOutput::Product | PrimitiveOutput::Quotient | PrimitiveOutput::Root => Some(SlotFit::Numbers { numbers: all() }),
                 PrimitiveOutput::Power => Some(SlotFit::Numbers { numbers: all().into_iter().chain(["exponent".to_owned()]).collect() }),
                 PrimitiveOutput::WithUnit => Some(SlotFit::Numbers { numbers: vec!["unit".to_owned()] }),
-                PrimitiveOutput::Slice => Some(SlotFit::Array { array: Box::new(primitive_variable(variables, 0)), dimensions: None }),
+                PrimitiveOutput::Slice | PrimitiveOutput::Floats => {
+                    Some(SlotFit::Array { array: Box::new(primitive_variable(variables, 0)), dimensions: None })
+                }
             };
             slot(name, output_text(*result, names), fit)
         })

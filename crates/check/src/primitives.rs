@@ -190,6 +190,8 @@ pub enum PrimitiveOutput {
     WithUnit,
     /// `[T]`, and what is rectangular stays so, since it loses whole rows.
     Slice,
+    /// `[T]`, and integers give an `[f64]` (3.4).
+    Floats,
 }
 
 /// What a parameter takes when no wire reaches it, as appendix A writes it.
@@ -328,7 +330,7 @@ const fn f(
 
 use PrimitiveDefault::{EmptyText, False, NoBound, NoError, ToTheEnd, Zero};
 use PrimitiveLibrary::{Array, Bytes as Octets, Core, Errors, Notifier, Queue, String as Strings, Time, Ui};
-use PrimitiveOutput::{Is, Power, Product, Quotient, Root, Slice, WithUnit};
+use PrimitiveOutput::{Floats, Is, Power, Product, Quotient, Root, Slice, WithUnit};
 use PrimitiveTy::{
     ArrayOf, Bool, Bytes, Duration, Error, F32, F64, Function, I16, I32, I64, NotifierOf, QueueOf, Rectangle, Rows, Text, Texts, Timestamp, U8, U8s,
     U16, U32, Var,
@@ -428,6 +430,16 @@ pub const PRIMITIVES: &[Primitive] = &[
     f(Array, "from_rows", T, &[value("rows", Rows(0)), default("err", Error, NoError)], ARRAY_ERR, &[Is(Rectangle(0)), Is(Error)]),
     f(Array, "to_rows", T, &[value("array", Rectangle(0))], &["rows"], &[Is(Rows(0))]),
     f(Array, "sum", T_NUMBER, &[value("values", ArrayOf(0))], &["sum"], GIVES_V0),
+    f(
+        Array,
+        "ramp",
+        T_NUMBER,
+        &[value("start", V0), value("stop", V0), value("count", I32), default("err", Error, NoError)],
+        ARRAY_ERR,
+        &[Floats, Is(Error)],
+    ),
+    f(Array, "sort", T_NUMBER, &[value("values", ArrayOf(0)), default("descending", Bool, False)], ARRAY, &[Is(ArrayOf(0))]),
+    f(Array, "reverse", T, &[value("array", ArrayOf(0))], ARRAY, &[Slice]),
     f(Strings, "concat", NO_VARIABLE, &[variadic("parts", Text)], &["text"], GIVES_TEXT),
     f(Strings, "join", NO_VARIABLE, &[value("parts", Texts)], &["text"], GIVES_TEXT),
     Primitive {
@@ -665,7 +677,7 @@ mod tests {
             Root => "√T".to_owned(),
             Power => "T^exponent".to_owned(),
             WithUnit => "f64[unit]".to_owned(),
-            Slice => "[T]".to_owned(),
+            Slice | Floats => "[T]".to_owned(),
         }
     }
 

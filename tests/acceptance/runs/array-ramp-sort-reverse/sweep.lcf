@@ -1,0 +1,13 @@
+labcraft 1
+
+use array
+
+/// A sweep up in the unit of its start and back down, and a measurement sorted in both orders.
+fn sweep(
+    values: [f64] = [2.5, -1.0, 4.0],
+) -> (up: [f64[V]], down: [f64[V]], ascending: [f64], descending: [f64], err: error) {
+    up, err = array.ramp(0 V, 2 V, 5)
+    down = array.reverse(up)
+    ascending = array.sort(values)
+    descending = array.sort(values, descending: true)
+}

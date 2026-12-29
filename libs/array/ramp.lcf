@@ -1,0 +1,22 @@
+labcraft 1
+
+/// `count` values evenly spaced from `start` to `stop`; `array.negative_size` when `count` is negative.
+/// The block of a primitive of `array` (appendix A.2): this file gives its terminals and its icon; its signature
+/// is that of appendix A.2, which this one follows as far as the grammar writes it.
+extern rust(crate: "labcraft-runtime", function: "array.ramp")
+fn ramp<T: Number>(start: T, stop: T, count: i32, err: error = none) -> (array: [T], err: error)
+
+terminals {
+    top 4
+    left 4
+    right 1 array
+    fill "#475569"
+    stroke "#475569"
+}
+
+icon 32 {
+    path "M12.4 4.3h-2v10h2" width 1.556
+    path "M17.6 4.3h2v10h-2" width 1.556
+    path "M15.35 25.694l4.433 -4.433l2.956 2.956l5.911 -5.911" width 1.556
+    path "M23.478 18.306l5.172 0l0 5.172" width 1.556
+}

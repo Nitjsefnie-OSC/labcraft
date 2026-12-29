@@ -123,7 +123,7 @@ What it shows, rule by rule:
 |---|---|
 | Base types | `bool`, `i32` (and `i8` to `u64`), `f64`, `f32`, `string`, `bytes`, `duration`, `timestamp`, `error` |
 | Units | `f64[V]`, `f64[mA]`, `f64[V/s]`; `230 V`, `10 ms`, `4.7 kΩ`; `core.with_unit(x, [V])`, `core.unitless(v, [mV])` |
-| Arrays | `[f64[V]]`, a constant `[1 V, 2 V]`; `array.len`, `array.get`, `array.push`, `array.sum` |
+| Arrays | `[f64[V]]`, a constant `[1 V, 2 V]`; `array.len`, `array.get`, `array.push`, `array.sum`; `array.ramp(0 V, 10 V, 11)` for a sweep, `array.sort`, `array.reverse` |
 | A type of your own | `type Pair = struct { low: f64[V], high: f64[V] }`, `type Mode = enum { Fast, Precise }`, one per `.lct` |
 | Building | `p = Pair { low: a, high: b }`, read back as `p.low`; `r = Reading.Value(x)`; `Mode.Fast` is a value |
 | A named constant | `limit = 2.5 A`, read like any wire |

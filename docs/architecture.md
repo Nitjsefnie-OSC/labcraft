@@ -771,7 +771,7 @@ pub fn outputs_on_error(env: Env, skip: &Skip, inputs: &[Value], failed: Option<
   `array.slice` and `array.set` that fail give their array unchanged.
 - **What `err` cannot say is a fault** (`runtime::Fault`): `LC8008` for a value that its operation cannot take, a number
   that its type cannot hold first (spec 8.2, Q-25), `LC8005` when a body would build a value beyond the memory the host
-  has left (`Host::room`, asked before `array.repeat`, `concat`, `push`, `set`, `errors.merge` and the texts of `string`),
+  has left (`Host::room`, asked before `array.repeat`, `ramp`, `sort`, `reverse`, `concat`, `push`, `set`, `errors.merge` and the texts of `string`),
   `LC8004` for a bug. A change asks for what it adds when nothing else holds what it changes, which then changes in
   place, and for a whole copy when it is shared (D-11): the interpreter gives a body the last hold of a value it can.
 - **An `[T; 2]`** is a `Grid`: `array.get` gives a row, and `array.set`, `push` and `concat` work on its rows and give an

@@ -674,6 +674,92 @@ fn sums_go_from_the_first_item_to_the_last() {
     assert_eq!(Case::new(&world, vec![(i32s(&[i32::MAX, 1]), ints)], vec![i32_ty]).fault(Array, "sum"), FaultCode::OutOfRange);
 }
 
+fn floats(items: &[f64]) -> Value {
+    Value::array(items.iter().map(|x| Value::F64(*x)).collect())
+}
+
+/// The bits of each `f64`, which tell `-0` from `0`.
+fn bits_of(value: &Value) -> Vec<u64> {
+    let Value::Array(items) = value else { panic!("{value:?}") };
+    items.items().iter().map(|item| f64_of(item).to_bits()).collect()
+}
+
+#[test]
+fn a_ramp_has_both_ends() {
+    let mut world = World::new();
+    let f64_ty = world.number(NumberKind::F64, "");
+    let i32_ty = world.number(NumberKind::I32, "");
+    let error_ty = world.ty(Ty::Error);
+    let reals = world.ty(Ty::Array { element: f64_ty, dimensions: 1 });
+    let ramp = |start: f64, stop: f64, count: i32| {
+        Case::new(
+            &world,
+            vec![(Value::F64(start), f64_ty), (Value::F64(stop), f64_ty), (Value::I32(count), i32_ty), (Value::NONE, error_ty)],
+            vec![reals, error_ty],
+        )
+    };
+    let gives = |start: f64, stop: f64, count: i32, expected: &[f64]| {
+        assert_eq!(bits_of(&ramp(start, stop, count).done(Array, "ramp")[0]), bits_of(&floats(expected)), "{start} to {stop}, {count}");
+    };
+    gives(0.0, 2.0, 5, &[0.0, 0.5, 1.0, 1.5, 2.0]);
+    gives(1.0, -1.0, 3, &[1.0, 0.0, -1.0]);
+    gives(3.0, 7.0, 2, &[3.0, 7.0]);
+    gives(3.0, 7.0, 1, &[3.0]);
+    gives(3.0, 7.0, 0, &[]);
+    gives(-0.0, 1.0, 2, &[-0.0, 1.0]);
+    // The distance passes the largest `f64`, and no value does.
+    gives(-1.5e308, 1.5e308, 3, &[-1.5e308, 0.0, 1.5e308]);
+    let (error, _) = ramp(0.0, 1.0, -1).fails(Array, "ramp");
+    assert_eq!((&*error.category, &*error.message), ("array.negative_size", "count -1 is negative"));
+    // cli.md 6.2: the limit of 1 GiB stops it before anything is built.
+    assert_eq!(ramp(0.0, 1.0, i32::MAX).fault(Array, "ramp"), FaultCode::Memory);
+    // Integers give an `f64` (3.4): 1, 1 + 3/2, 4.
+    let ints = Case::new(
+        &world,
+        vec![(Value::I32(1), i32_ty), (Value::I32(4), i32_ty), (Value::I32(3), i32_ty), (Value::NONE, error_ty)],
+        vec![reals, error_ty],
+    );
+    assert_eq!(bits_of(&ints.done(Array, "ramp")[0]), bits_of(&floats(&[1.0, 2.5, 4.0])));
+}
+
+#[test]
+fn a_sort_puts_nan_last_in_both_orders() {
+    let mut world = World::new();
+    let f64_ty = world.number(NumberKind::F64, "");
+    let i32_ty = world.number(NumberKind::I32, "");
+    let bool_ty = world.ty(Ty::Bool);
+    let duration = world.ty(Ty::Duration);
+    let reals = world.ty(Ty::Array { element: f64_ty, dimensions: 1 });
+    let ints = world.ty(Ty::Array { element: i32_ty, dimensions: 1 });
+    let durations = world.ty(Ty::Array { element: duration, dimensions: 1 });
+    let sort = |values: Value, ty: TyId, descending: bool, gives: TyId| {
+        Case::new(&world, vec![(values, ty), (Value::Bool(descending), bool_ty)], vec![gives]).one(Array, "sort")
+    };
+    let values = [0.0, f64::NAN, 2.5, -0.0, -1.0, 2.5, f64::INFINITY];
+    let up = bits_of(&sort(floats(&values), reals, false, reals));
+    assert_eq!(up, bits_of(&floats(&[-1.0, -0.0, 0.0, 2.5, 2.5, f64::INFINITY, f64::NAN])));
+    let down = bits_of(&sort(floats(&values), reals, true, reals));
+    assert_eq!(down, bits_of(&floats(&[f64::INFINITY, 2.5, 2.5, 0.0, -0.0, -1.0, f64::NAN])));
+    assert_eq!(bits_of(&sort(floats(&[]), reals, false, reals)), [] as [u64; 0]);
+    assert_eq!(i32s_of(&sort(i32s(&[3, -7, 3, 0]), ints, false, ints)), [-7, 0, 3, 3]);
+    assert_eq!(i32s_of(&sort(i32s(&[3, -7, 3, 0]), ints, true, ints)), [3, 3, 0, -7]);
+    // A `duration` counts as an `f64[s]` (3.5).
+    let waits = Value::array(vec![Value::Duration(1_500_000_000), Value::Duration(500_000_000)]);
+    assert_eq!(bits_of(&sort(waits, durations, false, reals)), bits_of(&floats(&[0.5, 1.5])));
+}
+
+#[test]
+fn a_reverse_takes_whole_rows() {
+    let (world, _, array_ty, _, grid_ty) = array_world();
+    let reverse = |value: Value, ty: TyId| Case::new(&world, vec![(value, ty)], vec![ty]).one(Array, "reverse");
+    assert_eq!(i32s_of(&reverse(i32s(&[1, 2, 3]), array_ty)), [3, 2, 1]);
+    assert_eq!(i32s_of(&reverse(i32s(&[]), array_ty)), [] as [i32; 0]);
+    let rows = crate::convert::grid(vec![i32s(&[1, 2]), i32s(&[3, 4]), i32s(&[5, 6])], 2).unwrap();
+    let Value::Grid(grid) = reverse(rows, grid_ty) else { panic!() };
+    assert_eq!(grid.shape(), [3, 2]);
+    assert_eq!(grid.to_rows().iter().map(i32s_of).collect::<Vec<_>>(), [vec![5, 6], vec![3, 4], vec![1, 2]]);
+}
+
 #[test]
 fn texts_join_and_split() {
     let mut world = World::new();

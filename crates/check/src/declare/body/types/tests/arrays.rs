@@ -105,6 +105,33 @@ fn repeat_holds_its_item() {
 }
 
 #[test]
+fn a_ramp_has_the_unit_of_its_start() {
+    assert_eq!(with("a: [f64], e: error", "a, e = array.ramp(x, 1.5, n)"), NOTHING);
+    assert_eq!(with("a: [f64], e: error", "a, e = array.ramp(0, 10, 11)"), NOTHING);
+    assert_eq!(with("a: [f64], e: error", "a, e = array.ramp(n, n, 3)"), NOTHING, "integers give an `f64`");
+    assert_eq!(with("a: [i32], e: error", "a, e = array.ramp(n, n, 3)"), ["LC3003"]);
+    assert_eq!(with("a: [f64[V]], e: error", "a, e = array.ramp(1 V, 200 mV, 3)"), NOTHING);
+    assert_eq!(judged("s: f64[mV], t: f64[V]", "a: [f64[mV]], e: error", "a, e = array.ramp(s, t, 3)"), NOTHING);
+    assert_eq!(judged("s: f64[mV], t: f64[A]", "a: [f64[mV]], e: error", "a, e = array.ramp(s, t, 3)"), ["LC3002"]);
+    assert_eq!(judged("z: c128", "e: error", "_, e = array.ramp(z, z, 3)"), ["LC3001", "LC3001"], "each end is refused");
+    assert_eq!(judged("i: i64", "e: error", "_, e = array.ramp(i, i, 3)"), ["LC3004"], "it does not widen to `f64`");
+    assert_eq!(with("a: [f64]", "a = array.ramp(0.0, 1.0, 3)"), ["LC2103"], "it can fail, and says so");
+}
+
+#[test]
+fn a_sort_takes_real_numbers_and_a_reverse_takes_all() {
+    assert_eq!(with("a: [f64]", "a = array.sort(xs)"), NOTHING);
+    assert_eq!(with("a: [f64[V]]", "a = array.sort(v, descending: c)"), NOTHING);
+    assert_eq!(judged("d: [duration]", "a: [f64[s]]", "a = array.sort(d)"), NOTHING);
+    for (inputs, value) in [("z: [c128]", "z"), ("s: [string]", "s"), ("m: [f64; 2]", "m")] {
+        assert_eq!(judged(inputs, "", &format!("a = array.sort({value})\n_ = array.len(a)")), ["LC3001"], "{inputs}");
+    }
+    assert_eq!(with("a: [f64]", "a = array.reverse(xs)"), NOTHING);
+    assert_eq!(with("a: [f64; 2]", "a = array.reverse(m)"), NOTHING, "whole rows");
+    assert_eq!(judged("s: [string]", "a: [string]", "a = array.reverse(s)"), NOTHING);
+}
+
+#[test]
 fn concat_takes_any_number_of_arrays_of_one_type() {
     assert_eq!(with("a: [f64]", "a = array.concat(xs, xs, xs)"), NOTHING);
     assert_eq!(with("a: [f64]", "a = array.concat(xs)"), NOTHING);
@@ -135,6 +162,10 @@ fn the_new_nodes_as_references() {
     assert_eq!(goes("fn([f64]) -> ([f64])", "array.concat"), ["LC3008"]);
     assert_eq!(goes("fn([[f64]], error) -> ([f64; 2], error)", "array.from_rows"), NOTHING);
     assert_eq!(goes("fn([f64; 2]) -> ([[f64]])", "array.to_rows"), NOTHING);
+    assert_eq!(goes("fn(i32, i32, i32, error) -> ([f64], error)", "array.ramp"), NOTHING);
+    assert_eq!(goes("fn([f64], bool) -> ([f64])", "array.sort"), NOTHING);
+    assert_eq!(goes("fn([c128], bool) -> ([c128])", "array.sort"), ["LC3008"]);
+    assert_eq!(goes("fn([f64; 2]) -> ([f64; 2])", "array.reverse"), NOTHING);
     assert_eq!(goes("fn([[f64]]) -> ([[f64]])", "array.to_rows"), ["LC3008"]);
 }
 

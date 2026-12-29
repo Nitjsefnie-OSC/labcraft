@@ -222,7 +222,7 @@ an output `power: f64[W]` bound to `core.mul(r, i)` is rejected, because R × I 
   second is rejected.
 - **A change of scale on an integer is rejected**, since it would lose what it cannot hold: `i32[mV]` to
   `i32[V]`. To a floating-point type it is accepted: `i32[mV]` to `f64[V]`.
-- **`core.div`, `core.sqrt` and `core.pow` on integers give an `f64`**: `core.div(3, 2)` is `1.5`, and x/0
+- **`core.div`, `core.sqrt`, `core.pow` and `array.ramp` on integers give an `f64`**: `core.div(3, 2)` is `1.5`, and x/0
   is `inf` or `nan`. `core.add`, `core.sub` and `core.mul` stay integers. An `i64` or a `u64`, which does
   not widen to `f64`, is rejected there. The integer division is `core.quotient`, with its `core.remainder`, which stay
   integers (appendix A.1).
@@ -281,8 +281,8 @@ whole type, unit included: for `mean` of a `[f64[V]]`, `T` is `f64[V]`, so the r
   a function written by the user takes them with the generics of M2. Two integer types that meet in one of them give the
   smallest type that both widen to, as for `Number` (3.4): `core.and` of a `u8` and an `i32` is an `i32`; a `bool` and an
   integer do not meet, and `i32[mV]` is not an `Integer`.
-- **Complex numbers have no order**: `core.lt`, `core.le`, `core.gt`, `core.ge`, `core.min` and `core.max`
-  reject them.
+- **Complex numbers have no order**: `core.lt`, `core.le`, `core.gt`, `core.ge`, `core.min`, `core.max`,
+  `array.sort` and `array.ramp` reject them.
 - **A type argument or an array fixes the variable**, and an input is then judged against it like any
   other: `array.push(ints, x_f64)` with an `[i32]` is rejected, since an `f64` only narrows to an `i32`.
 - **A node of constants takes its type from what its line binds**: with no wire to give a variable its type, an
@@ -1518,7 +1518,7 @@ resources ([cli.md](cli.md) 3), and its `[mask]` (11.3).
 | `core` | arithmetic, comparisons, logic, `select`, conversions, units, `call` (function references, section 4); bitwise `and`, `or`, `xor`, `not` on integers, shifts (`shl`, `shr`), integer division (`quotient`, `remainder`) |
 | `bytes` | length, slices, concatenation; from and to `[u8]` and UTF-8 text; integers and `f32` read at a position and written, in big or little endian |
 | `string` | `concat` (variadic), `join`, `format` (5.4), `split`, number parsing (`to_f64`, `to_i32`) |
-| `array` | size, index (`len`, `get`, `set`), subarray (`slice`), construction (`push`, `concat`, `repeat`), rows (`from_rows`, `to_rows`), `sum` |
+| `array` | size, index (`len`, `get`, `set`), subarray (`slice`), construction (`push`, `concat`, `repeat`, `ramp`), order (`sort`, `reverse`), rows (`from_rows`, `to_rows`), `sum` |
 | `errors` | `merge`, error creation (`make`, `raise_if`), `clear`, which removes an error from the error wire (7.2) |
 | `visa` | `open`, `close`, `write`, `read`, `query` (text). Shipped in `libs/visa`, with its simulator: the `SIM::` resources answer as the instruments described in TOML files (D-17). Real instruments over TCP (`::SOCKET`) and serial (`ASRL`), a simulated instrument by its real name; `read_bytes`, `write_bytes`, `set_serial`. Written in LabCraft over `net`, `serial` and `visa.sim` (the simulator, its part in Rust), names resolved by `visa.resolve` ([io.md](io.md), [libs/visa/README.md](../libs/visa/README.md)) |
 | `scpi` | `query_f64`, `check_errors` (`SYST:ERR?`). Written in LabCraft over `visa`, shipped in `libs/scpi`. `query_i32`, `wait_complete` (`*OPC?`), `event_status` (`*ESR?`), `status_byte` (`*STB?`), `query_block` (a binary block `#…`) |
@@ -3048,6 +3048,10 @@ fn array.slice<T>(array: [T], start: i32 = 0, length: i32 = …,
 fn array.from_rows<T>(rows: [[T]], err: error = none) -> (array: [T; 2], err: error)
 fn array.to_rows<T>(array: [T; 2]) -> (rows: [[T]])
 fn array.sum<T: Number>(values: [T]) -> (sum: T)
+fn array.ramp<T: Number>(start: T, stop: T, count: i32,
+                         err: error = none) -> (array: [T], err: error)     // integers give f64; no complex numbers
+fn array.sort<T: Number>(values: [T], descending: bool = false) -> (array: [T])   // no complex numbers
+fn array.reverse<T>(array: [T]) -> (array: [T])
 
 fn string.concat(parts: string...) -> (text: string)       // 5.4
 fn string.join(parts: [string]) -> (text: string)
@@ -3083,7 +3087,12 @@ empty array. `array.concat`, `array.push` and `array.set` on rows give an `[[f64
 lengths equal, and nothing converts between the arrays of `array.concat` (3.4). With no input, `array.concat` needs its type from
 what its line binds (3.5) or a type argument. `string.split` gives the parts between each separator, empty ones included (`"a,,b"` at `","` is `["a", "", "b"]`);
 an empty separator splits nothing, which is a fault (8.2). `time.wait` of a negative duration waits nothing. `array.sum`
-adds from the first item to the last. `string.to_f64` and
+adds from the first item to the last. `array.ramp` gives `count` values evenly spaced, both ends included: the value at index `i`
+is `start + i × (stop − start) / (count − 1)`, and the last one is exactly `stop`. `count` 1 gives `start` alone, 0 an empty array, and a
+negative one fails with `array.negative_size`, giving an empty array. A `stop` below `start` gives a descending ramp; the two have the same
+dimension, and the result has the unit of `start`. `array.sort` gives the values in ascending order, or in descending order, with `nan`
+last in both, so that the first value is always a real extreme, and `-0` below `0`, as in `core.min`. `array.reverse` takes whole rows, as
+`array.slice`: an `[f64; 2]` stays an `[f64; 2]`. `string.to_f64` and
 `string.to_i32` fail with `string.parse`. Both ignore the white space around the text, any Unicode white space:
 `to_f64` reads an optional sign, digits with decimals, an exponent, or `nan` and `inf` in any case, and gives the
 `f64` nearest to it, ties to even; a finite text whose nearest `f64` would be infinite fails, rather than give an

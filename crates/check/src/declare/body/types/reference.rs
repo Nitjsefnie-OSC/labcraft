@@ -156,6 +156,11 @@ impl<'a> Typer<'_, '_, '_, 'a> {
                 let (kind, unit) = self.number_of(variable(0)?)?;
                 Some(self.number(floated(kind)?, unit.sqrt()?))
             }
+            PrimitiveOutput::Floats => {
+                let (kind, unit) = self.number_of(variable(0)?)?;
+                let element = self.number(floated(kind)?, unit);
+                Some(self.array_for(PrimitiveTy::ArrayOf(0), element))
+            }
             PrimitiveOutput::Power => {
                 let (kind, unit) = self.number_of(variable(0)?)?;
                 let kind: NumberKind = floated(kind)?;
