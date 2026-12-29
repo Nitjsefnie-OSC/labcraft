@@ -67,7 +67,7 @@ fn has_until(drawing: &Drawing, placed: usize) -> bool {
 /// The terminal of the frame of the structure `placed` that stands for a part, where its terminal `port` is: that terminal, or
 /// the one inside of its square when it is the one outside, the initial value of a carry or the output of a `collect`, which
 /// names no part (notation 5.1).
-fn terminal_of_a_part(drawing: &Drawing, placed: usize, port: usize) -> Option<&Port> {
+pub(crate) fn terminal_of_a_part(drawing: &Drawing, placed: usize, port: usize) -> Option<&Port> {
     let found = drawing.ports.get(port).filter(|found| found.placed == Some(placed))?;
     Some(found).filter(|found| !found.part.is_empty()).or_else(|| drawing.ports.get(found.facing?).filter(|other| !other.part.is_empty()))
 }

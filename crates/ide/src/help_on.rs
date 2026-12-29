@@ -34,11 +34,13 @@ pub enum Topic {
     Problem(Problem),
     /// What a menu of the canvas was opened on, when it is not what is selected.
     Selected(Selection),
-    /// A terminal of a node: the help is that of the node, the terminal marked. It is an input or an output of its name.
+    /// A terminal of a node: the help is that of the node, the terminal marked. It is an input or an output of its name. On the edge of a
+    /// loop, the help is that of the `part` that crosses there (`carry x`).
     Terminal {
         node: Selection,
         terminal: String,
         input: bool,
+        part: Option<String>,
     },
     /// A wire that goes nowhere yet.
     OpenWire,
@@ -66,7 +68,7 @@ impl Topic {
     /// The terminal `of` a node of `function`.
     pub fn terminal(function: &str, of: OfNode) -> Topic {
         let node = Selection { function: function.to_owned(), nodes: of.node.nodes, ..Selection::default() };
-        Topic::Terminal { node, terminal: of.terminal, input: of.input }
+        Topic::Terminal { node, terminal: of.terminal, input: of.input, part: of.part }
     }
 
     pub fn callable(callable: &Callable) -> Topic {

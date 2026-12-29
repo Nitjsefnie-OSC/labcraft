@@ -869,7 +869,7 @@ not read opens on `Text`.
   double click on that line gives the first height back, and a click on its title folds it or shows it; the window keeps both for
   the user, and `Reset panels` puts them back. It explains, and changes nothing.
   - **What it speaks of** follows the selection of the canvas, as the `Inspector`. With a terminal of a node selected, it
-    stays on the node, and marks that terminal where it names it: on the block, and in the list, whose line comes into view. F1 makes it speak of what the user touched
+    stays on the node, except on the edge of a loop (below), and marks that terminal where it names it: on the block, and in the list, whose line comes into view. F1 makes it speak of what the user touched
     last, until the selection changes: what is under the pointer in a panel, when the pointer moved since the last key and the
     last click; else what the last click was on in a panel, when no key came since, or the line of `Project` or of `Problems`
     that has the keyboard; else the selection. So a
@@ -884,10 +884,13 @@ not read opens on `Text`.
   It says:
   - of a node: the node drawn as on the canvas, a wire and a name at each of its terminals; the documentation of the
     function it calls; then its inputs and its outputs, each with its name, its type, its default and its description, and what a
-    type variable of a terminal stands for (`T` of `core.and`: a bool or an integer without a unit). A
+    type variable of a terminal stands for (`T` of `core.and`: a bool or an integer without a unit; `A` of `core.div`: any number,
+    or a `duration`). A
     node that makes a value of a type has the documentation of the type, with its fields or its variants;
   - of a structure, a wire, a constant or a terminal of the function: what it is and what can be done with it, a wire by what it
     carries;
+  - of a square on the edge of a loop, or a terminal beside it: what crosses there, a carry, a `collect`, a `last` or the clause of a
+    `for`. On any other square, it stays on the structure;
   - of a canvas with nothing selected: the first gestures (Space adds a node, a drag from a terminal draws a wire);
   - of a diagnostic: its message, what to do (its fixes, else a sentence for the family of its code), then what its code means, the
     first sentence of its line in [cli.md](cli.md) 5. F1 takes the line of `Problems` under the pointer, else the last one clicked;

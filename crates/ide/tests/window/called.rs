@@ -32,7 +32,16 @@ fn the_help_of_a_node_says_what_the_function_called_is() {
     let called = [
         (
             "a, core.mul",
-            ["a", "A", "A stands for a type: a number or a duration. Each call has its own.", "b", "B", "result", "A·B"].as_slice(),
+            [
+                "a",
+                "A",
+                "A stands for a type: any number, or a duration (a length of time, such as 500 ms). Each call has its own.",
+                "b",
+                "B",
+                "result",
+                "A·B",
+            ]
+            .as_slice(),
             None,
         ),
         ("b, driver.scale", &["volts", "f64", "scaled"], Some("Scales a voltage.\nTwice.")),

@@ -89,6 +89,11 @@ fn carried(drawing: &Drawing, group: usize) -> (Carries, Option<&str>) {
     (carries, port.unit.as_deref())
 }
 
+/// A part of a loop as its tooltip on the canvas names it: a clause by that word.
+fn said_of(part: &str) -> String {
+    part.strip_prefix("in ").map_or_else(|| part.to_owned(), |name| format!("clause {name}"))
+}
+
 /// The subject of a text that names no unit.
 fn says<'a>(about: impl Into<String>, text: Text) -> Subject<'a> {
     Subject::Says { about: about.into(), text, unit: None }
@@ -99,6 +104,7 @@ impl<'a> Subject<'a> {
     pub fn of(topic: Option<&'a Topic>, published: &'a Published, shown: &'a Shown, callables: &'a Callables) -> Subject<'a> {
         match topic {
             None => Subject::selected(&shown.selection, published, shown, callables),
+            Some(Topic::Terminal { part: Some(part), .. }) if let Some(text) = help_texts::part(part) => says(said_of(part), text),
             Some(Topic::Selected(selection) | Topic::Terminal { node: selection, .. }) => Subject::selected(selection, published, shown, callables),
             Some(Topic::Panel(pane)) => match help_texts::panel(pane) {
                 Some(text) => says(pane.title(), text),
@@ -404,7 +410,9 @@ fn variables<'a>(ui: &mut egui::Ui, slots: impl Iterator<Item = &'a Slot>, token
         let says = match bound.as_deref().and_then(Bound::from_name) {
             None => format!("`{variable}` stands for any type. Each call has its own."),
             // `described` leaves out the duration, which counts as a number of seconds (spec 3.5).
-            Some(Bound::Number) => format!("`{variable}` stands for a type: a number or a duration. Each call has its own."),
+            Some(Bound::Number) => {
+                format!("`{variable}` stands for a type: any number, or a `duration` (a length of time, such as `500 ms`). Each call has its own.")
+            }
             Some(bound) => format!("`{variable}` stands for a type: {}. Each call has its own.", bound.described()),
         };
         prose::show(ui, &says, tokens.text_weak);

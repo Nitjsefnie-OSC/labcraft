@@ -110,6 +110,33 @@ pub(crate) fn structure(kind: StructureKind) -> Text {
     Text { says, also: "Drag its header to move it, its right or its bottom edge to resize it.", page }
 }
 
+/// What crosses the edge of a loop, by the part that it is, as `structure.remove_part` names it (`carry x`): none for its `until`.
+pub(crate) fn part(part: &str) -> Option<Text> {
+    let (kind, _) = part.split_once(' ')?;
+    let (says, also) = match kind {
+        "carry" => (
+            "A value kept from one turn to the next. Its first value enters at the left edge, and there the body reads the value of this turn. At \
+             the right edge, the body gives the value for the next turn; the last one goes out.",
+            "{key:ide.delete} removes it, from both edges. While the body does not read it, `{entry:MakeCollect}` and `{entry:MakeLast}` are in \
+             its right-click menu at the right edge.",
+        ),
+        "collect" => (
+            "One value per turn, in an array. The body gives it a value at each turn, and the array goes out once the loop has ended.",
+            "`{entry:MakeLast}`, in its right-click menu, keeps only the value of the last turn. {key:ide.delete} removes it.",
+        ),
+        "last" => (
+            "The value of the last turn. The body gives it a value at each turn, and only the one of the turn that ends the loop goes out.",
+            "`{entry:MakeCollect}`, in its right-click menu, keeps the value of every turn. {key:ide.delete} removes it.",
+        ),
+        "in" => (
+            "What the `for` goes through: an array, or a range such as `0..10`, enters here. The body reads the element of this turn, or its number.",
+            "With several of these, they go on together, and the shortest ends the `for`. {key:ide.delete} removes one of them, never the only one.",
+        ),
+        _ => return None,
+    };
+    Some(Text { says, also, page: "docs/language-spec-v0.md#62-for-loop-for" })
+}
+
 /// What a wire carries, as its help tells it apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Carries {
@@ -373,6 +400,7 @@ mod tests {
     /// Every text, by what it is on.
     fn every_text() -> Vec<(String, Text)> {
         let mut texts: Vec<(String, Text)> = StructureKind::ALL.map(|kind| (kind.keyword().to_owned(), structure(kind))).into();
+        texts.extend(["carry x", "collect x", "last x", "in x"].map(|on| (on.to_owned(), part(on).unwrap())));
         texts.extend(KINDS.map(|carries| (format!("{carries:?}"), wire(carries))));
         texts.extend([ViewKind::Text, ViewKind::Panel, ViewKind::Block, ViewKind::Type].map(|kind| (format!("{kind:?}"), view(kind).unwrap())));
         texts.extend(crate::pane::PANELS.iter().filter_map(|(pane, name, _)| Some(((*name).to_owned(), panel(pane)?))));

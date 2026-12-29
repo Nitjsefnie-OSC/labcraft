@@ -524,6 +524,37 @@ fn each_thing_selected_on_the_canvas_has_its_help() {
     shot(&mut harness, "help-structure");
 }
 
+/// A square on the edge of a loop has the help of what crosses there, on both edges for a carry, and so has the terminal beside it. That of a
+/// value that enters as it is keeps the help of the structure (#1355).
+#[test]
+fn a_square_on_the_edge_of_a_loop_has_its_help() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(xs: [f64], k: f64) -> (y: f64, all: [f64], top: f64) {\n    y, all, top = for x in xs, carry sum = 0.0 {\n        t = core.mul(x, k)\n        next sum = core.add(sum, t)\n        collect t\n        last t\n    }\n}\n";
+    let mut harness = on_files(&[("/p/main.lcf", main)], Prefs::default());
+    let expected: [(&str, bool, &str, &str); 5] = [
+        ("carry sum", false, "carry sum", "A value kept from one turn to the next."),
+        ("carry sum", true, "carry sum", "A value kept from one turn to the next."),
+        ("collect all", true, "collect all", "One value per turn, in an array."),
+        ("last top", true, "last top", "The value of the last turn."),
+        ("in x", false, "clause x", "What the for goes through:"),
+    ];
+    for (part, input, about, start) in expected {
+        let middle = super::structures::square_at(&harness, &|port| port.part == part && port.input == input);
+        for at in [middle, middle + egui::vec2(if input { -7.0 } else { 7.0 }, 0.0)] {
+            click_at(&mut harness, at, Modifiers::NONE);
+            steps(&mut harness, 4);
+            let has = harness.query_by_label(&format!("Help {about}")).is_some();
+            assert!(has && help_starts(&harness, start), "{part}, input {input}: {:?}", texts(&harness));
+        }
+        if part == "carry sum" && input {
+            shot(&mut harness, "help-square");
+        }
+    }
+    let outer = super::structures::square_at(&harness, &|port| port.notch && port.caption == "k");
+    click_at(&mut harness, outer, Modifiers::NONE);
+    steps(&mut harness, 4);
+    assert!(harness.query_by_label("Help for").is_some() && help_starts(&harness, "Runs its body once for each element"), "{:?}", texts(&harness));
+}
+
 /// The line of `Problems` that has this text.
 fn problem(harness: &Harness<'_, State>, text: &str) -> egui::Pos2 {
     let line = harness.query_all_by_label_contains(text).find(|node| node.rect().top() > 500.0);
