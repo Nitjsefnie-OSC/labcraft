@@ -200,6 +200,54 @@ fn what_is_renamed_stays_selected_by_its_new_name() {
     }
 }
 
+/// A node that leaves the drawing is selected no more, so the `Inspector` shows the function (ide.md 4, #1271): deleted with the key, its
+/// insertion undone, or taken out of the file by another program. Of two nodes, the one that stays is shown.
+#[test]
+fn a_node_that_is_gone_leaves_the_function_in_the_inspector() {
+    const POWER: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64[V] = 5 V, i: f64[A] = 3 A) -> (p: f64[W]) {\n    p = core.mul(x, i)\n}\n";
+    const TWO: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    a = core.neg(x)\n    y = core.neg(x)\n}\n";
+    let of_function = |harness: &Harness<'_, State>| with_role(harness, "Add input", field_role("Add input")).is_some();
+    let nodes = |harness: &Harness<'_, State>| -> Vec<String> {
+        let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+        drawing.placed.iter().map(|placed| placed.name.clone()).collect()
+    };
+
+    let mut harness = on(POWER, Prefs::default());
+    let (node, _) = canvas_element(&harness, "p, core.mul");
+    click_at(&mut harness, node, Modifiers::NONE);
+    checked_again(&mut harness);
+    assert!(!of_function(&harness), "the node is shown");
+    harness.key_press(Key::Delete);
+    steps(&mut harness, 4);
+    checked_again(&mut harness);
+    assert_eq!(nodes(&harness), [""; 0]);
+    assert!(of_function(&harness), "after Delete");
+
+    let mut harness = on(POWER, Prefs::default());
+    harness.state().host.send("node.add", json!({ "file": "main.lcf", "call": "core.abs" })).take().unwrap().unwrap();
+    checked_again(&mut harness);
+    let added = nodes(&harness).into_iter().find(|name| name != "p").expect("the node added");
+    select(&mut harness, json!({ "nodes": [added] }));
+    assert!(!of_function(&harness), "the node added is shown");
+    harness.state().host.send("history.undo", json!({})).take().unwrap().unwrap();
+    checked_again(&mut harness);
+    assert_eq!(nodes(&harness), ["p"]);
+    assert!(of_function(&harness), "after the undo");
+
+    let mut harness = on(TWO, Prefs::default());
+    select(&mut harness, json!({ "nodes": ["a", "y"] }));
+    assert!(harness.query_by_label("2 nodes").is_some());
+    harness.state().host.memory.put(path(), TWO.replace("    a = core.neg(x)\n", ""));
+    checked_again(&mut harness);
+    assert_eq!(nodes(&harness), ["y"]);
+    assert!(harness.query_by_label("2 nodes").is_none() && !of_function(&harness), "`y` alone is shown");
+    assert_eq!(position(&harness), Some("Automatic"));
+    harness.state().host.memory.put(path(), TWO.replace("    a = core.neg(x)\n    y = core.neg(x)\n", "    y = x\n"));
+    checked_again(&mut harness);
+    assert_eq!(nodes(&harness), [""; 0]);
+    assert!(of_function(&harness), "after a change of the file");
+}
+
 /// The answer of a rename can come while the next field holds a text: that text stays, and is written on the new name.
 #[test]
 fn a_text_typed_after_the_name_of_a_terminal_is_written_on_its_new_name() {
