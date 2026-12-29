@@ -20,7 +20,7 @@ use labcraft_engine::view::{Opened, Shown};
 use labcraft_types::listing::Typed;
 use serde_json::{Value, json};
 
-use crate::console::{Console, RunTab};
+use crate::console::Console;
 use crate::context::{line_clicked, line_menu, menu_of_clicked, named, right_clicked};
 use crate::grid;
 use crate::help_on::{self, On, Topic};
@@ -938,42 +938,24 @@ pub struct RunPanel<'a> {
     pub hardware: bool,
     /// The clock of the toolbar: Real hardware is said so only in real time (#578).
     pub real_time: bool,
-    /// The lines of that run, for the tab `Console`.
-    pub console: &'a Console,
 }
 
-/// `Run` (ide.md 4): its two tabs, `Run` and `Console`. `Console` lists the lines that the run of the function shown writes with
-/// `console.write_line` as they come, each with its time on the clock of the run; running the function again starts it again
-/// (io.md 5).
-pub fn run(ui: &mut egui::Ui, shown: &Shown, values_shown: bool, panel: &RunPanel<'_>, tab: &mut RunTab) -> Option<Asked> {
-    ui.horizontal(|ui| {
-        ui.selectable_value(tab, RunTab::Run, "Run");
-        let lines = panel.console.lines.len();
-        let label = if lines == 0 { "Console".to_owned() } else { format!("Console ({lines})") };
-        ui.selectable_value(tab, RunTab::Console, label);
-    });
-    ui.separator();
-    match tab {
-        // A place of its own for each function, and not that of `Console`.
-        RunTab::Run => {
-            egui::ScrollArea::vertical()
-                .id_salt(("ide-run", &shown.function))
-                .auto_shrink([false, false])
-                // As low as the panel: 64 points at least otherwise, whose end passes the bottom of a low panel.
-                .min_scrolled_height(0.0)
-                .show(ui, |ui| run_body(ui, shown, values_shown, panel))
-                .inner
-        }
-        RunTab::Console => {
-            console(ui, shown.function.is_some(), panel.said.is_some(), panel.console);
-            None
-        }
-    }
+/// `Run` (ide.md 4).
+pub fn run(ui: &mut egui::Ui, shown: &Shown, values_shown: bool, panel: &RunPanel<'_>) -> Option<Asked> {
+    egui::ScrollArea::vertical()
+        // A place of its own for each function.
+        .id_salt(("ide-run", &shown.function))
+        .auto_shrink([false, false])
+        // As low as the panel: 64 points at least otherwise, whose end passes the bottom of a low panel.
+        .min_scrolled_height(0.0)
+        .show(ui, |ui| run_body(ui, shown, values_shown, panel))
+        .inner
 }
 
-/// The tab `Console`: a row for each line where it is shown, its time then its text, in the font of code, and what the run did not
+/// `Console` (ide.md 4): the lines that the run of the function shown writes with `console.write_line` as they come; running the
+/// function again starts it again (io.md 5). A row for each line where it is shown, its time then its text, in the font of code, and what the run did not
 /// keep. `Copy` of a row takes the whole text that the program wrote with it, without its time.
-fn console(ui: &mut egui::Ui, function: bool, ran: bool, console: &Console) {
+pub fn console(ui: &mut egui::Ui, function: bool, ran: bool, console: &Console) {
     if !function {
         ui.label(RichText::new("No function shown").weak());
         return;

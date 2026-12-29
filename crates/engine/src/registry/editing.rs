@@ -385,7 +385,7 @@ fn editing(
 }
 
 /// The panels of the window that a command names.
-const PANELS: [&str; 9] = ["project", "palette", "search", "build", "inspector", "agent", "problems", "run", "debug"];
+const PANELS: [&str; 10] = ["project", "palette", "search", "build", "inspector", "agent", "problems", "run", "console", "debug"];
 
 #[allow(clippy::too_many_lines)]
 pub(super) fn catalog() -> Vec<Command> {
@@ -2193,7 +2193,7 @@ pub(super) fn catalog() -> Vec<Command> {
             "view.toggle_panel",
             "Toggle panel",
             "Show a panel of the window, or fold its area",
-            "Shows `project`, `palette`, `search`, `build`, `inspector`, `agent`, `problems`, `run` or `debug`, in front of the other panels of its area, which unfolds; a panel on the screen already folds its area. With `on`, the one or the other.",
+            "Shows `project`, `palette`, `search`, `build`, `inspector`, `agent`, `problems`, `run`, `console` or `debug`, in front of the other panels of its area, which unfolds; a panel on the screen already folds its area. With `on`, the one or the other.",
             object(
                 &[
                     ("panel", json!({ "type": "string", "description": "The panel.", "enum": PANELS })),
@@ -2207,7 +2207,7 @@ pub(super) fn catalog() -> Vec<Command> {
             "view.move_panel",
             "Move panel",
             "Move a panel to another area of the window",
-            "Moves `project`, `palette`, `search`, `build`, `inspector`, `agent`, `problems`, `run` or `debug` to the left, the bottom or the right area, and shows it there, as its last tab.",
+            "Moves `project`, `palette`, `search`, `build`, `inspector`, `agent`, `problems`, `run`, `console` or `debug` to the left, the bottom or the right area, and shows it there, as its last tab.",
             object(
                 &[
                     ("panel", json!({ "type": "string", "description": "The panel.", "enum": PANELS })),
@@ -2235,7 +2235,7 @@ pub(super) fn catalog() -> Vec<Command> {
             "view.toggle_icon",
             "Toggle icon",
             "Take the icon of a panel off its bar, or put it back",
-            "Takes the icon of a panel, named as in `view.toggle_panel`, off its bar, or puts it back; `debug` has none in the bottom area. With `on`, the one or the other. A panel with no icon stays in the menu `View` and in the command palette; its icon, and its tab in the bottom area, show only while it is on the screen.",
+            "Takes the icon of a panel, named as in `view.toggle_panel`, off its bar, or puts it back; `console` and `debug` have none in the bottom area. With `on`, the one or the other. A panel with no icon stays in the menu `View` and in the command palette; its icon, and its tab in the bottom area, show only while it is on the screen.",
             object(
                 &[
                     ("panel", json!({ "type": "string", "description": "The panel.", "enum": PANELS })),

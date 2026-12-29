@@ -65,6 +65,8 @@ pub enum Icon {
     Search,
     /// A box: the panel of the builds.
     Build,
+    /// A frame with a prompt in it: the lines that a program writes.
+    Console,
     /// A bug: the panel of the debugger.
     Debug,
     /// The head of a robot: the panel of the AI agent.
@@ -268,6 +270,7 @@ const LUCIDE: &[(&str, &[u8])] = &[
     ("square-arrow-down-left", include_bytes!("../../../assets/icons/lucide/square-arrow-down-left.svg")),
     ("square-arrow-out-up-right", include_bytes!("../../../assets/icons/lucide/square-arrow-out-up-right.svg")),
     ("square-function", include_bytes!("../../../assets/icons/lucide/square-function.svg")),
+    ("square-terminal", include_bytes!("../../../assets/icons/lucide/square-terminal.svg")),
     ("settings", include_bytes!("../../../assets/icons/lucide/settings.svg")),
     ("sun", include_bytes!("../../../assets/icons/lucide/sun.svg")),
     ("table-properties", include_bytes!("../../../assets/icons/lucide/table-properties.svg")),
@@ -322,6 +325,7 @@ impl Icon {
             Icon::Menu => "ellipsis-vertical",
             Icon::Search => "search",
             Icon::Build => "box",
+            Icon::Console => "square-terminal",
             Icon::Debug => "bug",
             Icon::Agent => "bot",
             Icon::Browser => "square-arrow-out-up-right",

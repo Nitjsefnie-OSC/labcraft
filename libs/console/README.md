@@ -5,7 +5,7 @@ crate `labcraft-console`.*
 
 `console` lets a program write lines of text, to follow what it does while it runs: the value read from a board, the
 step of a test, a frame sent. Its one function is native (`extern rust`, spec 4.1), and each host gives its own body,
-so that the lines go where its user looks: the tab `Console` of the panel `Run` in the IDE, stderr for
+so that the lines go where its user looks: the panel `Console` in the IDE, stderr for
 `labcraft-cli run`, the stdout of a standalone executable, the console of the developer tools in the browser, and
 always the report of the run (io.md 5, "The console").
 
@@ -28,4 +28,4 @@ The crate holds the part every host shares: it keeps the lines for the report (a
 |---|---|
 | `labcraft-cli run` | A sink that writes each line to stderr, `--json` too; a `\n` in a text starts another line there, and on a terminal a tab stays a tab and every other control character shows as an escape (io.md 5, cli.md 4.1) |
 | `labcraft-cli mcp` | No sink: stdout carries the protocol, so the lines are in the report, and `run.status` gives those so far |
-| The IDE | No sink: the tab `Console` reads the field `console` of each `run.status` it asks for (ide.md 4) |
+| The IDE | No sink: the panel `Console` reads the field `console` of each `run.status` it asks for (ide.md 4) |

@@ -259,7 +259,7 @@ fn an_area_that_its_view_leaves_shows_one_that_has_its_icon() {
     let without_run = || {
         let mut harness = harness(fake());
         run_in_palette(&mut harness, "view.toggle_icon {\"panel\": \"run\"}");
-        for panel in ["agent", "debug"] {
+        for panel in ["agent", "console", "debug"] {
             run_in_palette(&mut harness, &format!("view.move_panel {{\"panel\": \"{panel}\", \"area\": \"left\"}}"));
         }
         run_in_palette(&mut harness, "view.move_panel {\"panel\": \"inspector\", \"area\": \"bottom\"}");

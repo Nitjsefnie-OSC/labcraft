@@ -241,7 +241,7 @@ fn the_panels_to_come_reset_and_show_in_a_narrow_window() {
     }
     run_in_palette(&mut harness, "view.reset_layout {}");
     assert_eq!(zones(&harness).left.views, [Pane::Project, Pane::Palette, Pane::Search, Pane::Build]);
-    assert_eq!(zones(&harness).bottom.views, [Pane::Problems, Pane::Run, Pane::Debug]);
+    assert_eq!(zones(&harness).bottom.views, [Pane::Problems, Pane::Run, Pane::Console, Pane::Debug]);
     assert_eq!(zones(&harness).right.views, [Pane::Inspector, Pane::Agent]);
     harness.set_size(egui::vec2(900.0, 700.0));
     steps(&mut harness, 4);

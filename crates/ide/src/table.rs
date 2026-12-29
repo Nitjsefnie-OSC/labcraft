@@ -130,7 +130,8 @@ fn view_says(name: &str) -> &'static str {
         "agent" => "Planned: talk with an AI agent here, in the window",
         "inspector" => "Show what is selected, and change it",
         "problems" => "Show the errors and the warnings of the project",
-        "run" => "Show the runs, their results and the console",
+        "console" => "Show the lines that a run writes with console.write_line",
+        "run" => "Show the runs and their results",
         _ => "",
     }
 }

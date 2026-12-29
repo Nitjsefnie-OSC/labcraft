@@ -367,7 +367,7 @@ fn with_the_area_folded_the_status_bar_says_how_the_run_ended() {
     assert!(in_front(&harness, &Pane::Run) && shown_in_bar(&harness, said).is_none(), "seen");
 }
 
-/// The panel in front does not show the end of the run on its tab `Console`, which stays the one chosen, nor once the user
+/// `Console`, which a run leaves in front, does not show its end, nor does `Run` once the user
 /// has gone to another function: the status bar says it.
 #[test]
 fn an_end_that_the_panel_does_not_show_is_said_in_the_status_bar() {
@@ -375,10 +375,10 @@ fn an_end_that_the_panel_does_not_show_is_said_in_the_status_bar() {
     let mut harness = bench_harness(false, "light");
     run_in_palette(&mut harness, "view.toggle_panel {\"panel\": \"run\", \"on\": true}");
     steps(&mut harness, 3);
-    harness.get_by_label("Console").click();
-    steps(&mut harness, 3);
+    click_role(&mut harness, "Console", egui::accesskit::Role::Tab);
     run_ends(&mut harness, report);
-    assert!(harness.query_by_label_contains("This run wrote no line").is_some(), "`Console` is still the tab chosen");
+    assert!(harness.query_by_label_contains("This run wrote no line").is_some(), "`Console` is still in front");
+    assert!(in_front(&harness, &Pane::Console));
     let at = shown_in_bar(&harness, said).expect("the panel does not say it").center();
     click_at(&mut harness, at, Modifiers::NONE);
     steps(&mut harness, 3);

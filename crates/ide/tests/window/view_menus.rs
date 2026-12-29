@@ -734,7 +734,7 @@ fn report(status: &str, lines: &[Value]) -> Value {
     json!({ "status": status, "run": "r1", "function": "answer", "clock": { "real_ms": 12.0 }, "console": console })
 }
 
-/// The tab `Console` of `answer`, its run going with the reports `lines`.
+/// The view `Console` of `answer`, its run going with the reports `lines`.
 fn console_of(prefs: Prefs, lines: &[Value]) -> Harness<'static, State> {
     let mut harness = harness_with(fake(), prefs);
     let answer = "labcraft 1\n\nuse core\n\nfn answer() -> (y: f64) {\n    y = core.add(1.0, 2.0)\n}\n";
@@ -746,15 +746,22 @@ fn console_of(prefs: Prefs, lines: &[Value]) -> Harness<'static, State> {
     *harness.state().host.scripted.borrow_mut() = std::iter::repeat_n(going, 600).collect();
     harness.key_press(Key::F5);
     steps(&mut harness, 6);
-    let tab = harness.query_all_by_label_contains("Console (").next().expect("the tab Console").rect().center();
+    let tab = console_tab(&harness).center();
     click_at(&mut harness, tab, Modifiers::NONE);
     steps(&mut harness, 3);
     harness
 }
 
+/// The tab of `Console`, which counts its lines.
+fn console_tab(harness: &Harness<'_, State>) -> egui::Rect {
+    let mut tabs = harness.query_all_by_role(Role::Tab);
+    let tab = tabs.find(|node| node.accesskit_node().label().is_some_and(|label| label.starts_with("Console (")));
+    tab.expect("the tab Console").rect()
+}
+
 /// The row of the console that shows `text`, under the tab.
 fn row(harness: &Harness<'_, State>, text: &str) -> egui::Pos2 {
-    let tab = harness.query_all_by_label_contains("Console (").next().unwrap().rect().bottom();
+    let tab = console_tab(harness).bottom();
     let row = harness.query_all_by_label(text).find(|node| node.accesskit_node().role() == Role::Label && node.rect().top() >= tab);
     row.unwrap_or_else(|| panic!("no row {text}")).rect().center()
 }
