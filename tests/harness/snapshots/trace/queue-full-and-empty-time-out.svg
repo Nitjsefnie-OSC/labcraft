@@ -205,8 +205,8 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="full"><title>{&quot;opaque&quot;:&quot;queue&lt;f64[V]&gt;&quot;}</title>
 </g>
 <g data-value="read"><title>{&quot;category&quot;:&quot;queue.timeout&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;this queue stayed empty until the timeout of this call&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;timeouts&quot;,&quot;node&quot;:&quot;got&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/queue-full-and-empty…</title>
-<rect x="228" y="172" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="232" y="183.65" font-size="10" style="fill: var(--wire-error)">queue.timeo…</text>
+<rect x="228" y="171" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="232" y="182.65" font-size="10" style="fill: var(--wire-error)">queue.timeo…</text>
 </g>
 <g data-value="put"><title>{&quot;category&quot;:&quot;queue.timeout&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;this queue stayed full until the timeout of this call&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;timeouts&quot;,&quot;node&quot;:&quot;put&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/queue-full-and-empty-…</title>
 </g>

@@ -40,7 +40,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <circle cx="142" cy="152" r="3.6" style="fill: var(--pill-fill)"/>
 </g>
 <g data-value="pressed"><title>true</title>
-<rect x="188" y="132" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="192" y="143.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="188" y="131" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="192" y="142.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 </svg>

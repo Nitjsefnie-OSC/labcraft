@@ -270,15 +270,15 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="values"><title>[true,true,true,false,true,false,false]</title>
 </g>
 <g data-value="done"><title>true</title>
-<rect x="372" y="780" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="376" y="791.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="372" y="779" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="376" y="790.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="k"><title>0</title>
-<rect x="372" y="804" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="376" y="815.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="372" y="803" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="376" y="814.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="b"><title>false</title>
-<rect x="372" y="828" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="376" y="839.65" font-size="10" style="fill: var(--node-title)">false</text>
+<rect x="372" y="827" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="376" y="838.65" font-size="10" style="fill: var(--node-title)">false</text>
 </g>
 </svg>

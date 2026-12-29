@@ -163,17 +163,17 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="seen"><title>[1.0,2.0,3.0]</title>
 </g>
 <g data-value="x"><title>3.0</title>
-<rect x="273.5" y="140" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="277.5" y="151.65" font-size="10" style="fill: var(--node-title)">3</text>
+<rect x="273.5" y="139" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="277.5" y="150.65" font-size="10" style="fill: var(--node-title)">3</text>
 </g>
 <g data-value="done"><title>true</title>
 <rect x="489.5" y="165.71" width="24.08" height="9.65" style="fill: var(--frame-fill-1)"/>
-<rect x="489.5" y="156" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="493.5" y="167.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="489.5" y="155" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="493.5" y="166.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="e1"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:7,&quot;message&quot;:&quot;late&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;error_carry&quot;,&quot;node&quot;:&quot;e1&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/for-until-an-error-carry-does-not-stop/error_carry.lcf&quot;,&quot;line&quot;:10,&quot;call…</title>
 <rect x="513.5" y="117.71" width="12.04" height="9.65" style="fill: var(--frame-fill-1)"/>
-<rect x="513.5" y="108" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="517.5" y="119.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="513.5" y="107" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="517.5" y="118.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 </svg>

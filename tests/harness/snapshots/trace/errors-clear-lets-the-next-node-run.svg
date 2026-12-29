@@ -151,11 +151,11 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="e1"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;late&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;clear&quot;,&quot;node&quot;:&quot;e1&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/errors-clear-lets-the-next-node-run/clear.lcf&quot;,&quot;line&quot;:11,&quot;callers&quot;:[]},&quot;other…</title>
 </g>
 <g data-value="value"><title>2.5</title>
-<rect x="455" y="148" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="459" y="159.65" font-size="10" style="fill: var(--node-title)">2.5</text>
+<rect x="455" y="147" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="459" y="158.65" font-size="10" style="fill: var(--node-title)">2.5</text>
 </g>
 <g data-value="value_after_none"><title>2.5</title>
-<rect x="391" y="84" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="395" y="95.65" font-size="10" style="fill: var(--node-title)">2.5</text>
+<rect x="391" y="83" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="395" y="94.65" font-size="10" style="fill: var(--node-title)">2.5</text>
 </g>
 </svg>

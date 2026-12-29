@@ -134,12 +134,12 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="285.98" y="47.28" font-size="9" style="fill: var(--wire-error)">visa.invali…</text>
 </g>
 <g data-value="s"><title>visa.Session.Closed</title>
-<rect x="331.25" y="92" width="122.39" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="335.25" y="103.65" font-size="10" style="fill: var(--node-title)">visa.Session.Closed</text>
+<rect x="331.25" y="91" width="122.39" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="335.25" y="102.65" font-size="10" style="fill: var(--node-title)">visa.Session.Closed</text>
 </g>
 <g data-value="e1"><title>{&quot;category&quot;:&quot;visa.resource_not_found&quot;,&quot;code&quot;:-1073807343,&quot;message&quot;:&quot;SIM::NOPE: the simulation file has no such instrument&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.open&quot;,&quot;node&quot;:&quot;instrument&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa…</title>
-<rect x="247" y="108" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="251" y="119.65" font-size="10" style="fill: var(--wire-error)">visa.resour…</text>
+<rect x="247" y="107" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="251" y="118.65" font-size="10" style="fill: var(--wire-error)">visa.resour…</text>
 </g>
 <g data-value="s2"><title>visa.Session.Closed</title>
 </g>

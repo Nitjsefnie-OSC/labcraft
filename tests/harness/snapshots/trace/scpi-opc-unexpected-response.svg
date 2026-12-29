@@ -267,12 +267,12 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="e5"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;*OPC? answered \&quot;0\&quot;, not 1&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.wait_complete&quot;,&quot;node&quot;:&quot;e3&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/wait_complete.lcf&quot;,&quot;line&quot;:25,&quot;cal…</title>
 </g>
 <g data-value="e3"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;*OPC? answered \&quot;done\&quot;, not 1&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.wait_complete&quot;,&quot;node&quot;:&quot;e3&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/wait_complete.lcf&quot;,&quot;line&quot;:25,&quot;…</title>
-<rect x="367" y="148" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="371" y="159.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="367" y="147" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="371" y="158.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="e6"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;*OPC? answered \&quot;0\&quot;, not 1&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.wait_complete&quot;,&quot;node&quot;:&quot;e3&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/wait_complete.lcf&quot;,&quot;line&quot;:25,&quot;cal…</title>
-<rect x="367" y="76.36" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="371" y="88.01" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="367" y="75.36" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="371" y="87.01" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="e7"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;*OPC? answered \&quot;done\&quot;, not 1&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.wait_complete&quot;,&quot;node&quot;:&quot;e3&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/wait_complete.lcf&quot;,&quot;line&quot;:25,&quot;…</title>
 </g>

@@ -379,23 +379,23 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="q"><title>{&quot;opaque&quot;:&quot;queue&lt;f64&gt;&quot;}</title>
 <rect x="116" y="509.71" width="6.02" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="200.25" y="517" font-size="10" style="fill: var(--ink-muted)">q</text>
-<rect x="116" y="500" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="120" y="511.65" font-size="10" style="fill: var(--node-title)">⟨queue&lt;f64&gt;⟩</text>
+<rect x="116" y="499" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="120" y="510.65" font-size="10" style="fill: var(--node-title)">⟨queue&lt;f64&gt;⟩</text>
 </g>
 <g data-value="first"><title>[1.0,3.0]</title>
-<rect x="444" y="476" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="448" y="487.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
+<rect x="444" y="475" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="448" y="486.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
 <g data-value="x"><title>3.0</title>
-<rect x="356" y="508" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="360" y="519.65" font-size="10" style="fill: var(--node-title)">3</text>
+<rect x="356" y="507" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="360" y="518.65" font-size="10" style="fill: var(--node-title)">3</text>
 </g>
 <g data-value="second"><title>[2.0,4.0]</title>
-<rect x="444" y="292" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="448" y="303.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
+<rect x="444" y="291" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="448" y="302.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
 <g data-value="x"><title>4.0</title>
-<rect x="356" y="324" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="360" y="335.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="356" y="323" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="360" y="334.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 </svg>

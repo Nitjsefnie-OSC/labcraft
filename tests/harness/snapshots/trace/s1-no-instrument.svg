@@ -371,25 +371,25 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="e3"><title>{&quot;category&quot;:&quot;visa.resource_not_found&quot;,&quot;code&quot;:-1073807343,&quot;message&quot;:&quot;SIM::DMM0: no instrument is simulated: the run has no simulation file (--sim), or its file no `[visa]`&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.…</title>
 <rect x="503" y="333.71" width="12.04" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="587.25" y="341" font-size="10" style="fill: var(--ink-muted)">e3</text>
-<rect x="503" y="324" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="507" y="335.65" font-size="10" style="fill: var(--wire-error)">visa.resour…</text>
+<rect x="503" y="323" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="507" y="334.65" font-size="10" style="fill: var(--wire-error)">visa.resour…</text>
 </g>
 <g data-value="voltage"><title>0.0 V</title>
-<rect x="486.17" y="252.36" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="490.17" y="264.01" font-size="10" style="fill: var(--node-title)">0 V</text>
+<rect x="486.17" y="251.36" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="490.17" y="263.01" font-size="10" style="fill: var(--node-title)">0 V</text>
 </g>
 <g data-value="above"><title>false</title>
 </g>
 <g data-value="below"><title>true</title>
-<rect x="551" y="260.36" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="555" y="272.01" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="551" y="259.36" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="555" y="271.01" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="in_range"><title>false</title>
 </g>
 <g data-value="measured"><title>Verdict.Fail</title>
 </g>
 <g data-value="verdict"><title>Verdict.Error</title>
-<rect x="1015" y="236" width="86.27" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1019" y="247.65" font-size="10" style="fill: var(--node-title)">Verdict.Error</text>
+<rect x="1015" y="235" width="86.27" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1019" y="246.65" font-size="10" style="fill: var(--node-title)">Verdict.Error</text>
 </g>
 </svg>

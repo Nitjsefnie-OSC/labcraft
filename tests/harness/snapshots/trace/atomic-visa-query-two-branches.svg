@@ -222,20 +222,20 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="s"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;SIM::DMM0&quot;,&quot;open&quot;:true}]}</title>
 <rect x="287" y="141.71" width="6.02" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="353.18" y="149" font-size="10" style="fill: var(--ink-muted)">s</text>
-<rect x="287" y="132" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="291" y="143.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
+<rect x="287" y="131" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="291" y="142.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
 </g>
 <g data-value="a"><title>&quot;230.000000&quot;</title>
-<rect x="455" y="140" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="459" y="151.65" font-size="10" style="fill: var(--node-title)">&quot;230.000000&quot;</text>
+<rect x="455" y="139" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="459" y="150.65" font-size="10" style="fill: var(--node-title)">&quot;230.000000&quot;</text>
 </g>
 <g data-value="sa"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;SIM::DMM0&quot;,&quot;open&quot;:true}]}</title>
-<rect x="539.25" y="132" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="543.25" y="143.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
+<rect x="539.25" y="131" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="543.25" y="142.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
 </g>
 <g data-value="b"><title>&quot;2.000000&quot;</title>
-<rect x="455" y="84" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="459" y="95.65" font-size="10" style="fill: var(--node-title)">&quot;2.000000&quot;</text>
+<rect x="455" y="83" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="459" y="94.65" font-size="10" style="fill: var(--node-title)">&quot;2.000000&quot;</text>
 </g>
 <g data-value="q"><title>&quot;0,\&quot;No error\&quot;&quot;</title>
 </g>

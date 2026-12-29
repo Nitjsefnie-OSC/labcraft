@@ -167,18 +167,18 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="138.98" y="47.28" font-size="9" style="fill: var(--wire-error)">core.invali…</text>
 </g>
 <g data-value="made"><title>{&quot;category&quot;:&quot;queue.invalid_capacity&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the capacity of a queue is from 1 to 2147483647, and this one is 0&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;invalid&quot;,&quot;node&quot;:&quot;q&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/qu…</title>
-<rect x="108" y="244" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="112" y="255.65" font-size="10" style="fill: var(--wire-error)">queue.inval…</text>
+<rect x="108" y="243" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="112" y="254.65" font-size="10" style="fill: var(--wire-error)">queue.inval…</text>
 </g>
 <g data-value="closed"><title>{&quot;category&quot;:&quot;core.invalid_queue&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;this queue is the default of a queue, which no `queue.new` made&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;invalid&quot;,&quot;node&quot;:&quot;closed&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/queu…</title>
 </g>
 <g data-value="read"><title>{&quot;category&quot;:&quot;core.invalid_queue&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;this queue is the default of a queue, which no `queue.new` made&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;invalid&quot;,&quot;node&quot;:&quot;got&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/queue-i…</title>
-<rect x="212" y="132" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="216" y="143.65" font-size="10" style="fill: var(--wire-error)">core.invali…</text>
+<rect x="212" y="131" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="216" y="142.65" font-size="10" style="fill: var(--wire-error)">core.invali…</text>
 </g>
 <g data-value="put"><title>{&quot;category&quot;:&quot;core.invalid_queue&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;this queue is the default of a queue, which no `queue.new` made&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;invalid&quot;,&quot;node&quot;:&quot;put&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/queue-i…</title>
 <rect x="212" y="77.71" width="18.06" height="9.65" style="fill: var(--canvas-fill)"/>
-<rect x="212" y="68" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="216" y="79.65" font-size="10" style="fill: var(--wire-error)">core.invali…</text>
+<rect x="212" y="67" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="216" y="78.65" font-size="10" style="fill: var(--wire-error)">core.invali…</text>
 </g>
 </svg>

@@ -228,25 +228,25 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="75.6" y="435.65" font-size="10" style="fill: var(--node-title)">[0 elements]</text>
 </g>
 <g data-value="any"><title>4.0</title>
-<rect x="345.5" y="412" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="349.5" y="423.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="345.5" y="411" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="349.5" y="422.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="largest"><title>4.0</title>
-<rect x="337.5" y="252" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="341.5" y="263.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="337.5" y="251" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="341.5" y="262.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="all"><title>[1.5,2.0,4.0]</title>
 </g>
 <g data-value="x"><title>4.0</title>
-<rect x="177.5" y="228" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="181.5" y="239.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="177.5" y="227" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="181.5" y="238.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="a"><title>4.0</title>
-<rect x="240.67" y="228" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="244.67" y="239.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="240.67" y="227" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="244.67" y="238.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="nothing"><title>0.0</title>
-<rect x="369.5" y="116" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="373.5" y="127.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="369.5" y="115" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="373.5" y="126.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 </svg>

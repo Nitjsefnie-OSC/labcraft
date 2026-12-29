@@ -161,8 +161,8 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="360.82" y="95.28" font-size="9" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="resource"><title>&quot;SIM::DMM0&quot;</title>
-<rect x="23" y="108" width="74.23" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="27" y="119.65" font-size="10" style="fill: var(--node-title)">&quot;SIM::DMM0&quot;</text>
+<rect x="23" y="107" width="74.23" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="27" y="118.65" font-size="10" style="fill: var(--node-title)">&quot;SIM::DMM0&quot;</text>
 </g>
 <g data-value="command"><title>{&quot;base64&quot;:&quot;TUVBUzpWT0xUOkRDPw==&quot;}</title>
 </g>
@@ -171,12 +171,12 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="dmm2"><title>{&quot;opaque&quot;:&quot;visa.instrument&quot;,&quot;resource&quot;:&quot;SIM::DMM0&quot;,&quot;open&quot;:true}</title>
 </g>
 <g data-value="newline"><title>{&quot;base64&quot;:&quot;Cg==&quot;}</title>
-<rect x="351" y="44" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="355" y="55.65" font-size="10" style="fill: var(--node-title)">[1 bytes]</text>
+<rect x="351" y="43" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="355" y="54.65" font-size="10" style="fill: var(--node-title)">[1 bytes]</text>
 </g>
 <g data-value="dmm3"><title>{&quot;opaque&quot;:&quot;visa.instrument&quot;,&quot;resource&quot;:&quot;SIM::DMM0&quot;,&quot;open&quot;:true}</title>
-<rect x="423" y="100" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="427" y="111.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
+<rect x="423" y="99" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="427" y="110.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
 </g>
 <g data-value="e3"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DMM0: the terminator did not come within 2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;measure_once&quot;,&quot;node&quot;:&quot;answer&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/always-of-a…</title>
 </g>

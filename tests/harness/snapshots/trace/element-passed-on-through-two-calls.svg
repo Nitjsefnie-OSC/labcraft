@@ -43,11 +43,11 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <polyline points="171,93 168,99 165,93" style="fill: none; stroke: var(--wire-order); stroke-width: 1.5"/>
 </g>
 <g data-value="reads"><title>3</title>
-<rect x="140" y="84" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="144" y="95.65" font-size="10" style="fill: var(--node-title)">3</text>
+<rect x="140" y="83" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="144" y="94.65" font-size="10" style="fill: var(--node-title)">3</text>
 </g>
 <g data-value="again"><title>false</title>
-<rect x="204" y="84" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="208" y="95.65" font-size="10" style="fill: var(--node-title)">false</text>
+<rect x="204" y="83" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="208" y="94.65" font-size="10" style="fill: var(--node-title)">false</text>
 </g>
 </svg>

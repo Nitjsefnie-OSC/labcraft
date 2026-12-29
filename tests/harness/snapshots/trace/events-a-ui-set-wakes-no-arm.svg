@@ -235,17 +235,17 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="81.62" y="499.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
 <g data-value="v"><title>2</title>
-<rect x="217.5" y="476" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="221.5" y="487.65" font-size="10" style="fill: var(--node-title)">2</text>
+<rect x="217.5" y="475" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="221.5" y="486.65" font-size="10" style="fill: var(--node-title)">2</text>
 </g>
 <g data-value="seen"><title>[9,0]</title>
 </g>
 <g data-value="done"><title>true</title>
-<rect x="505.5" y="300" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="509.5" y="311.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="505.5" y="299" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="509.5" y="310.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="x"><title>0</title>
-<rect x="505.5" y="324" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="509.5" y="335.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="505.5" y="323" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="509.5" y="334.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 </svg>

@@ -427,81 +427,81 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="75.6" y="651.65" font-size="10" style="fill: var(--node-title)">[2 elements]</text>
 </g>
 <g data-value="total"><title>2.25</title>
-<rect x="553.5" y="156" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="557.5" y="167.65" font-size="10" style="fill: var(--node-title)">2.25</text>
+<rect x="553.5" y="155" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="557.5" y="166.65" font-size="10" style="fill: var(--node-title)">2.25</text>
 </g>
 <g data-value="kept"><title>[0.5,1.0,0.75]</title>
 </g>
 <g data-value="at"><title>0.75</title>
-<rect x="553.5" y="204" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="557.5" y="215.65" font-size="10" style="fill: var(--node-title)">0.75</text>
+<rect x="553.5" y="203" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="557.5" y="214.65" font-size="10" style="fill: var(--node-title)">0.75</text>
 </g>
 <g data-value="acc"><title>1.5</title>
-<rect x="283.52" y="156" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="287.52" y="167.65" font-size="10" style="fill: var(--node-title)">1.5</text>
+<rect x="283.52" y="155" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="287.52" y="166.65" font-size="10" style="fill: var(--node-title)">1.5</text>
 </g>
 <g data-value="x"><title>0.75</title>
-<rect x="273.5" y="132" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="277.5" y="143.65" font-size="10" style="fill: var(--node-title)">0.75</text>
+<rect x="273.5" y="131" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="277.5" y="142.65" font-size="10" style="fill: var(--node-title)">0.75</text>
 </g>
 <g data-value="sum"><title>2.25</title>
-<rect x="353.5" y="124" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="357.5" y="135.65" font-size="10" style="fill: var(--node-title)">2.25</text>
+<rect x="353.5" y="123" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="357.5" y="134.65" font-size="10" style="fill: var(--node-title)">2.25</text>
 </g>
 <g data-value="full"><title>true</title>
-<rect x="433.5" y="132" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="437.5" y="143.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="433.5" y="131" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="437.5" y="142.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="total_first"><title>4.0</title>
-<rect x="561.5" y="652" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="565.5" y="663.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="561.5" y="651" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="565.5" y="662.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="kept_first"><title>[4.0]</title>
 </g>
 <g data-value="at_first"><title>4.0</title>
-<rect x="561.5" y="700" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="565.5" y="711.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="561.5" y="699" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="565.5" y="710.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="acc"><title>0.0</title>
-<rect x="283.52" y="652" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="287.52" y="663.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="283.52" y="651" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="287.52" y="662.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="z"><title>4.0</title>
-<rect x="273.5" y="628" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="277.5" y="639.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="273.5" y="627" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="277.5" y="638.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="sum"><title>4.0</title>
-<rect x="353.5" y="620" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="357.5" y="631.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="353.5" y="619" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="357.5" y="630.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="full"><title>true</title>
-<rect x="433.5" y="628" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="437.5" y="639.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="433.5" y="627" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="437.5" y="638.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="total_small"><title>1.25</title>
-<rect x="561.5" y="404" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="565.5" y="415.65" font-size="10" style="fill: var(--node-title)">1.25</text>
+<rect x="561.5" y="403" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="565.5" y="414.65" font-size="10" style="fill: var(--node-title)">1.25</text>
 </g>
 <g data-value="kept_small"><title>[0.25,0.5,0.5]</title>
 </g>
 <g data-value="at_small"><title>0.5</title>
-<rect x="561.5" y="452" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="565.5" y="463.65" font-size="10" style="fill: var(--node-title)">0.5</text>
+<rect x="561.5" y="451" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="565.5" y="462.65" font-size="10" style="fill: var(--node-title)">0.5</text>
 </g>
 <g data-value="acc"><title>0.75</title>
-<rect x="283.52" y="404" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="287.52" y="415.65" font-size="10" style="fill: var(--node-title)">0.75</text>
+<rect x="283.52" y="403" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="287.52" y="414.65" font-size="10" style="fill: var(--node-title)">0.75</text>
 </g>
 <g data-value="y"><title>0.5</title>
-<rect x="273.5" y="380" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="277.5" y="391.65" font-size="10" style="fill: var(--node-title)">0.5</text>
+<rect x="273.5" y="379" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="277.5" y="390.65" font-size="10" style="fill: var(--node-title)">0.5</text>
 </g>
 <g data-value="sum"><title>1.25</title>
-<rect x="353.5" y="372" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="357.5" y="383.65" font-size="10" style="fill: var(--node-title)">1.25</text>
+<rect x="353.5" y="371" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="357.5" y="382.65" font-size="10" style="fill: var(--node-title)">1.25</text>
 </g>
 <g data-value="full"><title>false</title>
-<rect x="433.5" y="380" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="437.5" y="391.65" font-size="10" style="fill: var(--node-title)">false</text>
+<rect x="433.5" y="379" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="437.5" y="390.65" font-size="10" style="fill: var(--node-title)">false</text>
 </g>
 </svg>

@@ -97,13 +97,13 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="20" y="-10.35" font-size="10" style="fill: var(--node-title)">The run stopped on a fault</text>
 </g>
 <g data-value="i"><title>4.0</title>
-<rect x="92" y="116" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="96" y="127.65" font-size="10" style="fill: var(--node-title)">4</text>
+<rect x="92" y="115" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="96" y="126.65" font-size="10" style="fill: var(--node-title)">4</text>
 </g>
 <g data-value="m"><title>5.0</title>
 <rect x="188" y="133.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="206.02" y="141" font-size="10" style="fill: var(--ink-muted)">m</text>
-<rect x="188" y="124" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="192" y="135.65" font-size="10" style="fill: var(--node-title)">5</text>
+<rect x="188" y="123" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="192" y="134.65" font-size="10" style="fill: var(--node-title)">5</text>
 </g>
 </svg>

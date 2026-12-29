@@ -899,83 +899,83 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <polyline points="1543.41,1072 1547,1068.41" style="fill: none; stroke: var(--ink-muted); stroke-width: 0.75"/>
 </g>
 <g data-value="measures"><title>{&quot;opaque&quot;:&quot;queue&lt;f64&gt;&quot;}</title>
-<rect x="207" y="972" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="211" y="983.65" font-size="10" style="fill: var(--node-title)">⟨queue&lt;f64&gt;⟩</text>
+<rect x="207" y="971" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="211" y="982.65" font-size="10" style="fill: var(--node-title)">⟨queue&lt;f64&gt;⟩</text>
 </g>
 <g data-value="logged"><title>5</title>
-<rect x="927" y="852" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="931" y="863.65" font-size="10" style="fill: var(--node-title)">5</text>
+<rect x="927" y="851" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="931" y="862.65" font-size="10" style="fill: var(--node-title)">5</text>
 </g>
 <g data-value="got"><title>5</title>
-<rect x="399" y="852" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="403" y="863.65" font-size="10" style="fill: var(--node-title)">5</text>
+<rect x="399" y="851" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="403" y="862.65" font-size="10" style="fill: var(--node-title)">5</text>
 </g>
 <g data-value="more"><title>6</title>
 <rect x="527" y="869.71" width="24.08" height="9.65" style="fill: var(--frame-fill-1)"/>
-<rect x="527" y="860" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="531" y="871.65" font-size="10" style="fill: var(--node-title)">6</text>
+<rect x="527" y="859" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="531" y="870.65" font-size="10" style="fill: var(--node-title)">6</text>
 </g>
 <g data-value="e10"><title>{&quot;category&quot;:&quot;queue.closed&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;this queue is closed, and every value it held was taken&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;bench&quot;,&quot;node&quot;:&quot;v&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/events-a-failure-ends-the…</title>
 </g>
 <g data-value="done"><title>true</title>
-<rect x="815" y="884" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="819" y="895.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="815" y="883" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="819" y="894.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="kept"><title>5</title>
-<rect x="815" y="908" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="819" y="919.65" font-size="10" style="fill: var(--node-title)">5</text>
+<rect x="815" y="907" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="819" y="918.65" font-size="10" style="fill: var(--node-title)">5</text>
 </g>
 <g data-value="quit"><title>{&quot;opaque&quot;:&quot;notifier&lt;bool&gt;&quot;}</title>
-<rect x="207" y="908" width="104.33" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="211" y="919.65" font-size="10" style="fill: var(--node-title)">⟨notifier&lt;bool&gt;⟩</text>
+<rect x="207" y="907" width="104.33" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="211" y="918.65" font-size="10" style="fill: var(--node-title)">⟨notifier&lt;bool&gt;⟩</text>
 </g>
 <g data-value="asked"><title>true</title>
-<rect x="711" y="340" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="715" y="351.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="711" y="339" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="715" y="350.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="k"><title>0</title>
-<rect x="399" y="92" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="403" y="103.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="399" y="91" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="403" y="102.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="halt"><title>true</title>
-<rect x="623" y="340" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="627" y="351.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="623" y="339" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="627" y="350.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="q"><title>{&quot;opaque&quot;:&quot;notifier&lt;bool&gt;&quot;}</title>
 </g>
 <g data-value="k"><title>1</title>
 <rect x="503" y="109.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="521.02" y="117" font-size="10" style="fill: var(--ink-muted)">k</text>
-<rect x="503" y="100" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="507" y="111.65" font-size="10" style="fill: var(--node-title)">1</text>
+<rect x="503" y="99" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="507" y="110.65" font-size="10" style="fill: var(--node-title)">1</text>
 </g>
 <g data-value="s"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;ASRL3::INSTR&quot;,&quot;open&quot;:true}]}</title>
 <rect x="431" y="1037.71" width="6.02" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="515.25" y="1045" font-size="10" style="fill: var(--ink-muted)">s</text>
-<rect x="431" y="1028" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="435" y="1039.65" font-size="10" style="fill: var(--node-title)">ASRL3::INSTR</text>
+<rect x="431" y="1027" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="435" y="1038.65" font-size="10" style="fill: var(--node-title)">ASRL3::INSTR</text>
 </g>
 <g data-value="s1"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;ASRL3::INSTR&quot;,&quot;open&quot;:true}]}</title>
 </g>
 <g data-value="s2"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;ASRL3::INSTR&quot;,&quot;open&quot;:true}]}</title>
-<rect x="1775" y="948" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1779" y="959.65" font-size="10" style="fill: var(--node-title)">ASRL3::INSTR</text>
+<rect x="1775" y="947" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1779" y="958.65" font-size="10" style="fill: var(--node-title)">ASRL3::INSTR</text>
 </g>
 <g data-value="count"><title>6</title>
-<rect x="1775" y="972" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1779" y="983.65" font-size="10" style="fill: var(--node-title)">6</text>
+<rect x="1775" y="971" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1779" y="982.65" font-size="10" style="fill: var(--node-title)">6</text>
 </g>
 <g data-value="e3"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;ASRL3::INSTR: the terminator did not come within 0.2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,…</title>
-<rect x="1775" y="1044" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1779" y="1055.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="1775" y="1043" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1779" y="1054.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="session"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;ASRL3::INSTR&quot;,&quot;open&quot;:true}]}</title>
-<rect x="1135" y="948" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1139" y="959.65" font-size="10" style="fill: var(--node-title)">ASRL3::INSTR</text>
+<rect x="1135" y="947" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1139" y="958.65" font-size="10" style="fill: var(--node-title)">ASRL3::INSTR</text>
 </g>
 <g data-value="n"><title>5</title>
-<rect x="1181.14" y="972" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1185.14" y="983.65" font-size="10" style="fill: var(--node-title)">5</text>
+<rect x="1181.14" y="971" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1185.14" y="982.65" font-size="10" style="fill: var(--node-title)">5</text>
 </g>
 <g data-value="s3"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;ASRL3::INSTR&quot;,&quot;open&quot;:true}]}</title>
 </g>
@@ -984,29 +984,29 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <g data-value="e5"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;ASRL3::INSTR: the terminator did not come within 0.2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,…</title>
 </g>
 <g data-value="e6"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;ASRL3::INSTR: the terminator did not come within 0.2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,…</title>
-<rect x="1551" y="1044" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1555" y="1055.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="1551" y="1043" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1555" y="1054.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="failed"><title>true</title>
-<rect x="1647" y="988" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1651" y="999.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="1647" y="987" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1651" y="998.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="n"><title>6</title>
 <rect x="1327" y="989.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="1345.02" y="997" font-size="10" style="fill: var(--ink-muted)">n</text>
-<rect x="1327" y="980" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1331" y="991.65" font-size="10" style="fill: var(--node-title)">6</text>
+<rect x="1327" y="979" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1331" y="990.65" font-size="10" style="fill: var(--node-title)">6</text>
 </g>
 <g data-value="closed"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;ASRL3::INSTR: the terminator did not come within 0.2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,…</title>
 <rect x="1903" y="1053.71" width="36.12" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="1975.21" y="1061" font-size="10" style="fill: var(--ink-muted)">closed</text>
-<rect x="1903" y="1044" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1907" y="1055.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="1903" y="1043" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1907" y="1054.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="s4"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;ASRL3::INSTR&quot;,&quot;open&quot;:true}]}</title>
 </g>
 <g data-value="err"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;ASRL3::INSTR: the terminator did not come within 0.2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,…</title>
-<rect x="2191" y="972" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="2195" y="983.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="2191" y="971" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="2195" y="982.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 </svg>

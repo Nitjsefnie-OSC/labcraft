@@ -695,122 +695,122 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="79.12" y="539.65" font-size="10" style="fill: var(--node-title)">0.1 s</text>
 </g>
 <g data-value="dmm_a"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;SIM::DMM0&quot;,&quot;open&quot;:true}]}</title>
-<rect x="311" y="524" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="315" y="535.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
+<rect x="311" y="523" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="315" y="534.65" font-size="10" style="fill: var(--node-title)">SIM::DMM0</text>
 </g>
 <g data-value="dmm_b"><title>{&quot;visa.Session.Simulated&quot;:[{&quot;opaque&quot;:&quot;visa.sim.instrument&quot;,&quot;resource&quot;:&quot;SIM::DMM1&quot;,&quot;open&quot;:true}]}</title>
-<rect x="311" y="468" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="315" y="479.65" font-size="10" style="fill: var(--node-title)">SIM::DMM1</text>
+<rect x="311" y="467" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="315" y="478.65" font-size="10" style="fill: var(--node-title)">SIM::DMM1</text>
 </g>
 <g data-value="n_a"><title>1.0</title>
-<rect x="959" y="396" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="963" y="407.65" font-size="10" style="fill: var(--node-title)">1</text>
+<rect x="959" y="395" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="963" y="406.65" font-size="10" style="fill: var(--node-title)">1</text>
 </g>
 <g data-value="sum_a"><title>0.0</title>
-<rect x="959" y="420" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="963" y="431.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="959" y="419" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="963" y="430.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="err_a"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DMM0: the terminator did not come within 0.5 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,&quot;ca…</title>
 </g>
 <g data-value="n"><title>0.0</title>
-<rect x="423" y="396" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="427" y="407.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="423" y="395" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="427" y="406.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="s"><title>0.0</title>
-<rect x="433.02" y="420" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="437.02" y="431.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="433.02" y="419" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="437.02" y="430.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="m"><title>1.0</title>
 <rect x="615" y="485.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="633.02" y="493" font-size="10" style="fill: var(--ink-muted)">m</text>
-<rect x="615" y="476" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="619" y="487.65" font-size="10" style="fill: var(--node-title)">1</text>
+<rect x="615" y="475" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="619" y="486.65" font-size="10" style="fill: var(--node-title)">1</text>
 </g>
 <g data-value="full"><title>false</title>
 <rect x="703" y="477.71" width="24.08" height="9.65" style="fill: var(--frame-fill-1)"/>
-<rect x="703" y="468" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="707" y="479.65" font-size="10" style="fill: var(--node-title)">false</text>
+<rect x="703" y="467" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="707" y="478.65" font-size="10" style="fill: var(--node-title)">false</text>
 </g>
 <g data-value="e1"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DMM0: the terminator did not come within 0.5 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,&quot;ca…</title>
 </g>
 <g data-value="e2"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DMM0: the terminator did not come within 0.5 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,&quot;ca…</title>
 <rect x="727" y="549.71" width="12.04" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="799.21" y="557" font-size="10" style="fill: var(--ink-muted)">e2</text>
-<rect x="727" y="540" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="731" y="551.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="727" y="539" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="731" y="550.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="stop"><title>false</title>
 </g>
 <g data-value="halt"><title>false</title>
-<rect x="871" y="476" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="875" y="487.65" font-size="10" style="fill: var(--node-title)">false</text>
+<rect x="871" y="475" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="875" y="486.65" font-size="10" style="fill: var(--node-title)">false</text>
 </g>
 <g data-value="s"><title>0.0</title>
 <rect x="703" y="421.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="721.02" y="429" font-size="10" style="fill: var(--ink-muted)">s</text>
-<rect x="703" y="412" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="707" y="423.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="703" y="411" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="707" y="422.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="ca"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DMM0: the terminator did not come within 0.5 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,&quot;ca…</title>
-<rect x="1063" y="540" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1067" y="551.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="1063" y="539" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1067" y="550.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="mean_a"><title>0.0</title>
-<rect x="1039" y="428" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1043" y="439.65" font-size="10" style="fill: var(--node-title)">0</text>
+<rect x="1039" y="427" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1043" y="438.65" font-size="10" style="fill: var(--node-title)">0</text>
 </g>
 <g data-value="n_b"><title>10.0</title>
-<rect x="975" y="116" width="20.04" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="979" y="127.65" font-size="10" style="fill: var(--node-title)">10</text>
+<rect x="975" y="115" width="20.04" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="979" y="126.65" font-size="10" style="fill: var(--node-title)">10</text>
 </g>
 <g data-value="sum_b"><title>120.01212000000001</title>
-<rect x="975" y="140" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="979" y="151.65" font-size="10" style="fill: var(--node-title)">120</text>
+<rect x="975" y="139" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="979" y="150.65" font-size="10" style="fill: var(--node-title)">120</text>
 </g>
 <g data-value="n"><title>9.0</title>
-<rect x="423" y="116" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="427" y="127.65" font-size="10" style="fill: var(--node-title)">9</text>
+<rect x="423" y="115" width="14.02" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="427" y="126.65" font-size="10" style="fill: var(--node-title)">9</text>
 </g>
 <g data-value="s"><title>108.00695200000001</title>
-<rect x="433.02" y="140" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="437.02" y="151.65" font-size="10" style="fill: var(--node-title)">108</text>
+<rect x="433.02" y="139" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="437.02" y="150.65" font-size="10" style="fill: var(--node-title)">108</text>
 </g>
 <g data-value="m"><title>10.0</title>
 <rect x="631" y="205.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="655.04" y="213" font-size="10" style="fill: var(--ink-muted)">m</text>
-<rect x="631" y="196" width="20.04" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="635" y="207.65" font-size="10" style="fill: var(--node-title)">10</text>
+<rect x="631" y="195" width="20.04" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="635" y="206.65" font-size="10" style="fill: var(--node-title)">10</text>
 </g>
 <g data-value="full"><title>true</title>
 <rect x="719" y="197.71" width="24.08" height="9.65" style="fill: var(--frame-fill-1)"/>
-<rect x="719" y="188" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="723" y="199.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="719" y="187" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="723" y="198.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="x"><title>12.005168</title>
 <rect x="655" y="261.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
-<rect x="655" y="252" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="659" y="263.65" font-size="10" style="fill: var(--node-title)">12.01</text>
+<rect x="655" y="251" width="38.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="659" y="262.65" font-size="10" style="fill: var(--node-title)">12.01</text>
 </g>
 <g data-value="stop"><title>false</title>
 </g>
 <g data-value="halt"><title>true</title>
-<rect x="887" y="196" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="891" y="207.65" font-size="10" style="fill: var(--node-title)">true</text>
+<rect x="887" y="195" width="32.08" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="891" y="206.65" font-size="10" style="fill: var(--node-title)">true</text>
 </g>
 <g data-value="s"><title>120.01212000000001</title>
 <rect x="719" y="141.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="749.06" y="149" font-size="10" style="fill: var(--ink-muted)">s</text>
-<rect x="719" y="132" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="723" y="143.65" font-size="10" style="fill: var(--node-title)">120</text>
+<rect x="719" y="131" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="723" y="142.65" font-size="10" style="fill: var(--node-title)">120</text>
 </g>
 <g data-value="err"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DMM0: the terminator did not come within 0.5 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read&quot;,&quot;node&quot;:&quot;d&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read.lcf&quot;,&quot;line&quot;:45,&quot;ca…</title>
-<rect x="1135" y="484" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1139" y="495.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="1135" y="483" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1139" y="494.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="mean_b"><title>12.001212</title>
 <rect x="1039" y="157.71" width="36.12" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="1063.04" y="165" font-size="10" style="fill: var(--ink-muted)">mean_b</text>
-<rect x="1039" y="148" width="20.04" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="1043" y="159.65" font-size="10" style="fill: var(--node-title)">12</text>
+<rect x="1039" y="147" width="20.04" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="1043" y="158.65" font-size="10" style="fill: var(--node-title)">12</text>
 </g>
 </svg>

@@ -485,72 +485,72 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <text x="90.98" y="359.28" font-size="9" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="big_err"><title>{&quot;category&quot;:&quot;io.too_long&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the block holds 999999999 bytes, more than 16 MiB (16,777,216)&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e10&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query_block.…</title>
-<rect x="248.25" y="812" width="74.23" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="252.25" y="823.65" font-size="10" style="fill: var(--wire-error)">io.too_long</text>
+<rect x="248.25" y="811" width="74.23" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="252.25" y="822.65" font-size="10" style="fill: var(--wire-error)">io.too_long</text>
 </g>
 <g data-value="big_queue"><title>{&quot;category&quot;:&quot;scpi.instrument_error&quot;,&quot;code&quot;:-410,&quot;message&quot;:&quot;-410,\&quot;Query INTERRUPTED\&quot;&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.check_errors&quot;,&quot;node&quot;:&quot;one&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/check_errors.lcf&quot;,&quot;line&quot;:38,&quot;calle…</title>
-<rect x="164" y="828" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="839.65" font-size="10" style="fill: var(--wire-error)">scpi.instru…</text>
+<rect x="164" y="827" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="838.65" font-size="10" style="fill: var(--wire-error)">scpi.instru…</text>
 </g>
 <g data-value="empty_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the answer is no block: it does not start with #&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e4&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query_block.lc…</title>
 <rect x="164" y="565.71" width="54.18" height="9.65" style="fill: var(--canvas-fill)"/>
 <text x="248.25" y="573" font-size="10" style="fill: var(--ink-muted)">empty_err</text>
-<rect x="164" y="556" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="567.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="555" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="566.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="good"><title>{&quot;base64&quot;:&quot;aGVsbG8=&quot;}</title>
-<rect x="260.29" y="164" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="264.29" y="175.65" font-size="10" style="fill: var(--node-title)">[5 bytes]</text>
+<rect x="260.29" y="163" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="264.29" y="174.65" font-size="10" style="fill: var(--node-title)">[5 bytes]</text>
 </g>
 <g data-value="good_identity"><title>&quot;SIM,SIM::DEV0,0,1.0&quot;</title>
-<rect x="164" y="180" width="92.29" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="191.65" font-size="10" style="fill: var(--node-title)">&quot;SIM,SIM::DE…&quot;</text>
+<rect x="164" y="179" width="92.29" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="190.65" font-size="10" style="fill: var(--node-title)">&quot;SIM,SIM::DE…&quot;</text>
 </g>
 <g data-value="indefinite_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the # of the block is not followed by a digit from 1 to 9&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e7&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query…</title>
-<rect x="164" y="236" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="247.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="235" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="246.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="letter_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the length of the block is not made of digits&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e9&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query_block.lcf&quot;,…</title>
-<rect x="164" y="684" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="695.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="683" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="694.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="mark_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the # of the block is not followed by a digit from 1 to 9&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e7&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query…</title>
-<rect x="164" y="620" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="631.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="619" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="630.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="no_digit_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the # of the block is not followed by a digit from 1 to 9&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e7&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query…</title>
 <rect x="164" y="437.71" width="72.25" height="9.65" style="fill: var(--canvas-fill)"/>
-<rect x="164" y="428" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="439.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="427" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="438.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="no_end_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the block is not followed by the \\n that ends the answer&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e17&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/quer…</title>
 <rect x="164" y="501.71" width="60.21" height="9.65" style="fill: var(--canvas-fill)"/>
-<rect x="164" y="492" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="503.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="491" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="502.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="received_err"><title>{&quot;category&quot;:&quot;io.closed&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;an error before the block&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;received_then_read&quot;,&quot;node&quot;:&quot;before&quot;,&quot;file&quot;:&quot;tests/acceptance/runs/scpi-query-block/received_then_read.lcf&quot;…</title>
-<rect x="164" y="868" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="879.65" font-size="10" style="fill: var(--wire-error)">io.closed</text>
+<rect x="164" y="867" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="878.65" font-size="10" style="fill: var(--wire-error)">io.closed</text>
 </g>
 <g data-value="short_err"><title>{&quot;category&quot;:&quot;io.timeout&quot;,&quot;code&quot;:-1073807339,&quot;message&quot;:&quot;SIM::DEV2: 5 bytes did not come within 2 s&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.read_bytes&quot;,&quot;node&quot;:&quot;d1&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/visa/read_bytes.lcf&quot;,&quot;line&quot;:45…</title>
-<rect x="248.25" y="300" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="252.25" y="311.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
+<rect x="248.25" y="299" width="68.21" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="252.25" y="310.65" font-size="10" style="fill: var(--wire-error)">io.timeout</text>
 </g>
 <g data-value="short_queue"><title>{&quot;category&quot;:&quot;scpi.instrument_error&quot;,&quot;code&quot;:-410,&quot;message&quot;:&quot;-410,\&quot;Query INTERRUPTED\&quot;&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.check_errors&quot;,&quot;node&quot;:&quot;one&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/check_errors.lcf&quot;,&quot;line&quot;:38,&quot;calle…</title>
-<rect x="164" y="316" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="327.65" font-size="10" style="fill: var(--wire-error)">scpi.instru…</text>
+<rect x="164" y="315" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="326.65" font-size="10" style="fill: var(--wire-error)">scpi.instru…</text>
 </g>
 <g data-value="text_err"><title>{&quot;category&quot;:&quot;scpi.unexpected_response&quot;,&quot;code&quot;:0,&quot;message&quot;:&quot;the answer is no block: it does not start with #&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;scpi.query_block&quot;,&quot;node&quot;:&quot;e4&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;/scpi/query_block.lc…</title>
 <rect x="164" y="373.71" width="48.16" height="9.65" style="fill: var(--canvas-fill)"/>
-<rect x="164" y="364" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="375.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
+<rect x="164" y="363" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="374.65" font-size="10" style="fill: var(--wire-error)">scpi.unexpe…</text>
 </g>
 <g data-value="zero"><title>{&quot;base64&quot;:&quot;&quot;}</title>
-<rect x="260.29" y="740" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="264.29" y="751.65" font-size="10" style="fill: var(--node-title)">[0 bytes]</text>
+<rect x="260.29" y="739" width="62.18" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="264.29" y="750.65" font-size="10" style="fill: var(--node-title)">[0 bytes]</text>
 </g>
 <g data-value="zero_identity"><title>&quot;SIM,SIM::DEV9,0,1.0&quot;</title>
-<rect x="164" y="756" width="92.29" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
-<text x="168" y="767.65" font-size="10" style="fill: var(--node-title)">&quot;SIM,SIM::DE…&quot;</text>
+<rect x="164" y="755" width="92.29" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
+<text x="168" y="766.65" font-size="10" style="fill: var(--node-title)">&quot;SIM,SIM::DE…&quot;</text>
 </g>
 </svg>
