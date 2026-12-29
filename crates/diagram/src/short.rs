@@ -2,7 +2,10 @@
 //! its type as the trace writes it (`docs/commands.md`, 5). It reads the text with the scanner of `trace`, which does not
 //! recurse, and builds no tree: a value is at most 64 KiB, and only its first level and a few fields are looked at.
 
+use std::borrow::Cow;
+
 use labcraft_trace::json::Scanner;
+use labcraft_trace::number::{complex_text, f64_text};
 use labcraft_types::text::cut;
 
 /// The levels the scanner reads: those of a line that the reader of a trace reads (`ReadLimits::nesting`), more than a
@@ -31,6 +34,47 @@ pub fn short(json: &str, ty: &str) -> Option<Short> {
     // Whatever it holds, a unit of 60 KiB included, a bubble shows at most the cells of any text (notation 2.3).
     let cut_short = |short: Short| Short { text: cut(&short.text, ANY_TEXT).into_owned(), ..short };
     shown(json.trim(), ty).map(cut_short)
+}
+
+/// The whole text of `json`, a value of type `ty`, as the panel `Run` writes it (cli.md 6.7): a number with its unit, a
+/// duration, a time or a variant is a string of JSON only for its format, and has no quotes, which say `string`. The trace
+/// wrote its digits and its unit with the texts that the panel uses (`labcraft_trace::number`). An array, a struct, and any
+/// other object stay as the trace gave them.
+pub(crate) fn whole<'a>(json: &'a str, ty: &str) -> Cow<'a, str> {
+    let raw = json.trim();
+    let text = match raw.bytes().next() {
+        Some(b'"') if kind_of(ty) != "string" => Scanner::new(raw, DEPTH).string().ok(),
+        Some(b'{') if matches!(kind_of(ty), "c64" | "c128") => whole_complex(raw).map(Cow::Owned),
+        _ => None,
+    };
+    text.unwrap_or(Cow::Borrowed(json))
+}
+
+/// `{ "re": "1.0 V", "im": "-0.5 V" }` as `1.0 - 0.5i V`; none for one that the trace cut.
+fn whole_complex(raw: &str) -> Option<String> {
+    let mut scanner = Scanner::new(raw, DEPTH);
+    scanner.begin_object().ok()?;
+    let mut first = true;
+    let (mut re, mut im) = (None, None);
+    while let Some(key) = scanner.key(&mut first).ok()? {
+        let value = scanner.value().ok()?;
+        match key.as_ref() {
+            "re" => re = Some(digits_and_unit(value)),
+            "im" => im = Some(digits_and_unit(value)),
+            _ => {}
+        }
+    }
+    let ((re, unit), (im, _)) = (re?, im?);
+    let text = complex_text(&re, im.parse().ok()?, f64_text);
+    Some(if unit.is_empty() { text } else { format!("{text} {unit}") })
+}
+
+/// A number of JSON, or the text that gives it with its unit: its digits, then its unit.
+fn digits_and_unit(raw: &str) -> (String, String) {
+    let raw = raw.trim();
+    let text = if raw.starts_with('"') { Scanner::new(raw, DEPTH).string().unwrap_or_default() } else { Cow::Borrowed(raw) };
+    let (digits, unit) = text.split_once(' ').unwrap_or((&text, ""));
+    (digits.to_owned(), unit.to_owned())
 }
 
 /// The cells of a text that no other rule cuts (`text.any_text`, notation 10).
@@ -269,7 +313,7 @@ fn object(raw: &str, ty: &str) -> Option<Short> {
     let mut scanner = Scanner::new(raw, DEPTH);
     scanner.begin_object().ok()?;
     let mut first = true;
-    let mut fields: Vec<(std::borrow::Cow<'_, str>, &str)> = Vec::new();
+    let mut fields: Vec<(Cow<'_, str>, &str)> = Vec::new();
     while let Some(key) = scanner.key(&mut first).ok()? {
         let value = scanner.value().ok()?;
         // Enough to tell what it is: a struct of many fields is `{…}` whatever they hold.
@@ -278,7 +322,7 @@ fn object(raw: &str, ty: &str) -> Option<Short> {
         }
     }
     let field = |name: &str| fields.iter().find(|(key, _)| key == name).map(|(_, value)| *value);
-    let string = |value: &str| Scanner::new(value, DEPTH).string().ok().map(std::borrow::Cow::into_owned);
+    let string = |value: &str| Scanner::new(value, DEPTH).string().ok().map(Cow::into_owned);
     if let Some(len) = field("$len") {
         let len: u64 = len.trim().parse().ok()?;
         let head = field("$head").unwrap_or("");
@@ -367,17 +411,8 @@ fn is_opaque(raw: &str) -> bool {
 
 /// `1.5+2i`, with its unit.
 fn complex(re: &str, im: &str) -> String {
-    let part = |raw: &str| -> (String, String) {
-        let raw = raw.trim();
-        let text = if raw.starts_with('"') {
-            Scanner::new(raw, DEPTH).string().map(std::borrow::Cow::into_owned).unwrap_or_default()
-        } else {
-            raw.to_owned()
-        };
-        let (value, unit) = text.split_once(' ').unwrap_or((&text, ""));
-        (float_text(value), unit.to_owned())
-    };
-    let ((re, unit), (im, _)) = (part(re), part(im));
+    let ((re, unit), (im, _)) = (digits_and_unit(re), digits_and_unit(im));
+    let (re, im) = (float_text(&re), float_text(&im));
     let sign = if im.starts_with('-') { "" } else { "+" };
     if unit.is_empty() { format!("{re}{sign}{im}i") } else { format!("{re}{sign}{im}i {unit}") }
 }
@@ -397,6 +432,32 @@ mod tests {
 
     fn text(json: &str, ty: &str) -> String {
         short(json, ty).map(|short| short.text).unwrap_or_else(|| "(nothing)".to_owned())
+    }
+
+    /// The whole texts, each written by hand as `labcraft-cli run` writes an output of that type (cli.md 6.7).
+    #[test]
+    fn a_whole_value_has_quotes_only_as_a_string() {
+        for (json, ty, text) in [
+            ("\"15.0 W\"", "f64[W]", "15.0 W"),
+            ("\"-3 mV\"", "i32[mV]", "-3 mV"),
+            ("\"0.1 s\"", "duration", "0.1 s"),
+            ("\"nan\"", "f64", "nan"),
+            ("\"9007199254740993\"", "u64", "9007199254740993"),
+            ("\"2026-11-08T14:02:31.250000000Z\"", "timestamp", "2026-11-08T14:02:31.250000000Z"),
+            ("\"Verdict.Pass\"", "Verdict", "Verdict.Pass"),
+            ("15.0", "f64", "15.0"),
+            (r#"{"re":1.5,"im":2.0}"#, "c128", "1.5 + 2.0i"),
+            (r#"{"re":"0.1 V","im":"-0.5 V"}"#, "c64[V]", "0.1 - 0.5i V"),
+            (r#"{"re":0.1,"im":"nan"}"#, "c64", "0.1 + nani"),
+            // A `string` that reads as a number, and one that holds quotes.
+            ("\"15.0 W\"", "string", "\"15.0 W\""),
+            (r#""0,\"No error\"""#, "string", r#""0,\"No error\"""#),
+            // What the trace cut, and what holds other values.
+            (r#"{"$cut":true}"#, "c64", r#"{"$cut":true}"#),
+            (r#"["5.0 V","6.0 V"]"#, "[f64[V]]", r#"["5.0 V","6.0 V"]"#),
+        ] {
+            assert_eq!(whole(json, ty), text, "{json}: {ty}");
+        }
     }
 
     /// Notation 6.1, the short forms, each worked out by hand from its rule.

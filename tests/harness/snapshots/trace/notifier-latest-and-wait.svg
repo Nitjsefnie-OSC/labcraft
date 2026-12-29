@@ -375,7 +375,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="540" y="492" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="544" y="503.65" font-size="10" style="fill: var(--node-title)">[3 elements]</text>
 </g>
-<g data-value="x"><title>&quot;6.0 V&quot;</title>
+<g data-value="x"><title>6.0 V</title>
 <rect x="324" y="501.71" width="6.02" height="9.65" style="fill: var(--frame-fill-1)"/>
 <text x="354.06" y="509" font-size="10" style="fill: var(--ink-muted)">x</text>
 <rect x="324" y="492" width="26.06" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>

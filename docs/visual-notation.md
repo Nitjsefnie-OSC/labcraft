@@ -1257,7 +1257,9 @@ the run writes (`labcraft-trace/1`, [commands.md](commands.md), section 8).
     that the SVG is the same every time.
 
   Order wires carry no value. The value is in the tooltip, up to 200 code
-  points (2.3), which says when the trace cut the value (`$len`, `$cut`). An error wire that carries no error shows nothing, so that the eye
+  points (2.3), which says when the trace cut the value (`$len`, `$cut`). A number with its unit, a duration, a time and a
+  variant are written there as the panel `Run` writes them ([cli.md](cli.md), section 6.7), `15.0 W`: quotes say that a value is a
+  `string`. An array or a struct is written as the trace gives it, in JSON. An error wire that carries no error shows nothing, so that the eye
   goes to the errors; one that carries an error has a bubble with its category in `wire.error`, as the badge of the node that
   produced it shows it.
 - **Short forms.**

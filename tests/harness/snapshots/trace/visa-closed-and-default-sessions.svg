@@ -218,9 +218,9 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="482.23" y="141" width="56.77" height="14" rx="7" style="fill: var(--probe-fill); stroke: var(--wire-error); stroke-width: 1"/>
 <text x="486.23" y="151.28" font-size="9" style="fill: var(--wire-error)">io.closed</text>
 </g>
-<g data-value="d"><title>&quot;visa.Session.Closed&quot;</title>
+<g data-value="d"><title>visa.Session.Closed</title>
 </g>
-<g data-value="d2"><title>&quot;visa.Session.Closed&quot;</title>
+<g data-value="d2"><title>visa.Session.Closed</title>
 </g>
 <g data-value="e5"><title>{&quot;category&quot;:&quot;visa.invalid_session&quot;,&quot;code&quot;:-1073807346,&quot;message&quot;:&quot;the session is not open: it was never opened, or its open failed&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.write&quot;,&quot;node&quot;:&quot;closed&quot;,&quot;file&quot;:&quot;&lt;labcraft&gt;…</title>
 </g>

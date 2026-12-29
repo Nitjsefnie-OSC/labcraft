@@ -155,6 +155,12 @@ fn layout(digits: &str, exponent: i32, negative: bool) -> String {
     text
 }
 
+/// A complex number, its parts written by `text`: `1.0 + 2.0i`, `1.0 - 2.0i`.
+pub fn complex_text(re: &str, im: f64, text: impl Fn(f64) -> String) -> String {
+    let (sign, magnitude) = if im.is_sign_negative() && !im.is_nan() { ('-', -im) } else { ('+', im) };
+    format!("{re} {sign} {}i", text(magnitude))
+}
+
 /// The largest integer that a JSON reader holds exactly in a double: beyond, an integer is written as a string.
 const EXACT: u64 = (1 << 53) - 1;
 

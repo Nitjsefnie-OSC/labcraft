@@ -325,11 +325,11 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 <rect x="87.16" y="264" width="74.23" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="91.16" y="275.65" font-size="10" style="fill: var(--node-title)">&quot;SIM::DMM0&quot;</text>
 </g>
-<g data-value="low"><title>&quot;220.0 V&quot;</title>
+<g data-value="low"><title>220.0 V</title>
 <rect x="77.32" y="288" width="40.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="81.32" y="299.65" font-size="10" style="fill: var(--node-title)">220 V</text>
 </g>
-<g data-value="high"><title>&quot;240.0 V&quot;</title>
+<g data-value="high"><title>240.0 V</title>
 <rect x="83.34" y="312" width="40.1" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="87.34" y="323.65" font-size="10" style="fill: var(--node-title)">240 V</text>
 </g>
@@ -343,7 +343,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 </g>
 <g data-value="raw"><title>250.071217</title>
 </g>
-<g data-value="voltage"><title>&quot;250.071217 V&quot;</title>
+<g data-value="voltage"><title>250.071217 V</title>
 </g>
 <g data-value="above"><title>true</title>
 </g>
@@ -353,9 +353,9 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 </g>
 <g data-value="in_range"><title>false</title>
 </g>
-<g data-value="measured"><title>&quot;Verdict.Fail&quot;</title>
+<g data-value="measured"><title>Verdict.Fail</title>
 </g>
-<g data-value="verdict"><title>&quot;Verdict.Fail&quot;</title>
+<g data-value="verdict"><title>Verdict.Fail</title>
 <rect x="1015" y="236" width="80.25" height="16" rx="3" style="fill: var(--probe-fill); stroke: var(--probe-stroke); stroke-width: 1"/>
 <text x="1019" y="247.65" font-size="10" style="fill: var(--node-title)">Verdict.Fail</text>
 </g>

@@ -19,7 +19,7 @@ use labcraft_types::{Code, Diagnostic, cut_text};
 use crate::graph::{self, Edge, End, Graph, Kind, StructureKind};
 use crate::place::{self, Placement};
 use crate::shape::{Drawing, Paint, Shape, Token};
-use crate::short::{DEPTH, Short, head_of, short};
+use crate::short::{DEPTH, Short, head_of, short, whole};
 use crate::size::{self, Text};
 use crate::style;
 
@@ -484,7 +484,7 @@ pub struct Bubble {
     /// The group of its wire in [`Drawing::groups`], when it has one: two wires of one name, in two arms (spec R-3),
     /// are told apart by it. Not in the SVG.
     pub group: Option<usize>,
-    /// The `<title>`: the value whole, as the file gave it, cut at 200 code points.
+    /// The `<title>`: the value whole, as the panel `Run` writes it, cut at 200 code points.
     pub title: String,
     /// Empty when no place holds it: its value is read on hover.
     pub layer: Layer,
@@ -870,7 +870,7 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
     struct Found {
         key: (u32, u32, u32),
         wire: String,
-        json: String,
+        title: String,
         short: Short,
         group: Option<usize>,
         /// An input of the function shows its value where the pill of its default starts, at least as wide.
@@ -887,13 +887,13 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
         let Some(source) = wire.source else { continue };
         let Some(Some(iters)) = contexts.get(wire.body) else { continue };
         let Some(json) = reading.value(source, iters) else { continue };
-        let worked = || short(&json, &wire.ty).map(|shown| (shown, title_of(&json)));
+        let worked = || short(&json, &wire.ty).map(|shown| (shown, title_of(&json, &wire.ty)));
         let made = match &json {
             Cow::Borrowed(text) => once.entry((text.as_ptr() as usize, text.len(), wire.ty.as_str())).or_insert_with(worked).clone(),
             Cow::Owned(_) => worked(),
         };
         let Some((shown, title)) = made else { continue };
-        overlay.wires.insert(index, Valued { text: shown.text.clone(), error: shown.error, title });
+        overlay.wires.insert(index, Valued { text: shown.text.clone(), error: shown.error, title: title.clone() });
         // A value that enters by a notch shows outside, where it starts.
         if !wire.starts {
             continue;
@@ -916,7 +916,7 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
                 ((1, order, u32::MAX / 2 + u32::try_from(index).unwrap_or(0)), None, None)
             }
         };
-        found.push(Found { key, wire: wire.value.clone(), json: json.into_owned(), short: shown, group: Some(index), anchor, node });
+        found.push(Found { key, wire: wire.value.clone(), title, short: shown, group: Some(index), anchor, node });
     }
     // The inputs that no wire leaves still show their value at their terminal.
     for (input, wired) in inputs_wired.iter().enumerate() {
@@ -929,7 +929,7 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
         found.push(Found {
             key: (0, input, 0),
             wire: planned.name.clone(),
-            json: json.to_owned(),
+            title: title_of(json, &planned.ty),
             short: shown,
             group: None,
             anchor: plan.anchors.get(input as usize).copied().map(|at| (at, plan.defaulted.get(input as usize).copied().unwrap_or(0))),
@@ -984,15 +984,14 @@ fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, p
         let group = item.group.and_then(|group| drawing.groups.get(group));
         layer.within = group.and_then(|group| group.within);
         layer.placed = group.and_then(|group| group.placed);
-        let title = title_of(&item.json);
-        overlay.bubbles.push(Bubble { wire: item.wire, group: item.group, title, layer });
+        overlay.bubbles.push(Bubble { wire: item.wire, group: item.group, title: item.title, layer });
     }
     overlay
 }
 
-/// A value whole, as its tooltip gives it: cut at 200 code points, saying when the trace cut it (notation 6.1).
-fn title_of(json: &str) -> String {
-    let mut title = cut_text(json).into_owned();
+/// A value of type `ty` whole, as its tooltip gives it: cut at 200 code points, saying when the trace cut it (notation 6.1).
+fn title_of(json: &str, ty: &str) -> String {
+    let mut title = cut_text(&whole(json, ty)).into_owned();
     if json.contains("\"$len\"") || json.contains("\"$cut\"") {
         title.push_str("\n(cut by the trace)");
     }

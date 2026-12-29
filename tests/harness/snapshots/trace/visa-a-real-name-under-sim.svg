@@ -197,7 +197,7 @@ text { direction: ltr; unicode-bidi: isolate; white-space: pre; }
 </g>
 <g data-value="voltage"><title>230.071217</title>
 </g>
-<g data-value="t"><title>&quot;visa.Session.Closed&quot;</title>
+<g data-value="t"><title>visa.Session.Closed</title>
 </g>
 <g data-value="e4"><title>{&quot;category&quot;:&quot;visa.resource_not_found&quot;,&quot;code&quot;:-1073807343,&quot;message&quot;:&quot;TCPIP0::10.0.0.6::5025::SOCKET: the simulation file has no such instrument&quot;,&quot;origin&quot;:{&quot;function&quot;:&quot;visa.open&quot;,&quot;node&quot;:&quot;instrument&quot;,&quot;f…</title>
 <rect x="274" y="69.71" width="12.04" height="9.65" style="fill: var(--canvas-fill)"/>

@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 
 use labcraft_check::{Align, FieldFormat};
 use labcraft_ir::{apply_scale, scale_between};
-use labcraft_trace::number::{duration_text, f32_text, f64_text, timestamp_text};
+use labcraft_trace::number::{complex_text, duration_text, f32_text, f64_text, timestamp_text};
 use labcraft_types::{LibraryId, Ty, TyId, Unit};
 
 use crate::convert::Env;
@@ -313,12 +313,6 @@ fn plain(number: &Number, unit: Unit) -> String {
         Number::Complex(re, im, single) => complex_text(&real_text(*re, *single), *im, |im| real_text(im, *single)),
     };
     with_unit(body, &unit.text().unwrap_or_default())
-}
-
-/// `1.0 + 2.0i`, `1.0 - 2.0i`.
-fn complex_text(re: &str, im: f64, text: impl Fn(f64) -> String) -> String {
-    let (sign, magnitude) = if im.is_sign_negative() && !im.is_nan() { ('-', -im) } else { ('+', im) };
-    format!("{re} {sign} {}i", text(magnitude))
 }
 
 /// A number with a format: its unit first, then its letter, its decimals and its sign.
