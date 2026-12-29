@@ -212,7 +212,7 @@ fn low_in_the_frame_of(drawing: &Drawing, port: usize) -> ((i64, i64), Pos2) {
 
 fn into_the_arm(from: &str, arm: &str, routes: Vec<(String, Vec<(i64, i64)>)>) -> Intent {
     let Intent::Wire { from, to, replace, accept_mismatch, routes, branch, through, open, .. } = wired(from, "y", true, routes) else {
-        unreachable!()
+        panic!("{from}")
     };
     Intent::Wire { from, to, arm: Some(arm.to_owned()), replace, accept_mismatch, routes, branch, through, open }
 }

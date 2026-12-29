@@ -895,8 +895,8 @@ so that no wire starts unasked; the setting "click on a terminal" on `wire` star
 - **Bends.** Each click on the empty canvas puts one on the grid of 8; Backspace takes the last one away. They are the
   `via` points of the wire, each in the entry of the frame where it was clicked (spec 11). A click on a node or a wire
   adds none, and the status bar says why. A bend in a frame that the finished wire does not cross, past a loop that it
-  leaves, or where the file cannot name the wire yet (a value of a variadic parameter, a part that an edge adds), is
-  left out, and the status bar says how many.
+  leaves, or where the file cannot name the wire yet (a value of a variadic parameter, a part that an edge adds, a
+  `yield` of a value that another arm yields too), is left out, and the status bar says how many.
 - **The side.** From the `↻` of a carry, the side of the frame where the pointer is chooses between the value inside and
   the terminal outside, until the first bend (2.6, "Drag", an output); a wire that takes the value of a carry out of its
   loop from there has a bend inside first. While it starts inside, Delete gives it up and leaves the first value.
