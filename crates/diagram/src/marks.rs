@@ -165,13 +165,13 @@ fn nodes(drawing: &Drawing) -> impl Iterator<Item = (&Group, &Placed)> {
     drawing.groups.iter().filter(|group| group.is_node()).zip(&drawing.placed)
 }
 
-/// The node `name` of a diagnostic on `line`, if the drawing has it. Two arms can each have a node of one name: it is the last node to start
-/// at that line or before it, since a loop can have its clauses on lines of their own; else the one that alone has the name.
+/// The node `name` of a diagnostic on `line`, if the drawing has it. Two arms can each have a node of one name: it is the last of them to
+/// start at that line or before it, since a diagnostic can be on a line inside its node; else the one that alone has the name.
 fn named<'a>(drawing: &'a Drawing, name: &str, line: u32) -> Option<&'a Placed> {
     // A diagnostic writes a label without its `#`.
     let bears = |written: &str| written.trim_start_matches('#') == name;
-    let last = nodes(drawing).filter(|(_, placed)| (1..=line).contains(&placed.line)).max_by_key(|(_, placed)| placed.line);
-    let its = last.filter(|(group, _)| bears(&group.node)).or_else(|| nodes(drawing).find(|(_, placed)| bears(&placed.name)));
+    let above = nodes(drawing).filter(|(group, placed)| bears(&group.node) && (1..=line).contains(&placed.line));
+    let its = above.max_by_key(|(_, placed)| placed.line).or_else(|| nodes(drawing).find(|(_, placed)| bears(&placed.name)));
     its.map(|(_, placed)| placed)
 }
 
