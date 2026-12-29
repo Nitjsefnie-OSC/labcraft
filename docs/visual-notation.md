@@ -38,7 +38,8 @@ Craft family:
 3. **Order and resources first.** On a test bench, the question is "in what order do the actions
    happen, and on which equipment?". The error wire carries the order (spec 5.3), the session
    carries the resource: their colours are kept for them. In the editor, data takes the colour of its
-   family (4.3), on by default, which the developer can turn off; an export draws data in a single neutral ink.
+   family (4.3), on by default, which the developer can turn off, and `Export the diagram…` follows that setting; `labcraft-cli diagram` draws data in a
+   single neutral ink.
 4. **The unit is visible.** A physical quantity shows its unit on its terminal and on its wire; an
    implicit conversion (`mV` to `V`) is written on the wire.
 5. **Its own identity (D-23).** A notation designed from the LabCraft spec and from the general
@@ -895,7 +896,7 @@ centred, when that is three times what the name needs.
 | Order | `after:` | thin dotted | hollow chevron | `wire.order` (muted) |
 | Function | function references (Q-14) | dash-dot | `ƒ` | `wire.data` |
 
-The colours are those of an export; in the editor, color by type (4.3) gives each data family its own.
+The colours are those of `labcraft-cli diagram`; in the editor and in what `Export the diagram…` writes, color by type (4.3) gives each data family its own.
 
 **Nothing is drawn outside the width of a wire**: a pattern is cut into the wire, never drawn
 around it, so that two parallel wires 8 apart never touch and a crossing or a junction stays clear. A cut shows the
@@ -953,7 +954,7 @@ trunk, whichever reader comes first (#284).
 
 ### 4.3 Color by type
 
-Without it, data is drawn in one neutral ink, `wire.data` (4.1), as every export draws it. **"Color wires by type"** is
+Without it, data is drawn in one neutral ink, `wire.data` (4.1), as `labcraft-cli diagram` always draws it. **"Color wires by type"** is
 a mode of the editor that the developer turns on or off, a setting of the user, for every diagram (N-1). The file never changes: the mode is not written in a `.lcf`. It is **on by default** (in time it may be the
 only way the editor draws); its palette is the table below. It is the key
 `appearance.color_by_type` ([commands.md](commands.md) 9.7), switched from `View > Canvas > Color wires by type`, the status bar
@@ -979,8 +980,8 @@ only way the editor draws); its palette is the table below. It is the key
   another editor's theme are the user's choice.
 - **Contrast**: 4.5:1 against `canvas.fill` and each `frame.fill`, in both themes, as every wire token (8).
 - **No yellow or olive**: at 4.5:1 on a light ground they turn to mud. And not the palette of another tool (D-23).
-- **Exports and snapshots** keep the neutral ink of section 8: `diagram` draws the code, whatever the settings
-  ([commands.md](commands.md) 9.7). An option of `diagram --svg` that asks for the mode comes later.
+- **`labcraft-cli diagram` and snapshots** keep the neutral ink of section 8: `diagram` draws the code, whatever the settings
+  ([commands.md](commands.md) 9.7). `Export the diagram…` draws what the user sees, and follows the setting ([ide.md](ide.md) 2). An option of `diagram --svg` that asks for the mode comes later.
 
 The palette, held to 4.5:1 and at least 18 apart in CIEDE2000 among the solid wires (`wire.resource`
 included). Its tokens
@@ -1309,7 +1310,8 @@ the run writes (`labcraft-trace/1`, [commands.md](commands.md), section 8).
   viewer shows the selector in the place of the counter, its `6/6` giving the count; with room for neither, no
   selector, and the iteration is chosen on the values of a wire (below). A click on `‹` or `›` steps back or forward;
   the wheel over the selector steps, down forward, and does not scroll; a click on the number opens a field where a
-  number is typed. The iteration chosen is kept, by the key of its loop, across
+  number is typed. In a picture that `Export the diagram…` writes with values ([ide.md](ide.md) 2), where nobody clicks, the same box has the number
+  alone, `28/31`, placed as the selector is; where the header has no room for it, it is over the frame, at its right end. The iteration chosen is kept, by the key of its loop, across
   the runs that follow and a change of the file, bounded by the last iteration of each: a shorter run shows its last,
   and a longer one after it the iteration chosen again; choosing the last follows the last of the runs to come.
   What a person reads counts iterations from 1, as the counter does: the selector (`‹ 6/6 ›` next to `× 6`)

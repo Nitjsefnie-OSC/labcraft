@@ -144,7 +144,7 @@ fn svg_of(session: &Session, name: &str, export: Export) -> Result<String, Comma
                 return Err(CommandError::of("params.invalid", "values", format!("no window shows the values of a run of `{name}`")));
             };
             let choice = Choice { iterations: view.views.get(&file).map(|of| of.iterations.clone()).unwrap_or_default() };
-            Some(labcraft_diagram::values(&picture, trace, judged, &choice))
+            Some(labcraft_diagram::values_in_picture(&picture, trace, judged, &choice))
         } else {
             None
         };

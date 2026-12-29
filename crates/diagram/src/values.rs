@@ -512,7 +512,7 @@ pub struct Overlay {
     /// enter a frame by a notch, which the inputs of a node show (notation 6.1). Not in the SVG.
     pub wires: BTreeMap<usize, Valued>,
     /// The iteration selector of each loop that the run reached and that its header has room for: the viewer's, never in
-    /// an SVG, where an image shows the last iteration (`docs/cli.md`, 7.2).
+    /// an SVG, where an image shows the last iteration (`docs/cli.md`, 7.2) or says which ([`values_in_picture`]).
     pub selectors: Vec<Selector>,
     /// The files have changed since the run: every value is muted (notation 6.1).
     pub stale: bool,
@@ -832,6 +832,16 @@ fn overlaps(a: Area, b: Area) -> bool {
 
 /// The values of a run on a drawing (notation 6.1): nothing when the trace gives none (`LC7101`, `LC7102`).
 pub fn values(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice) -> Overlay {
+    overlay(drawing, trace, judged, choice, false)
+}
+
+/// The same values for a picture, where nobody clicks (`docs/ide.md`, 2): each loop says which iteration it shows in the
+/// place of its selector, or over its frame when its header has no room for it.
+pub fn values_in_picture(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice) -> Overlay {
+    overlay(drawing, trace, judged, choice, true)
+}
+
+fn overlay(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice, picture: bool) -> Overlay {
     let mut overlay = Overlay::default();
     if trace.header.is_err() || trace.other_function {
         return overlay;
@@ -845,7 +855,7 @@ pub fn values(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice
     let stale = !judged.stale.is_empty();
     overlay.stale = stale;
     banner(drawing, trace, judged, &mut overlay);
-    under(drawing, &reading, &contexts, choice, &mut overlay);
+    let outside = under(drawing, &reading, &contexts, choice, picture, &mut overlay);
     // The loops reached, for the selectors of the viewer.
     for (index, node) in plan.nodes.iter().enumerate() {
         if let (PlanKind::Loop { key, .. }, Some(iters)) = (&node.kind, context_of(node)) {
@@ -929,6 +939,9 @@ pub fn values(drawing: &Drawing, trace: &Trace, judged: &Judged, choice: &Choice
     found.sort_by_key(|found| found.key);
     // Placed in that order, the outputs of one node from the bottom line up.
     let mut obstacles = Obstacles::of(drawing);
+    for area in outside {
+        obstacles.push(area, None);
+    }
     let mut layers: Vec<Option<Layer>> = vec![None; found.len()];
     let mut by_node: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
     for (at, item) in found.iter().enumerate() {
@@ -1255,8 +1268,16 @@ fn banner(drawing: &Drawing, trace: &Trace, judged: &Judged, overlay: &mut Overl
 }
 
 /// The veils over the arms that the run did not take, the hatching of the nodes it skipped, the outline and badge of the
-/// nodes that produced an error, the counters of the loops.
-fn under(drawing: &Drawing, reading: &Reading<'_>, contexts: &[Option<Vec<u64>>], choice: &Choice, overlay: &mut Overlay) {
+/// nodes that produced an error, the counters of the loops. Gives where a `picture` says an iteration outside a header.
+fn under(
+    drawing: &Drawing,
+    reading: &Reading<'_>,
+    contexts: &[Option<Vec<u64>>],
+    choice: &Choice,
+    picture: bool,
+    overlay: &mut Overlay,
+) -> Vec<Area> {
+    let mut outside = Vec::new();
     let plan = reading.plan;
     let trace = reading.trace;
     let mut within_of: HashMap<usize, Option<usize>> = HashMap::new();
@@ -1308,13 +1329,25 @@ fn under(drawing: &Drawing, reading: &Reading<'_>, contexts: &[Option<Vec<u64>>]
                 if count > 0 {
                     let shown = choice.shown(key, count);
                     let end = if counter.is_some() { left - style::grid() } else { *to };
-                    let fits = |end: i64| end - selector_width(count) >= from + style::grid();
+                    let width = if picture { iteration_width(count) } else { selector_width(count) };
+                    let fits = |end: i64| end - width >= from + style::grid();
                     let (end, replaces) = match counter {
                         _ if fits(end) => (Some(end), None),
                         Some(counter) if fits(*to) => (Some(*to), Some(counter)),
                         _ => (None, None),
                     };
-                    if let Some(end) = end {
+                    if picture {
+                        if replaces.is_some() {
+                            overlay.under.pop();
+                        }
+                        let top = placed.and_then(|placed| drawing.placed.get(placed)).map_or(*middle, |frame| frame.y);
+                        let (end, middle) = end.map_or((*to, top - style::probe_gap() / 2 - style::pill_height() / 2), |end| (end, *middle));
+                        let shapes = iteration(shown, count, end, middle);
+                        if middle < top {
+                            outside.extend(shapes.first().map(visible));
+                        }
+                        overlay.under.push(Layer { shapes, within, placed });
+                    } else if let Some(end) = end {
                         let mut selector = selector(key, shown, count, end, *middle);
                         selector.layer.within = within;
                         selector.layer.placed = placed;
@@ -1373,6 +1406,7 @@ fn under(drawing: &Drawing, reading: &Reading<'_>, contexts: &[Option<Vec<u64>>]
             }
         }
     }
+    outside
 }
 
 /// The text of an iteration selector, which counts from 1 as its counter does (notation 6.1): `‹ 3/6 ›`.
@@ -1385,6 +1419,31 @@ fn selector_width(count: u64) -> i64 {
     // `‹`, a space, the number, a space, `›`.
     let cell = Text::new("\u{2039}", size::any_text(), size::medium()).width;
     Text::new(&selector_number(count.saturating_sub(1), count), size::any_text(), size::medium()).width + 4 * cell + 2 * style::padding()
+}
+
+/// As wide whatever iteration it says, as a selector is.
+fn iteration_width(count: u64) -> i64 {
+    Text::new(&selector_number(count.saturating_sub(1), count), size::any_text(), size::medium()).width + 2 * style::padding()
+}
+
+/// The iteration `shown` of `count` in a picture, ending at `end`: the box and the number of a selector, without its arrows.
+fn iteration(shown: u64, count: u64, end: i64, middle: i64) -> Vec<Shape> {
+    let width = iteration_width(count);
+    let number = Text::new(&selector_number(shown, count), size::any_text(), size::medium());
+    let x = end - width + (width - number.width) / 2;
+    vec![selector_box(end - width, width, middle), number.at(x, middle, "node.title")]
+}
+
+fn selector_box(left: i64, width: i64, middle: i64) -> Shape {
+    let height = style::pill_height();
+    Shape::Rect {
+        x: left,
+        y: middle - height / 2,
+        width,
+        height,
+        radius: style::probe_radius(),
+        paint: Paint::both("tab.fill", "pill.stroke", style::outline()),
+    }
 }
 
 /// The selector of a loop that made `count` iterations, `shown` shown, ending at `end`, on the middle of its header: a box
@@ -1402,14 +1461,7 @@ fn selector(key: &str, shown: u64, count: u64, end: i64, middle: i64) -> Selecto
     let x_forward = left + width - style::padding() - cell;
     let ink = |muted: bool| if muted { "ink.muted" } else { "node.title" };
     let shapes = vec![
-        Shape::Rect {
-            x: left,
-            y: top,
-            width,
-            height,
-            radius: style::probe_radius(),
-            paint: Paint::both("tab.fill", "pill.stroke", style::outline()),
-        },
+        selector_box(left, width, middle),
         back.at(x_back, middle, ink(shown == 0)),
         number.at(x_number, middle, "node.title"),
         forward.at(x_forward, middle, ink(shown.saturating_add(1) >= count)),
