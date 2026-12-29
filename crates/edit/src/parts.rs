@@ -591,13 +591,14 @@ pub(crate) fn add_clause(
     name: Option<&str>,
     edited: &mut Edited,
 ) -> Result<(), EditError> {
+    let over = crate::wire::output_or_text(edit, judge, over, edited).map_err(|error| error.of("over"))?;
     let (loc, mut statement) = structure_at(edit, structure)?;
     let (_, is_for, _) = clauses_of(&mut statement, structure)?;
     if !is_for {
         return Err(EditError::invalid("structure", format!("`{}` is a `loop`: an `in` clause is for a `for`", shown(structure))));
     }
     let function = edit.body_function()?.clone();
-    let over = crate::surround::over_of(edit, &function, over, &loc.body)?;
+    let over = crate::surround::over_of(edit, &function, &over, &loc.body)?;
     let values = scope::values(&function);
     for name in &over.names {
         let value = values.iter().find(|value| value.name == *name && scope::sees(&function, value, &loc.body)).cloned();
@@ -637,13 +638,14 @@ pub(crate) fn add_gather(
 ) -> Result<(), EditError> {
     let (loc, mut statement) = structure_at(edit, structure)?;
     clauses_of(&mut statement, structure)?;
-    let collected = operand_of(edit, value, &loc.sub(0), &loc, "value")?;
+    let value = crate::wire::output_or_text(edit, judge, value, edited).map_err(|error| error.of("value"))?;
+    let collected = operand_of(edit, &value, &loc.sub(0), &loc, "value")?;
     // A constant that names a library brings its `use` (commands.md 9.2); a value read, a bare name, names none.
     crate::imports::import_operand(edit, judge, &collected, name.map(str::trim), edited)?;
     let name = match name {
         Some(text) => given(text.trim(), &taken(edit), "name")?,
         None => {
-            let base = if is_name(value.trim()) { value.trim().to_owned() } else { "collected".to_owned() };
+            let base = if is_name(&value) { value } else { "collected".to_owned() };
             fresh(&base, &taken_for_a_value(edit, judge))
         }
     };
@@ -656,7 +658,8 @@ pub(crate) fn add_gather(
 /// `structure.add_until` (commands.md 9.10): `until value` at the end of the body of a `for`, which then stops after the
 /// iteration where `value` is true (spec 6.2). Without `value`, a hole. A `loop` has its `until` already, a `for` takes one
 /// at most and a `for parallel` none: `params.invalid`.
-pub(crate) fn add_until(edit: &mut Edit, structure: &str, value: Option<&str>) -> Result<(), EditError> {
+pub(crate) fn add_until(edit: &mut Edit, judge: &dyn Judge, structure: &str, value: Option<&str>, edited: &mut Edited) -> Result<(), EditError> {
+    let named = value.map(|text| crate::wire::output_or_text(edit, judge, text, edited).map_err(|error| error.of("value"))).transpose()?;
     let (loc, mut statement) = structure_at(edit, structure)?;
     match &statement.kind {
         StatementKind::Binding { value: Rhs::For(each), .. } if each.parallel => {
@@ -672,8 +675,8 @@ pub(crate) fn add_until(edit: &mut Edit, structure: &str, value: Option<&str>) -
         }
         _ => return Err(EditError::invalid("structure", format!("`{}` is not a `for`", shown(structure)))),
     }
-    let condition = match value {
-        Some(text) => operand_of(edit, text, &loc.sub(0), &loc, "value")?,
+    let condition = match named {
+        Some(text) => operand_of(edit, &text, &loc.sub(0), &loc, "value")?,
         None => Operand::Hole(edit.id()),
     };
     let line_id = edit.id();
