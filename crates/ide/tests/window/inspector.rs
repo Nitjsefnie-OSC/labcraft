@@ -416,6 +416,39 @@ fn a_section_folded_stays_folded_whatever_is_selected() {
     assert!(shipped.query_by_label("Frame").is_none());
 }
 
+/// The panel `Run`, the inspector and the tooltip of a wire write a value alike (#1272): quotes say that it is a `string`.
+#[test]
+fn a_value_of_the_last_run_is_written_as_the_panel_run_writes_it() {
+    let text = "labcraft 1\n\nuse core\nuse string\n\nfn main(x: f64[V] = 5 V, i: f64[A] = 3 A) -> (p: f64[W], said: string) {\n    p = core.mul(x, i)\n    said = string.concat(\"5 V\", \" 3 A\")\n}\n";
+    let mut harness = on(text, simulated(prefs_with(labcraft_engine::settings::RECORD_VALUES, json!(true))));
+    click_role(&mut harness, "Run", egui::accesskit::Role::Tab);
+    harness.key_press(Key::F5);
+    for _ in 0..200 {
+        steps(&mut harness, 2);
+        if harness.query_by_label_contains("Ended").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    steps(&mut harness, 4);
+    let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+    let to_screen = screen_of(&harness, "p", "p, core.mul");
+    for (value, ty, written) in [("p", "f64[W]", "15.0 W"), ("said", "string", "\"5 V 3 A\"")] {
+        assert!(harness.query_all_by_label_contains(&format!("{value} = {written}")).next().is_some(), "the panel Run");
+        let wire = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).find(|wire| wire.value == value).unwrap();
+        select(&mut harness, json!({ "wires": [wire.named.first().unwrap()] }));
+        let inspected = harness.query_all_by_label(written).any(|node| node.rect().left() > 900.0);
+        assert!(inspected, "the inspector writes {written}");
+        let points = &wire.readers.first().unwrap().1;
+        let [.., (from_x, from_y), (to_x, to_y)] = points.as_slice() else { panic!("a wire with no segment") };
+        let middle = egui::pos2((from_x + to_x) as f32, (from_y + to_y) as f32) / 200.0;
+        hover(&mut harness, to_screen(middle), Modifiers::NONE);
+        steps(&mut harness, 60);
+        let told = format!("{value}: {ty}\n{written}");
+        assert!(harness.query_by_label(&told).is_some(), "the tooltip says {told:?}");
+    }
+}
+
 /// The field of a type in the section `Terminals`, `named` as a reader of the screen says it.
 fn choose_type(harness: &mut Harness<'_, State>, named: &str, ty: &str) {
     press(harness, named);
