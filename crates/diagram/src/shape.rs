@@ -4,7 +4,7 @@
 use crate::style;
 use labcraft_types::WireName;
 use labcraft_types::text::Ink;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// A drawing as data, for the web viewer (feature `serde`).
 #[cfg(feature = "serde")]
@@ -967,6 +967,32 @@ pub struct Port {
 }
 
 impl Drawing {
+    /// Which of [`Drawing::arms`] show, when each structure shows the arm whose rank `chosen` gives for its key: the first
+    /// when it has none of that rank.
+    pub fn arms_shown(&self, chosen: impl Fn(&str) -> usize) -> Vec<bool> {
+        let counts: HashMap<&str, usize> = self.arms.iter().fold(HashMap::new(), |mut counts, arm| {
+            *counts.entry(arm.structure.as_str()).or_insert(0) += 1;
+            counts
+        });
+        let mut result: Vec<bool> = Vec::with_capacity(self.arms.len());
+        for arm in &self.arms {
+            let count = counts.get(arm.structure.as_str()).copied().unwrap_or(1);
+            let chosen = chosen(&arm.structure);
+            let chosen = if chosen < count { chosen } else { 0 };
+            // An arm comes after the arm that holds its structure.
+            let around = arm.within.is_none_or(|within| result.get(within).copied().unwrap_or(false));
+            result.push(around && arm.arm == chosen);
+        }
+        result
+    }
+
+    /// Whether `tab` shows, `arms` being those of [`Drawing::arms_shown`]: with its structure, and a part of a selector with
+    /// the arm that it stands for.
+    pub fn tab_shown(&self, arms: &[bool], tab: &Tab) -> bool {
+        let visible = |arm: Option<usize>| arm.is_none_or(|arm| arms.get(arm).copied().unwrap_or(false));
+        self.arms.get(tab.arm).is_some_and(|arm| visible(arm.within)) && visible(tab.when)
+    }
+
     /// How far left the terminals of the placed node `placed` stand, in hundredths: its left edge, or the furthest terminal
     /// outside of a square on the edge of a structure (notation 5).
     pub(crate) fn furthest_left(&self, placed: usize) -> i64 {
@@ -1250,7 +1276,7 @@ pub struct Drawing {
     pub marks: Vec<Mark>,
     /// A function that is not drawn: its frame and its diagnostics only, `data-drawn="false"` (`docs/cli.md`, 7.2).
     pub undrawn: bool,
-    /// The arms drawn in tabs, and their tabs; none in an export, which unfolds every arm (notation 5.2). Not in the SVG.
+    /// The arms drawn in tabs, and their tabs; none when every arm is unfolded (notation 5.2).
     pub arms: Vec<ArmOf>,
     pub tabs: Vec<Tab>,
     /// The tooltips of the terminals. Not in the SVG.
@@ -1471,6 +1497,9 @@ pub struct WaitOutside {
 pub struct Mark {
     pub code: String,
     pub shapes: Vec<Shape>,
+    /// As [`Group::within`]: a diagnostic of two arms in tabs has a mark in each.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub within: Option<usize>,
 }
 
 /// A body drawn: the height of its main error chain, whether its file places a node of it, and its frame (`x`, `y`,

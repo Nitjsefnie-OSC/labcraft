@@ -837,8 +837,8 @@ report, with the options below as its parameters.
 
 ```text
 labcraft-cli diagram --svg --out DIR [--json] [--lib-path DIR]... [--theme light|dark]
-                     [--one-ink] [--trace FILE] [--max-diagram-nodes N] [--max-trace-size BYTES]
-                     [options] FOLDER [FUNCTION]...
+                     [--one-ink] [--arms all|tabs] [--trace FILE] [--max-diagram-nodes N]
+                     [--max-trace-size BYTES] [options] FOLDER [FUNCTION]...
 ```
 
 `FOLDER` is the root of the project, as for `check` and `run`. Without `FUNCTION`, every function of
@@ -861,8 +861,8 @@ labcraft-cli diagram --svg --out diagrams --trace .labcraft/runs/check_voltage.t
    - each node in the view that its file gives it: compact, unless the `layout` section writes `view
      standard` for it (notation, section 3; spec 11). There is no option for all the nodes at once:
      the view belongs to each node;
-   - as every exported image: `match` and `handle` unfolded (notation 5.2), a construction as its
-     block (notation 3.1), and the rest of the view state at its default (notation 2.1);
+   - as every exported image: `match`, `handle` and `events` unfolded (notation 5.2), or in tabs with `--arms tabs`
+     (7.2), a construction as its block (notation 3.1), and the rest of the view state at its default (notation 2.1);
    - at 100%, at which everything is shown (notation 7).
 
    A function is **drawable** when its file parses, its names resolve and it has no cycle (scenario 6,
@@ -899,7 +899,7 @@ position; one about the trace in the trace file, at its line; one about an unkno
 
 **What is wrong usage** (exit 2, nothing drawn, nothing written): no `--svg` or no `--out`, an unknown
 option, a missing `FOLDER`, a `FUNCTION` with an empty name between its dots (`a..b`, `.a`), `--trace` without exactly one
-`FUNCTION`, a `--theme` other than `light` or `dark`, an option that takes one value given twice, a
+`FUNCTION`, a `--theme` other than `light` or `dark`, an `--arms` other than `all` or `tabs`, an option that takes one value given twice, a
 number out of the range of its option. A `DIR` that exists and is not a folder, or a `--trace` file that
 does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` for the trace.
 
@@ -913,6 +913,10 @@ does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` 
 - **The colours of the types.** Each data wire, its terminals and its name have the colour of its type (notation 4.3), as
   in the window with its settings by default. `--one-ink` draws them all in one neutral ink, for a page printed in black
   and white. The settings of the user are not read, so that the same command gives the same picture on every computer.
+- **The arms.** `--arms all`, the default, draws every arm of a `match`, a `handle` and an `events`, one above the other.
+  With `--arms tabs`, each of them is in tabs, as in the window (notation 5.2), with one arm: the one that the run of
+  `--trace` took (notation 6.1), else the first of the text. The titles of the others stay on their tabs, and nothing
+  else of them is in the SVG: no node, no value, no mark of an error, which the report lists all the same.
 - **What each shape is**, for an agent and for the tests, in attributes that name the program as the
   reports do (sections 4.2 and 4.3), and only in their forms: an attribute is absent where the reports
   have no form for it.
@@ -933,7 +937,8 @@ does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` 
     own, without `data-to`. A value that crosses into a
     structure has one `<g>` per body;
   - each branch of a `match` or `handle` is a `<g data-arm="State.Init">`, its patterns as the text writes them (`other`
-    for `_`), whereas its tab shows the variant alone (`Init`, notation 3.3);
+    for `_`), whereas its tab shows the variant alone (`Init`, notation 3.3). With `--arms tabs`, only the arm shown has
+    one, and the tabs, in a `<g>` with no attribute each, stand over the wires and the nodes;
   - the terminals of a frame and their names are a `<g>` drawn over the wires of its body (notation 5), with the
     `data-arm` of its branch when the frame is one, so that a branch has two: its frame, then its terminals; those of
     the function and of a loop have no attribute;
@@ -985,7 +990,7 @@ does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` 
 `--trace FILE` reads the trace of a run (`labcraft-trace/1`, [commands.md](commands.md), section 8) and
 draws its values on the wires of the function, as the viewer does (notation 6.1): the bubbles, the
 banners of a run that did not end well and of a trace that no longer matches, the branches that the run
-did not take muted. An image does not move, so each loop shows its last iteration, the default of its
+did not take muted, or left out with `--arms tabs` (7.2). An image does not move, so each loop shows its last iteration, the default of its
 iteration selector, and there is no selector and no curve; the `<title>` of a bubble gives the whole
 value.
 

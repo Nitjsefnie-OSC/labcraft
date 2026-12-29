@@ -439,7 +439,7 @@ impl crate::Canvas {
         match item.does() {
             Some(Does::Intent(intent)) => self.queued.push(intent),
             Some(Does::AddArm(placed)) => {
-                let intent = self.add_arm(&drawing, placed, &|tab| crate::tab_shown(&drawing, &arms, tab));
+                let intent = self.add_arm(&drawing, placed, &|tab| drawing.tab_shown(&arms, tab));
                 self.queued.extend(intent);
             }
             Some(Does::Part(placed, kind, text)) => {

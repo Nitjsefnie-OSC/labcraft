@@ -1168,7 +1168,8 @@ chain crosses the frame in a straight line (2.1).
 - **Unfolded view**: all branches stacked vertically, each with its title in `ink.muted`, 12 right of where the
   branch starts, so right of the buses of the margin, and a line in `frame.divider` across the frame halfway between
   two branches. This is how exported
-  images and printouts are rendered, and an editor mode. The last branch in the text sits at the
+  images and printouts are rendered unless they are asked for in tabs, with one branch of each structure
+  ([cli.md](cli.md) 7.2, [ide.md](ide.md) 2), and an editor mode. The last branch in the text sits at the
   bottom, on the axis of the error chain; the others are stacked above it, each with its own straight
   error chain, joined to the error output of the frame. The output of each branch joins a vertical
   bus along the inner right edge, which enters the one square of the output; an outer value read by several
@@ -1180,7 +1181,7 @@ chain crosses the frame in a straight line (2.1).
 ### 5.3 `events`
 
 An `events` (spec 6.5) is drawn as a `match`: one arm at a time, a tab per arm, the same frame, edge and band, its
-arms unfolded in an image (5.2). What differs:
+arms unfolded in an image unless it is asked for in tabs (5.2). What differs:
 
 - **Its mark** is the hourglass `⧗`, the structure that waits, two triangles point to point, in the header before `events`; its edge
   is that of a choice (`frame.choice_edge`), since it runs one arm each time.
@@ -1338,7 +1339,8 @@ the run writes (`labcraft-trace/1`, [commands.md](commands.md), section 8).
 - **`match` and `handle`.** The branch shown by default is the one that the run took, at the chosen
   iterations (the `arm` event of the trace); without a trace, or when the branch of the trace no longer
   exists, the first (N-2). A tab that the developer picks then wins until an iteration selector moves
-  or another trace arrives. A branch that the run did not take, in a tab or in the unfolded view, is
+  or another trace arrives. An image in tabs (5.2) shows the same one: the one that the run took, or in a picture that `Export the
+  diagram…` writes, the one of the window. A branch that the run did not take, in a tab or in the unfolded view, is
   muted, under a veil of the fill of its frame at 60 %, and carries no values.
 - **A run that did not end well.** A wire with no value in the trace (a node that never ran, after a
   `fault`, an `aborted` run or a cut trace) shows nothing, and a banner gives the status that the `end` event gives ("aborted", "fault"), or says that the trace was cut, or that it has no end (the

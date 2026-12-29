@@ -46,7 +46,7 @@ pub fn undrawn(function: &str, diagnostics: &[Diagnostic], total: u64) -> Drawin
         width: x + width + style::margin(),
         height: y + height + style::margin(),
         loose,
-        marks: lines.into_iter().map(|(code, shape)| Mark { code, shapes: vec![shape] }).collect(),
+        marks: lines.into_iter().map(|(code, shape)| Mark { code, shapes: vec![shape], within: None }).collect(),
         undrawn: true,
         style: style::current(),
         ..Drawing::default()
@@ -90,12 +90,13 @@ fn line(diagnostic: &Diagnostic, x: i64, middle: i64) -> Shape {
 /// The marks of the errors of `diagnostics` on a drawing (`docs/cli.md`, 7.1): each wire at fault drawn again in
 /// `mark.invalid` (notation 4.2), each node at fault outlined in it, and the frame of the function for an error that
 /// names neither. A wire left open (`LC5025`) is marked alone, not the other wires of its value. The names that a wire runs under are
-/// drawn again over its mark (notation 5). Each mark carries its code. A warning has no mark: the report lists it.
+/// drawn again over its mark (notation 5). Each mark carries its code, and in tabs the arm that holds what it marks. A warning
+/// has no mark: the report lists it.
 pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
     let mut marks = Vec::new();
     for diagnostic in diagnostics.iter().filter(|diagnostic| diagnostic.severity() == Severity::Error) {
-        let mut shapes = Vec::new();
-        let mut over: Vec<&[Shape]> = Vec::new();
+        let mut found = Found::default();
+        let mut over: Vec<(Option<usize>, &[Shape])> = Vec::new();
         for wire in &diagnostic.wires {
             match &wire.value {
                 // The path of the reader it names, from the source; else the first one, from its source.
@@ -105,7 +106,7 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
                         // A wire left open is marked by its entry: it has no reader to name it, and the other wires of its value are sound.
                         if diagnostic.code() == Code::Lc5025 {
                             if of.left_open.is_some() && of.left_open == diagnostic.span.map(|span| span.start.line) {
-                                shapes.extend(group.shapes.iter().cloned());
+                                found.add(group.within, group.shapes.iter().cloned());
                                 over_wire(drawing, group, group.open_line(), &mut over);
                             }
                             continue;
@@ -120,7 +121,7 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
                             (wire.to.is_none() || *form == wire.to) && (of.value == *value || read_as(*rank) == Some(value.as_str()))
                         });
                         if let Some((_, (_, points))) = path {
-                            shapes.push(Shape::Wire { points: points.clone(), style: invalid(group) });
+                            found.add(group.within, [Shape::Wire { points: points.clone(), style: invalid(group) }]);
                             over_wire(drawing, group, points, &mut over);
                         }
                     }
@@ -129,33 +130,54 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
                 None => {
                     let terminal = wire.to.as_ref().or(wire.from.as_ref());
                     let node = terminal.and_then(|terminal| terminal.rsplit_once('.')).map(|(node, _)| node);
-                    shapes.extend(node.and_then(|node| outline(drawing, node)));
+                    if let Some((within, shape)) = node.and_then(|node| outline(drawing, node)) {
+                        found.add(within, [shape]);
+                    }
                 }
             }
         }
-        if shapes.is_empty() {
+        if found.0.is_empty() {
             let line = diagnostic.span.map(|span| span.start.line);
-            shapes.extend(match diagnostic.node.as_ref().and_then(|node| node.name.as_deref()) {
-                Some(name) => named(drawing, name, line.unwrap_or(0)).map(around),
+            let node = match diagnostic.node.as_ref().and_then(|node| node.name.as_deref()) {
+                Some(name) => named(drawing, name, line.unwrap_or(0)).map(|(group, placed)| (group.within, around(placed))),
                 None => line.and_then(|line| outline(drawing, &format!("@{line}"))),
-            });
+            };
+            if let Some((within, shape)) = node {
+                found.add(within, [shape]);
+            }
         }
         // Nothing of the drawing: the frame of the function, which only its mark draws (notation 5).
-        if shapes.is_empty() {
-            shapes.extend(drawing.bodies.first().map(|body| {
+        if found.0.is_empty() {
+            let frame = drawing.bodies.first().map(|body| {
                 let (x, y, width, height) = body.frame;
                 Shape::Rect { x, y, width, height, radius: style::radius(), paint: Paint::stroke("mark.invalid", style::mark_width()) }
-            }));
+            });
+            found.add(None, frame);
         }
-        shapes.extend(over.into_iter().flatten().cloned());
-        marks.push(Mark { code: diagnostic.code().as_str().to_owned(), shapes });
+        for (within, shapes) in over {
+            found.add(within, shapes.iter().cloned());
+        }
+        marks.extend(found.0.into_iter().map(|(within, shapes)| Mark { code: diagnostic.code().as_str().to_owned(), shapes, within }));
     }
     drawing.marks.extend(marks);
 }
 
+/// What a diagnostic marks, by the arm in tabs that holds it: one list when every arm is unfolded.
+#[derive(Default)]
+struct Found(Vec<(Option<usize>, Vec<Shape>)>);
+
+impl Found {
+    fn add(&mut self, within: Option<usize>, shapes: impl IntoIterator<Item = Shape>) {
+        match self.0.iter_mut().find(|(arm, _)| *arm == within) {
+            Some((_, held)) => held.extend(shapes),
+            None => self.0.push((within, shapes.into_iter().collect())),
+        }
+    }
+}
+
 /// Adds to `over`, once each, the names and the constants at the terminals of the frame around the wire `group` that lie over it
 /// along `points` (notation 5).
-fn over_wire<'a>(drawing: &'a Drawing, group: &Group, points: &[(i64, i64)], over: &mut Vec<&'a [Shape]>) {
+fn over_wire<'a>(drawing: &'a Drawing, group: &Group, points: &[(i64, i64)], over: &mut Vec<(Option<usize>, &'a [Shape])>) {
     for edges in drawing.groups.iter().filter(|edges| edges.within == group.within) {
         for &(from, to) in edges.terminals.iter().flat_map(|of| &of.over_wires) {
             let Some(shapes) = edges.shapes.get(from..to) else { continue };
@@ -168,8 +190,8 @@ fn over_wire<'a>(drawing: &'a Drawing, group: &Group, points: &[(i64, i64)], ove
                 .iter()
                 .zip(points.iter().skip(1))
                 .any(|(a, b)| a.0.min(b.0) < right && a.0.max(b.0) > left && a.1.min(b.1) < bottom && a.1.max(b.1) > top);
-            if under && !over.contains(&shapes) {
-                over.push(shapes);
+            if under && !over.contains(&(group.within, shapes)) {
+                over.push((group.within, shapes));
             }
         }
     }
@@ -194,17 +216,16 @@ fn nodes(drawing: &Drawing) -> impl Iterator<Item = (&Group, &Placed)> {
 
 /// The node `name` of a diagnostic on `line`, if the drawing has it. Two arms can each have a node of one name: it is the last of them to
 /// start at that line or before it, since a diagnostic can be on a line inside its node; else the one that alone has the name.
-fn named<'a>(drawing: &'a Drawing, name: &str, line: u32) -> Option<&'a Placed> {
+fn named<'a>(drawing: &'a Drawing, name: &str, line: u32) -> Option<(&'a Group, &'a Placed)> {
     // A diagnostic writes a label without its `#`.
     let bears = |written: &str| written.trim_start_matches('#') == name;
     let above = nodes(drawing).filter(|(group, placed)| bears(&group.node) && (1..=line).contains(&placed.line));
-    let its = above.max_by_key(|(_, placed)| placed.line).or_else(|| nodes(drawing).find(|(_, placed)| bears(&placed.name)));
-    its.map(|(_, placed)| placed)
+    above.max_by_key(|(_, placed)| placed.line).or_else(|| nodes(drawing).find(|(_, placed)| bears(&placed.name)))
 }
 
-/// An outline around the block of the node of that name, if the drawing has it.
-fn outline(drawing: &Drawing, node: &str) -> Option<Shape> {
-    nodes(drawing).find(|(group, _)| group.node == node).map(|(_, placed)| around(placed))
+/// An outline around the block of the node of that name, if the drawing has it, with the arm in tabs that holds it.
+fn outline(drawing: &Drawing, node: &str) -> Option<(Option<usize>, Shape)> {
+    nodes(drawing).find(|(group, _)| group.node == node).map(|(group, placed)| (group.within, around(placed)))
 }
 
 fn around(placed: &Placed) -> Shape {

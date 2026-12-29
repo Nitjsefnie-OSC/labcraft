@@ -734,6 +734,14 @@ fn catalog() -> Vec<Command> {
                     ),
                     ("theme", one_of("One theme only, instead of both.", &["light", "dark", "both"], "both")),
                     ("one_ink", boolean("Every data wire in one ink, for a print in black and white, not in the colour of its type.", false)),
+                    (
+                        "arms",
+                        one_of(
+                            "Every arm of a `match`, a `handle` and an `events`, or their tabs with one arm: the one that the run of `trace` took, else the first.",
+                            &["all", "tabs"],
+                            "all",
+                        ),
+                    ),
                     ("max_diagram_nodes", integer("A function with more nodes is not drawn.", 1, 100_000, Some(20_000))),
                     (
                         "trace",
@@ -767,13 +775,21 @@ fn catalog() -> Vec<Command> {
             id: "diagram.export",
             label: "Write diagram",
             summary: "Write the diagram of a function in a PNG or an SVG file of the project",
-            description: "The whole function as the viewer draws it, with the settings of the reader (`view.standard_everywhere` and those of `appearance`), every arm of a `match`, a `handle` and an `events` drawn, in one theme. An SVG holds its colours as values, with no CSS variable, for a tool that is not a browser; a PNG is drawn from it with the font Hack, at 2 pixels for a unit, or less when it would be too large. The file is written whole or not at all; one that exists is replaced only when it is such a picture. A function that does not draw now is refused.",
+            description: "The whole function as the viewer draws it, with the settings of the reader (`view.standard_everywhere` and those of `appearance`), every arm of a `match`, a `handle` and an `events` drawn but with `arms`, in one theme. An SVG holds its colours as values, with no CSS variable, for a tool that is not a browser; a PNG is drawn from it with the font Hack, at 2 pixels for a unit, or less when it would be too large. The file is written whole or not at all; one that exists is replaced only when it is such a picture. A function that does not draw now is refused.",
             params: object(
                 &[
                     ("function", string("A function of the open folder or of a shipped library.")),
                     ("path", string("The file to write, of the project, whose name ends with `.png` or `.svg`, which gives its format.")),
                     ("theme", one_of("The theme of its colours.", &["light", "dark"], "light")),
                     ("values", boolean("The values of the run that the viewer shows over the function.", false)),
+                    (
+                        "arms",
+                        one_of(
+                            "Every arm of a `match`, a `handle` and an `events`, or their tabs with the arms that the viewer shows.",
+                            &["all", "tabs"],
+                            "all",
+                        ),
+                    ),
                 ],
                 &["function", "path"],
             ),

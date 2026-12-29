@@ -108,9 +108,10 @@ In the drawing, `▤` is the icon of `Project`, `▦` of `Palette`, `⌕` of `Se
   gestures. Keyboard shortcuts are not named there: the command palette and the shortcuts window list them.
 
 **Exporting a diagram.** `File > Export the diagram…`, also in the command palette, writes the function shown in a PNG or an SVG file
-(`diagram.export`, [commands.md](commands.md) 6.5): the whole function, whatever the zoom, with every arm of its structures,
+(`diagram.export`, [commands.md](commands.md) 6.5): the whole function, whatever the zoom, with
 no selection and no pin, and the settings of the canvas (color by type, the standard view and the rest of `appearance`). A dialog asks for the format, PNG the first time, and
-the theme, light the first time, each the last one chosen after that, and for `Values of the last run`, on when the canvas shows them and greyed when it does not; then the
+the theme, light the first time, each the last one chosen after that, for `Every arm`, on each time it opens, without which each
+`match`, `handle` and `events` has its tabs and the arm that the canvas shows, and for `Values of the last run`, on when the canvas shows them and greyed when it does not; then the
 dialog of the system asks for the file, `<function>.png` or `<function>.svg`. With the values, the header of each loop says which iteration they are of, as `28/31`, the last one
 too ([visual-notation.md](visual-notation.md) 6.1). The PNG is drawn from the SVG with Hack alone, so that it reads the same on every computer, and a
 character that Hack lacks shows as a missing glyph. It has 2 pixels for a unit; past 16,384 pixels on a side or 64 million in all, the scale goes

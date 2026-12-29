@@ -9,6 +9,7 @@ use super::*;
 
 const ENTRY: &str = "Export the diagram…";
 const VALUES: &str = "Values of the last run";
+const EVERY_ARM: &str = "Every arm";
 
 fn says(harness: &Harness<'_, State>, text: &str) -> bool {
     harness.query_all_by_label_contains(text).next().is_some()
@@ -62,14 +63,14 @@ fn the_dialog_asks_the_app_for_the_picture_of_the_function_shown() {
     assert!(with_role(&harness, VALUES, Role::CheckBox).unwrap().accesskit_node().is_disabled());
     shot(&mut harness, "export");
     click_role(&mut harness, "Export…", Role::Button);
-    let mut asked = vec![Outward::ExportDiagram("main".to_owned(), Export { format: Format::Png, dark: false, values: false })];
+    let mut asked = vec![Outward::ExportDiagram("main".to_owned(), Export { format: Format::Png, dark: false, values: false, tabs: false })];
     assert_eq!(harness.state().outward, asked);
     harness.state_mut().ide.ask("ide.export_diagram");
     steps(&mut harness, 3);
     click_role(&mut harness, "SVG", Role::RadioButton);
     click_role(&mut harness, "Dark", Role::RadioButton);
     click_role(&mut harness, "Export…", Role::Button);
-    asked.push(Outward::ExportDiagram("main".to_owned(), Export { format: Format::Svg, dark: true, values: false }));
+    asked.push(Outward::ExportDiagram("main".to_owned(), Export { format: Format::Svg, dark: true, values: false, tabs: false }));
     assert_eq!(harness.state().outward, asked);
     assert!(harness.state().ide.prefs().export_dark && harness.state().ide.prefs().export_svg);
     harness.state_mut().ide.ask("ide.export_diagram");
@@ -90,6 +91,34 @@ fn the_dialog_asks_the_app_for_the_picture_of_the_function_shown() {
         steps(&mut harness, 3);
         assert!(says(&harness, said), "{said}");
     }
+}
+
+/// Without `Every arm`, the picture has the arm that the canvas shows, here the second, whose tab was clicked; with it, both. The
+/// box is on each time the dialog opens.
+#[test]
+fn the_picture_has_every_arm_or_the_one_that_the_canvas_shows() {
+    let second = super::arms::with_arm("timeout 1 s => {\n            late = core.neg(3.0)\n            yield late\n        }");
+    let mut harness = super::arms::on(&second, Prefs::default());
+    let (tab, _) = super::arms::tabs(&harness);
+    click_at(&mut harness, tab, Modifiers::NONE);
+    steps(&mut harness, 4);
+    let mut export = |every_arm: bool| {
+        harness.state_mut().ide.ask("ide.export_diagram");
+        steps(&mut harness, 3);
+        click_role(&mut harness, "SVG", Role::RadioButton);
+        if !every_arm {
+            click_role(&mut harness, EVERY_ARM, Role::CheckBox);
+        }
+        shot(&mut harness, if every_arm { "export-every-arm" } else { "export-one-arm" });
+        click_role(&mut harness, "Export…", Role::Button);
+        let Some(Outward::ExportDiagram(function, export)) = harness.state_mut().outward.pop() else { panic!("nothing is exported") };
+        assert_eq!(export.tabs, !every_arm);
+        harness.state().host.session.borrow_mut().export_at(&function, std::path::Path::new("/p/picture.svg"), export).unwrap();
+        let svg = String::from_utf8(harness.state().host.memory.get("/p/picture.svg").unwrap()).unwrap();
+        ["twice", "late"].map(|node| svg.contains(&format!("<g data-node=\"{node}\">")))
+    };
+    assert_eq!(export(false), [false, true]);
+    assert_eq!(export(true), [true, true]);
 }
 
 /// Greyed for a function that does not draw and on the web page, and the command says why.

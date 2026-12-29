@@ -257,7 +257,7 @@ fn the_plus_of_an_events_asks_for_its_list() {
     let plus_of = |drawn: &Arc<Drawing>, name: &str| {
         let placed = placed_named(drawn, name);
         let arms = arms_shown(drawn, &Shown::default());
-        let tabs = parts::plus_tabs(drawn, &|_| Vec2::ZERO, &|tab| tab_shown(drawn, &arms, tab));
+        let tabs = parts::plus_tabs(drawn, &|_| Vec2::ZERO, &|tab| drawn.tab_shown(&arms, tab));
         tabs.into_iter().find(|(found, _)| *found == placed).expect("its `+`").1
     };
     let drawn = drawing(BENCH, &tabbed);

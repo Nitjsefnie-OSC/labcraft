@@ -267,6 +267,8 @@ pub struct DiagramOptions {
     pub theme: Theme,
     /// `--one-ink`: the data wires without the colours of their types (`docs/cli.md`, 7.2).
     pub one_ink: bool,
+    /// `--arms tabs`: each `match`, `handle` and `events` in tabs, with one arm (`docs/cli.md`, 7.2).
+    pub tabs: bool,
     pub max_nodes: u64,
     /// The functions asked for, each once, in the order given; none for every function.
     pub functions: Vec<String>,
@@ -281,8 +283,8 @@ pub const DEFAULT_DIAGRAM_NODES: u64 = 20_000;
 pub const MAX_DIAGRAM_NODES: u64 = 100_000;
 
 /// The options that take one value, which `diagram` refuses twice (`docs/cli.md`, 7.1).
-const ONCE: [&str; 8] =
-    ["--out", "--theme", "--max-diagram-nodes", "--max-report", "--max-file-size", "--max-nesting", "--trace", "--max-trace-size"];
+const ONCE: [&str; 9] =
+    ["--out", "--theme", "--arms", "--max-diagram-nodes", "--max-report", "--max-file-size", "--max-nesting", "--trace", "--max-trace-size"];
 
 pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
     // An option that takes one value, given twice; what follows `--` is a path, and the value of an option is not one.
@@ -303,7 +305,7 @@ pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
             rest.next();
         }
     }
-    let (mut svg, mut out, mut theme, mut one_ink, mut max_nodes) = (false, None, Theme::Both, false, DEFAULT_DIAGRAM_NODES);
+    let (mut svg, mut out, mut theme, mut one_ink, mut tabs, mut max_nodes) = (false, None, Theme::Both, false, false, DEFAULT_DIAGRAM_NODES);
     let (mut trace, mut max_trace_size) = (None, labcraft_engine::drawings::DEFAULT_TRACE_SIZE);
     let mut lib_paths = Vec::new();
     let common = parse_common(args, |option, rest| match option {
@@ -325,6 +327,14 @@ pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
         }
         "--one-ink" => {
             one_ink = true;
+            Ok(true)
+        }
+        "--arms" => {
+            tabs = match rest.next().and_then(|value| value.to_str()) {
+                Some("all") => false,
+                Some("tabs") => true,
+                _ => return Err("--arms is `all` or `tabs`".to_owned()),
+            };
             Ok(true)
         }
         "--max-diagram-nodes" => {
@@ -365,7 +375,7 @@ pub fn parse_diagram(args: &[OsString]) -> Result<DiagramOptions, String> {
         return Err("--trace draws the values of a run on one function: give exactly one FUNCTION".to_owned());
     }
     let check = CheckOptions { deny_warnings: false, json: common.json, lib_paths, limits: common.limits, folders: vec![folder] };
-    Ok(DiagramOptions { check, out, theme, one_ink, max_nodes, functions, trace, max_trace_size })
+    Ok(DiagramOptions { check, out, theme, one_ink, tabs, max_nodes, functions, trace, max_trace_size })
 }
 
 /// `check` and `diagram` take folders (`docs/cli.md`, sections 3 and 7), and a file is wrong usage. A path that does not exist is not: it is
@@ -756,6 +766,9 @@ mod tests {
         assert!(options.check.json && options.theme == Theme::Dark);
         assert_eq!((options.max_nodes, options.one_ink), (DEFAULT_DIAGRAM_NODES, false));
         assert!(diagram(&["--svg", "--one-ink", "--out", "d", "."]).unwrap().one_ink);
+        for (arms, tabs) in [(&[][..], false), (&["--arms", "all"][..], false), (&["--arms", "tabs"][..], true)] {
+            assert_eq!(diagram(&[&["--svg", "--out", "d"], arms, &["."]].concat()).unwrap().tabs, tabs, "{arms:?}");
+        }
         let plain = diagram(&["--svg", "--out", "d", "--lib-path", "x", "--max-diagram-nodes", "100000", "."]).unwrap();
         assert!(plain.functions.is_empty() && plain.theme == Theme::Both && !plain.check.json);
         assert_eq!((plain.max_nodes, plain.check.lib_paths.as_slice()), (MAX_DIAGRAM_NODES, [PathBuf::from("x")].as_slice()));
@@ -774,6 +787,8 @@ mod tests {
             &["--svg", "--out", "d", "--out", "e", "."],
             &["--svg", "--out", "d", "--theme", "dark", "--theme", "dark", "."],
             &["--svg", "--out", "d", "--max-report", "3", "--max-report", "3", "."],
+            &["--svg", "--out", "d", "--arms", "one", "."],
+            &["--svg", "--out", "d", "--arms", "all", "--arms", "tabs", "."],
             &["--svg", "--out", "d", "--max-diagram-nodes", "0", "."],
             &["--svg", "--out", "d", "--max-diagram-nodes", "100001", "."],
             // `--trace` draws one function (`docs/cli.md`, 7.1), within at most 4 GiB (7.4).

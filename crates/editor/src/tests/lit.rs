@@ -333,7 +333,7 @@ fn what_a_click_works_without_selecting_is_not_lit() {
     let drawn = drawing(TABS, &tabbed());
     let mut look = Look::new(&drawn, 1.0);
     let arms = arms_shown(&drawn, &Shown::default());
-    let tab_of = |tab: &labcraft_diagram::Tab| tab_shown(&drawn, &arms, tab);
+    let tab_of = |tab: &labcraft_diagram::Tab| drawn.tab_shown(&arms, tab);
     let plus = parts::plus_tabs(&drawn, &|_| Vec2::ZERO, &tab_of).first().expect("the `+`").1.center();
     let (x, y, width, height) = drawn.tabs.last().map(|tab| (tab.x, tab.y, tab.width, tab.height)).unwrap();
     for (what, at) in [("the `+` after the tabs", plus), ("a tab", units_of((x + width / 2, y + height / 2)))] {

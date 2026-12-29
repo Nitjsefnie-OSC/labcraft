@@ -398,7 +398,8 @@ fn the_nodes_of_two_loops_of_one_name_are_told_apart() {
     }
 }
 
-/// The SVG of one theme with each `var(--token)` replaced by the value that its `<style>` gives, those values left\n/// out, and its spaces kept by an attribute too.
+/// The SVG of one theme with each `var(--token)` replaced by the value that its `<style>` gives, those values left
+/// out, and its spaces kept by an attribute too.
 fn with_values(svg: &str) -> String {
     let (before, rest) = svg.split_once("svg { ").unwrap();
     let (values, after) = rest.split_once(" }\n").unwrap();
@@ -510,7 +511,7 @@ fn the_values_of_each_run_draw_their_snapshot() {
         written.insert(format!("tests/harness/snapshots/trace/{}.svg", case.name), svg);
         for (dark, theme) in [(false, labcraft_diagram::Theme::Light), (true, labcraft_diagram::Theme::Dark)] {
             for overlay in [None, overlay.as_ref()] {
-                let given = labcraft_diagram::svg_of_values(&drawing, overlay, dark);
+                let given = labcraft_diagram::svg_of_values(&drawing, overlay, &std::collections::HashMap::new(), dark);
                 assert!(!given.contains("var(") && !given.contains("@media"), "{}", case.name);
                 let expected = with_values(&labcraft_diagram::svg_with(&drawing, overlay, theme));
                 assert_eq!(without_hashes(&given), without_hashes(&expected), "{}", case.name);

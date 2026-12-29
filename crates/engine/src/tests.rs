@@ -1282,6 +1282,45 @@ fn diagram_export_writes_the_whole_function_as_the_reader_has_set_the_canvas() {
     assert_ne!(shapes_of(&compact), shapes_of(&standard));
 }
 
+/// `diagram.export` with `arms: tabs` (commands.md 6.5): the arm that the window shows, the one that the run took or the one
+/// picked, and a structure unfolded there has both; the first arm of a function that no window has shown.
+#[test]
+fn diagram_export_in_tabs_has_the_arms_that_the_window_shows() {
+    let (mut session, counting) = session();
+    let pick = |name: &str| {
+        format!(
+            "labcraft 1\n\nuse core\n\nfn {name}(n: i32, x: f64) -> (y: f64) {{\n    y = match n {{\n        0 => {{\n            a = core.neg(x)\n            yield a\n        }}\n        _ => {{\n            b = core.abs(x)\n            yield b\n        }}\n    }}\n}}\n"
+        )
+    };
+    counting.memory.put("/p/pick.lcf", pick("pick"));
+    counting.memory.put("/p/other.lcf", pick("other"));
+    ok(&mut session, "view.open", json!({ "folder": "." }));
+    ok(&mut session, "view.show_function", json!({ "function": "pick" }));
+    let export = |session: &mut Session, params: Value| {
+        let mut all = json!({ "function": "pick", "path": "picture.svg", "arms": "tabs" });
+        all.as_object_mut().unwrap().extend(params.as_object().unwrap().clone());
+        ok(session, "diagram.export", all);
+        let svg = String::from_utf8(counting.memory.get("/p/picture.svg").unwrap()).unwrap();
+        assert!(svg.contains(">0</text>") && svg.contains(">other</text>"), "{svg}");
+        ["a", "b"].map(|node| svg.contains(&format!("<g data-node=\"{node}\">")))
+    };
+    let set = |session: &mut Session, state: Value| ok(session, "view.set_state", json!({ "function": "pick", "state": state }));
+    assert_eq!(export(&mut session, json!({})), [true, false]);
+    // 7 is no 0: the run takes the second arm, which the window then shows, whether the picture has the values or not.
+    ok(&mut session, "run.start", json!({ "function": "pick", "args": { "n": 7, "x": 2.0 } }));
+    session.look_at_trace();
+    for values in [false, true] {
+        assert_eq!(export(&mut session, json!({ "values": values })), [false, true], "values: {values}");
+    }
+    assert_eq!(export(&mut session, json!({ "arms": "all" })), [true, true]);
+    let key = session.view().main.drawing.as_ref().unwrap().arms[0].structure.clone();
+    set(&mut session, json!({ "arms": { key.as_str(): 0 } }));
+    assert_eq!(export(&mut session, json!({})), [true, false]);
+    set(&mut session, json!({ "unfolded": { key.as_str(): true } }));
+    assert_eq!(export(&mut session, json!({})), [true, true]);
+    assert_eq!(export(&mut session, json!({ "function": "other" })), [true, false]);
+}
+
 /// What `diagram.export` refuses writes nothing: it is no step of the history, so a file that is no export stays as it is.
 #[test]
 fn diagram_export_refuses_what_it_cannot_draw_or_would_lose() {

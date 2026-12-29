@@ -147,6 +147,33 @@ fn the_data_wires_have_the_colours_of_their_types_or_one_ink() {
     }
 }
 
+/// `--arms tabs` (`docs/cli.md`, 7.2): the titles of both arms and the nodes of the first; with the trace of a run that took
+/// the second, 7 being no 0, the nodes of that one. Without the option, as with `--arms all`, the nodes of both.
+#[test]
+fn a_structure_has_every_arm_or_its_tabs_with_one() {
+    let folder = Folder::new("arms");
+    folder.file(
+        "lib/pick.lcf",
+        "labcraft 1\n\nuse core\n\nfn pick(n: i32 = 7, x: f64 = 2.0) -> (y: f64) {\n    y = match n {\n        0 => {\n            a = core.neg(x)\n            yield a\n        }\n        _ => {\n            b = core.abs(x)\n            yield b\n        }\n    }\n}\n",
+    );
+    let ran = Command::new(env!("CARGO_BIN_EXE_labcraft-cli")).current_dir(&folder.0).args(["run", "lib", "pick"]).output().unwrap();
+    assert_eq!(ran.status.code(), Some(0), "{}", String::from_utf8_lossy(&ran.stderr));
+    let trace = &["--trace", "lib/.labcraft/runs/pick.trace.jsonl"][..];
+    for (options, nodes) in [
+        (vec![], [true, true]),
+        (vec!["--arms", "all"], [true, true]),
+        (vec!["--arms", "tabs"], [true, false]),
+        ([&["--arms", "tabs"], trace].concat(), [false, true]),
+        (trace.to_vec(), [true, true]),
+    ] {
+        let output = folder.run(&[&["--svg", "--out", "d"], &options[..], &["lib", "pick"]].concat());
+        assert_eq!(output.status.code(), Some(0), "{options:?}: {}", String::from_utf8_lossy(&output.stdout));
+        let svg = folder.read("d/pick.svg");
+        assert_eq!(["a", "b"].map(|node| svg.contains(&format!("<g data-node=\"{node}\">"))), nodes, "{options:?}: {svg}");
+        assert!(svg.contains(">0</text>") && svg.contains(">other</text>"), "{options:?}: {svg}");
+    }
+}
+
 /// Notation 3.2 (0.8.0): a block of `file`, `console`, `net` and `serial` is 32 high, and 40 wide but for the settings of
 /// `serial.configure` (72) and `serial.open` (80), with the band of its mask and its icon. The second place of the right
 /// side, 16 below the top, holds the text or the bytes that a function reads, and the folders of `file.list`, after its

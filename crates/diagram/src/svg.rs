@@ -1,13 +1,13 @@
 //! The SVG of a drawing (`docs/cli.md`, 7.2): the same bytes on every platform and in WASM, numbers in their shortest
 //! form with at most two decimals and no exponent, attributes in a fixed order, colours as CSS variables of the tokens.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
 
-use crate::shape::{Colour, Corner, Drawing, IconItem, IconShape, Paint, Pattern, Row, Run, Shape, WireStyle, corners};
+use crate::shape::{Colour, Corner, Drawing, Group, IconItem, IconShape, Mark, Paint, Pattern, Row, Run, Shape, WireStyle, corners};
 use crate::style;
 use crate::theme::{TOKENS, variable};
-use crate::values::Overlay;
+use crate::values::{Bubble, Layer, Overlay};
 
 /// The schema of the attributes, stable under this name (`docs/cli.md`, 4.4).
 pub const SCHEMA: &str = "labcraft-diagram/1";
@@ -132,20 +132,70 @@ fn colour_variable(colour: Colour) -> String {
     }
 }
 
-/// Every shape of a drawing and of its overlay.
-fn shapes<'a>(drawing: &'a Drawing, overlay: Option<&'a Overlay>) -> impl Iterator<Item = &'a Shape> {
-    let over = overlay.into_iter().flat_map(|overlay| {
-        let under = overlay.under.iter().flat_map(|layer| &layer.shapes);
-        under.chain(&overlay.banner).chain(overlay.bubbles.iter().flat_map(|bubble| &bubble.layer.shapes))
-    });
-    let shapes = drawing.loose.iter().chain(drawing.groups.iter().flat_map(|group| &group.shapes));
-    shapes.chain(drawing.marks.iter().flat_map(|mark| &mark.shapes)).chain(over)
+/// What an SVG writes of a drawing and of its overlay: everything, but for a structure in tabs its tabs and what the one arm
+/// shown holds (notation 5.2).
+struct Seen<'a> {
+    drawing: &'a Drawing,
+    overlay: Option<&'a Overlay>,
+    /// Which of [`Drawing::arms`] show.
+    arms: Vec<bool>,
+}
+
+impl<'a> Seen<'a> {
+    /// `chosen`: the rank of the arm that a structure in tabs shows, by its key.
+    fn new(drawing: &'a Drawing, overlay: Option<&'a Overlay>, chosen: impl Fn(&str) -> usize) -> Seen<'a> {
+        Seen { drawing, overlay, arms: drawing.arms_shown(chosen) }
+    }
+
+    fn shows(&self, within: Option<usize>) -> bool {
+        within.is_none_or(|arm| self.arms.get(arm).copied().unwrap_or(false))
+    }
+
+    fn groups(&self) -> impl Iterator<Item = &'a Group> {
+        self.drawing.groups.iter().filter(|group| self.shows(group.within))
+    }
+
+    fn tabs(&self) -> impl Iterator<Item = &'a [Shape]> {
+        let tabs = self.drawing.tabs.iter().filter(|tab| self.drawing.tab_shown(&self.arms, tab));
+        tabs.map(|tab| if self.shows(Some(tab.arm)) { tab.shown.as_slice() } else { tab.other.as_slice() })
+    }
+
+    fn marks(&self) -> impl Iterator<Item = &'a Mark> {
+        self.drawing.marks.iter().filter(|mark| self.shows(mark.within))
+    }
+
+    fn under(&self) -> impl Iterator<Item = &'a Layer> {
+        self.overlay.into_iter().flat_map(|overlay| &overlay.under).filter(|layer| self.shows(layer.within))
+    }
+
+    fn bubbles(&self) -> impl Iterator<Item = &'a Bubble> {
+        self.overlay.into_iter().flat_map(|overlay| &overlay.bubbles).filter(|bubble| self.shows(bubble.layer.within))
+    }
+
+    /// Every shape written.
+    fn shapes(&self) -> impl Iterator<Item = &'a Shape> {
+        let drawn = self.drawing.loose.iter().chain(self.groups().flat_map(|group| &group.shapes)).chain(self.tabs().flatten());
+        let over = self.under().flat_map(|layer| &layer.shapes).chain(self.overlay.into_iter().flat_map(|overlay| &overlay.banner));
+        drawn.chain(self.marks().flat_map(|mark| &mark.shapes)).chain(over).chain(self.bubbles().flat_map(|bubble| &bubble.layer.shapes))
+    }
+
+    /// Which of the `count` definitions of a drawing are written, its icons or its outlines, `used` giving the one that a shape
+    /// uses: all of them but, in tabs, those that no shape written uses.
+    fn defined(&self, count: usize, used: impl Fn(&Shape) -> Option<usize>) -> Vec<bool> {
+        let mut defined = vec![self.arms.is_empty(); count];
+        for index in self.shapes().filter_map(used) {
+            if let Some(slot) = defined.get_mut(index) {
+                *slot = true;
+            }
+        }
+        defined
+    }
 }
 
 /// The colours that files write, which the shapes of a drawing and of its overlay paint, each once, in order.
-fn written_colours(drawing: &Drawing, overlay: Option<&Overlay>) -> std::collections::BTreeSet<(style::Rgb, style::Rgb)> {
-    let mut found = std::collections::BTreeSet::new();
-    for shape in shapes(drawing, overlay) {
+fn written_colours(seen: &Seen<'_>) -> BTreeSet<(style::Rgb, style::Rgb)> {
+    let mut found = BTreeSet::new();
+    for shape in seen.shapes() {
         if let Shape::Rect { paint, .. } | Shape::Circle { paint, .. } | Shape::Poly { paint, .. } | Shape::Outline { paint, .. } = shape {
             for colour in [paint.fill, paint.stroke].into_iter().flatten() {
                 if let Colour::Written(light, dark) = colour {
@@ -173,7 +223,7 @@ fn style(paint: &Paint, colours: &Colours) -> String {
 }
 
 /// The values of the tokens of a drawing (`crate::style`), light or dark, then those of the colours that its files write.
-fn values(style: &style::Style, written: &std::collections::BTreeSet<(style::Rgb, style::Rgb)>, dark: bool, by_type: bool) -> String {
+fn values(style: &style::Style, written: &BTreeSet<(style::Rgb, style::Rgb)>, dark: bool, by_type: bool) -> String {
     TOKENS
         .iter()
         .zip(&style.colors)
@@ -192,19 +242,24 @@ pub fn svg(drawing: &Drawing, theme: Theme) -> String {
 }
 
 /// The SVG of a drawing with the values of a run over it (`docs/cli.md`, 7.3): the banner above the drawing, which makes
-/// the image taller, then the veils, the hatching and the counters, then the bubbles, each in a `<g data-value>`.
+/// the image taller, then the veils, the hatching and the counters, then the bubbles, each in a `<g data-value>`. A structure
+/// in tabs shows the arm that the run took, else the first (`--arms tabs`, 7.2).
 pub fn svg_with(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme) -> String {
-    write_svg(drawing, overlay, theme, Colours::Variables)
+    let taken = |key: &str| overlay.and_then(|overlay| overlay.taken.get(key)).copied().unwrap_or(0);
+    write_svg(&Seen::new(drawing, overlay, taken), theme, Colours::Variables)
 }
 
 /// The same SVG for a tool that is not a browser (`docs/ide.md`, 2): its colours are the values of one theme, with no CSS
-/// variable and no media query.
-pub fn svg_of_values(drawing: &Drawing, overlay: Option<&Overlay>, dark: bool) -> String {
+/// variable and no media query. `arms`: the rank of the arm that each structure in tabs shows, by its key, the first by
+/// default.
+pub fn svg_of_values(drawing: &Drawing, overlay: Option<&Overlay>, arms: &HashMap<String, usize>, dark: bool) -> String {
     let theme = if dark { Theme::Dark } else { Theme::Light };
-    write_svg(drawing, overlay, theme, Colours::values(&drawing.style, dark))
+    let seen = Seen::new(drawing, overlay, |key| arms.get(key).copied().unwrap_or(0));
+    write_svg(&seen, theme, Colours::values(&drawing.style, dark))
 }
 
-fn write_svg(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme, colours: Colours) -> String {
+fn write_svg(seen: &Seen<'_>, theme: Theme, colours: Colours) -> String {
+    let Seen { drawing, overlay, .. } = *seen;
     let mut out = String::new();
     let top = overlay.map_or(0, |overlay| overlay.top);
     let width = n(drawing.width.max(overlay.map_or(0, |overlay| overlay.width)));
@@ -225,7 +280,7 @@ fn write_svg(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme, colours
     }
     out.push_str(">\n<style>\n");
     if matches!(colours, Colours::Variables) {
-        let of = |dark| values(&drawing.style, &written_colours(drawing, overlay), dark, drawing.by_type);
+        let of = |dark| values(&drawing.style, &written_colours(seen), dark, drawing.by_type);
         let _ = writeln!(out, "svg {{ {} }}", of(theme == Theme::Dark));
         if theme == Theme::Both {
             let _ = writeln!(out, "@media (prefers-color-scheme: dark) {{ svg {{ {} }} }}", of(true));
@@ -238,14 +293,14 @@ fn write_svg(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme, colours
     } else {
         let _ = writeln!(out, "<rect width=\"{width}\" height=\"{height}\" style=\"fill: {ground}\"/>");
     }
-    let icons = icons(drawing, &colours, &mut out);
+    let icons = icons(seen, &colours, &mut out);
     let pen = Pen { icons, colours };
-    outlines(drawing, &mut out);
-    tiles(drawing, overlay, &pen.colours, &mut out);
+    outlines(seen, &mut out);
+    tiles(seen, &pen.colours, &mut out);
     for shape in &drawing.loose {
         write_shape(shape, &pen, &mut out);
     }
-    for group in &drawing.groups {
+    for group in seen.groups() {
         out.push_str("<g");
         match (&group.arm, &group.wire) {
             // A branch of a `match` or a `handle`, written as its tab (cli.md 7.2).
@@ -286,10 +341,13 @@ fn write_svg(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme, colours
         }
         out.push_str("</g>\n");
     }
-    for layer in overlay.iter().flat_map(|overlay| overlay.under.iter()) {
+    for tab in seen.tabs() {
+        group(tab, &pen, &mut out);
+    }
+    for layer in seen.under() {
         group(&layer.shapes, &pen, &mut out);
     }
-    for mark in &drawing.marks {
+    for mark in seen.marks() {
         out.push_str("<g");
         attribute("data-code", &mark.code, &mut out);
         out.push_str(">\n");
@@ -298,21 +356,19 @@ fn write_svg(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme, colours
         }
         out.push_str("</g>\n");
     }
-    if let Some(overlay) = overlay {
-        if !overlay.banner.is_empty() {
-            group(&overlay.banner, &pen, &mut out);
+    if let Some(overlay) = overlay.filter(|overlay| !overlay.banner.is_empty()) {
+        group(&overlay.banner, &pen, &mut out);
+    }
+    for bubble in seen.bubbles() {
+        out.push_str("<g");
+        attribute("data-value", &bubble.wire, &mut out);
+        out.push_str("><title>");
+        escape(&bubble.title, &mut out);
+        out.push_str("</title>\n");
+        for shape in &bubble.layer.shapes {
+            write_shape(shape, &pen, &mut out);
         }
-        for bubble in &overlay.bubbles {
-            out.push_str("<g");
-            attribute("data-value", &bubble.wire, &mut out);
-            out.push_str("><title>");
-            escape(&bubble.title, &mut out);
-            out.push_str("</title>\n");
-            for shape in &bubble.layer.shapes {
-                write_shape(shape, &pen, &mut out);
-            }
-            out.push_str("</g>\n");
-        }
+        out.push_str("</g>\n");
     }
     out.push_str("</svg>\n");
     out
@@ -391,9 +447,9 @@ fn tile(row: &Row, style: &WireStyle, colours: &Colours) -> (String, String) {
 }
 
 /// The patterns that the long stretches of the wires use, each once.
-fn tiles(drawing: &Drawing, overlay: Option<&Overlay>, colours: &Colours, out: &mut String) {
+fn tiles(seen: &Seen<'_>, colours: &Colours, out: &mut String) {
     let mut found = std::collections::BTreeMap::new();
-    for shape in shapes(drawing, overlay) {
+    for shape in seen.shapes() {
         if let Shape::Wire { points, style } = shape
             && let Some(row) = rows(points, style).iter().find(|row| row.count > MARKS)
         {
@@ -437,26 +493,34 @@ fn long_row(row: &Row, style: &WireStyle, colours: &Colours, out: &mut String) {
 /// it. Its id is a hash of what it draws, so that two SVGs inlined in one page share a symbol when they draw the same
 /// icon; two different icons of one SVG whose hashes meet are told apart by a suffix.
 /// The outlines of the blocks, each once, which their calls use (`Shape::Outline`): unpainted, so that each use paints it.
-fn outlines(drawing: &Drawing, out: &mut String) {
-    if drawing.outlines.is_empty() {
+fn outlines(seen: &Seen<'_>, out: &mut String) {
+    let outlines = &seen.drawing.outlines;
+    let defined = seen.defined(outlines.len(), |shape| if let Shape::Outline { outline, .. } = shape { Some(*outline) } else { None });
+    if !defined.contains(&true) {
         return;
     }
     out.push_str("<defs>\n");
-    for (index, points) in drawing.outlines.iter().enumerate() {
+    for ((index, points), _) in outlines.iter().enumerate().zip(defined).filter(|(_, defined)| *defined) {
         let points: Vec<String> = points.iter().map(|(x, y)| format!("{},{}", n(*x), n(*y))).collect();
         let _ = writeln!(out, "<polygon id=\"outline-{index}\" points=\"{}\"/>", points.join(" "));
     }
     out.push_str("</defs>\n");
 }
 
-fn icons(drawing: &Drawing, colours: &Colours, out: &mut String) -> Vec<String> {
-    if drawing.icons.is_empty() {
+fn icons(seen: &Seen<'_>, colours: &Colours, out: &mut String) -> Vec<String> {
+    let icons = &seen.drawing.icons;
+    let defined = seen.defined(icons.len(), |shape| if let Shape::Icon { icon, .. } = shape { Some(*icon) } else { None });
+    if !defined.contains(&true) {
         return Vec::new();
     }
     out.push_str("<defs>\n");
     let mut ids = Vec::new();
     let mut written: HashMap<u64, Vec<String>> = HashMap::new();
-    for icon in &drawing.icons {
+    for (icon, defined) in icons.iter().zip(defined) {
+        if !defined {
+            ids.push(String::new());
+            continue;
+        }
         let mut body = String::new();
         attribute("viewBox", &format!("0 0 {} {}", icon.grid.0, icon.grid.1), &mut body);
         body.push_str(" overflow=\"hidden\">\n");

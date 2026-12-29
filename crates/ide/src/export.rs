@@ -1,5 +1,5 @@
-//! The dialog `Export the diagram` (ide.md 2): the format and the theme of the picture, and whether it shows the values of the last run. The app
-//! then asks where the file goes, and the session writes it.
+//! The dialog `Export the diagram` (ide.md 2): the format and the theme of the picture, and whether it shows every arm and the values of
+//! the last run. The app then asks where the file goes, and the session writes it.
 
 use egui::RichText;
 use kit_shell::dialog::{Side, buttons, width};
@@ -20,11 +20,12 @@ pub struct Dialog {
     /// The canvas shows the values of a run over the function.
     has_values: bool,
     values: bool,
+    every_arm: bool,
 }
 
 impl Dialog {
     pub fn open(&mut self, function: &str, has_values: bool) {
-        *self = Dialog { function: Some(function.to_owned()), has_values, values: has_values };
+        *self = Dialog { function: Some(function.to_owned()), has_values, values: has_values, every_arm: true };
     }
 
     /// Shows the dialog while it is open: the function to export, and how, once the user asks. `last`: the format and the theme, kept for
@@ -35,7 +36,7 @@ impl Dialog {
         let modal = kit_shell::dialog::show(ctx, egui::Modal::new(egui::Id::unique("ide-export")), |ui| {
             ui.set_width(width(ctx, 420.0));
             ui.label(RichText::new("Export the diagram").strong().size(16.0));
-            ui.label(RichText::new(format!("The whole of `{function}`, every arm of its structures drawn.")).weak());
+            ui.label(RichText::new(format!("The whole of `{function}`.")).weak());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.label("Format");
@@ -47,6 +48,7 @@ impl Dialog {
                 ui.radio_value(&mut last.dark, false, "Light");
                 ui.radio_value(&mut last.dark, true, "Dark");
             });
+            ui.checkbox(&mut self.every_arm, "Every arm").on_hover_text("Without it, each structure has its tabs and the arm that the canvas shows");
             ui.add_enabled(self.has_values, egui::Checkbox::new(&mut self.values, "Values of the last run"))
                 .on_disabled_hover_text("The diagram shows no values of a run now");
             ui.add_space(6.0);
@@ -58,7 +60,7 @@ impl Dialog {
         if asked || close || modal.should_close() {
             self.function = None;
         }
-        asked.then_some((function, Export { format: last.format, dark: last.dark, values: self.values }))
+        asked.then_some((function, Export { format: last.format, dark: last.dark, values: self.values, tabs: !self.every_arm }))
     }
 }
 

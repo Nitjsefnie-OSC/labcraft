@@ -88,8 +88,8 @@ use size::{Sizer, Text};
 /// view (notation 3), and the view state that the file does not hold, which a viewer changes (commands.md 6.5,
 /// `view.set_state`).
 ///
-/// The default is the view state of every exported image (cli.md 7.2): constructions as their block, every arm
-/// unfolded.
+/// The default is the view state of an exported image (cli.md 7.1): constructions as their block, every arm unfolded but with
+/// `--arms tabs`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ViewState {
     pub standard_everywhere: bool,
@@ -97,7 +97,7 @@ pub struct ViewState {
     /// viewer, never of an export.
     pub fold_constructions: bool,
     /// The arms of each `match` and `handle` in tabs, one shown at a time (notation 5.2): the default of the viewer,
-    /// never of an export. Which arm shows is not placement: the canvas chooses it from [`Drawing::arms`].
+    /// never of an export. Which arm shows is not placement: what paints chooses it, by [`Drawing::arms_shown`].
     pub tabs: bool,
     /// The structures and the constructions drawn unfolded all the same, by the key that follows them ([`Placed::key`]).
     pub unfolded: BTreeSet<String>,

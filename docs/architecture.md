@@ -1369,7 +1369,7 @@ The graph with its wires, the sizes, placement and routing (the steps below), wi
 wires, their names and their pills, are checked by
 `tests/harness/src/routing.rs` on every drawing of the repository, on cases built to break the rules
 (`tests/harness/routing-cases/`) and, by the fuzz target `diagram`, on the drawings it makes; their time and memory
-are bounded by `cargo xtask bounds`. Structures are unfolded, as an export shows them, unless `ViewState::tabs` asks for
+are bounded by `cargo xtask bounds`. Structures are unfolded, as an export shows them by default, unless `ViewState::tabs` asks for
 the tabs of the window. The marks of diagnostics on a drawing and the SVG of a function that is
 not drawn (`mark`, `undrawn`) are what `labcraft-cli diagram` uses. For the values of a run (`values`), a
 `Drawing` holds its `TracePlan`, found when it is drawn, the nodes that `expected` gives the reader and where each wire
@@ -1405,7 +1405,7 @@ pub fn values(drawing: &Drawing, trace: &trace::Trace, judged: &Judged, choice: 
 pub fn series(drawing: &Drawing, trace: &trace::Trace, choice: &Choice, group: usize) -> Option<Series>; // a wire in a loop
 pub fn inputs_of(drawing: &Drawing, overlay: &Overlay, placed: usize) -> Vec<Shape>;  // hovered or selected
 pub fn input_boxes(drawing: &Drawing, overlay: &Overlay, placed: usize) -> Vec<(usize, (i64, i64, i64, i64))>;
-pub fn svg_with(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme) -> String;  // cli.md 7.2 and 7.3
+pub fn svg_with(drawing: &Drawing, overlay: Option<&Overlay>, theme: Theme) -> String;  // cli.md 7.2 and 7.3; in tabs, `taken`
 pub fn svg_not_drawn(function: &FunctionRef, diagnostics: &[Diagnostic], theme: Theme) -> String;
 ```
 
@@ -1428,13 +1428,14 @@ pub fn svg_not_drawn(function: &FunctionRef, diagnostics: &[Diagnostic], theme: 
   (a pool, tasks that move between threads), or if values of placement ever became those of a document, pass the
   values as a parameter (`&Style`) instead.
 - **Every branch is placed.** A structure shown in tabs is as large as its largest branch (2.1, 5.2), so the
-  `Drawing` holds the shapes of every branch, and the tab shown is chosen when painting, from `Shown`: picking a
+  `Drawing` holds the shapes of every branch, and the tab shown is chosen when painting, by `Drawing::arms_shown`, from `Shown` on the canvas and from
+  `Overlay::taken` or the arms of the window in an SVG: picking a
   tab, choosing an iteration (the tab follows the branch the run took, 6.1) or hiding the values places nothing.
   In tabs, the arms (which draw no box of their own: notation 5.2) start from one corner, moved down so that their
   error chains meet on one axis, and
   each arm draws its own wires in the margins of the frame. `Drawing::arms` lists the arms in tabs, each with the
   key of its structure and the arm in tabs around it; each `Group` names the innermost arm that holds it
-  (`within`) and the node it draws (`placed`), which glides with it; `Drawing::tabs` gives each tab, its place for a
+  (`within`), as each mark of a diagnostic does, and the node it draws (`placed`), which glides with it; `Drawing::tabs` gives each tab, its place for a
   click and its shapes shown or not.
 - **What shows at each zoom** (notation 7) is in the `Drawing` too: each text has a `Detail` (a title at every zoom,
   a label from 40 %, the name of a terminal or its unit from 75 %), and below 40 % a node is the rectangle of its

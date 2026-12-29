@@ -941,7 +941,7 @@ impl Frame {
 
     /// [`tab_shown`], in this frame.
     fn tab_shown(&self, tab: &labcraft_diagram::Tab) -> bool {
-        tab_shown(&self.drawing, &self.arms, tab)
+        self.drawing.tab_shown(&self.arms, tab)
     }
 
     /// Where a tab is, in units.
@@ -4735,28 +4735,8 @@ fn is_arrow(key: egui::Key) -> bool {
     matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight | egui::Key::ArrowUp | egui::Key::ArrowDown)
 }
 
-/// Whether a tab shows, `arms` saying which arms do: its structure is shown, and a part of a selector with the arm it stands
-/// for.
-fn tab_shown(drawing: &Drawing, arms: &[bool], tab: &labcraft_diagram::Tab) -> bool {
-    let visible = |arm: Option<usize>| arm.is_none_or(|arm| arms.get(arm).copied().unwrap_or(false));
-    drawing.arms.get(tab.arm).is_some_and(|arm| visible(arm.within)) && visible(tab.when)
-}
-
 pub(crate) fn arms_shown(drawing: &Drawing, shown: &Shown) -> Vec<bool> {
-    let counts: HashMap<&str, usize> = drawing.arms.iter().fold(HashMap::new(), |mut counts, arm| {
-        *counts.entry(arm.structure.as_str()).or_insert(0) += 1;
-        counts
-    });
-    let mut result: Vec<bool> = Vec::with_capacity(drawing.arms.len());
-    for arm in &drawing.arms {
-        let count = counts.get(arm.structure.as_str()).copied().unwrap_or(1);
-        let chosen = shown.arm_of(&arm.structure);
-        let chosen = if chosen < count { chosen } else { 0 };
-        // An arm comes after the arm that holds its structure.
-        let around = arm.within.is_none_or(|within| result.get(within).copied().unwrap_or(false));
-        result.push(around && arm.arm == chosen);
-    }
-    result
+    drawing.arms_shown(|structure| shown.arm_of(structure))
 }
 
 /// The text `text` in the font of the panels, `width` points wide at most, its [`wiring::SIGNS`] in the font of the notation.
