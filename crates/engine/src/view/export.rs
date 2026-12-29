@@ -91,6 +91,7 @@ fn is_an_export(session: &Session, path: &Path) -> bool {
 /// anywhere on the disk, which a command cannot name (commands.md 2).
 pub(crate) fn export_at(session: &mut Session, function: &str, path: &Path, shown: &str, export: Export) -> Result<Value, CommandError> {
     super::read_again_if_stale(session);
+    super::open_library_of(session, &super::Opened::Function(function.to_owned()));
     let svg = svg_of(session, function, export)?;
     let (bytes, scale) = match export.format {
         Format::Svg => (svg.into_bytes(), None),
