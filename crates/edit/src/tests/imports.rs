@@ -10,7 +10,15 @@ use super::{FILE, OPEN, gives, refused};
 use crate::{Op, Terminal, Within};
 
 fn set(to: &str, value: &str) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), value: value.to_owned(), replace: false, accept_mismatch: false, arm: None }
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        value: value.to_owned(),
+        replace: false,
+        accept_mismatch: false,
+        arm: None,
+        comments_of: None,
+    }
 }
 
 fn renamed(edited: &crate::Edited) -> Vec<(&str, &str)> {
@@ -52,6 +60,7 @@ fn a_path_that_reads_a_value_and_names_no_library_is_written_as_it_is() {
         replace: false,
         accept_mismatch: true,
         arm: None,
+        comments_of: None,
     };
     let edited = gives(
         "use core\n\nfn f(x: f64, z: f64) -> (y: f64) {\n    p = core.abs(x)\n    s = core.add()\n    y = x\n}\n",
@@ -164,7 +173,15 @@ fn the_initial_value_of_a_carry_brings_the_use_of_its_library() {
 }
 
 fn set_anyway(to: &str, value: &str) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), value: value.to_owned(), replace: false, accept_mismatch: true, arm: None }
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        value: value.to_owned(),
+        replace: false,
+        accept_mismatch: true,
+        arm: None,
+        comments_of: None,
+    }
 }
 
 #[test]

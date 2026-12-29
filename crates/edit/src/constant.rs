@@ -5,14 +5,14 @@
 
 use std::collections::HashSet;
 
-use labcraft_graph::{Arg, Call, LayoutKind, Operand, Rhs, StatementKind, Terminal};
+use labcraft_graph::{Arg, Attached, Call, Comment, LayoutKind, Operand, Rhs, StatementKind, Terminal};
 use labcraft_types::Code;
 
 use crate::delete::{callee, leave_out_holes};
 use crate::model::{Edit, Inputs};
 use crate::places::{Slot, args_mut, operand, operand_mut};
 use crate::refs::{InputName, Part};
-use crate::scope;
+use crate::scope::{self, Loc};
 use crate::wire::{
     End, add_arg, add_field, call_args, edit_node_text, forget_wire, format_call, input_name, judge_types, occupied, resolve_end, statement_node,
 };
@@ -40,7 +40,37 @@ fn forget_read(edit: &mut Edit, judge: &dyn Judge, statement: &labcraft_graph::S
     }
 }
 
-/// `input.set_constant`.
+/// The comments of the named constant `constant`, in the order in which they go above the line of a reader (commands.md 6.7).
+pub(crate) fn comments_of(edit: &Edit, judge: &dyn Judge, constant: &str) -> Result<Vec<Comment>, EditError> {
+    let function = edit.body_function()?;
+    let loc = crate::add::named_constant(edit, judge, function, constant, "comments_of")?;
+    let statement = scope::statement(function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
+    let Attached { before, line } = &statement.comments;
+    Ok(before.iter().chain(line.as_deref()).cloned().collect())
+}
+
+/// Puts `comments` above the line that holds the place `slot` of the statement at `loc`, under those that this line has. An arm that is
+/// only a `yield` is one line, whose comments are those of the arm (spec 5.2).
+fn comment(edit: &mut Edit, loc: &Loc, slot: Option<Slot>, comments: Vec<Comment>) -> Result<(), EditError> {
+    if comments.is_empty() {
+        return Ok(());
+    }
+    let went = || EditError::internal("a line that went");
+    let statement = scope::statement_mut(edit.body_function_mut()?, loc).ok_or_else(went)?;
+    let arm = match (&mut statement.kind, slot) {
+        (StatementKind::Binding { value, .. }, Some(Slot::Yield { arm, .. })) => {
+            let arm = value.arms_mut().get_mut(arm).ok_or_else(went)?;
+            Some(if arm.body.statements.is_empty() { &mut arm.comments } else { &mut arm.yields.comments })
+        }
+        (StatementKind::Binding { value, .. }, Some(Slot::Duration(arm))) => Some(&mut value.arms_mut().get_mut(arm).ok_or_else(went)?.comments),
+        _ => None,
+    };
+    let held = arm.unwrap_or(&mut statement.comments);
+    held.before = std::mem::take(&mut held.before).into_vec().into_iter().chain(comments).collect();
+    Ok(())
+}
+
+/// `input.set_constant`, with the comments that come with the constant.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn set(
     edit: &mut Edit,
@@ -50,6 +80,7 @@ pub(crate) fn set(
     value: &str,
     replace: bool,
     accept_mismatch: bool,
+    comments: Vec<Comment>,
     edited: &mut Edited,
 ) -> Result<(), EditError> {
     if value.trim() == labcraft_graph::HOLE {
@@ -89,6 +120,7 @@ pub(crate) fn set(
             let place = scope::statement_mut(function_mut, loc).and_then(|statement| operand_mut(statement, *slot));
             let Some(place) = place else { return Err(EditError::internal("a place that went")) };
             *place = constant;
+            comment(edit, loc, Some(*slot), comments)?;
         }
         End::NewArg { loc, param, variadic } => {
             let statement = scope::statement(&function, loc).cloned().ok_or_else(|| EditError::internal("a node that went"))?;
@@ -96,14 +128,16 @@ pub(crate) fn set(
                 callee(edit, judge, &statement).ok_or_else(|| EditError::internal("a parameter of a call that the check does not know"))?;
             crate::imports::import_operand(edit, judge, &constant, None, edited)?;
             add_arg(edit, loc, &callable, *param, variadic.is_some(), constant)?;
+            comment(edit, loc, None, comments)?;
         }
         End::Field { loc, field } => {
             crate::imports::import_operand(edit, judge, &constant, None, edited)?;
             add_field(edit, loc, field, constant)?;
+            comment(edit, loc, None, comments)?;
         }
         End::Next { loc, carry } => {
             crate::imports::import_operand(edit, judge, &constant, None, edited)?;
-            crate::wire::add_next(edit, loc, *carry, constant)?;
+            crate::wire::add_next(edit, loc, *carry, constant, comments)?;
         }
         End::NextBound { loc, carry } => {
             if !replace {
@@ -111,7 +145,7 @@ pub(crate) fn set(
             }
             crate::wire::unbind_next(edit, loc, *carry)?;
             crate::imports::import_operand(edit, judge, &constant, None, edited)?;
-            crate::wire::add_next(edit, &crate::wire::loop_of(loc)?, *carry, constant)?;
+            crate::wire::add_next(edit, &crate::wire::loop_of(loc)?, *carry, constant, comments)?;
         }
     }
     judge_types(edit, judge, &format!("the constant `{}` on `{}`", cut(value.trim()), cut(to)), accept_mismatch)

@@ -272,6 +272,8 @@ pub enum Op {
         value: String,
         replace: bool,
         accept_mismatch: bool,
+        /// The named constant whose comments are copied above the line that holds the input.
+        comments_of: Option<String>,
     },
     /// `input.clear_constant`.
     InputClearConstant {
@@ -1225,8 +1227,9 @@ fn applied(files: &Files, op: &Op, judge: &dyn Judge, limits: &Limits) -> Result
             open::refuse_at(*at)?;
             route::route(&mut edit, judge, wire, arm.as_deref(), via, &mut edited)?;
         }
-        Op::InputSetConstant { to, arm, value, replace, accept_mismatch, .. } => {
-            constant::set(&mut edit, judge, to, arm.as_deref(), value, *replace, *accept_mismatch, &mut edited)?;
+        Op::InputSetConstant { to, arm, value, replace, accept_mismatch, comments_of, .. } => {
+            let comments = comments_of.as_deref().map(|constant| constant::comments_of(&edit, judge, constant)).transpose()?;
+            constant::set(&mut edit, judge, to, arm.as_deref(), value, *replace, *accept_mismatch, comments.unwrap_or_default(), &mut edited)?;
         }
         Op::InputClearConstant { to, arm, .. } => constant::clear(&mut edit, judge, to, arm.as_deref())?,
         Op::InputSetElement { to, element, .. } => constant::set_element(&mut edit, judge, to, element.as_deref())?,

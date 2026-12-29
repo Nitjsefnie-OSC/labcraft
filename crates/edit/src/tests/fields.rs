@@ -8,11 +8,27 @@ use super::{NAMESAKES, NAMESAKES_IN_ARMS, OPEN, READS_BESIDE_A_UNIT, TWO, Table,
 use crate::{Files, Judge, Limits, Lookup, Op, apply};
 
 fn set(to: &str, value: &str) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), value: value.to_owned(), replace: false, accept_mismatch: false, arm: None }
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        value: value.to_owned(),
+        replace: false,
+        accept_mismatch: false,
+        arm: None,
+        comments_of: None,
+    }
 }
 
 fn replace(to: &str, value: &str) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), value: value.to_owned(), replace: true, accept_mismatch: false, arm: None }
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        value: value.to_owned(),
+        replace: true,
+        accept_mismatch: false,
+        arm: None,
+        comments_of: None,
+    }
 }
 
 fn clear(to: &str) -> Op {
@@ -44,6 +60,65 @@ fn a_constant_goes_where_a_wire_would_go() {
     gives(OPEN, set("s.b", "2.0"), "use core\n\nfn f(x: f64, z: f64) -> (y: f64) {\n    s = core.add(b: 2.0)\n    y = x\n}\n");
 }
 
+fn with_comments(to: &str, arm: Option<&str>, value: &str, constant: &str) -> Op {
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        arm: arm.map(str::to_owned),
+        value: value.to_owned(),
+        replace: true,
+        accept_mismatch: false,
+        comments_of: Some(constant.to_owned()),
+    }
+}
+
+/// The comments go above the line that holds the input, under its own, the one at the end of the line of the constant last; the constant
+/// stays as it is (#911).
+#[test]
+fn the_comments_of_a_constant_are_copied_above_the_line_of_the_input() {
+    let text = |above: &str, read: &str| {
+        format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    // On the bench.\n    #settling: limit = 1.5 // in volts\n    // The sum.\n{above}    y = core.add(x, {read}) // both\n}}\n"
+        )
+    };
+    for constant in ["limit", "#settling", "@7"] {
+        let copied = text("    // On the bench.\n    // in volts\n", "1.5");
+        gives(&text("", "limit"), with_comments("y.b", None, "1.5", constant), &copied);
+    }
+    // An input that nothing feeds yet, and a constant with no comment.
+    let bare = "use core\n\nfn f(x: f64) -> (y: f64) {\n    limit = 1.5\n    y = core.add(x)\n}\n";
+    gives(bare, with_comments("y.b", None, "1.5", "limit"), &bare.replace("(x)", "(x, 1.5)"));
+    let noted = bare.replace("limit = 1.5", "limit = 1.5 // in volts");
+    gives(&noted, with_comments("y.b", None, "1.5", "limit"), &noted.replace("    y = core.add(x)", "    // in volts\n    y = core.add(x, 1.5)"));
+}
+
+/// In an arm, that line is the `yield`, or the whole arm when it holds nothing else (spec 5.2); in a loop, the `next`, written or not.
+#[test]
+fn the_comments_of_a_constant_go_above_a_yield_and_a_next() {
+    let arms = |first: &str, second: &str| {
+        format!(
+            "use core\n\nfn f(x: f64, c: bool) -> (y: f64) {{\n    low = 1.5 // in volts\n    y = match c {{\n        true => {{\n            a = core.neg(x)\n{first}        }}\n{second}    }}\n}}\n"
+        )
+    };
+    let (yields, only) = ("            yield low\n", "        false => yield low\n");
+    gives(&arms(yields, only), with_comments("y", Some("true"), "1.5", "low"), &arms("            // in volts\n            yield 1.5\n", only));
+    gives(&arms(yields, only), with_comments("y", Some("false"), "1.5", "low"), &arms(yields, "        // in volts\n        false => yield 1.5\n"));
+    let repeat = |next: &str| {
+        format!(
+            "use core\n\nfn f(x: f64) -> (y: f64) {{\n    low = 1.5 // in volts\n    y = loop carry k = x {{\n        b = core.neg(k)\n        big = core.gt(b, x)\n{next}        until big\n    }}\n}}\n"
+        )
+    };
+    gives(&repeat("        next k = low\n"), with_comments("y.next.k", None, "1.5", "low"), &repeat("        // in volts\n        next k = 1.5\n"));
+}
+
+#[test]
+fn comments_of_takes_a_named_constant_alone() {
+    let text = "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.neg(x) // negated\n    y = core.add(a, 1)\n}\n";
+    for (constant, code) in [("nope", "edit.unknown"), ("#nope", "edit.unknown"), ("a", "params.invalid"), ("", "params.invalid")] {
+        assert_eq!(refused(text, with_comments("y.b", None, "2", constant), code).parameter, Some("comments_of"), "{constant:?}");
+    }
+}
+
 #[test]
 fn an_input_that_holds_something_is_replaced_only_when_asked() {
     let error = refused(TWO, set("a.b", "5"), "wire.occupied");
@@ -66,6 +141,7 @@ fn a_constant_of_the_wrong_type_is_refused_unless_accepted() {
         replace: true,
         accept_mismatch: true,
         arm: None,
+        comments_of: None,
     };
     gives(TWO, op, "use core\n\nfn f(x: f64) -> (y: f64) {\n    a = core.add(x, \"volts\")\n    b = core.mul(a, 2)\n    y = b\n}\n");
 }

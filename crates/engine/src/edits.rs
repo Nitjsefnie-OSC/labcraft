@@ -469,6 +469,7 @@ fn op_of(session: &Session, id: &str, params: &Params) -> Result<(Op, Target), C
             replace: params.bool("replace"),
             accept_mismatch: params.bool("accept_mismatch"),
             arm: params.str("arm").map(str::to_owned),
+            comments_of: params.str("comments_of").map(str::to_owned),
         },
         "input.clear_constant" => Op::InputClearConstant { file, to: params.text("to")?.to_owned(), arm: params.str("arm").map(str::to_owned) },
         "input.set_element" => Op::InputSetElement { file, to: params.text("to")?.to_owned(), element: element_name(params)? },

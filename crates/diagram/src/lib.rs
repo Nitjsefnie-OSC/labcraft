@@ -659,6 +659,7 @@ fn shapes(
             body: node.body,
             holds: node.bodies.clone(),
             name: command_names.get(index).cloned().flatten().unwrap_or_default(),
+            label: node.label.clone().unwrap_or_default(),
             line: node.line,
             at: node.at,
             view: match node.view {

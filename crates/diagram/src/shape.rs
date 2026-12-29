@@ -1568,6 +1568,9 @@ pub struct Placed {
     /// line, `#close`, `dmm`; `@N`, the line where it starts, for a node that has neither, or whose name another line has;
     /// empty when the file does not say that line.
     pub name: String,
+    /// Its label, `#close`, which a named constant has beside its name; empty when the file gives it none.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub label: String,
     /// The line of the file where it starts, from 1, which the `Text` view highlights when it is selected (notation
     /// 2.5); 0 when the file does not say.
     pub line: u32,

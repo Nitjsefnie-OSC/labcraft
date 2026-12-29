@@ -2223,6 +2223,7 @@ fn a_wire_to_the_yield_of_a_structure_that_gives_nothing_adds_an_output() {
         value: "1.0".to_owned(),
         replace: false,
         accept_mismatch: false,
+        comments_of: None,
     };
     refused_with(&typed(&[]), before, constant, "params.invalid", "to");
 }

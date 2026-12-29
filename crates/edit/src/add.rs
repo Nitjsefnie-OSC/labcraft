@@ -158,21 +158,21 @@ pub(crate) fn constant(
     Ok(())
 }
 
-/// `constant.set` (commands.md 6.7): the value of the named constant that `constant` names (9.2), in place of the old
-/// one, read as `constant.add` reads it. Its name, its wires and its entry of `layout` stay. Its type is not judged: a
-/// named constant takes its type at each terminal it reaches (spec 3.4), and `check` reports a mismatch.
-pub(crate) fn set_constant(edit: &mut Edit, judge: &dyn Judge, constant: &str, value: &str, edited: &mut Edited) -> Result<(), EditError> {
+/// The line of the named constant that `constant`, the parameter `parameter` of a command, names (9.2).
+pub(crate) fn named_constant(
+    edit: &Edit,
+    judge: &dyn Judge,
+    function: &labcraft_graph::Function,
+    constant: &str,
+    parameter: &'static str,
+) -> Result<scope::Loc, EditError> {
     let shown = crate::cut(constant.trim());
     let name = NodeName::parse(constant.trim());
     if name.text.is_empty() {
-        return Err(EditError::invalid("constant", "a named constant is named as a node: the name of its line, its label, or `@N`"));
+        return Err(EditError::invalid(parameter, "a named constant is named as a node: the name of its line, its label, or `@N`"));
     }
-    if value.trim() == labcraft_graph::HOLE {
-        return Err(EditError::invalid("value", "a constant is never `?`: delete the node to take it out"));
-    }
-    let function = edit.body_function()?.clone();
-    let loc = crate::refs::node(edit, &function, &name, "constant")?;
-    let statement = scope::statement(&function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
+    let loc = crate::refs::node(edit, function, &name, parameter)?;
+    let statement = scope::statement(function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
     // A line `limit = 240 V` of one name, whose value reads no value of the function; a hole is a constant not written yet,
     // and a function reference is a constant (`measure = one`, spec 4). A line that binds an output of the function to a
     // constant makes no node (R-4).
@@ -181,7 +181,7 @@ pub(crate) fn set_constant(edit: &mut Edit, judge: &dyn Judge, constant: &str, v
             [Target::Name(_, bound)] => {
                 let output = loc.body.is_empty() && function.signature.outputs.iter().any(|output| output.name == *bound);
                 let constant = is_constant(held) || matches!(held, Operand::Hole(_)) || names_a_function(edit, judge, held);
-                !output && constant && crate::constant::values_read(&function, held).is_empty()
+                !output && constant && crate::constant::values_read(function, held).is_empty()
             }
             _ => false,
         },
@@ -189,12 +189,24 @@ pub(crate) fn set_constant(edit: &mut Edit, judge: &dyn Judge, constant: &str, v
     };
     if !is_named_constant {
         return Err(EditError::invalid(
-            "constant",
+            parameter,
             format!(
                 "`{shown}` is not a named constant: a line whose value is a call, a wire or a value read keeps its value; `constant.add` makes one"
             ),
         ));
     }
+    Ok(loc)
+}
+
+/// `constant.set` (commands.md 6.7): the value of the named constant that `constant` names (9.2), in place of the old
+/// one, read as `constant.add` reads it. Its name, its wires and its entry of `layout` stay. Its type is not judged: a
+/// named constant takes its type at each terminal it reaches (spec 3.4), and `check` reports a mismatch.
+pub(crate) fn set_constant(edit: &mut Edit, judge: &dyn Judge, constant: &str, value: &str, edited: &mut Edited) -> Result<(), EditError> {
+    if value.trim() == labcraft_graph::HOLE {
+        return Err(EditError::invalid("value", "a constant is never `?`: delete the node to take it out"));
+    }
+    let function = edit.body_function()?.clone();
+    let loc = named_constant(edit, judge, &function, constant, "constant")?;
     let operand = read_named_constant(edit, judge, value)?;
     crate::imports::import_operand(edit, judge, &operand, None, edited)?;
     if !crate::constant::values_read(edit.body_function()?, &operand).is_empty() {

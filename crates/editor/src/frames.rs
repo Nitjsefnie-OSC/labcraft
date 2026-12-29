@@ -247,6 +247,11 @@ impl Canvas {
         self.unit_node(node).is_some_and(|placed| placed.unit_written)
     }
 
+    /// The label of `node`, without its `#`; none when it has none, or when the drawing does not hold it.
+    pub fn label_of(&self, node: &str) -> Option<&str> {
+        self.drawing.as_ref()?.placed.iter().find(|placed| placed.name == node)?.label.strip_prefix('#')
+    }
+
     /// `node` in the drawing, when it is a `core.with_unit` or a `core.unitless`.
     fn unit_node(&self, node: &str) -> Option<&labcraft_diagram::Placed> {
         self.drawing.as_ref()?.placed.iter().find(|placed| placed.name == node && placed.unit_glyph)

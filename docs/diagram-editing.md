@@ -837,7 +837,8 @@ written on a terminal, named ([3.1](visual-notation.md)), the default of an inpu
   (below, "Its name") goes there while it is dragged, and the drop writes it on the terminal again: the text comes back
   as it was. When anything else names it, the drag only moves it: a second input, a line that gives it a second name, even
   one that nothing reads, an `after:`, by its name or its label, an array written in a call, or an open wire that starts from it. Dragged there, a constant with a name chosen, as `limit`, stays a named constant. The context menu does both without a drag (2.6): "Detach the constant", and "Attach to its input", which
-  also takes a constant with a name chosen or a size.
+  also takes a constant with a name chosen or a size. The comments of the constant go with its value, above the line that
+  reads it; an input has no label, so that of the constant goes, and the status bar says so: "label `settling` removed".
 - **Its name.** A name that nobody chose is not drawn beside it: that of an input it feeds, or `constant`, numbered or
   not, as this gesture gives it. It shows on hover, and on its wire as any name does ([4](visual-notation.md)). Any other name is drawn, as
   `limit` on an input `b`. The rule reads the text alone, so a file opened again draws the same. Setting: "show constant

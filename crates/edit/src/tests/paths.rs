@@ -395,7 +395,15 @@ fn cut(wire: &str) -> Op {
 
 /// `input.set_constant` of 7.
 fn seven(to: &str, replace: bool) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), arm: None, value: "7".to_owned(), replace, accept_mismatch: false }
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        arm: None,
+        value: "7".to_owned(),
+        replace,
+        accept_mismatch: false,
+        comments_of: None,
+    }
 }
 
 /// A `for` with a range `i`, an array walked `v` and a carry `c`.

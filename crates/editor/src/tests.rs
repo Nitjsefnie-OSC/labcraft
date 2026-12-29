@@ -294,6 +294,7 @@ fn the_glide_eases_from_the_old_place() {
             body: 0,
             holds: Vec::new(),
             name: "a".into(),
+            label: String::new(),
             line: 0,
             at: None,
             view: String::new(),

@@ -71,7 +71,15 @@ fn replacing_an_array_drops_the_routes_of_each_value_it_read() {
 }
 
 fn replace_with_constant(to: &str) -> Op {
-    Op::InputSetConstant { file: FILE.to_owned(), to: to.to_owned(), value: "1.0".to_owned(), replace: true, accept_mismatch: false, arm: None }
+    Op::InputSetConstant {
+        file: FILE.to_owned(),
+        to: to.to_owned(),
+        value: "1.0".to_owned(),
+        replace: true,
+        accept_mismatch: false,
+        arm: None,
+        comments_of: None,
+    }
 }
 
 /// Commands.md 6.7: a value inside a loop beside the structure of the reader is inside a loop (`through` takes it out),
@@ -173,6 +181,7 @@ fn no_wire_and_no_constant_gives_an_element_parameter() {
             replace: true,
             accept_mismatch: false,
             arm: None,
+            comments_of: None,
         };
         let error = refused(before, constant, "params.invalid");
         assert!(error.message.contains("element parameter"), "{error:?}");
@@ -194,6 +203,7 @@ fn no_wire_and_no_constant_gives_the_element_of_ui_get_and_ui_set() {
             replace: true,
             accept_mismatch: false,
             arm: None,
+            comments_of: None,
         };
         let error = refused(before, constant, "params.invalid");
         assert!(error.message.contains("element parameter"), "{error:?}");
@@ -275,6 +285,7 @@ fn a_category_is_written_and_cleared_as_a_constant() {
         replace: false,
         accept_mismatch: false,
         arm: None,
+        comments_of: None,
     };
     gives(&without, constant, &with);
     gives(&with, Op::InputClearConstant { file: FILE.to_owned(), to: "e.category".to_owned(), arm: None }, &without);
@@ -321,6 +332,7 @@ fn the_output_of_a_loop_and_a_node_of_its_name_are_ambiguous() {
         replace: true,
         accept_mismatch: false,
         arm: None,
+        comments_of: None,
     };
     assert_eq!(Table.errors(FILE, &text(&before)), []);
     for op in [replace("off", "b"), constant("b")] {

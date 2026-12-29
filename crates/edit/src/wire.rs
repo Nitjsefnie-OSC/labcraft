@@ -5,7 +5,9 @@
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
-use labcraft_graph::{Arg, Function, Gather, Label, LayoutKind, Operand, OrderRef, Path, Pattern, Rhs, Statement, StatementKind, Target};
+use labcraft_graph::{
+    Arg, Attached, Comment, Function, Gather, Label, LayoutKind, Operand, OrderRef, Path, Pattern, Rhs, Statement, StatementKind, Target,
+};
 use labcraft_types::{Bound as TypeBound, Code, Diagnostic, Name};
 
 use crate::delete::{Reader, callee, sources, take_out};
@@ -70,11 +72,11 @@ impl End {
 }
 
 /// The line `next carry = value`, at the end of the body of the loop at `loc`.
-pub(crate) fn add_next(edit: &mut Edit, loc: &Loc, carry: Name, value: Operand) -> Result<(), EditError> {
+pub(crate) fn add_next(edit: &mut Edit, loc: &Loc, carry: Name, value: Operand, comments: Vec<Comment>) -> Result<(), EditError> {
     let (id, target) = (edit.id(), edit.id());
     let statement = Statement {
         id,
-        comments: labcraft_graph::Attached::default(),
+        comments: Attached { before: comments.into(), line: None },
         label: None,
         kind: StatementKind::Binding { targets: Box::new([Target::Next(target, carry)]), value: Rhs::Operand(value) },
     };
@@ -471,7 +473,7 @@ pub(crate) fn connect(
         End::Next { loc, carry } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a carry")) };
             let read = read_of(edit, value.name, &fields);
-            add_next(edit, loc, *carry, read)?;
+            add_next(edit, loc, *carry, read, Vec::new())?;
         }
         End::NewYield { loc, arm } => {
             let Start::Value(value) = &start else { return Err(EditError::internal("a label to a `yield`")) };
@@ -489,7 +491,7 @@ pub(crate) fn connect(
             }
             unbind_next(edit, loc, *carry)?;
             let read = read_of(edit, value.name, &fields);
-            add_next(edit, &loop_of(loc)?, *carry, read)?;
+            add_next(edit, &loop_of(loc)?, *carry, read, Vec::new())?;
         }
     }
     // A `core.unitless` without a unit takes that of the wire on `x`, the one input of it that a wire reaches (#833).
@@ -802,7 +804,7 @@ pub(crate) fn pass(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, value: Name, p
             };
             crate::parts::push_carry(edit, loc, output, output, ty, initial)?;
             let id = edit.id();
-            add_next(edit, loc, output, Operand::Path(Path { id, first: value, rest: Box::new([]) }))?;
+            add_next(edit, loc, output, Operand::Path(Path { id, first: value, rest: Box::new([]) }), Vec::new())?;
         }
         Passage::Collect | Passage::Last => {
             let gather = if passage == Passage::Last { Gather::Last } else { Gather::Collect };

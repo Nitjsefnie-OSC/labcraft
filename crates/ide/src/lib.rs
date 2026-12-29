@@ -626,8 +626,8 @@ pub struct Ide {
     pending: Vec<(String, Reply)>,
     /// The editing commands asked for, by the function they edit: a failure puts the nodes of a move back on its canvas,
     /// and a node that got a label stays selected by it (commands.md 9.3, `renamed`).
-    /// The editing commands sent, by function, and the call to remember among the recent insertions once it is done.
-    edits: Vec<(String, Reply, Option<String>)>,
+    /// The editing commands sent, by function, and what is left to do once each is done.
+    edits: Vec<(String, Reply, Option<Then>)>,
     /// The command of a field in place, by function: its answer closes the field, or leaves it open with the refusal
     /// (notation 2.6). With what it renames ([`renames`]), and the line-named node selected when sent.
     field_edits: Vec<(String, Reply, Option<String>, Option<LineNode>)>,
@@ -2398,20 +2398,29 @@ impl Ide {
         let mut inserted = Vec::new();
         let mut templates = Vec::new();
         let mut units = Vec::new();
-        self.edits.retain(|(function, reply, call)| match reply.take() {
+        let mut labels_gone = Vec::new();
+        self.edits.retain(|(function, reply, then)| match reply.take() {
             None => true,
             Some(Ok(result)) => {
+                let call = match then {
+                    Some(Then::Remember(call)) => Some(call),
+                    Some(Then::SayLabelGone(label)) => {
+                        labels_gone.push(format!("label `{label}` removed"));
+                        None
+                    }
+                    None => None,
+                };
                 // Only an insertion done goes among the recent ones (notation 2.6).
-                inserted.extend(call.clone());
+                inserted.extend(call.cloned());
                 // `string.format` arrives with its template field open (notation 2.6).
-                if call.as_deref() == Some("string.format")
+                if call.is_some_and(|call| call == "string.format")
                     && let Some(node) = result.get("names").and_then(|names| names.get("node")).and_then(Value::as_str)
                 {
                     templates.push((function.clone(), node.to_owned()));
                 }
                 // So do `core.with_unit` and `core.unitless`, with the list of the units (notation 2.7), inserted from a
                 // wire too, in a `commands.batch` whose first node is the one inserted (#833).
-                if matches!(call.as_deref(), Some("core.with_unit" | "core.unitless"))
+                if matches!(call.map(String::as_str), Some("core.with_unit" | "core.unitless"))
                     && let Some(node) = node_inserted(&result)
                 {
                     units.push((function.clone(), node));
@@ -2429,6 +2438,9 @@ impl Ide {
                 false
             }
         });
+        for gone in labels_gone {
+            self.tell(gone);
+        }
         let mut reselect = Vec::new();
         self.inspector_renames.retain(|(function, reply, from, line_node)| match reply.take() {
             None => true,
@@ -4785,7 +4797,7 @@ impl Ide {
                     let (function, call) = (untyped.function.clone(), untyped.call.clone());
                     let (id, params) = untyped.typed(&chosen);
                     let reply = host.send(&id, params);
-                    self.edits.push((function, reply, Some(call)));
+                    self.edits.push((function, reply, Some(Then::Remember(call))));
                 }
             }
             types::Closed::Picked(id, params) => {
@@ -5076,7 +5088,7 @@ impl Ide {
                     insert::Picked::Entry(entry) => Some(entry.call.clone()),
                     insert::Picked::Constant(_) | insert::Picked::Structure(_) => None,
                 };
-                self.edits.push((list.function.clone(), reply, call));
+                self.edits.push((list.function.clone(), reply, call.map(Then::Remember)));
                 self.say_left_out(&list.quick);
             }
         }
@@ -6361,9 +6373,10 @@ fn widen_batch(file: &str, constant: &str, at: (i64, i64), size: (i64, i64)) -> 
 }
 
 /// The `commands.batch` of a named constant brought back onto its terminal (notation 2.7, "Moving"), one step: its value
-/// written on the input `to`, of the arm `arm` for a `yield`, which replaces its wire, then the named constant deleted.
+/// written on the input `to`, of the arm `arm` for a `yield`, which replaces its wire, its comments with it, then the named
+/// constant deleted.
 fn put_back_batch(file: &str, constant: &str, to: &str, arm: Option<&str>, value: &str) -> Value {
-    let set = insert::with_arm(json!({ "file": file, "to": to, "value": value, "replace": true }), arm);
+    let set = insert::with_arm(json!({ "file": file, "to": to, "value": value, "replace": true, "comments_of": constant }), arm);
     let commands = json!([
         { "id": "input.set_constant", "params": set },
         { "id": "node.delete", "params": { "file": file, "nodes": [constant] } },
@@ -6670,6 +6683,14 @@ fn renamed_by(result: &Value, from: Option<&String>) -> Vec<(String, String)> {
 struct LineNode {
     name: String,
     key: String,
+}
+
+/// What is left to do once an editing command is done.
+enum Then {
+    /// The call goes among the recent insertions (notation 2.6).
+    Remember(String),
+    /// The status bar says that this label went with the line of its constant.
+    SayLabelGone(String),
 }
 
 /// A renamed line-named node waiting for the redrawn diagram so it can be re-selected by its updated key.
@@ -8223,7 +8244,7 @@ impl Content<'_> {
                             continue;
                         }
                         let reply = self.host.send("node.add", params);
-                        self.ide.edits.push((function.to_owned(), reply, Some(call)));
+                        self.ide.edits.push((function.to_owned(), reply, Some(Then::Remember(call))));
                     }
                 }
                 Intent::Say(text) => self.ide.say(text),
@@ -8354,7 +8375,10 @@ impl Content<'_> {
                 Intent::PutBack { constant, to, arm, value } => {
                     if let Some(file) = file_of(view, function) {
                         let reply = self.host.send("commands.batch", put_back_batch(&file, &constant, &to, arm.as_deref(), &value));
-                        self.ide.edits.push((function.to_owned(), reply, None));
+                        // An input has no label, so that of the constant goes with its line.
+                        let label = self.ide.drawn.get(function).and_then(|drawn| drawn.canvas.label_of(&constant));
+                        let label = label.map(|label| Then::SayLabelGone(label.to_owned()));
+                        self.ide.edits.push((function.to_owned(), reply, label));
                     }
                 }
                 Intent::ResizeConstant { constant, size, at: None } => {

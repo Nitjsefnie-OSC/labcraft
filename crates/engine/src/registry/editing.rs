@@ -849,7 +849,7 @@ pub(super) fn catalog() -> Vec<Command> {
             "Set constant",
             "Write a constant on an input",
             imports_its_library!(
-                "Writes a constant on the input (spec 5.1), or a function reference (spec 4): `one` for a function of the same library, when no value of the function bears that name. For an input that is already wired or that holds a constant, and for a constant of a type that the input does not take, `replace` and `accept_mismatch` act as in `wire.connect`.",
+                "Writes a constant on the input (spec 5.1), or a function reference (spec 4): `one` for a function of the same library, when no value of the function bears that name. For an input that is already wired or that holds a constant, and for a constant of a type that the input does not take, `replace` and `accept_mismatch` act as in `wire.connect`. `comments_of` copies the comments of a named constant above the line that holds the input, and leaves that constant: `node.delete` after it takes it away.",
                 "constant"
             ),
             object(
@@ -860,6 +860,12 @@ pub(super) fn catalog() -> Vec<Command> {
                     ("value", string("The constant, as a file writes it: `240 V`.")),
                     ("replace", boolean("Replace what the input holds.", false)),
                     ("accept_mismatch", boolean("Write a constant of the wrong type anyway.", false)),
+                    (
+                        "comments_of",
+                        string(
+                            "A named constant, by its name or its label, whose comments are copied above the line of the input: `limit`, `#settling`.",
+                        ),
+                    ),
                     ("expected_revision", revision()),
                 ],
                 &["file", "to", "value"],
