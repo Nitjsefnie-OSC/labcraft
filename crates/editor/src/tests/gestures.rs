@@ -85,6 +85,39 @@ fn a_double_click_on_the_pill_of_a_named_constant_opens_its_value() {
     assert_eq!(canvas.field.as_ref().map(|field| field.kind.clone()), Some(FieldKind::Rename { value: "k".to_owned() }));
 }
 
+/// The name of a named constant and the label of a node, each too long to be drawn whole (notation 2.3), open their field, with
+/// the whole text (#206).
+#[test]
+fn a_double_click_on_a_name_drawn_cut_opens_its_field() {
+    let (name, label) = ("n".repeat(45), format!("#{}", "l".repeat(45)));
+    let text = format!(
+        "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {{\n    {name} = 2.5\n    {label}: _ = core.neg(x)\n    y = core.mul(x, {name})\n}}\n"
+    );
+    let drawn = drawing(&text, &ViewState::default());
+    for (whole, start) in [(name, "nnnnn"), (label, "#llll")] {
+        let texts = texts_of_node(&drawn, &whole);
+        let (shown, at, _) = texts.iter().find(|(text, ..)| text.starts_with(start)).expect("its text");
+        assert!(shown.chars().count() < whole.len(), "drawn cut: {shown}");
+        let (ctx, mut canvas) = canvas_of(&drawn);
+        double_click(&ctx, &mut canvas, *at + Vec2::new(2.0, -4.0), 0.1);
+        let opened = canvas.field.as_ref().map(|field| (field.kind.clone(), field.text.clone()));
+        assert_eq!(opened, Some((FieldKind::Rename { value: whole.clone() }, whole)));
+    }
+}
+
+/// The label above a node that gives a value opens the field of the label, not of the value (notation 2.6, #206).
+#[test]
+fn a_double_click_on_the_label_of_a_node_that_gives_a_value_opens_the_label() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    #half: a = core.mul(x, 0.5)\n    y = core.neg(a)\n}\n";
+    let drawn = drawing(text, &ViewState::default());
+    let texts = texts_of_node(&drawn, "a");
+    let (_, at, _) = texts.iter().find(|(text, ..)| text == "#half:").expect("its label");
+    let (ctx, mut canvas) = canvas_of(&drawn);
+    double_click(&ctx, &mut canvas, *at + Vec2::new(2.0, -4.0), 0.1);
+    let opened = canvas.field.as_ref().map(|field| (field.kind.clone(), field.text.clone()));
+    assert_eq!(opened, Some((FieldKind::Rename { value: "#half".to_owned() }, "#half".to_owned())));
+}
+
 /// The inner right edge of the body of the arm `patterns` of the structure `y`, in units: its x, and a height in it at
 /// least 16 from every terminal of that edge.
 fn arm_edge(drawing: &Drawing, patterns: &str) -> Pos2 {
