@@ -1,0 +1,42 @@
+# OSC: the size of the release binaries and the time to build them, commit by commit.
+name: OSC size of 1145
+
+on:
+  workflow_dispatch:
+    inputs:
+      commits:
+        description: 'JSON array of commit SHAs'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    strategy:
+      fail-fast: false
+      matrix:
+        commit: ${{ fromJSON(inputs.commits) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+    - name: Build in release and print the sizes
+      shell: bash
+      env:
+        COMMIT: ${{ matrix.commit }}
+      run: |
+        set -euo pipefail
+        git clone -q --filter=blob:none https://github.com/Nitjsefnie-OSC/labcraft "$RUNNER_TEMP/src"
+        cd "$RUNNER_TEMP/src"
+        git remote add upstream https://github.com/corail-labs/labcraft
+        git fetch -q upstream "$COMMIT" 2> /dev/null || git fetch -q origin "$COMMIT"
+        git checkout -q --force "$COMMIT"
+        rustup toolchain install --no-self-update > /dev/null 2>&1
+        start=$(date +%s)
+        cargo build --release --locked -p labcraft-cli -p labcraft
+        echo "TIME $COMMIT $(( $(date +%s) - start )) s"
+        for name in labcraft labcraft-cli; do
+          strip -o "$RUNNER_TEMP/$name" "target/release/$name"
+          echo "SIZE $COMMIT $name $(stat -c %s "target/release/$name") stripped $(stat -c %s "$RUNNER_TEMP/$name")"
+        done
