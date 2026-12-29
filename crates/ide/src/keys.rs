@@ -511,7 +511,7 @@ pub fn menus(offers: &Offers) -> MenuBar {
             submenu("Canvas", vec![entries(&[VALUES, COLOR_BY_TYPE, "view.set_standard_view"]), entries(&[FIT, ZOOM_ACTUAL])]),
         ],
         panels(&["project", "palette", "search", "inspector"]).into_iter().chain([entry(TOGGLE_HELP)]).collect(),
-        panels(&["run", "problems"]),
+        panels(&["run", "console", "problems"]),
         panels(&["build", "debug", "agent"]),
         entries(&["view.operator_window"]),
     ];
@@ -747,6 +747,7 @@ mod tests {
             "Help",
             "-",
             "Run",
+            "Console",
             "Problems",
             "-",
             "Build",

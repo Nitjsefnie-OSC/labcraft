@@ -1,7 +1,7 @@
-//! The tab `Console` of the panel `Run` (`docs/ide.md`, section 4; `docs/io.md`, section 5): the lines that the run of the function
+//! The view `Console` (`docs/ide.md`, section 4; `docs/io.md`, section 5): the lines that the run of the function
 //! shown writes with `console.write_line`, each with its time on the clock of the run. The window reads them in the field
 //! `console` of the report that `run.status` gives while the run goes, then in the last one (`docs/commands.md`, section 7), so
-//! it needs no sink of its own. A run starts the tab again: the lines are those of the run last started.
+//! it needs no sink of its own. A run starts the view again: the lines are those of the run last started.
 
 use serde_json::Value;
 
@@ -13,7 +13,7 @@ pub struct Line {
     pub text: String,
 }
 
-/// What the tab shows of one run.
+/// What the view shows of one run.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Console {
     pub lines: Vec<Line>,
@@ -87,16 +87,6 @@ pub fn time_text(t_ms: f64) -> String {
     let text = format!("{t_ms:.3}");
     let trimmed = text.trim_end_matches('0').trim_end_matches('.');
     format!("{} ms", if trimmed.is_empty() { "0" } else { trimmed })
-}
-
-/// The tabs of the panel `Run`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RunTab {
-    /// The status, the trace and the choice of the simulation file.
-    #[default]
-    Run,
-    /// The lines of the run.
-    Console,
 }
 
 #[cfg(test)]

@@ -43,10 +43,10 @@ pub(crate) fn names() -> String {
     AREAS.iter().map(|(_, name, _)| *name).collect::<Vec<_>>().join(", ")
 }
 
-/// Whether a view has an icon on the bar of `area`: `Debug` has none at the bottom, where its tab is always beside that of `Run`
-/// (ide.md 2).
+/// Whether a view has an icon on the bar of `area`: `Console` and `Debug` have none at the bottom, where their tabs are always
+/// beside that of `Run` (ide.md 2).
 pub(crate) fn has_icon(view: &Pane, area: Area) -> bool {
-    !(*view == Pane::Debug && area == Area::Bottom)
+    !(matches!(view, Pane::Console | Pane::Debug) && area == Area::Bottom)
 }
 
 /// Why the window has no `Agent` (ide.md 8).
@@ -91,7 +91,7 @@ impl Area {
     pub(crate) fn home(view: &Pane) -> Area {
         match view {
             Pane::Inspector | Pane::Agent => Area::Right,
-            Pane::Problems | Pane::Run | Pane::Debug => Area::Bottom,
+            Pane::Problems | Pane::Run | Pane::Console | Pane::Debug => Area::Bottom,
             // The last four are of the centre: no area is theirs.
             Pane::Project | Pane::Palette | Pane::Search | Pane::Build | Pane::Start | Pane::Centre | Pane::Function(_) | Pane::Type(_) => Area::Left,
         }
@@ -736,6 +736,14 @@ impl Areas {
         behind && workspace.apply(Action::activate(view.clone()), false, BY_COMMAND).is_ok()
     }
 
+    /// Puts `Run` in front for a run that the user starts, unless its area shows `Console`, where they read the lines of the
+    /// run (ide.md 4). Whether that changed something.
+    pub fn bring_run(&mut self, workspace: &mut Workspace<Pane>) -> bool {
+        let zones = self.zones(workspace.layout());
+        let on_console = zones.area_of(&Pane::Run).is_some_and(|area| zones.zone(area).active == Some(Pane::Console));
+        !on_console && self.bring_forward(workspace, &Pane::Run)
+    }
+
     /// Shows a view, or folds its area; with no `on`, the other of the two. A view that is not seen already is left as it is.
     /// Whether that changed something.
     pub fn set_shown(&mut self, workspace: &mut Workspace<Pane>, view: &Pane, on: Option<bool>) -> bool {
@@ -878,8 +886,8 @@ mod tests {
     /// The layout that LabCraft 0.8 made by default, after these changes of its dock.
     fn of_0_8(actions: Vec<Action<Pane>>) -> Workspace<Pane> {
         let mut saved = to_save(&default_workspace());
-        // It had no panel to come (ide.md 6).
-        let new = [Pane::Search, Pane::Build, Pane::Debug, Pane::Agent];
+        // It had no panel to come (ide.md 6), and `Console` was in `Run`.
+        let new = [Pane::Search, Pane::Build, Pane::Console, Pane::Debug, Pane::Agent];
         for view in &new {
             saved.apply(Action::close(view.clone()), false, BY_COMMAND).unwrap();
         }
@@ -890,15 +898,27 @@ mod tests {
         saved
     }
 
+    /// A layout of 0.9 before `Console` was a view: it comes last in the bottom area, which stays shown.
+    #[test]
+    fn a_layout_without_console_opens_with_it_last_at_the_bottom() {
+        let mut saved = to_save(&default_workspace());
+        saved.apply(Action::close(Pane::Console), false, BY_COMMAND).unwrap();
+        saved.forget_hidden(|view| *view == Pane::Console);
+        let (opened, folded) = restored(Some(&saved), &BTreeMap::new());
+        sound(opened.layout()).unwrap();
+        assert_eq!(Zones::read(opened.layout()).bottom.views, [Pane::Problems, Pane::Run, Pane::Debug, Pane::Console]);
+        assert!(folded.is_empty());
+    }
+
     /// Each layout, and by hand from ide.md 2: the views of the left, the bottom and the right area, and the areas folded. The
     /// panels to come are the last of their area, and an area that held no view opens folded.
     #[test]
     fn a_layout_of_0_8_keeps_every_view_once_in_its_area() {
-        use Pane::{Agent, Build, Debug, Inspector, Palette, Problems, Project, Run, Search};
+        use Pane::{Agent, Build, Console, Debug, Inspector, Palette, Problems, Project, Run, Search};
         let rect = egui::Rect::from_min_size(egui::pos2(300.0, 200.0), egui::vec2(300.0, 300.0));
         let close = |panes: &[Pane]| panes.iter().cloned().map(Action::close).collect::<Vec<_>>();
         let beside = |pane, anchor, side| vec![Action::move_beside(pane, anchor, DockPlacement::Split(side))];
-        let (left, bottom, right) = (vec![Project, Palette, Search, Build], vec![Problems, Run, Debug], vec![Inspector, Agent]);
+        let (left, bottom, right) = (vec![Project, Palette, Search, Build], vec![Problems, Run, Console, Debug], vec![Inspector, Agent]);
         type Case = (&'static str, Vec<Action<Pane>>, [Vec<Pane>; 3], Vec<Area>);
         let cases: Vec<Case> = vec![
             ("the default", vec![], [left.clone(), bottom.clone(), right.clone()], vec![]),

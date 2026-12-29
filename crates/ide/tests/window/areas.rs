@@ -9,8 +9,8 @@ use labcraft_ide::areas::{Area, Zones, sound};
 
 use super::*;
 
-const VIEWS: [Pane; 9] =
-    [Pane::Project, Pane::Palette, Pane::Search, Pane::Build, Pane::Inspector, Pane::Agent, Pane::Problems, Pane::Run, Pane::Debug];
+const VIEWS: [Pane; 10] =
+    [Pane::Project, Pane::Palette, Pane::Search, Pane::Build, Pane::Inspector, Pane::Agent, Pane::Problems, Pane::Run, Pane::Console, Pane::Debug];
 
 fn views(harness: &Harness<'_, State>, area: Area) -> Vec<Pane> {
     zones(harness).zone(area).views.clone()
@@ -147,7 +147,7 @@ fn a_view_moves_to_another_area_and_back() {
     toggle(&mut harness, "problems");
     assert!(!has_tab(&harness, "Problems"));
     run_in_palette(&mut harness, "view.move_panel {\"panel\": \"palette\", \"area\": \"bottom\"}");
-    assert_eq!(views(&harness, Area::Bottom), [Pane::Problems, Pane::Run, Pane::Debug, Pane::Palette]);
+    assert_eq!(views(&harness, Area::Bottom), [Pane::Problems, Pane::Run, Pane::Console, Pane::Debug, Pane::Palette]);
     assert_eq!(harness.state().ide.layout().panel_state(&Pane::Palette), PanelState::Front);
     assert!(has_tab(&harness, "Problems") && tab_centre(&harness, "Palette").y > 500.0);
     sound(harness.state().ide.layout()).unwrap();
@@ -398,8 +398,8 @@ fn reset_layout_gives_the_areas_back() {
 #[test]
 fn a_layout_of_0_8_opens_in_the_areas() {
     let mut saved = labcraft_ide::areas::to_save(&labcraft_ide::areas::default_workspace());
-    // 0.8.0 had no panel to come (ide.md 6).
-    let new = [Pane::Search, Pane::Build, Pane::Debug, Pane::Agent];
+    // 0.8.0 had no panel to come (ide.md 6), and `Console` was in `Run`.
+    let new = [Pane::Search, Pane::Build, Pane::Console, Pane::Debug, Pane::Agent];
     for view in &new {
         saved.apply(Action::close(view.clone()), false, |_| Permissions::ALL).unwrap();
     }

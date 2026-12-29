@@ -113,7 +113,7 @@ pub mod updates;
 mod values;
 
 pub use column::LEAST_SIZE;
-pub use console::{Console, RunTab};
+pub use console::Console;
 pub use detached::{Sides, opens_windows};
 pub use host::{Host, LastStep, Reply, Snapshot, Texts};
 pub use messages::{Lasting, Notice, Offer};
@@ -309,8 +309,8 @@ const FRAMES_TO_ENTER: u8 = 3;
 /// Where a detached window opens when no window was detached before.
 const FIRST_PLACE: [f32; 4] = [120.0, 90.0, 960.0, 640.0];
 
-/// Why `Debug` has no icon to take off (ide.md 2).
-const DEBUG_AT_THE_BOTTOM: &str = "Debug: it has no icon at the bottom, where its tab is always there";
+/// Why `Console` or `Debug` has no icon to take off (ide.md 2).
+const NO_ICON_AT_THE_BOTTOM: &str = "it has no icon at the bottom, where its tab is always there";
 /// Why the left area does not fold in the column (ide.md 9).
 const LEFT_IN_COLUMN: &str = "Left area: it stays while every function has its window";
 
@@ -732,8 +732,6 @@ pub struct Ide {
     loaders: bool,
     /// How the last run the window started of each function ended, for the `Run` panel.
     outcomes: HashMap<String, running::Outcome>,
-    /// The tab of the panel `Run` that is shown (ide.md 4); not kept between two launches.
-    run_tab: RunTab,
     /// The copies sent, until their text comes (notation 2.6).
     copying: Vec<clipboard::Copying>,
     /// The pastes sent, by function: the nodes pasted are selected once done.
@@ -917,7 +915,6 @@ impl Ide {
             settings_asked: Vec::new(),
             panel_shown: HashMap::new(),
             panel_values_wanted: false,
-            run_tab: RunTab::default(),
             now: 0.0,
             loaders: false,
             outcomes: HashMap::new(),
@@ -1204,10 +1201,7 @@ impl Ide {
 
     /// Whether the user sees the end of a run of `function` in the panel `Run`, from the window where they started it.
     fn sees_end_of(&self, function: &str, view: &Published) -> bool {
-        self.run_from.is_none()
-            && self.run_tab == RunTab::Run
-            && self.areas.shows(self.workspace.layout(), &Pane::Run)
-            && self.followed(view).function.as_deref() == Some(function)
+        self.run_from.is_none() && self.areas.shows(self.workspace.layout(), &Pane::Run) && self.followed(view).function.as_deref() == Some(function)
     }
 
     /// A problem of LabCraft that lasts, a line at the top of `Problems`, and on the start page without a project; none
@@ -2646,7 +2640,7 @@ impl Ide {
                 self.outcomes.insert(function, outcome);
             }
             running::Heard::Failed(message) => {
-                // The lines heard before stay in the tab `Console`.
+                // The lines heard before stay in `Console`.
                 let console = self.running.take().map(running::Running::into_console).unwrap_or_default();
                 let outcome = running::Outcome { said: format!("Failed: {message}"), console, ..running::Outcome::default() };
                 self.say_run(&function, true, &message);
@@ -2741,7 +2735,7 @@ impl Ide {
         self.panel_values_wanted = true;
     }
 
-    /// The lines of the run of `function` that the window started, going or ended, for the tab `Console` of `Run` (ide.md 4): a run
+    /// The lines of the run of `function` that the window started, going or ended, for the view `Console` (ide.md 4): a run
     /// started again has its own, which starts empty. None for a function the window never ran.
     pub fn console_of(&self, function: Option<&str>) -> &Console {
         static NONE: std::sync::LazyLock<Console> = std::sync::LazyLock::new(Console::default);
@@ -2778,7 +2772,7 @@ impl Ide {
         self.operator.take_back_refusal();
         self.run_from.clone_from(&self.messages.here);
         if !given.by_operator() {
-            self.prefs_changed |= self.areas.bring_forward(Arc::make_mut(&mut self.workspace), &Pane::Run);
+            self.prefs_changed |= self.areas.bring_run(Arc::make_mut(&mut self.workspace));
         }
         if self.reaches_hardware && self.run_on != Some(running::RunOn::RealHardware) {
             self.simulations.ask(host);
@@ -3593,8 +3587,6 @@ impl Ide {
         // Not a command of the program: the window brings its `Run` panel forward, as its other panels do.
         if command == REVEAL_RUN || command == REVEAL_RUN_SAID {
             self.messages.take_back_run();
-            // The bench and the end of a run are there, not in `Console`.
-            self.run_tab = RunTab::Run;
             let said = self.run_said_of.take().filter(|_| command == REVEAL_RUN_SAID);
             return Some(said.map_or(panels::Asked::Reveal(Pane::Run), panels::Asked::RevealRun));
         }
@@ -3652,7 +3644,7 @@ impl Ide {
         outward: &mut Vec<Outward>,
     ) {
         self.followers.clear();
-        let specs = Specs::of(self);
+        let specs = Specs::of(self, view);
         if *self.specs != specs {
             self.specs = Tracked::new(specs);
         }
@@ -5935,8 +5927,12 @@ impl Ide {
                     return;
                 };
                 let has_icon = areas::Zones::read(self.workspace.layout()).has_icon(&pane);
-                if let Some(why) = self.areas.gone(&pane).or((!has_icon).then_some(DEBUG_AT_THE_BOTTOM)) {
+                if let Some(why) = self.areas.gone(&pane) {
                     self.say(why);
+                    return;
+                }
+                if !has_icon {
+                    self.say(format!("{}: {NO_ICON_AT_THE_BOTTOM}", pane.title()));
                     return;
                 }
                 let on = params.get("on").and_then(Value::as_bool);
@@ -6680,7 +6676,7 @@ impl DockPanels<Pane> for Content<'_> {
         let body = ui.max_rect();
         self.ide.areas.drew(pane, body, strip);
         let whole = egui::Rect::from_min_max(body.min - egui::vec2(0.0, strip), body.max);
-        if matches!(pane, Pane::Run | Pane::Problems) {
+        if matches!(pane, Pane::Run | Pane::Console | Pane::Problems) {
             self.ide.followers.push(whole);
         }
         if !pane::is_floating(self.ide.workspace.layout(), pane) {
@@ -6815,19 +6811,26 @@ struct Specs {
     floating: Vec<Pane>,
     /// The tabs an agent edited while they were not shown (ide.md 8).
     dots: Vec<Pane>,
+    /// The lines in `Console`, which its tab counts.
+    lines: usize,
 }
 
 impl Specs {
-    fn of(ide: &Ide) -> Specs {
+    fn of(ide: &Ide, view: &Published) -> Specs {
         let dots = ide.agent_view.dots.iter().map(|function| Pane::Function(function.clone())).collect();
         let layout = ide.workspace.layout();
-        Specs { rules: ide.areas.rules(layout), floating: pane::floating(layout), dots }
+        let lines = ide.console_of(ide.followed(view).function.as_deref()).lines.len();
+        Specs { rules: ide.areas.rules(layout), floating: pane::floating(layout), dots, lines }
     }
 }
 
 impl PanelSpecs<Pane> for Specs {
     fn spec(&self, pane: &Pane) -> PanelSpec {
-        PanelSpec::new(titled(pane, self.dots.contains(pane))).host_body()
+        let title = match pane {
+            Pane::Console if self.lines > 0 => format!("{} ({})", pane.title(), self.lines),
+            _ => titled(pane, self.dots.contains(pane)),
+        };
+        PanelSpec::new(title).host_body()
     }
 
     fn permissions(&self, pane: &Pane) -> Permissions {
@@ -7057,7 +7060,7 @@ impl Content<'_> {
             Some(_) => On::Topic(help_on::Topic::Panel(pane.clone())),
             None => On::Selection,
         });
-        let focused = if matches!(pane, Pane::Run | Pane::Problems) { self.ide.followed(view) } else { self.ide.target(view) };
+        let focused = if matches!(pane, Pane::Run | Pane::Console | Pane::Problems) { self.ide.followed(view) } else { self.ide.target(view) };
         let asked = match pane {
             Pane::Project => {
                 // Out of the window while it is drawn: what a line can do is asked of the window.
@@ -7110,24 +7113,25 @@ impl Content<'_> {
                 let said = self.ide.run_said(focused.function.as_deref(), ui.input(|input| input.time));
                 self.ide.run_panel_shown = true;
                 if let Some(running) = &mut self.ide.running {
-                    running.queues.wanted = self.ide.run_tab == RunTab::Run && focused.function.as_ref() == Some(&running.function);
+                    running.queues.wanted = focused.function.as_ref() == Some(&running.function);
                 }
                 // Without the native libraries (the web), no simulation file.
                 let on = self.ide.bench(focused.function.as_deref());
                 let files = if self.ide.reaches_hardware { self.ide.simulations.files.as_slice() } else { [].as_slice() };
-                let console = self.ide.console_of(focused.function.as_deref());
                 let run = panels::RunPanel {
                     said: said.as_ref(),
                     on: &on,
                     simulations: files,
                     hardware: self.ide.reaches_hardware,
                     real_time: self.ide.settings.real_time,
-                    console,
                 };
-                let mut tab = self.ide.run_tab;
-                let asked = panels::run(ui, focused, self.ide.settings.values_shown, &run, &mut tab);
-                self.ide.run_tab = tab;
-                asked
+                panels::run(ui, focused, self.ide.settings.values_shown, &run)
+            }
+            Pane::Console => {
+                let function = focused.function.as_deref();
+                let ran = self.ide.run_said(function, ui.input(|input| input.time)).is_some();
+                panels::console(ui, function.is_some(), ran, self.ide.console_of(function));
+                None
             }
             Pane::Search => {
                 let given = search::Given { view, keymap: &self.ide.keymap, host: self.host };

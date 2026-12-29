@@ -193,7 +193,7 @@ pub struct Outcome {
     /// It ran (it was not refused) and wrote no trace, since `Record values` was off: a trace on the disk is of an
     /// earlier run.
     pub unrecorded: bool,
-    /// The lines it wrote, for the tab `Console`.
+    /// The lines it wrote, for the view `Console`.
     pub console: Console,
 }
 
@@ -263,7 +263,7 @@ impl Running {
         self.run.as_deref().is_some_and(|run| self.queues.follow(host, run, &self.function, now))
     }
 
-    /// The lines the run wrote so far (io.md 5), for the tab `Console`.
+    /// The lines the run wrote so far (io.md 5), for the view `Console`.
     pub fn console(&self) -> &Console {
         &self.console
     }
@@ -679,7 +679,7 @@ mod tests {
         assert_eq!(on, Some(RunOn::RealHardware));
     }
 
-    /// ide.md 4 and io.md 5, issue 236: the tab `Console` shows the lines of the run with their times as `run.status` gives them, the
+    /// ide.md 4 and io.md 5, issue 236: the view `Console` shows the lines of the run with their times as `run.status` gives them, the
     /// lines so far while it goes and all of them when it ends; a run started again empties it. The reports are written by hand
     /// from commands.md 7: 0 ms and 5 ms are the times of `a` and `b`.
     #[test]

@@ -412,7 +412,7 @@ fn shot(harness: &mut Harness<'_, State>, name: &str) {
 #[test]
 fn a_project_opens_with_its_panels_and_the_function_shown_in_its_tab() {
     let mut harness = harness(fake());
-    for panel in ["Project", "Palette", "Search", "Build", "Inspector", "Agent", "Problems", "Run", "Debug"] {
+    for panel in ["Project", "Palette", "Search", "Build", "Inspector", "Agent", "Problems", "Run", "Console", "Debug"] {
         assert!(harness.query_all_by_label(panel).count() >= 1, "no `{panel}`");
     }
     // `main` has its tab, which took the place of the start page.
@@ -3971,10 +3971,10 @@ fn console_report(status: &str, lines: usize) -> Value {
     report
 }
 
-/// ide.md 4, issue 236: the panel `Run` has a tab `Console`, with the lines of the run of the function shown, each with its time,
+/// ide.md 4, issue 236: the view `Console` has the lines of the run of the function shown, each with its time,
 /// as they come; running the function again empties it. Each expected row is worked out by hand from the reports given.
 #[test]
-fn the_console_tab_shows_the_lines_of_the_run_with_their_times_and_a_new_run_empties_it() {
+fn the_console_shows_the_lines_of_the_run_with_their_times_and_a_new_run_empties_it() {
     for theme in ["light", "dark"] {
         let mut harness = harness_with(fake(), prefs_with("appearance.theme", json!(theme)));
         let answer = "labcraft 1\n\nuse core\n\nfn answer() -> (y: f64) {\n    y = core.add(1.0, 2.0)\n}\n";
@@ -3995,26 +3995,57 @@ fn the_console_tab_shows_the_lines_of_the_run_with_their_times_and_a_new_run_emp
         }
         steps(&mut harness, 4);
         assert!(harness.query_by_label_contains("Ended").is_some(), "the run ended");
-        harness.get_by_label("Console (2)").click();
-        steps(&mut harness, 3);
+        click_role(&mut harness, "Console (2)", egui::accesskit::Role::Tab);
         // Two rows, each with its time: `0 ms` and `a`, `5 ms` and `b`.
         for label in ["0 ms", "a", "5 ms", "b"] {
             assert!(harness.query_by_label(label).is_some(), "{label}");
         }
         shot(&mut harness, &format!("console-two-lines-{theme}"));
-        // The function runs again: the tab starts empty, and says so until a line comes.
+        // The function runs again: `Console` stays in front and starts empty, and says so until a line comes.
         *harness.state().host.scripted.borrow_mut() = [console_report("running", 0)].into_iter().collect();
         harness.key_press(Key::F5);
         steps(&mut harness, 6);
         for label in ["a", "b"] {
             assert!(harness.query_by_label(label).is_none(), "{label}: emptied by the new run");
         }
-        assert!(harness.query_by_label("Console").is_some(), "no count when it holds no line");
+        assert!(has_tab(&harness, "Console"), "no count when it holds no line");
         shot(&mut harness, &format!("console-empty-{theme}"));
     }
 }
 
-/// ide.md 4, issue 609: the tab `Run` scrolls. In a window 600 high, a run with twelve outputs, a line each, passes the bottom of
+/// `Console` moved to the right area shows the lines of a run while `Run`, at the bottom, shows its end; back at the bottom, it is
+/// the last tab there.
+#[test]
+fn the_lines_of_a_run_show_beside_its_end() {
+    let mut harness = harness(fake());
+    let answer = "labcraft 1\n\nuse core\n\nfn answer() -> (y: f64) {\n    y = core.add(1.0, 2.0)\n}\n";
+    harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "answer.lcf", "text": answer })).unwrap();
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"answer\"}");
+    run_in_palette(&mut harness, "view.move_panel {\"panel\": \"console\", \"area\": \"right\"}");
+    steps(&mut harness, 4);
+    *harness.state().host.scripted.borrow_mut() = [console_report("running", 1), console_report("ok", 2)].into_iter().collect();
+    harness.key_press(Key::F5);
+    for _ in 0..200 {
+        steps(&mut harness, 2);
+        if harness.query_by_label_contains("Ended").is_some() {
+            break;
+        }
+    }
+    assert!(harness.query_by_label_contains("Ended").is_some(), "the end of the run, in `Run`");
+    assert!(header(&harness, "Console").is_some());
+    for label in ["0 ms", "a", "5 ms", "b"] {
+        assert!(harness.query_by_label(label).is_some(), "{label}");
+    }
+    shot(&mut harness, "console-beside-run");
+    run_in_palette(&mut harness, "view.move_panel {\"panel\": \"console\", \"area\": \"bottom\"}");
+    steps(&mut harness, 3);
+    let bottom = zones(&harness).bottom;
+    let console = Some(&labcraft_ide::Pane::Console);
+    assert_eq!((bottom.views.last(), bottom.active.as_ref()), (console, console));
+    assert!(has_tab(&harness, "Console (2)"));
+}
+
+/// ide.md 4, issue 609: the panel `Run` scrolls. In a window 600 high, a run with twelve outputs, a line each, passes the bottom of
 /// the panel; the wheel brings the last line of the panel, `Open a trace…`, above the status bar, and the first one back; so
 /// too in a panel 60 lower, which leaves about 40 under its tabs.
 #[test]

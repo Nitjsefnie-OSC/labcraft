@@ -204,11 +204,11 @@ fn console.write_line(text: string) -> ()
 
   | Host | Where the lines go |
   |---|---|
-  | The IDE | The tab `Console` of the panel `Run`, as they come (ide.md 4) |
+  | The IDE | The panel `Console`, as they come (ide.md 4) |
   | `labcraft-cli run` | stderr, as they come, since stdout carries only the report (cli.md 6.1), with `--json` too |
   | `labcraft-cli mcp` | Only the report, since stdout carries the protocol; `run.status` gives the lines so far |
   | A standalone executable (M6) | The stdout of its process |
-  | The browser (planned, #413) | The console of the developer tools of the page, and the tab `Console` once programs run there (#599) |
+  | The browser (planned, #413) | The console of the developer tools of the page, and the panel `Console` once programs run there (#599) |
 
   Wherever they go, the report of the run keeps them too (`console`, commands.md 7), so that an agent reads them and a
   run is compared with another.

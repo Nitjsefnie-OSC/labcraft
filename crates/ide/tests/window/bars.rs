@@ -263,7 +263,7 @@ fn an_area_that_its_view_leaves_shows_one_that_has_its_icon() {
             run_in_palette(&mut harness, &format!("view.move_panel {{\"panel\": \"{panel}\", \"area\": \"left\"}}"));
         }
         run_in_palette(&mut harness, "view.move_panel {\"panel\": \"inspector\", \"area\": \"bottom\"}");
-        assert_eq!(zones(&harness).bottom.views, [Pane::Problems, Pane::Run, Pane::Inspector]);
+        assert_eq!(zones(&harness).bottom.views, [Pane::Problems, Pane::Run, Pane::Console, Pane::Inspector]);
         harness
     };
     // Back to an area with no group, then to one that has views.

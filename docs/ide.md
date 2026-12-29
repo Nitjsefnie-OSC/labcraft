@@ -42,7 +42,7 @@ NI (D-23). Its pieces that another IDE can use are written for that from the sta
 │ ⬡ │           │                       canvas                          │             │   │
 │ … │           │                                                       │             │   │
 │   │           ├───────────────────────────────────────────────────────┤             │   │
-│ ▷ │           │ Problems │ Run │ Debug                                │             │   │
+│ ▷ │           │ Problems │ Run │ Console │ Debug                      │             │   │
 │ ! │           │                                                       │             │   │
 ├───┴───────────┴───────────────────────────────────────────────────────┴─────────────┴───┤
 │ file · saved │   a refusal, the gestures or the last step  │ Simulation │ colors │ zoom │
@@ -71,7 +71,7 @@ In the drawing, `▤` is the icon of `Project`, `▦` of `Palette`, `⌕` of `Se
   of a function, section 4), and `Build`, which is to come (section 6), one shown at a time.
 - **Centre: the tabs of the functions**, each with its views (section 3).
 - **Right: what is selected.** `Inspector` (section 4), and `Agent`, which is to come.
-- **Bottom: what happens.** `Problems`, `Run`, and `Debug`, which is to come, three tabs.
+- **Bottom: what happens.** `Problems`, `Run`, `Console`, and `Debug`, which is to come, four tabs.
 - **At the two sides, the bars of icons** (below), an icon for each view.
 - **The status bar**: on the left, the file shown and whether it is written; in the middle, one thing at a time: a
   message ("The messages", below), the gestures under the pointer, or the last step of the history that is not undone and its author
@@ -117,7 +117,7 @@ now, since its last drawing is not the file, and on the web page, which writes n
 **The areas.** Each view is always at the place where the user left it (`craft-ui`, docking).
 
 - **Three areas and the centre.** The left, the bottom and the right area hold the views, `Project`, `Palette`, `Search`,
-  `Build`, `Inspector`, `Agent`, `Problems`, `Run` and `Debug`; the centre holds the tabs of the functions and of the types, and the start page when
+  `Build`, `Inspector`, `Agent`, `Problems`, `Run`, `Console` and `Debug`; the centre holds the tabs of the functions and of the types, and the start page when
   the house opens it. A view can be dragged by its icon, its header or its tab from one area to another, and stays there;
   it never floats, never splits an area and never goes to the centre. Only a function or a type has a window of its own
   (section 9). An area that its last view leaves goes; a view dropped on the bar that serves the area, or `Move to ▸` in
@@ -151,8 +151,8 @@ LabCraft that does not know a view of the layout kept opens on its own default l
   another area takes its icon to the place that serves it: the bar on the right for the right area, the top of the bar on
   the left for the left one, its bottom for the bottom one. A view may also be dropped on a bar, its area folded or empty:
   the upper half of the bar on the left is the left area's, its lower half the bottom one's. A bar stays, even with no
-  icon. `Debug` has no icon while it is in the bottom area, where its tab is always beside that of `Run`; moved to the left or
-  to the right, it has one as the others. The help has no icon: it is under the
+  icon. `Console` and `Debug` have no icon while they are in the bottom area, where their tabs are always beside that of `Run`;
+  moved to the left or to the right, each has one as the others. The help has no icon: it is under the
   `Inspector`, and goes where it goes.
 - **The badge of `Problems`** counts the errors of the project and the problems of LabCraft itself (section 4), and none
   shows when there is none. It is red, and orange when LabCraft alone has a problem.
@@ -217,7 +217,7 @@ View
   ─────────
   Project, Palette, Search, Inspector, Help
   ─────────
-  Run, Problems
+  Run, Console, Problems
   ─────────
   Build, Debug, Agent
   ─────────
@@ -270,7 +270,7 @@ palette, the status bar, the hovers and the panels. The menus and the context me
   message shows the panel, on the function of that run. Its 8 seconds start when the user next moves the pointer or presses a key in that window, since
   they may be away. The window where the run was started says it, and that of
   the project for the operator window. A run that ends well says so in the same way (`Run projectile: Ended in 9 ms`, with no
-  mark) when the user does not see its end in the panel `Run`: its area is folded, its tab `Console` is chosen, another
+  mark) when the user does not see its end in the panel `Run`: its area is folded or shows `Console`, another
   function is shown by then, or the run was started in a detached window. A run that is aborted says nothing there, nor does one that ends well while the operator window that started it is open, which has it beside its `Run`. A click in a detached window also brings the window of the project, which
   has the panel, to the front; so does `Show in Problems` (section 3).
 - **A problem of LabCraft that lasts** is a line at the top of `Problems`, under the name LabCraft, with what it can
@@ -864,13 +864,14 @@ not read opens on `Text`.
   Real hardware is the pure computation of a run with no simulation file, a real name giving `io.needs_real_time`,
   and the panel says No simulation. Where the host has no native library (the web), the bench with no file is said No
   simulation. While a run goes, it says how full each of its queues is, in a line of its own (`Queue readings: 2 of 8`), at most
-  100 of them (`run.queues`, [commands.md](commands.md) 6.4). It has a tab `Console`, with the lines the run writes with
-  `console.write_line`, as they come, each with its time; a new run of the function starts it again ([io.md](io.md) 5);
-  a right click on a line has `Copy`, which copies the whole text that the program wrote at once, on several lines or not, without its
-  time; a text that the report cuts ([commands.md](commands.md) 5) ends with `…`, in the row and in the copy. `Values of the last run` is beside `Open a trace…`, and goes back from a trace opened to the values of the last run; it is
+  100 of them (`run.queues`, [commands.md](commands.md) 6.4). `Values of the last run` is beside `Open a trace…`, and goes back from a trace opened to the values of the last run; it is
   greyed otherwise, since they are shown already, or no run wrote a trace. When the user starts a run in the window (F5, the button, the menu, the command palette, `Run` of a line
-  of `Project`), the panel comes in front of the others of its area; an area that is folded stays folded, and the status bar
+  of `Project`), the panel comes in front of the others of its area, but not of `Console`, where the user reads the lines of the run; an area that is folded stays folded, and the status bar
   says how the run ended (section 2). A run of an agent, or of the operator window, leaves the panels as they are.
+- **`Console`**: the lines that the run of the function shown writes with `console.write_line`, as they come, each with its time; a new run of the
+  function starts it again ([io.md](io.md) 5). Its tab counts them, as `Console (2)`. A right click on a line has `Copy`, which copies the whole
+  text that the program wrote at once, on several lines or not, without its time; a text that the report cuts ([commands.md](commands.md) 5) ends
+  with `…`, in the row and in the copy. Moved to another area, it shows the lines while `Run` shows how the run ends.
 
 ## 5. The command palette
 

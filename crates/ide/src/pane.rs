@@ -20,6 +20,8 @@ pub enum Pane {
     Inspector,
     Problems,
     Run,
+    /// The lines that the run of the function shown writes with `console.write_line`.
+    Console,
     /// The start page, as a tab, opened by the house of the top bar; it gives way to the first function opened there.
     Start,
     /// The centre with no tab: it says how to open a function (ide.md 2). Alone in its group, drawn with no strip, and never
@@ -42,6 +44,7 @@ pub const PANELS: &[(Pane, &str, &str)] = &[
     (Pane::Agent, "agent", "Agent"),
     (Pane::Problems, "problems", "Problems"),
     (Pane::Run, "run", "Run"),
+    (Pane::Console, "console", "Console"),
     (Pane::Debug, "debug", "Debug"),
 ];
 
