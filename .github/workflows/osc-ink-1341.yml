@@ -1,0 +1,70 @@
+# OSC: the SVGs of labcraft-cli diagram --one-ink by a branch against those of main, byte for byte, and the figures of docs/images.
+name: OSC one ink of 1341
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Build both
+      shell: bash
+      env:
+        BASE: ${{ inputs.base_ref }}
+      run: |
+        set -euo pipefail
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+        rustup toolchain install --no-self-update
+        git checkout -q "$BASE"
+        cargo build --locked -p labcraft-cli
+        cp target/debug/labcraft-cli "$RUNNER_TEMP/before"
+        git checkout -q -
+        cargo build --locked -p labcraft-cli
+        cp target/debug/labcraft-cli "$RUNNER_TEMP/after"
+        git rev-parse HEAD
+    - name: Compare
+      shell: bash
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        for root in examples libs docs/rfc docs/help; do
+          ./before diagram --svg --out "old/$root" "$GITHUB_WORKSPACE/$root" > /dev/null
+          ./after diagram --svg --one-ink --out "new/$root" "$GITHUB_WORKSPACE/$root" > /dev/null
+          ./after diagram --svg --out "colour/$root" "$GITHUB_WORKSPACE/$root" > /dev/null
+          diff -r "old/$root" "new/$root"
+          printf 'SAME %s: %s SVGs, %s of them with a colour of a type by default\n' "$root" "$(find "new/$root" -name '*.svg' | wc -l)" \
+            "$(grep -rl -- '--type-number' "colour/$root" | wc -l)"
+          if grep -rl -- '--type-' "new/$root"; then exit 1; fi
+        done
+        mkdir -p images
+        for theme in light dark; do
+          for figure in examples:check_voltage examples:read_voltage docs/help:load_power; do
+            ./after diagram --svg --theme "$theme" --out "fig-$theme" "$GITHUB_WORKSPACE/${figure%%:*}" "${figure##*:}"
+            cp "fig-$theme/${figure##*:}.svg" "images/${figure##*:}-$theme.svg"
+            ./before diagram --svg --theme "$theme" --out "was-$theme" "$GITHUB_WORKSPACE/${figure%%:*}" "${figure##*:}"
+            cmp "was-$theme/${figure##*:}.svg" "$GITHUB_WORKSPACE/docs/images/${figure##*:}-$theme.svg" && echo "FIGURE ${figure##*:}-$theme was up to date" || echo "FIGURE ${figure##*:}-$theme was behind"
+          done
+        done
+    - uses: actions/upload-artifact@v4
+      with:
+        name: images
+        path: ${{ runner.temp }}/images
