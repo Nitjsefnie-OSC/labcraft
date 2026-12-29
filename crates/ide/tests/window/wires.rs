@@ -64,6 +64,50 @@ fn a_wire_by_clicks_is_written_with_a_bend_in_each_frame_in_one_step() {
     assert_eq!(text_of(&harness, "/p/main.lcf"), LOOPED);
 }
 
+/// A wire into the first arm, a bend outside of the `match` and one inside, in one step that undo takes back whole (spec 11): with both
+/// bends, with the one outside alone when the other arm yields the value too, or with none when the value is the selector as well.
+#[test]
+fn a_wire_with_bends_to_a_yield_whose_value_another_arm_yields_is_written() {
+    let text = |inputs: &str, selector: &str, arm: &str, call: &str, last: &str| {
+        format!(
+            "labcraft 1\n\nuse core\n\nfn main({inputs}) -> (y: {}) {{\n    y = match {selector} {{\n        {arm} => {{\n            a = {call}\n            yield a\n        }}\n        {last} => yield level\n    }}\n}}\n\nlayout {{\n    node y at (160, 40)\n    frame y size (320, 240)\n}}\n",
+            if selector == "level" { "bool" } else { "f64" }
+        )
+    };
+    let mode = text("mode: i32, level: f64, gain: f64", "mode", "0", "core.mul(level, gain)", "_");
+    let selector = text("level: bool", "level", "true", "core.not(level)", "false");
+    let both = ["gain -> y.gain", "gain -> y"];
+    for (text, arm, node, value, kept) in [
+        (&mode, "0", "a, core.mul", "level", &["level -> y.level"][..]),
+        (&mode, "0", "a, core.mul", "gain", &both[..]),
+        (&selector, "true", "a, core.not", "level", &[][..]),
+    ] {
+        let mut harness = harness(fake_with(&[("/p/main.lcf", text)]));
+        steps(&mut harness, 4);
+        let drawing = harness.state().host.session.borrow().view().main.drawing.clone().unwrap();
+        let to_screen = screen_of(&harness, "a", node);
+        let unit = |port: &labcraft_diagram::Port| egui::pos2(port.x as f32, port.y as f32) / 100.0;
+        let start = drawing.ports.iter().find(|port| port.name == value && !port.input && !port.notch).unwrap();
+        let output = drawing.ports.iter().find(|port| port.input && port.arm == arm).unwrap();
+        let input = drawing.ports.iter().find(|port| port.name == "a.a" && port.input).unwrap();
+        let matched = drawing.placed.iter().find(|placed| placed.name == "y").unwrap();
+        let low = unit(input).y + 88.0;
+        start_wire_at(&mut harness, to_screen(unit(start)));
+        click_at(&mut harness, to_screen(egui::pos2(matched.x as f32 / 100.0 - 40.0, low)), egui::Modifiers::NONE);
+        click_at(&mut harness, to_screen(egui::pos2(unit(input).x - 24.0, low)), egui::Modifiers::NONE);
+        click_at(&mut harness, to_screen(unit(output)), egui::Modifiers::NONE);
+        steps(&mut harness, 4);
+        let now = text_of(&harness, "/p/main.lcf");
+        assert!(now.contains(&format!("            yield {value}\n")), "{now}");
+        for name in kept {
+            assert_eq!(via_of(&now, name).len(), 1, "{name}\n{now}");
+        }
+        assert_eq!(now.matches(" via ").count(), kept.len(), "{now}");
+        harness.state().host.session.borrow_mut().execute("history.undo", &json!({})).unwrap();
+        assert_eq!(text_of(&harness, "/p/main.lcf"), *text);
+    }
+}
+
 /// Two clicks on `x`, then one on the order terminal that `y` does not have
 /// yet: `after: x`, whatever the type of `x` (#349); Escape before the end writes nothing.
 #[test]
