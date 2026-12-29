@@ -220,6 +220,31 @@ fn a_carry_has_one_next() {
     assert_eq!(judged("", "y: f64", twice), ["LC4003"]);
 }
 
+/// `docs/cli.md` 4.2: a carry stands on the line of its loop, which is then the node, also of a loop inside another structure, one that
+/// nothing names, and one whose clauses are on lines of their own. The span stays on the declaration of the carry (5).
+#[test]
+fn a_mistake_of_a_carry_names_its_loop() {
+    let said = |inputs: &str, body: &str| {
+        let text = format!("{USES}\nfn f({inputs}) -> (y: f64) {{\n{body}\n}}");
+        let found = diagnostics(&[("f.lcf", text.as_str())]);
+        let [only] = found.as_slice() else { panic!("{found:?}") };
+        let start = only.span.unwrap().start;
+        let file = format!("labcraft 1\n\n{text}");
+        let line = file.lines().nth(start.line as usize - 1).unwrap();
+        assert!(line.get(start.column as usize - 1..).unwrap().starts_with("carry k = 0.0"), "{start:?} in {line}");
+        let node = only.node.clone().unwrap_or_else(|| panic!("no node: {only:?}"));
+        format!("{} {} | {}", only.code().as_str(), node.name.unwrap_or_default(), node.text)
+    };
+    let inner = "y = match n {\n    0 => {\n        k2, z = for x in xs, carry k = 0.0 {\n            last x\n        }\n        yield z\n    }\n    _ => yield 0.0\n}";
+    assert_eq!(said("n: i32, xs: [f64]", inner), "LC4003 k2 | k2, z = for x in xs, carry k = 0.0 {");
+    let skipped = "_, _ = for x in xs, carry k = 0.0 {\n    last x\n}\ny = 0.0";
+    assert_eq!(said("xs: [f64]", skipped), "LC4003  | _, _ = for x in xs, carry k = 0.0 {");
+    let split = "_, y = for\n    x in xs,\n    carry k = 0.0\n{\n    last x\n}";
+    assert!(said("xs: [f64]", split).starts_with("LC4003 y | _, y = for"));
+    let parallel = "y = for parallel x in xs, carry k = 0.0 {\n    next k = x\n}";
+    assert_eq!(said("xs: [f64]", parallel), "LC4004 y | y = for parallel x in xs, carry k = 0.0 {");
+}
+
 #[test]
 fn a_next_that_names_no_carry_is_one_mistake() {
     let typo = "y = loop carry p = 0.0 {\n    done = core.ge(p, 1.0)\n    next q = 1.0\n    until done\n}";

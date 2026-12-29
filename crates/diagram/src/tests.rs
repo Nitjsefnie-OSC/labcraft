@@ -2973,6 +2973,28 @@ fn a_mark_outlines_its_own_node_and_the_svg_has_no_unnamed_node() {
     assert_eq!(svg.matches("data-arm=\"0\"").count(), 2);
 }
 
+/// `docs/cli.md` 7.2: a carry with no `next` outlines its loop, not the frame of the function; of two loops of one name, each in an arm,
+/// the one at fault, also when its clauses are on lines of their own.
+#[test]
+fn a_carry_with_no_next_outlines_its_loop() {
+    let alone = "    k2, y = for x in xs, carry k = g {\n        s = core.mul(x, k)\n        last s\n    }\n";
+    let arms = "    y = match n {\n        0 => {\n            k2, z = for x in xs, carry k = g {\n                s = core.mul(x, k)\n                next k = s\n                last s\n            }\n            yield z\n        }\n        _ => {\n            k2, z = for x in xs, carry k = g {\n                s = core.mul(x, k)\n                last s\n            }\n            yield z\n        }\n    }\n";
+    let split = "    y = match n {\n        0 => {\n            k2, z = for x in xs, carry k = g {\n                s = core.mul(x, k)\n                next k = s\n                last s\n            }\n            yield z\n        }\n        _ => {\n            k2, z = for\n                x in xs,\n                carry k = g\n            {\n                s = core.mul(x, k)\n                last s\n            }\n            yield z\n        }\n    }\n";
+    // The line where the loop at fault starts: 5 lines come before the body.
+    for (body, line) in [(alone, 6), (arms, 16), (split, 16)] {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(n: i32, xs: [f64], g: f64) -> (y: f64) {{\n{body}}}\n");
+        let (checked, _) = checked(&[("main.lcf", &main)]);
+        let mut drawing = drawing_that_says(&[("main.lcf", &main)], &["LC4003"]);
+        crate::mark(&mut drawing, checked.report.diagnostics());
+        let its = drawing.placed.iter().find(|placed| placed.line == line).unwrap();
+        // 3 around its block (notation 4.2).
+        let around = (its.x - 300, its.y - 300, its.width + 600, its.height + 600);
+        let [mark] = &drawing.marks[..] else { panic!("{:?}", drawing.marks) };
+        let [Shape::Rect { x, y, width, height, .. }] = &mark.shapes[..] else { panic!("{mark:?}") };
+        assert_eq!((*x, *y, *width, *height), around, "{main}");
+    }
+}
+
 /// Whether the mark of the unit error of `node`, which adds a volt that it reads from `x` and the ampere `c`, is its two wires drawn
 /// again up to it, and nothing else (`docs/cli.md`, 7.2).
 fn marks_both_wires(outputs: &str, body: &str, node: &str) -> bool {
