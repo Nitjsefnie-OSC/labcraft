@@ -499,3 +499,61 @@ fn a_function_of_core_is_found_by_its_operator_and_its_words() {
     assert_eq!(found("min"), ["core.min", "core.sub"]);
     assert_eq!(found("+"), ["core.add"]);
 }
+
+/// The types that each kind shows (spec 10), worked out by hand from its table: those of the language, those of the project by
+/// what they stand for, seen from the library `bench`, and a name that the list does not hold in any kind.
+#[test]
+fn a_kind_shows_the_types_of_its_table() {
+    let ty = |name: &str, typed: Value| listed("bench", name, "type", "", typed);
+    let field = |name: &str, ty: &str| json!({ "name": name, "type": ty, "fit": { "shape": ty } });
+    let catalog = Catalog::new(&[
+        ty("Volts", json!({ "is": { "type": "f64[V]", "fit": { "number": "f64", "unit": "V" } } })),
+        ty("Mode", json!({ "variants": [{ "name": "Fast" }, { "name": "Slow" }] })),
+        ty("Reading", json!({ "variants": [{ "name": "None" }, { "name": "Value", "values": [{ "type": "bool", "fit": { "base": "bool" } }] }] })),
+        ty("Curves", json!({ "fields": [field("x", "[f64]"), field("y", "[f64[V]]")] })),
+        ty("Step", json!({ "fields": [field("x", "[f64]"), { "name": "on", "type": "bool", "fit": { "base": "bool" } }] })),
+        ty("Session", json!({})),
+    ]);
+    let types = [
+        "f64",
+        "i32[mV]",
+        "c64",
+        "duration",
+        "bool",
+        "string",
+        "error",
+        "bytes",
+        "timestamp",
+        "[f64]",
+        "[Volts]",
+        "[f64[V]; 2]",
+        "[f64; 3]",
+        "[[f64]]",
+        "[bool]",
+        "waveform<f64[V]>",
+        "queue<f64>",
+        "Volts",
+        "Mode",
+        "Reading",
+        "Curves",
+        "Step",
+        "Session",
+        "Unknown",
+        "visa.Unknown",
+    ];
+    for (kind, shown) in [
+        ("numeric", vec!["f64", "i32[mV]", "c64", "duration", "Volts"]),
+        ("text_box", vec!["string"]),
+        ("button", vec!["bool"]),
+        ("dropdown", vec!["Mode"]),
+        ("led", vec!["bool", "Mode", "Reading"]),
+        ("chart", vec!["f64", "i32[mV]", "c64", "duration", "[f64]", "[Volts]", "[f64[V]; 2]", "waveform<f64[V]>", "Volts"]),
+        ("graph", vec!["[f64[V]; 2]", "Curves"]),
+        ("error", vec!["error"]),
+    ] {
+        let kind = labcraft_types::panel::kind(kind).unwrap();
+        let found: Vec<&str> = types.into_iter().filter(|ty| catalog.shown_by(kind, ty, "bench")).collect();
+        let expected: Vec<&str> = shown.into_iter().chain(["Unknown", "visa.Unknown"]).collect();
+        assert_eq!(found, expected, "{}", kind.name);
+    }
+}

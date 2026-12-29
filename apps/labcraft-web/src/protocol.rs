@@ -266,6 +266,9 @@ mod tests {
             unit: Some("kV".to_owned()),
             variants: Arc::from(["Mode.Fast".to_owned()]),
             kinds: Arc::from(["numeric".to_owned(), "chart".to_owned()]),
+            ty: None,
+            shows: false,
+            heard: false,
             fixed: true,
         };
         for element in [

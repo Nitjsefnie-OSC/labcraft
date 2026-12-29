@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use labcraft_diagram::{Drawing, StructureKind};
 use labcraft_types::listing::{Slot as ListedSlot, SlotFit, Typed, VariantSlots, has_shape};
+use labcraft_types::panel::{Kind, Shows};
 use labcraft_types::{Bound, Fit, FitKey, MAX_NESTING, NumberKind, Ty, Unit, parse_unit};
 
 use crate::Source;
@@ -303,6 +304,50 @@ impl Catalog {
     /// Whether the list holds the type that `ty` names, seen from a file of `library`.
     pub fn lists_type(&self, ty: &str, library: &str) -> bool {
         seen_as(ty, library).iter().any(|name| self.types.contains(name))
+    }
+
+    /// Whether an element of this kind shows the type that `ty` writes in a file of `library` (spec 10), as
+    /// [`Kind::shows_type`] judges it once the check knows the type: true for a name that the list does not hold.
+    pub fn shown_by(&self, kind: &Kind, ty: &str, library: &str) -> bool {
+        let ty = self.meant(ty, library);
+        let is_name = ty.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'));
+        if is_name && SlotFit::of_base(&ty).is_none() && !self.types.contains(&ty) {
+            return true;
+        }
+        kind.shows.iter().any(|shows| self.is_of(*shows, &ty, library))
+    }
+
+    /// The full name of the type that `ty` names seen from a file of `library`, its aliases followed; `ty` itself when the list has none.
+    fn meant(&self, ty: &str, library: &str) -> String {
+        let full = seen_as(ty, library).into_iter().find(|name| self.types.contains(name));
+        follow(&self.aliases, full.as_deref().unwrap_or(ty))
+    }
+
+    /// Whether `ty`, a type as [`Catalog::meant`] gives it, is of this pattern of the table of the kinds.
+    fn is_of(&self, shows: Shows, ty: &str, library: &str) -> bool {
+        let is_number = |ty: &str| ty == "duration" || NumberKind::from_name(ty.split_once('[').map_or(ty, |(kind, _)| kind)).is_some();
+        match shows {
+            Shows::Number => is_number(ty),
+            Shows::String => ty == "string",
+            Shows::Bool => ty == "bool",
+            Shows::Error => ty == "error",
+            Shows::Waveform => ty.starts_with("waveform<"),
+            Shows::Enum { plain } => {
+                self.variants.get(ty).is_some_and(|(variants, _)| !plain || variants.iter().all(|variant| variant.values.is_empty()))
+            }
+            Shows::Numbers { least, most } => {
+                let Some(inside) = ty.strip_prefix('[').and_then(|ty| ty.strip_suffix(']')) else { return false };
+                let (element, dimensions) = match inside.rsplit_once(';') {
+                    Some((element, count)) => (element, count.trim().parse().unwrap_or(0)),
+                    None => (inside, 1),
+                };
+                (least..=most).contains(&dimensions) && is_number(&self.meant(element.trim(), library))
+            }
+            Shows::Curves => {
+                let curve = |field: &Slot| matches!(&field.ty, SlotTy::Named(ty) if self.is_of(Shows::Numbers { least: 1, most: 1 }, ty, library));
+                self.entry(ty).is_some_and(|entry| entry.kind == EntryKind::Struct && entry.inputs.iter().all(curve))
+            }
+        }
     }
 
     /// The rows of the list for a search, in their order (notation 2.6). With a wire, only what takes it, the entries

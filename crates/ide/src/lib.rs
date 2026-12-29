@@ -2535,7 +2535,7 @@ impl Ide {
             Some(Ok(result)) => {
                 match asked {
                     PanelAsked::Added => dropped.extend(added_element(&result).map(|element| (function.clone(), element))),
-                    PanelAsked::FromTheDiagram(added) => on_panel = Some((reply.said_in(function), added.clone())),
+                    PanelAsked::Said(done) => on_panel = Some((reply.said_in(function), done.clone())),
                     PanelAsked::Renamed { .. } | PanelAsked::Other => {}
                 }
                 if result.get("step").is_some_and(Value::is_null) {
@@ -2566,8 +2566,8 @@ impl Ide {
                 panel.cancel();
             }
         }
-        if let Some((window, added)) = on_panel {
-            self.messages.say_in(window, Kind::Tip, added);
+        if let Some((window, done)) = on_panel {
+            self.messages.say_in(window, Kind::Tip, done);
         }
         if let Some((window, (number, step))) = undone {
             self.messages.say_in(window, Kind::Undone(number), format!("Undone: {step}"));
@@ -4782,12 +4782,18 @@ impl Ide {
     fn show_types(&mut self, ctx: &egui::Context, host: &dyn Host, view: &Published) {
         self.pair_alias();
         let Some(mut list) = self.types.take() else { return };
-        match list.show(ctx) {
+        let closed = list.show(ctx);
+        // A panel edits the file, even while the drawing is kept (ide.md 3, #611), and takes the keyboard back.
+        let on_drawing = list.of_element.is_none();
+        if let Some(panel) = list.of_element.as_ref().and_then(|of| of.panel).filter(|_| !matches!(closed, types::Closed::Open)) {
+            ctx.memory_mut(|memory| memory.request_focus(panel));
+        }
+        match closed {
             types::Closed::Open => self.types = Some(list),
             types::Closed::Cancelled => self.untyped = None,
             types::Closed::Refused(why) => self.say(why),
             // By its file, not `read_only`: the list can be of a `.lct` or of a new type, which has no function.
-            types::Closed::Typed(_) | types::Closed::Picked(..) if let Some(why) = self.diagram_locked(view, &list.file, true) => {
+            types::Closed::Typed(_) | types::Closed::Picked(..) if let Some(why) = self.diagram_locked(view, &list.file, on_drawing) => {
                 self.untyped = None;
                 self.say(why);
             }
@@ -4801,10 +4807,13 @@ impl Ide {
                 }
             }
             types::Closed::Picked(id, params) => {
+                let made = params.get("type").and_then(Value::as_str).filter(|_| !on_drawing).and_then(|ty| list.said_made(ty));
                 let reply = host.send(id, params).asked_in(self.messages.here.clone());
                 let function = list.function.clone();
+                if let Some(said) = made {
+                    self.panel_edits.push((function, reply, PanelAsked::Said(said)));
                 // The type of a new alias: its answer goes to the field of its name, which waits for it.
-                if id == "type.create" {
+                } else if id == "type.create" {
                     self.creating = Some(reply);
                 } else if view.functions.iter().any(|listed| listed.function == function) {
                     self.edits.push((function, reply, None));
@@ -5478,22 +5487,21 @@ impl Ide {
         } else {
             format!("Added to the front panel: indicator `{name}: {kind}`")
         };
-        self.panel_edits.push((function.to_owned(), reply, PanelAsked::FromTheDiagram(added)));
+        self.panel_edits.push((function.to_owned(), reply, PanelAsked::Said(added)));
     }
 
     /// The keys of the canvas on the view `Panel` that has the keyboard (ide.md 3): Delete removes the elements selected,
     /// F2 opens the field of the name of the one selected, Ctrl+A selects every element; the other keys of the canvas act
     /// on a diagram, not here.
     fn panel_key(&mut self, host: &dyn Host, view: &Published, function: &str, id: &str) {
-        let Some(file) = file_of(view, function) else { return };
         let elements = view.window_of(function).and_then(|window| window.drawing.as_deref()).and_then(|drawing| drawing.panel.as_deref());
         let Some(elements) = elements else { return };
         let selected = panel_selected(view, function);
         match id {
             keys::DELETE if selected.is_empty() => self.say("Delete removes the elements selected: select one"),
-            keys::DELETE => self.panel_chose(host, function, &file, elements, selected, panel_edit::Chosen::Delete),
+            keys::DELETE => self.panel_chose(host, view, function, elements, selected, panel_edit::Chosen::Delete),
             keys::RENAME if selected.len() != 1 => self.say("F2 renames the element selected: select one"),
-            keys::RENAME => self.panel_chose(host, function, &file, elements, selected, panel_edit::Chosen::Rename),
+            keys::RENAME => self.panel_chose(host, view, function, elements, selected, panel_edit::Chosen::Rename),
             keys::SELECT_ALL => self.ask_panel_select(host, function, elements.iter().map(|element| element.name.clone()).collect()),
             _ => self.say("This key acts on the diagram: click it first"),
         }
@@ -5503,12 +5511,14 @@ impl Ide {
     fn panel_chose(
         &mut self,
         host: &dyn Host,
+        view: &Published,
         function: &str,
-        file: &str,
         elements: &[labcraft_panel::Element],
         names: &[String],
         chosen: panel_edit::Chosen,
     ) {
+        let Some(file) = file_of(view, function) else { return };
+        let mut asked = PanelAsked::Other;
         let (id, params) = match chosen {
             panel_edit::Chosen::Rename => {
                 if let [one] = names {
@@ -5523,11 +5533,35 @@ impl Ide {
                 }
                 return;
             }
-            panel_edit::Chosen::Free => panel_edit::free(names, file, elements),
-            panel_edit::Chosen::Delete => panel_edit::delete(names, file, elements),
+            panel_edit::Chosen::Make => {
+                let [name] = names else { return };
+                let Some(element) = elements.iter().find(|element| element.name == *name) else { return };
+                let Some((id, params, said)) = panel_edit::make(element, &file) else {
+                    self.type_of_element(view, &file, element);
+                    return;
+                };
+                asked = PanelAsked::Said(said);
+                (id, params)
+            }
+            panel_edit::Chosen::Free => panel_edit::free(names, &file, elements),
+            panel_edit::Chosen::Delete => panel_edit::delete(names, &file, elements),
         };
         let reply = host.send(&id, params);
-        self.panel_edits.push((function.to_owned(), reply, PanelAsked::Other));
+        self.panel_edits.push((function.to_owned(), reply, asked));
+    }
+
+    /// The list of types for the terminal made from `element`, whose type nothing gives (ide.md 3): those that its kind shows.
+    fn type_of_element(&mut self, view: &Published, file: &str, element: &labcraft_panel::Element) {
+        self.open_types(view, file, &panel_edit::terminal_of(element), types::Purpose::Add { default: None });
+        // A node inserted that waits for its type keeps its own list.
+        if let Some(list) = self.types.as_mut().filter(|list| matches!(list.purpose(), types::Purpose::Add { .. })) {
+            list.of_element = Some(types::OfElement {
+                kind: element.kind(),
+                catalog: self.callables.catalog.clone(),
+                library: structures::library_of(file),
+                panel: self.panel_focus.as_ref().map(|(_, id)| *id),
+            });
+        }
     }
 
     /// The file of the view `Text` that a key or a menu acts on: the one that has the keyboard, else that of the function
@@ -6815,8 +6849,8 @@ fn without_lines(selection: &Selection) -> Selection {
 enum PanelAsked {
     /// `panel.add`: the field of the name of the element opens.
     Added,
-    /// `panel.add` from the menu of a terminal of the diagram: what the status bar says once it is done.
-    FromTheDiagram(String),
+    /// An entry of a menu, "Add to the front panel" or "Make an input of the function": what the status bar says once it is done.
+    Said(String),
     /// `panel.rename` of the field of a name: refused, the field opens again with the text typed.
     Renamed { element: String, text: String },
     /// Any other: a refusal is said.
@@ -8633,10 +8667,8 @@ impl Content<'_> {
             for intent in intents {
                 self.ide.panel_intent(self.host, self.view, function, intent, elements);
             }
-            if let Some((chosen, names)) = chosen
-                && let Some(file) = file_of(self.view, function)
-            {
-                self.ide.panel_chose(self.host, function, &file, elements, &names, chosen);
+            if let Some((chosen, names)) = chosen {
+                self.ide.panel_chose(self.host, self.view, function, elements, &names, chosen);
             }
             return KeysAt::View(response.id);
         }

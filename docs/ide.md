@@ -560,11 +560,17 @@ function has no panel to show now: see Problems", as the view `Block` does: neve
   the diagram beside the panel, the drag of an element goes on over it: dropped on an input that names an element, or on a
   `ui.get` or a `ui.set`, it names the one grabbed there (`input.set_element`), and anywhere on the diagram it leaves the
   panel as it was (#575). A
-  right click on an element has `Rename…` (F2) and `Remove the fixed position`, then `Delete`, then `Find every use` (section 4),
-  greyed when several are selected. It selects the element first, unless
+  right click on an element has `Rename…` (F2), `Make an input of the function` on a control or `Make an output of the
+  function` on an indicator, and `Remove the fixed position`, then `Delete`, then `Find every use` (section 4).
+  It selects the element first, unless
   it is selected already: on one of several selected, `Delete` and `Remove the fixed position` act on them all, in one step, and
-  `Rename…` is greyed. `Remove the fixed position` is greyed when they are all placed automatically. The empty panel has no menu,
-  and neither has a panel that cannot be edited now, during a run for instance. A
+  the other entries are greyed. `Remove the fixed position` is greyed when they are all placed automatically. The empty panel has no menu,
+  and neither has a panel that cannot be edited now, during a run for instance. An element made an input or an output shows a new terminal
+  of its name and its type (spec 10), the last before `err` (`signature.add`), in one step; the status bar says it, and the nodes
+  that name the element stay. The `default:` of a control becomes the default of the input, and a control without one gives a
+  required input; an output has no default, so the `default:` of an indicator goes. When the type of the element is not known
+  (`LC5010`), the list of types opens, with those that its kind shows, and Escape writes nothing. The entry is greyed when the function has
+  that input or that output already, and when an arm of an `events` names the element, which would then be no source (R-23). A
   drop, a move, a resize, a delete, a change of kind or of position (`Automatic`, `Fixed`) also fixes the free elements exactly
   where they are, in the same step: nothing jumps but what the gesture moves (spec 11.5). The `Inspector` shows the element selected: its name (`panel.rename`),
   its kind among those that show its type and its direction (`panel.set_kind`): every kind of its direction when its
