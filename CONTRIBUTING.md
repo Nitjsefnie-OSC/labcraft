@@ -29,8 +29,8 @@ I want to contribute to LabCraft (https://github.com/corail-labs/labcraft) with 
 5. Run cargo xtask setup. Do what the issue asks and nothing it puts out of scope;
    ask me before you change any other behaviour.
 6. Run cargo xtask ci and the commands of the issue's "How to check", and show me
-   their output. If ci does not fit this machine, run at least cargo xtask lint
-   and the tests of each crate you changed, and tell me what did not run.
+   their output. If ci does not fit this machine, run at least cargo xtask fast,
+   and tell me what did not run.
 7. When I agree, push a branch to my fork and open a pull request with
    gh pr create --body-file, the body a copy of .github/pull_request_template.md
    filled in, its headings kept and every box answered (one you cannot tick
@@ -123,9 +123,9 @@ ci` runs the checks of the Rust code.
 1. Every change goes through a pull request, the maintainers' too, linked to its issue (above; a maintainer links one when there is one). Keep it to one topic
    and fill the template: what you checked, with the commands and their output; the `checks` workflow must be green.
    `cargo xtask setup` installs what `cargo xtask ci` needs, except [Node.js](https://nodejs.org), which runs its WASM tests.
-   When `ci` does not fit your machine (too little memory or time), run at least `cargo xtask lint` and the tests of the
-   crates you changed, all in one command: `cargo test -p CRATE_A -p CRATE_B`. One command for each crate would compile many of the
-   same dependencies again. Say in the pull request what you did not run. GitHub requires only the job `checks`
+   When `ci` does not fit your machine (too little memory or time), run at least `cargo xtask fast` before you push: the lint,
+   then the tests of the crates that your branch changes, all in one command. It says at the end what it did not run; say it in
+   the pull request. `cargo xtask fast --list` shows what it would run. GitHub requires only the job `checks`
    of the workflow `checks`, so that a broken nightly or runner can never block `main`, but a red job `windows` or `windows-stack`, a red
    `fuzz` workflow, a red `release` workflow or a red `pr-body` workflow also stops the merge unless a maintainer decides otherwise for that
    pull request ([fuzz/README.md](fuzz/README.md)). `pr-body` reads the description: every box of the checklist of

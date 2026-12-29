@@ -6,6 +6,7 @@ mod clean_room;
 mod codes;
 mod commands;
 mod docs;
+mod fast;
 mod hooks;
 mod layers;
 mod libs;
@@ -34,6 +35,9 @@ usage: cargo xtask <command>
 commands:
   ci        lint, stack, test, bounds, wasm; stops at the first failure; --changed asks `.github/scripts/code-changed.sh`
             whether the branch changes only prose, and then runs the lint of the documents alone
+  fast      before a push: lint, then the tests of the crates that own a file the branch changes, in one command; goes on
+            after a failure, and says what it did not run; --list prints the files, the crates and the commands, and runs
+            nothing; not part of ci
   setup     installs what ci needs and is missing (the WASM target, wasm-bindgen-test-runner), saying each command;
             checks Python and, on Windows, the path of the repository
   lint      fmt --check, layers, licences, libs, codes, commands, assets, clean-room, docs, packaging, clippy -D warnings
@@ -88,6 +92,7 @@ fn main() -> ExitCode {
     let flags: Vec<String> = std::env::args().skip(2).collect();
     let result = match command.as_deref() {
         Some("ci") => ci(&flags),
+        Some("fast") => fast::run(&flags),
         Some("lint") => lint(),
         Some("test") => test(),
         Some("stack") => stack(),
@@ -165,7 +170,7 @@ fn ci(flags: &[String]) -> Result<(), String> {
 /// of `lint` that read the documents and says what it skipped; `code=true`, no file, a script that fails, or no `bash`
 /// runs the whole gate (issue 458).
 fn changed() -> Result<(), String> {
-    let files = match changed_files() {
+    let files = match changed_files(&[]) {
         Ok(files) => files,
         Err(why) => {
             println!("ci --changed: {why}: the whole gate runs");
@@ -208,12 +213,14 @@ fn lint_documents() -> Result<(), String> {
     packaging::check(&root())
 }
 
-/// The files the branch changes: those against `origin/main`, those not committed, and the new ones, each once.
-fn changed_files() -> Result<Vec<String>, String> {
+/// The files the branch changes: those against `origin/main`, those not committed, and the new ones, each once. `flags`
+/// go to `git diff`.
+fn changed_files(flags: &[&str]) -> Result<Vec<String>, String> {
     let mut files: Vec<String> = Vec::new();
-    for args in [["diff", "--name-only", "origin/main...HEAD"], ["diff", "--name-only", "HEAD"], ["ls-files", "--others", "--exclude-standard"]] {
+    let diff = |against| [["diff", "--name-only"].as_slice(), flags, &[against]].concat();
+    for args in [diff("origin/main...HEAD"), diff("HEAD"), vec!["ls-files", "--others", "--exclude-standard"]] {
         let what = format!("git {}", args.join(" "));
-        let output = Command::new("git").args(args).current_dir(root()).output().map_err(|error| format!("{what}: {error}"))?;
+        let output = Command::new("git").args(&args).current_dir(root()).output().map_err(|error| format!("{what}: {error}"))?;
         if !output.status.success() {
             return Err(format!("{what}: {}", String::from_utf8_lossy(&output.stderr).trim()));
         }
@@ -276,23 +283,38 @@ fn bash_of_git(exec_path: &str) -> Option<PathBuf> {
 /// copied. `Err` when there is no `bash`, when the script fails, or when it gives no answer: each of those means the
 /// whole gate (issue 458).
 fn changes_code(script: &Path, files: &[String]) -> Result<bool, Why> {
+    let (said, code) = ask(script, files);
+    print!("{said}");
+    code
+}
+
+/// What `script` says of each of `files`, a line each (`prose: docs/vision.md`), and the answer of `changes_code`.
+fn ask(script: &Path, files: &[String]) -> (String, Result<bool, Why>) {
+    let mut said = String::new();
+    let code = answer_of(script, files, &mut said);
+    (said, code)
+}
+
+fn answer_of(script: &Path, files: &[String], said: &mut String) -> Result<bool, Why> {
     let bash = bash()?;
     let answer = std::env::temp_dir().join(format!("labcraft-code-changed-{}.out", std::process::id()));
-    let status = Command::new(&bash)
+    let output = Command::new(&bash)
         .arg(script)
         .arg("checks")
         .current_dir(root())
         .env("EVENT", "pull_request")
         .env("CHANGED_FILES", files.join("\n"))
         .env("GITHUB_OUTPUT", &answer)
-        .status()
+        .stderr(Stdio::inherit())
+        .output()
         .map_err(|error| Why::NoBash(format!("`{}` is needed for `{}`: {error}", bash.display(), script.display())))?;
-    let said = std::fs::read_to_string(&answer).unwrap_or_default();
+    said.push_str(&String::from_utf8_lossy(&output.stdout));
+    let answered = std::fs::read_to_string(&answer).unwrap_or_default();
     let _ = std::fs::remove_file(&answer);
-    if !status.success() {
-        return Err(Why::Unusable(format!("`{}` failed ({status})", script.display())));
+    if !output.status.success() {
+        return Err(Why::Unusable(format!("`{}` failed ({})", script.display(), output.status)));
     }
-    match said.lines().filter_map(|line| line.strip_prefix("code=")).next_back() {
+    match answered.lines().filter_map(|line| line.strip_prefix("code=")).next_back() {
         Some("true") => Ok(true),
         Some("false") => Ok(false),
         _ => Err(Why::Unusable(format!("`{}` gave no answer", script.display()))),
@@ -313,18 +335,26 @@ fn lint() -> Result<(), String> {
     run(&["clippy", "--locked", "--workspace", "--all-targets", "--", "-D", "warnings"])
 }
 
+/// The two runs of cargo-nextest, each with its filter: the test-group `clock` runs last and on its own (`test`).
+const NEXTEST_RUNS: [(&str, &str); 2] =
+    [("every test but the group `clock`", "not group(clock)"), ("the group `clock`, last and alone", "group(clock)")];
+
+fn nextest_installed() -> bool {
+    let status = cargo().args(["nextest", "--version"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    status.is_ok_and(|status| status.success())
+}
+
 /// cargo-nextest runs the test binaries side by side, where `cargo test` runs them one after the other; without it the
 /// gate still runs every test. The test-group `clock` of `.config/nextest.toml`, the tests that bound a duration from
 /// above, runs last and on its own, so that nothing an earlier test left closing takes the processor while they read the
 /// clock (#420). nextest does not run doctests. All these runs but the doctests go to the end, and the command says
 /// which failed.
 fn test() -> Result<(), String> {
-    let nextest = cargo().args(["nextest", "--version"]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    let nextest = nextest_installed();
     let cargo = cargo_of("test");
-    let nextest = nextest.is_ok_and(|status| status.success());
     let mut runs = Vec::new();
     if nextest {
-        for (what, filter) in [("every test but the group `clock`", "not group(clock)"), ("the group `clock`, last and alone", "group(clock)")] {
+        for (what, filter) in NEXTEST_RUNS {
             runs.push((what, run_on(cargo(), &["nextest", "run", "--locked", "--workspace", "--no-fail-fast", "-E", filter])));
         }
     } else {
@@ -692,7 +722,7 @@ fn run_on(mut cargo: Command, args: &[&str]) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err(format!("{what}: {status}")) }
 }
 
-/// The `cargo()` of `step`, `test` or `wasm`; when it runs without the wrapper, the step says so here, once.
+/// The `cargo()` of `step`, `test`, `fast` or `wasm`; when it runs without the wrapper, the step says so here, once.
 fn cargo_of(step: &str) -> impl Fn() -> Command {
     let (note, cargo) = without_wrapper(step, cfg!(windows), std::env::var_os("RUSTC_WRAPPER"));
     if let Some(note) = note {

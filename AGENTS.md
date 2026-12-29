@@ -71,12 +71,11 @@ English (D-21).
    does not name, or a rule of the language, the file format or a command.
 4. **Prove it.** Run `cargo xtask ci` (`cargo xtask setup` installs what it needs, except Node.js), and give in the pull
    request the commands you ran and their output, or a picture for a change that shows: the template asks for each. When `ci`
-   does not fit your machine (too little memory or time), run at least `cargo xtask lint`, which builds the whole
-   workspace with clippy, and the tests of the crates you changed, all in one command: `cargo test -p CRATE_A -p CRATE_B`.
-   One command for each crate would compile many of the same dependencies again. Say in the pull request what you did
-   not run. A branch that changes only prose may run `cargo xtask ci --changed`: it asks
-   `.github/scripts/code-changed.sh`, and when the branch changes only prose it runs the lint of the documents alone
-   and says what it skipped.
+   does not fit your machine (too little memory or time), run at least `cargo xtask fast`, once, before the push: the
+   lint, which builds the whole workspace with clippy, then the tests of the crates that the branch changes, all in one
+   command. Say in the pull request what you did not run: the command names it at the end. A branch that changes only
+   prose may run `cargo xtask ci --changed`: it asks `.github/scripts/code-changed.sh`, and when the branch changes only
+   prose it runs the lint of the documents alone and says what it skipped.
 5. **Commit or push only when the person you work for asks.** Never push to `main`, which is protected: one branch
    per topic, then a pull request that fills the template (`.github/pull_request_template.md`): with `gh pr create`,
    give `--body-file` a copy of it, its headings kept, `What a user sees` filled in (one sentence, or `Nothing.`) and
