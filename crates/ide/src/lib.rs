@@ -750,9 +750,13 @@ pub struct Ide {
 
 /// The Escape that the Craft runtime routed to no component (nothing has its focus, nor a widget of the window), given
 /// back to egui's input, at the start of the window's keys: the window's own readers (the question of an agent, the
-/// pill, a drag of the view `Block`) take it there, as before the runtime.
+/// pill, a drag of the view `Block`) take it there, as before the runtime. A menu of the runtime that is open keeps it: it is
+/// drawn after this, and closes on it.
 fn give_back_escape(ctx: &egui::Context) {
     use craft_ui_contract::runtime::keys::{Intent, with_window_intents};
+    if !craft_ui_contract::runtime::overlay::open_popups(ctx).is_empty() {
+        return;
+    }
     if with_window_intents(ctx, false, |intents| intents.take(Intent::Cancel)) {
         ctx.input_mut(|input| {
             input.events.push(egui::Event::Key {

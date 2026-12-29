@@ -61,7 +61,8 @@ In the drawing, `▤` is the icon of `Project`, `▦` of `Palette`, `⌕` of `Se
   the light or the dark theme, as in the other Craft apps, then the mode “Every function in its window” of section 9) and, where the desktop draws none, the buttons of the window. An empty part of the bar moves the window, a double click
   maximizes it. On macOS the menus are those of the system bar, and the bar leaves room for the buttons of the
   system; elsewhere they open from the bar, and the keys of the Craft runtime reach them as in the other Craft apps:
-  F10 or Alt alone puts the focus on the bar, Alt and the access key of a menu opens it, F6 moves between the regions
+  F10 or Alt alone puts the focus on the bar, Alt and the access key of a menu opens it, Escape closes the menu open and nothing else,
+  a submenu first, F6 moves between the regions
   of the window, Ctrl+F6 and Ctrl+Shift+F6 give the focus to the next or previous tool
   window of a window, or back to it (the Craft runtime). One description of the menus, as data, gives both (`craft-menu`). Who
   draws the frame: on Windows the IDE, as the other Craft apps and VS Code do (its buttons at the right end of the
