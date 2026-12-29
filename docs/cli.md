@@ -468,8 +468,8 @@ section 3), not a diagnostic.
 |---|---|---|---|
 | `LC4001` | error | Cycle: a value can be fed back only through a carry. An order wire counts, and so does each name that a line reads, that of a unit, a category or a panel element too, when another line of its body defines it; a cycle that only such names close is said once the function has no other error. Once per cycle, on its first written line, naming at most five values; what only waits for a cycle has nothing more to say | 5.2 |
 | `LC4002` | error | Function output not bound (on its declaration), or bound twice (on the second written line, once per output) | R-2 |
-| `LC4003` | error | Carry with no `next` (on its declaration), or with two (on the second one). Not on a loop where a `next` names no carry, which has its `LC2018`, nor on a `for parallel`, which has its `LC4004` | R-6 |
-| `LC4004` | error | `for parallel` with a carry, or with an `until`, once per loop: on its first carry, or else on the whole `until` line, whose node is that line | 6.2 |
+| `LC4003` | error | Carry with no `next` (on its declaration, its `node` the loop), or with two (on the second one). Not on a loop where a `next` names no carry, which has its `LC2018`, nor on a `for parallel`, which has its `LC4004` | R-6 |
+| `LC4004` | error | `for parallel` with a carry, or with an `until`, once per loop: on its first carry, its `node` the loop, or else on the whole `until` line, whose node is that line | 6.2 |
 | `LC4005` | error | External function without an `err` output (except an `extern rust` function with no output at all) | R-13, 4.1 |
 | `LC4006` | error | Feature planned for a later milestone: generic function or type written by the user, `ref<T>`, `event`, `map`, `set`…; a `layout` item that starts with `stack`, `grid`, `tabs` or `group`, the containers of the panel (spec 11.5) | 9, 11.5 |
 | `LC4007` | error | More than 1,000,000 values passed into the structures of a function, each counted once on its frame and once in each region, each arm of a `match`, a `handle` or an `events`. Once per function, on the structure that weighs the most in what was counted, with its weight | 6, scenario 4 |

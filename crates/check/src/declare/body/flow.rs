@@ -93,6 +93,7 @@ struct ParallelPlace<'a> {
 /// A loop, for what its carries have to have.
 #[derive(Clone, Copy)]
 struct LoopLines<'a> {
+    statement: &'a Statement,
     clauses: &'a [Clause],
     body: &'a Body,
     parallel: bool,
@@ -255,7 +256,8 @@ impl<'a, 'r> Graph<'a, 'r> {
                     self.arms(&events.arms, first, last);
                 }
                 Rhs::For(structure) => {
-                    let outer_loop = self.enter_loop(LoopLines { clauses: &structure.clauses, body: &structure.body, parallel: structure.parallel });
+                    let outer_loop =
+                        self.enter_loop(LoopLines { statement, clauses: &structure.clauses, body: &structure.body, parallel: structure.parallel });
                     self.clauses(&structure.clauses, first);
                     let outer = self.parallel;
                     if structure.parallel {
@@ -269,7 +271,7 @@ impl<'a, 'r> Graph<'a, 'r> {
                     self.in_loop = outer_loop;
                 }
                 Rhs::Loop(structure) => {
-                    let outer_loop = self.enter_loop(LoopLines { clauses: &structure.clauses, body: &structure.body, parallel: false });
+                    let outer_loop = self.enter_loop(LoopLines { statement, clauses: &structure.clauses, body: &structure.body, parallel: false });
                     self.clauses(&structure.clauses, first);
                     self.body(&structure.body, Some((first, last)));
                     self.in_loop = outer_loop;
@@ -845,7 +847,13 @@ impl<'a> Flow<'_, '_, '_, 'a, '_> {
                 let until = structure.body.statements.iter().find(|statement| matches!(statement.kind, StatementKind::Until(_)));
                 if let Some(carry) = carries.clone().next() {
                     let why = "its iterations have no order, so nothing can pass from one to the next";
-                    self.say(Code::Lc4004, format!("a `for parallel` takes no `carry`: {why} (6.2)"), carry.id, None, Vec::new());
+                    self.say(
+                        Code::Lc4004,
+                        format!("a `for parallel` takes no `carry`: {why} (6.2)"),
+                        carry.id,
+                        Some(structure.statement),
+                        Vec::new(),
+                    );
                 } else if let Some(until) = until {
                     let why = "its iterations have no order to stop in";
                     self.say(Code::Lc4004, format!("a `for parallel` takes no `until`: {why} (6.2)"), until.id, Some(until), Vec::new());
@@ -885,7 +893,7 @@ impl<'a> Flow<'_, '_, '_, 'a, '_> {
                 // Two carries of one name have their `LC2012`, and the second one has no `next` to find.
                 if seen.insert(carry.name) && !first.contains_key(&carry.id) {
                     let text = cut_text(names.resolve(carry.name)).into_owned();
-                    self.say(Code::Lc4003, format!("the carry `{text}` has no `next` (R-6)"), carry.id, None, Vec::new());
+                    self.say(Code::Lc4003, format!("the carry `{text}` has no `next` (R-6)"), carry.id, Some(structure.statement), Vec::new());
                 }
             }
         }

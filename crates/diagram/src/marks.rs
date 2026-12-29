@@ -3,7 +3,7 @@
 
 use labcraft_types::{Code, Diagnostic, MAX_TEXT, Severity, text};
 
-use crate::shape::{Drawing, Mark, Paint, Run, Shape, WireStyle, token_of};
+use crate::shape::{Drawing, Group, Mark, Paint, Placed, Run, Shape, WireStyle, token_of};
 use crate::size::Text;
 use crate::style;
 
@@ -130,9 +130,11 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
             }
         }
         if shapes.is_empty() {
-            let named = diagnostic.node.as_ref().and_then(|node| node.name.clone());
-            let node = named.or_else(|| diagnostic.span.map(|span| format!("@{}", span.start.line)));
-            shapes.extend(node.and_then(|node| outline(drawing, &node)));
+            let line = diagnostic.span.map(|span| span.start.line);
+            shapes.extend(match diagnostic.node.as_ref().and_then(|node| node.name.as_deref()) {
+                Some(name) => named(drawing, name, line.unwrap_or(0)).map(around),
+                None => line.and_then(|line| outline(drawing, &format!("@{line}"))),
+            });
         }
         // Nothing of the drawing: the frame of the function, which only its mark draws (notation 5).
         if shapes.is_empty() {
@@ -147,7 +149,7 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
 }
 
 /// The style of a wire of this group in `mark.invalid`, its pattern kept.
-fn invalid(group: &crate::shape::Group) -> WireStyle {
+fn invalid(group: &Group) -> WireStyle {
     let style = group.shapes.iter().find_map(|shape| match shape {
         Shape::Wire { style, .. } => Some(*style),
         _ => None,
@@ -158,11 +160,28 @@ fn invalid(group: &crate::shape::Group) -> WireStyle {
     WireStyle { token: "mark.invalid", width, pattern, core: None, ticks: 0, ground }
 }
 
+/// The nodes of the drawing, each with its group.
+fn nodes(drawing: &Drawing) -> impl Iterator<Item = (&Group, &Placed)> {
+    drawing.groups.iter().filter(|group| group.is_node()).zip(&drawing.placed)
+}
+
+/// The node `name` of a diagnostic on `line`, if the drawing has it. Two arms can each have a node of one name: it is the last node to start
+/// at that line or before it, since a loop can have its clauses on lines of their own; else the one that alone has the name.
+fn named<'a>(drawing: &'a Drawing, name: &str, line: u32) -> Option<&'a Placed> {
+    // A diagnostic writes a label without its `#`.
+    let bears = |written: &str| written.trim_start_matches('#') == name;
+    let last = nodes(drawing).filter(|(_, placed)| (1..=line).contains(&placed.line)).max_by_key(|(_, placed)| placed.line);
+    let its = last.filter(|(group, _)| bears(&group.node)).or_else(|| nodes(drawing).find(|(_, placed)| bears(&placed.name)));
+    its.map(|(_, placed)| placed)
+}
+
 /// An outline around the block of the node of that name, if the drawing has it.
 fn outline(drawing: &Drawing, node: &str) -> Option<Shape> {
-    let nodes = drawing.groups.iter().filter(|group| group.is_node());
-    let placed = nodes.zip(&drawing.placed).find(|(group, _)| group.node == node).map(|(_, placed)| placed)?;
-    Some(Shape::Rect {
+    nodes(drawing).find(|(group, _)| group.node == node).map(|(_, placed)| around(placed))
+}
+
+fn around(placed: &Placed) -> Shape {
+    Shape::Rect {
         x: placed.x - style::mark_around(),
         y: placed.y - style::mark_around(),
         width: placed.width + 2 * style::mark_around(),
@@ -170,7 +189,7 @@ fn outline(drawing: &Drawing, node: &str) -> Option<Shape> {
         // Around a structure, its corners are those of its frame (notation 5).
         radius: if placed.holds.is_empty() { style::radius() } else { style::frame_radius() } + style::mark_around(),
         paint: Paint::stroke("mark.invalid", style::mark_width()),
-    })
+    }
 }
 
 #[cfg(test)]
