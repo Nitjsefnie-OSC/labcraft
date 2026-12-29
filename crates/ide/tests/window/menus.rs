@@ -67,6 +67,50 @@ fn each_menu_opens_on_its_rows() {
     }
 }
 
+/// Escape closes the menu open, one level at a time from a submenu, and reaches nothing else: the node selected on the canvas stays.
+#[test]
+fn escape_closes_the_menu_open_and_nothing_else() {
+    // The menus opened, then a row of each level, the last one first.
+    let cases: [(&[&str], &[&str]); 2] = [(&["Help"], &["About LabCraft"]), (&["View", "Appearance"], &["Reset panels", "Command palette…"])];
+    for (path, levels) in cases {
+        let mut harness = harness(fake());
+        steps(&mut harness, 4);
+        let (on_a, _) = canvas_element(&harness, "a, core.mul");
+        click_at(&mut harness, on_a, Modifiers::NONE);
+        open(&mut harness, path);
+        for (closed, row) in levels.iter().enumerate() {
+            assert!(menu_item(&harness, row).is_some(), "{path:?}: {row} shows before Escape {}", closed + 1);
+            harness.key_press(Key::Escape);
+            steps(&mut harness, 14);
+            assert!(menu_item(&harness, row).is_none(), "{path:?}: Escape {} closes the level of {row}", closed + 1);
+            for left in &levels[closed + 1..] {
+                assert!(menu_item(&harness, left).is_some(), "{path:?}: Escape {} leaves the level of {left}", closed + 1);
+            }
+            assert_eq!(selection(&harness).nodes, ["a"], "{path:?}: the selection stays");
+        }
+        // The canvas has it again once it has the keyboard.
+        click_at(&mut harness, on_a, Modifiers::NONE);
+        harness.key_press(Key::Escape);
+        steps(&mut harness, 3);
+        assert!(selection(&harness).nodes.is_empty(), "{path:?}: with no menu open, Escape clears the selection");
+    }
+}
+
+/// F10 and the arrow open a menu by the keys: Escape closes it too.
+#[test]
+fn escape_closes_a_menu_opened_by_the_keys() {
+    let mut harness = harness(fake());
+    steps(&mut harness, 4);
+    for key in [Key::F10, Key::ArrowDown] {
+        harness.key_press(key);
+        steps(&mut harness, 14);
+    }
+    assert!(menu_item(&harness, "Open folder…").is_some(), "the first menu is open");
+    harness.key_press(Key::Escape);
+    steps(&mut harness, 14);
+    assert!(menu_item(&harness, "Open folder…").is_none());
+}
+
 /// The areas in `View`: checked when the area shows, and a row folds it.
 #[test]
 fn the_rows_of_the_areas_say_which_ones_show() {
