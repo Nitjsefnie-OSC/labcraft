@@ -3629,6 +3629,20 @@ fn a_name_bound_in_a_body_does_not_hide_an_output_named_after_its_node() {
     assert_eq!(["x.high", "x"].map(|from| said_of(&drawing, start(from), "b.a")), ["takes", "wire.out_of_scope"]);
 }
 
+/// Commands.md 9.2: the output of a node that only gives the `next x` of a loop is named by its node, bears no value and has the wire to the
+/// `next`; a wire goes from it as from another output. That of a structure, which has no signature, has no name.
+#[test]
+fn an_output_that_gives_a_next_starts_a_wire() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(a: f64, on: bool) -> (total: f64, y: f64) {\n    total, s, y = for i in 0..5, carry t = 0.0, carry s = 0.0 {\n        twice = core.mul(a, 2.0)\n        next s = match on {\n            true => yield s\n            false => yield t\n        }\n        next t = core.add(t, a)\n        last twice\n    }\n}\n";
+    let drawing = drawing_of(main);
+    let port = drawing.ports.iter().find(|port| !port.input && port.name == "@12.result").expect("the output of the `add`");
+    assert_eq!((port.value.as_str(), port.group.is_some()), ("", true));
+    assert_eq!(["twice.a", "@12.a"].map(|to| code_of(&verdict_of(&drawing, "@12.result", to))), ["takes", "wire.cycle"]);
+    let of_the_match: Vec<&str> =
+        drawing.ports.iter().filter(|port| port.caption == "next s" && !port.frame).map(|port| port.name.as_str()).collect();
+    assert_eq!(of_the_match, [""]);
+}
+
 /// Commands.md 6.7 and spec 5.2: a wire out of an arm gives the value as an output of its structure; to a node that
 /// feeds the selector of that structure, it closes a cycle, as `wire.connect` says after taking the value out.
 #[test]
