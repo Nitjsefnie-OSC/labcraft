@@ -13,7 +13,7 @@ use labcraft_engine::{CommandError, Config, Memory, Session, Still};
 use labcraft_types::{Limits, Report};
 use serde_json::{Value, json};
 
-use crate::archive::{self, Entry, Stamp};
+use crate::archive::{self, Entry, Refused, Stamp};
 use crate::protocol::{Answer, Changed, Failure, File, Folder, Listed, Listing, Problem, Seen, SeenOperator, SeenWindow, ToWorker};
 
 /// Where the folder given lies in the memory of the worker: every path of a report is shown from it.
@@ -91,18 +91,10 @@ impl Host {
         self.answer(request, result, writes, None)
     }
 
-    /// The zip of the files of the session (ide.md 12), each changed at `stamp`: the files of the project that the page
-    /// keeps a copy of ([`files`]: not the journal), and each empty folder, by path; as the session holds them, not as
-    /// the page last heard.
+    /// The zip of the files of the session, as the session holds them, not as the page last heard.
     fn download(&self, stamp: Stamp) -> Result<Vec<u8>, CommandError> {
         let Some(memory) = &self.memory else { return Err(CommandError::new("command.not_enabled", "open a project first")) };
-        // The journal is the session's, as in `files`: a folder, which may be empty.
-        let journal = Path::new(ROOT).join(JOURNAL);
-        let folders = memory.empty_folders(ROOT).into_iter().filter(|path| !path.starts_with(&journal)).filter_map(|path| relative(&path));
-        let files = files(memory).into_keys().filter_map(|path| Some(Entry::File { path: relative(&path)?, bytes: memory.get(&path)? }));
-        let mut entries: Vec<Entry> = files.chain(folders.map(Entry::Folder)).collect();
-        entries.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
-        archive::write(&entries, stamp).map_err(|refused| CommandError::new(refused.code, refused.message))
+        zip_of(memory, stamp).map_err(|refused| CommandError::new(refused.code, refused.message))
     }
 
     fn open(
@@ -117,17 +109,7 @@ impl Host {
         self.session = None;
         self.memory = None;
         let folder = Arc::try_unwrap(folder).unwrap_or_else(|shared| Folder::clone(&shared));
-        let memory = Arc::new(Memory::new());
-        memory.put_folder(ROOT);
-        memory.set_current(ROOT);
-        for path in folder.folders.iter().filter_map(|path| inside(path)) {
-            memory.put_folder(path);
-        }
-        for file in folder.files {
-            if let Some(path) = inside(&file.path) {
-                memory.put(path, file.bytes);
-            }
-        }
+        let memory = Arc::new(memory_of(folder));
         let config = Config {
             root: PathBuf::from(ROOT),
             lib_paths: Vec::new(),
@@ -225,6 +207,39 @@ impl Host {
         self.files = now;
         (!changed.written.is_empty() || !changed.removed.is_empty()).then_some(changed)
     }
+}
+
+/// The files and the folders of a folder read, in memory, as the session of a worker holds them.
+fn memory_of(folder: Folder) -> Memory {
+    let memory = Memory::new();
+    memory.put_folder(ROOT);
+    memory.set_current(ROOT);
+    for path in folder.folders.iter().filter_map(|path| inside(path)) {
+        memory.put_folder(path);
+    }
+    for file in folder.files {
+        if let Some(path) = inside(&file.path) {
+            memory.put(path, file.bytes);
+        }
+    }
+    memory
+}
+
+/// The zip of a project in memory (ide.md 12), each file changed at `stamp`: the files that the page keeps a copy of
+/// ([`files`]: not the journal), and each empty folder, by path.
+fn zip_of(memory: &Memory, stamp: Stamp) -> Result<Vec<u8>, Refused> {
+    // The journal is the session's, as in `files`: a folder, which may be empty.
+    let journal = Path::new(ROOT).join(JOURNAL);
+    let folders = memory.empty_folders(ROOT).into_iter().filter(|path| !path.starts_with(&journal)).filter_map(|path| relative(&path));
+    let files = files(memory).into_keys().filter_map(|path| Some(Entry::File { path: relative(&path)?, bytes: memory.get(&path)? }));
+    let mut entries: Vec<Entry> = files.chain(folders.map(Entry::Folder)).collect();
+    entries.sort_by(|a, b| entry_path(a).cmp(entry_path(b)));
+    archive::write(&entries, stamp)
+}
+
+/// The zip of the copy that the page holds, when no worker is left to write it: as the worker that opened it would.
+pub fn zip_of_copy(folder: &Folder, stamp: Stamp) -> Result<Vec<u8>, Refused> {
+    zip_of(&memory_of(folder.clone()), stamp)
 }
 
 fn entry_path(entry: &Entry) -> &str {

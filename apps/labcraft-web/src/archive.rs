@@ -1,5 +1,6 @@
 //! The zip of `Download` (ide.md 12; `docs/architecture.md`, 12.9), written in the worker from the files of its
-//! session: a local header and the bytes of each entry, then the central directory and its end record (the format of
+//! session, or in the page from its copy when no worker is left: a local header and the bytes of each entry, then the
+//! central directory and its end record (the format of
 //! PKWARE's APPNOTE). Each file is deflated (raw deflate, `flate2`), or stored when deflate does not make it smaller;
 //! a folder is an entry of its own, its name ending in `/`. Names are UTF-8, said by bit 11 of the flags, with `/`.
 //! No zip64: an archive past the limits of the plain format is refused, far above what the page holds

@@ -10,6 +10,8 @@
 //!   shows `LC0099` for the folder until another folder is opened. A file that traps cannot restart the worker forever.
 //! - The history goes with the worker that trapped; the files stay (12.9).
 //! - A download in flight when the worker traps fails, and is not asked again: the files stay, and the user asks again.
+//! - Once no worker is left (a second trap, or one that does not start), the page writes the zip of a download itself, from
+//!   the files it holds.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
@@ -194,8 +196,18 @@ impl Supervisor {
 
     /// The files of the session as a zip (`Download`, ide.md 12), each changed at `stamp`, which
     /// [`Supervisor::take_download`] then gives. One download at a time: another one asked meanwhile is refused, and
-    /// said.
+    /// said. With no worker left, the zip is that of the files held here.
     pub fn download(&mut self, stamp: Stamp) -> Vec<Action> {
+        if let (Some(folder), Traps::Twice | Traps::NoWorker) = (&self.folder, self.traps) {
+            match crate::host::zip_of_copy(folder, stamp) {
+                Ok(bytes) => {
+                    self.zipped = self.changes;
+                    self.downloaded.push_back(Ok(bytes));
+                }
+                Err(refused) => self.fail_download(&refused.message),
+            }
+            return Vec::new();
+        }
         if let Some(why) = self.refused() {
             self.fail_download(&why);
             return Vec::new();
@@ -378,7 +390,9 @@ impl Supervisor {
                 reply.send(Err(CommandError::internal("the session stopped on this command, which is a bug of LabCraft (LC0099): it starts again")));
         }
         if self.waiting == Waiting::Zip {
-            self.fail_download("the session stopped while it wrote the zip, which is a bug of LabCraft (LC0099): it starts again");
+            // Not written here at once: what trapped the worker could trap the page, with the files it holds.
+            let then = if self.drawing.is_none() && self.traps != Traps::None { "ask again for the files as they are" } else { "it starts again" };
+            self.fail_download(&format!("the session stopped while it wrote the zip, which is a bug of LabCraft (LC0099): {then}"));
         }
         if let Some(function) = self.drawing.take() {
             self.trapped.insert(function.clone());
@@ -389,9 +403,7 @@ impl Supervisor {
         } else if self.traps == Traps::None {
             self.traps = Traps::Once;
         } else {
-            self.traps = Traps::Twice;
-            self.fail_all("the session of this project stopped twice, which is a bug of LabCraft (LC0099)");
-            self.waiting = Waiting::Nothing;
+            self.give_up(Traps::Twice, "the session of this project stopped twice, which is a bug of LabCraft (LC0099)");
             self.publish();
             return Vec::new();
         }
@@ -408,11 +420,22 @@ impl Supervisor {
         if self.waiting == Waiting::Zip {
             self.fail_download("the worker of the session could not start");
         }
-        self.traps = Traps::NoWorker;
-        self.failure = Some(format!("the worker of the session could not start: {why}"));
-        self.fail_all("the worker of the session could not start");
-        self.waiting = Waiting::Nothing;
+        let still = if self.edited { "; `Download` still saves its files" } else { "" };
+        self.failure = Some(format!("the worker of the session could not start: {why}{still}"));
+        self.give_up(Traps::NoWorker, "the worker of the session could not start");
         Vec::new()
+    }
+
+    /// No worker is left for these files: every command waiting fails, with `why`, and a download waiting is written here.
+    fn give_up(&mut self, traps: Traps, why: &str) {
+        self.traps = traps;
+        self.waiting = Waiting::Nothing;
+        let stamp = self.pending.iter().find_map(|request| if let Request::Download(stamp) = request { Some(*stamp) } else { None });
+        self.pending.retain(|request| !matches!(request, Request::Download(_)));
+        self.fail_all(why);
+        if let Some(stamp) = stamp {
+            self.download(stamp);
+        }
     }
 
     /// Every command waiting fails, with `why`.
@@ -621,7 +644,10 @@ impl Supervisor {
     pub fn notices(&self) -> Vec<String> {
         let mut notices = Vec::new();
         if self.traps == Traps::Twice {
-            notices.push("LC0099: this project stopped its session twice, which is a bug of LabCraft: open it again".to_owned());
+            notices.push(
+                "LC0099: this project stopped its session twice, which is a bug of LabCraft: `Download` still saves its files, then open it again"
+                    .to_owned(),
+            );
         }
         let functions = self.seen.main.function.iter().chain(self.seen.detached.iter().filter_map(|window| window.function.as_ref()));
         for function in functions.filter(|function| self.trapped.contains(*function)) {

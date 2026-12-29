@@ -1646,7 +1646,8 @@ Worker, and the page sends it the same commands as JSON. The page keeps the file
 trap of WASM (section 5) restarts the worker with a new session and the same files. The page knows the command
 in flight: when a drawing trapped, that function is not drawn again and shows `LC0099` with its last drawing;
 when another command trapped (`view.open`, or checking again after a change), the worker restarts once for
-that set of files, and a second trap shows `LC0099` for the folder until the files change. A file that traps
+that set of files, and a second trap shows `LC0099` for the folder until another folder is opened, `Download` giving the
+files that the page holds. A file that traps
 cannot restart the worker forever. The drawing crosses to the page in a compact binary form (`postcard`, MIT or
 Apache-2.0), through the derives of `serde` that `diagram` has behind its feature `serde`: a token of the theme as its
 index in the table of the theme, which the worker and the page share, being one build, and refuse when it names nothing;
@@ -2489,7 +2490,8 @@ pub struct CanvasResponse { pub intents: Vec<Intent>, pub gesture: Option<Gestur
   generation changes only with what the session published, so that a read (`history.list`) changes nothing. With no
   watcher in the browser, the worker tells the session of the files a command changed, as the watch does on the desktop.
   `Download` is one more message of the worker (`ToWorker::Download`), in flight alone as a command is, its zip in the
-  answer; a trap while the worker writes it fails that download, and the files stay.
+  answer; a trap while the worker writes it fails that download, and the files stay. With no worker left (a second trap, or
+  one that does not start), the page writes the zip itself, from its copy, with the same files (`host::zip_of_copy`).
   The session of the worker has a window (`with_window`). There is no trace and no value on the web: a run needs threads
   (D-22). Without an address the page opens on its start page (ide.md 10): its examples open in memory, as they are, and
   it lists no recent project; a project that changed (a file written, or a step in its history) since it opened or its

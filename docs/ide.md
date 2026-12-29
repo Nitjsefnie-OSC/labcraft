@@ -1258,7 +1258,7 @@ it has no agent attached, and a detached tab floats in the page (9). The setting
 `localStorage` of the page, those of the project in its `.labcraft/config.toml`, in memory and in the zip. `Download`
 (`File`, on the web only) saves `NAME.zip`, `NAME` being the name of the folder: every file the page holds but the
 journal (the program files, the simulation files of an example, `.labcraft/config.toml` and `.labcraft/.gitignore`, `.labcraft/recovery/` when there) and
-its empty folders. A folder dropped on the page or chosen is read for its program files and its
+its empty folders. It still does once the session of the project stopped twice (`LC0099`), when no other command runs. A folder dropped on the page or chosen is read for its program files and its
 `.labcraft/config.toml`, 1 MiB at most: a larger or unreadable one is left out, and the page says so; its other files
 are not in the zip. A folder of more entries than a zip holds (65,534 files and empty folders) is refused when it
 opens, and the page points to the desktop app. A zip dropped with no program file beside it is refused, and the
