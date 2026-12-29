@@ -1133,7 +1133,7 @@ fn bubble_shapes(x: i64, top: i64, width: i64, text: &Text, short: &Short, stale
     ]
 }
 
-/// A bubble at the start of the wire of `group`, 4 units above it, moved along its first horizontal segment to the first
+/// A bubble at the start of the wire of `group`, 5 units above it, moved along its first horizontal segment to the first
 /// place where it covers nothing it must not, from `least` on; none when there is none.
 fn bubble_at_wire(drawing: &Drawing, group: Option<usize>, short: &Short, stale: bool, least: Option<i64>, obstacles: &mut Obstacles) -> Layer {
     let Some((x, y, end)) = start_of(drawing, group) else { return Layer::default() };
@@ -1589,7 +1589,7 @@ pub fn sampled(count: u64, shown: u64, curve: bool) -> Vec<u64> {
 }
 
 /// The values at the input terminals of a placed node, `placed` in [`Drawing::placed`], which hovering or selecting it
-/// shows (notation 6.1): to the left of each, 4 units above its wire, side by side from the bottom line up as those of the
+/// shows (notation 6.1): to the left of each, 5 units above its wire, side by side from the bottom line up as those of the
 /// outputs, each ending 4 units before the start of the one below. Drawn over everything, covering what is under them.
 pub fn inputs_of(drawing: &Drawing, overlay: &Overlay, placed: usize) -> Vec<Shape> {
     input_bubbles(drawing, overlay, placed).into_iter().flat_map(|(_, _, shapes)| shapes).collect()

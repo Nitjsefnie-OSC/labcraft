@@ -1221,8 +1221,9 @@ rendered from a run trace
 The viewer shows the values of the last run of the function it draws, read from the trace that
 the run writes (`labcraft-trace/1`, [commands.md](commands.md), section 8).
 
-- **Every wire shows its value** once the run has ended, in a bubble at its output terminal, 4 units above
-  the wire: below it, a bubble reads as that of the wire beneath.
+- **Every wire shows its value** once the run has ended, in a bubble at its output terminal, 5 units above
+  the wire, so that its outline stays off the tallest letters of a name on that wire: below the wire, a bubble reads
+  as that of the wire beneath.
   - **The bubble** is 16 units high, a rectangle with corners of radius 3, in `probe.fill` with an outline in
     `probe.stroke`: never the capsule of a constant, so that the two are told apart without color (principle 2).
   - **Neighbouring outputs.** The outputs of a node less than 20 apart have their bubbles side by side, from the
@@ -1243,7 +1244,7 @@ the run writes (`labcraft-trace/1`, [commands.md](commands.md), section 8).
     value then read on hover; an input without a default, as any other start of a wire, above the wire that leaves it. A value that a register, a branch or a bus binds has its bubble where it starts
     inside the frame: the terminal inside of a register, the bound terminal of a branch, the top of a bus.
   - **Inputs.** Hovering or selecting a node also shows the values at its input terminals, to the left of each,
-    side by side as those of outputs, each ending 4 units before the start of the one below, 4 units above their
+    side by side as those of outputs, each ending 4 units before the start of the one below, 5 units above their
     wire; the values are never drawn at every input, which would repeat a value at each of its readers. A value that
     enters a frame by a notch shows at the inputs it reaches inside, as the value outside. A bubble of an output that
     one of them covers gives the same value and is not drawn while they show.
@@ -1651,7 +1652,7 @@ always draws with the defaults. Only the colours may become a choice of the deve
 | `marks.around` | 3 units | 0 to 12 | 4.2 | Between a node marked and its mark. |
 | `marks.width` | 2 units | 0.5 to 8 | 4.2 | The stroke of a mark. |
 | `probe.height` | 16 units | 8 to 64 | 6.1 | A bubble of the value of a wire. |
-| `probe.above` | 4 units | 0 to 16 | 6.1 | Between a wire and the bubble of its value. |
+| `probe.above` | 5 units | 0 to 16 | 6.1 | Between a wire and the bubble of its value. |
 | `probe.radius` | 3 units | 0 to 16 | 6.1 | The corners of a bubble. |
 | `probe.apart` | 20 units | 0 to 80 | 6.1 | Outputs of a node nearer than this have their bubbles side by side. |
 | `probe.gap` | 4 units | 0 to 16 | 6.1 | Between two bubbles side by side, and before a value at an input. |

@@ -156,7 +156,7 @@ numbers! {
     mark_width: "marks"."width" = 200, Length, 50..=800, "4.2", "The stroke of a mark.";
 
     probe_height: "probe"."height" = 1600, Length, 800..=6400, "6.1", "A bubble of the value of a wire.";
-    probe_above: "probe"."above" = 400, Length, 0..=1600, "6.1", "Between a wire and the bubble of its value.";
+    probe_above: "probe"."above" = 500, Length, 0..=1600, "6.1", "Between a wire and the bubble of its value.";
     probe_radius: "probe"."radius" = 300, Length, 0..=1600, "6.1", "The corners of a bubble.";
     probe_apart: "probe"."apart" = 2000, Length, 0..=8000, "6.1", "Outputs of a node nearer than this have their bubbles side by side.";
     probe_gap: "probe"."gap" = 400, Length, 0..=1600, "6.1", "Between two bubbles side by side, and before a value at an input.";
