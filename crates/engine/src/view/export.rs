@@ -15,6 +15,9 @@ use crate::params::Params;
 use crate::paths::{self, Wanted};
 use crate::session::Session;
 
+#[path = "png.rs"]
+mod png;
+
 /// How a picture is drawn: its theme, and the values of the run that the window shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Export {
@@ -55,11 +58,16 @@ fn is_an_export(session: &Session, path: &Path) -> bool {
 pub(crate) fn export_at(session: &mut Session, function: &str, path: &Path, shown: &str, export: Export) -> Result<Value, CommandError> {
     super::read_again_if_stale(session);
     let svg = svg_of(session, function, export)?;
+    let bytes = if shown.ends_with(".png") {
+        png::png(&svg).map_err(|error| CommandError::of("params.invalid", "path", error))?.0
+    } else {
+        svg.into_bytes()
+    };
     let write = || {
         if let Some(folder) = path.parent() {
             session.workspace().create_folders(folder)?;
         }
-        session.workspace().write(path, svg.as_bytes())
+        session.workspace().write(path, &bytes)
     };
     write().map_err(|error| unwritable("path", shown, &error))?;
     Ok(json!({ "written": shown }))
