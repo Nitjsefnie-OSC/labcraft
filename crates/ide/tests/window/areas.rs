@@ -7,6 +7,9 @@ use egui::accesskit::Role;
 use labcraft_ide::Pane;
 use labcraft_ide::areas::{Area, Zones, sound};
 
+use super::bars::press;
+use super::menus::open;
+use super::messages::announced;
 use super::*;
 
 const VIEWS: [Pane; 10] =
@@ -240,6 +243,71 @@ fn close_all_closes_the_start_page_too() {
         run_in_palette(&mut harness, "view.close_all {}");
         assert!(is_empty(&harness) && !has_tab(&harness, "Start") && !has_tab(&harness, "main"));
     }
+}
+
+/// #1269: with the start page in front, Ctrl+W and `File › Close the tab` close it and no other tab, and what it covered shows again. The
+/// next one closes the tab shown; with none left, the bar says it in plain words.
+#[test]
+fn closing_the_tab_closes_the_start_page_in_front() {
+    let shown = |harness: &Harness<'_, State>| {
+        let view = harness.state().host.snapshot().view;
+        (view.opened.clone(), view.main.function.clone())
+    };
+    let both = (vec![Opened::Function("main".to_owned()), Opened::Function("helper".to_owned())], Some("main".to_owned()));
+    let mut harness = harness(fake());
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"helper\"}");
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"main\"}");
+    for by_menu in [false, true] {
+        run_in_palette(&mut harness, "ide.home {}");
+        assert!(has_tab(&harness, "Start") && !has_canvas(&harness));
+        close_the_tab(&mut harness, by_menu);
+        assert!(!has_tab(&harness, "Start") && has_canvas(&harness), "by the menu: {by_menu}");
+        assert_eq!(shown(&harness), both, "by the menu: {by_menu}");
+    }
+    // Behind another tab, it stays.
+    run_in_palette(&mut harness, "ide.home {}");
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"helper\"}");
+    close_the_tab(&mut harness, false);
+    assert!(has_tab(&harness, "Start"));
+    assert_eq!(shown(&harness).0, ["main"]);
+    // Alone, it closes too; then there is none.
+    run_in_palette(&mut harness, "view.close_all {}");
+    run_in_palette(&mut harness, "ide.home {}");
+    close_the_tab(&mut harness, true);
+    assert!(is_empty(&harness) && !has_tab(&harness, "Start"));
+    close_the_tab(&mut harness, false);
+    let said = announced(&harness);
+    assert!(said.iter().any(|text| text == "There is no tab to close"), "{said:?}");
+}
+
+/// In a detached window, Ctrl+W closes that window's tab, though the start page is in front in the window of the project.
+#[test]
+fn closing_the_tab_of_a_window_leaves_the_start_page() {
+    let mut harness = harness(fake());
+    run_in_palette(&mut harness, "ide.home {}");
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"helper\"}");
+    run_in_palette(&mut harness, "view.detach {\"function\": \"helper\"}");
+    run_in_palette(&mut harness, "ide.home {}");
+    let place = harness.state().ide.prefs().detached.unwrap().rect;
+    click_at(&mut harness, egui::pos2(place[0] + place[2] / 2.0, place[1] + place[3] / 2.0), Modifiers::NONE);
+    steps(&mut harness, 3);
+    close_the_tab(&mut harness, false);
+    let view = harness.state().host.snapshot().view;
+    assert!(view.detached.is_empty() && view.opened == ["main"], "{:?}", view.opened);
+    assert!(has_tab(&harness, "Start"));
+}
+
+fn has_canvas(harness: &Harness<'_, State>) -> bool {
+    harness.query_all_by_role(Role::ListBoxOption).next().is_some()
+}
+
+fn close_the_tab(harness: &mut Harness<'_, State>, by_menu: bool) {
+    if by_menu {
+        open(harness, &["File", "Close the tab"]);
+    } else {
+        press(harness, Modifiers::COMMAND, Key::W);
+    }
+    steps(harness, 4);
 }
 
 /// A detached window holds one function (ide.md 9): no part of it takes another, neither a tab of the centre nor another
