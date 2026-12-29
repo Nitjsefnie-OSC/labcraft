@@ -1430,6 +1430,53 @@ fn write(timeout: duration = 2 s, err: error = none) -> (err: error)
     assert!(harness.query_by_label_contains("is an extern function").is_some(), "said in the window");
 }
 
+/// ide.md 3: no run starts at a function of a shipped library. `Run` is greyed on its tab, in the menu and in the palette, each with
+/// the reason, which F5 says too: that of the library, though `probe` also has an input with no default.
+#[test]
+fn run_is_greyed_for_a_function_of_a_shipped_library() {
+    use egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT as _;
+    let why = "Run: `tool.probe` belongs to a library of LabCraft; run a function of your project that calls it";
+    let says = |harness: &Harness<'_, State>| harness.query_all_by_label_contains(why).next().is_some();
+    let mut harness = harness(fake_shipped(&[]));
+    harness.state().host.send("view.show_function", json!({ "function": "tool.probe" })).take().unwrap().unwrap();
+    steps(&mut harness, 6);
+    let button = with_role(&harness, "Run tool.probe", Role::Button).expect("its button");
+    let (greyed, at) = (button.accesskit_node().is_disabled(), button.rect().center());
+    assert!(greyed, "the button of the tab");
+    harness.hover_at(at);
+    steps(&mut harness, 60);
+    assert!(says(&harness), "its hover");
+    shot(&mut harness, "run-shipped-tab");
+    menus::open(&mut harness, &["Run"]);
+    let row = menu_item(&harness, "Run").expect("its row");
+    let (greyed, at) = (row.accesskit_node().is_disabled(), row.rect().center());
+    assert!(greyed && at.y > 40.0, "the row of the menu: {at:?}");
+    harness.hover_at(at);
+    steps(&mut harness, 60);
+    assert!(says(&harness), "the hover of the row");
+    shot(&mut harness, "run-shipped-menu");
+    harness.key_press(Key::Escape);
+    harness.hover_at(egui::pos2(600.0, 700.0));
+    steps(&mut harness, 10);
+    assert!(!says(&harness), "said on hover alone");
+    palette_key(&mut harness);
+    steps(&mut harness, 3);
+    // Found by its placeholder, which goes with the first letter.
+    let field = palette_field(&harness).rect();
+    palette_field(&harness).type_text("ide.run");
+    steps(&mut harness, 3);
+    let note = harness.query_all_by_label_contains(why).next().expect("the row of the palette").rect();
+    assert!(note.left() > field.left(), "the note stays in the palette: {note:?} beside {field:?}");
+    shot(&mut harness, "run-shipped-palette");
+    harness.key_press(Key::Escape);
+    steps(&mut harness, 3);
+    harness.key_press(Key::F5);
+    steps(&mut harness, 4);
+    assert_eq!(said_in(&harness, why), ["project"], "the status bar");
+    assert!(!run_asked(&harness), "no run is asked for");
+}
+
 #[test]
 fn run_is_live_for_a_function_written_beside_an_extern_one() {
     let mut harness = harness(fake());

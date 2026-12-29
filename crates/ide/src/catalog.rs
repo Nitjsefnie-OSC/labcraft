@@ -261,6 +261,8 @@ pub fn palette_entries(keymap: &Keymap, project: bool, offers: &Offers) -> Vec<E
             State::Disabled(NO_TAB.to_owned())
         } else if let Some(why) = labcraft_engine::runs::not_enabled_here().filter(|_| matches!(id, keys::RUN | keys::STOP)) {
             State::Disabled(why.to_owned())
+        } else if let Some(why) = offers.no_run.as_ref().filter(|_| id == keys::RUN) {
+            State::Disabled(why.clone())
         } else {
             State::Enabled
         };
@@ -316,6 +318,7 @@ mod tests {
         back: true,
         forward: true,
         no_export: None,
+        no_run: None,
     };
 
     #[test]

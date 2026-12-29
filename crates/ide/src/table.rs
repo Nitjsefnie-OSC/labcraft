@@ -509,6 +509,7 @@ mod tests {
             back: true,
             forward: true,
             no_export: None,
+            no_run: None,
         })
     }
 

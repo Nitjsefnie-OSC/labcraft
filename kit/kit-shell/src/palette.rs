@@ -374,7 +374,8 @@ fn row(ui: &mut egui::Ui, entry: &Entry, selected: bool) -> egui::Response {
                     crate::key::show(ui, key);
                 }
                 if let Some(note) = note.as_ref().filter(|_| !narrow) {
-                    ui.label(RichText::new(note).small().italics().color(weak));
+                    // Cut where it has no room: a longer one would push the whole list out of the window.
+                    ui.add(egui::Label::new(RichText::new(note).small().italics().color(weak)).truncate());
                 }
             });
             response

@@ -3387,6 +3387,7 @@ impl Ide {
             back: view.jumps.next(Way::Back, from.as_ref()).is_some(),
             forward: view.jumps.next(Way::Forward, from.as_ref()).is_some(),
             no_export: self.exportable(shown).err(),
+            no_run: self.can_run(view, shown.function.as_deref()).err(),
         }
     }
 
@@ -3429,7 +3430,7 @@ impl Ide {
                 keys::RECORD => item_state(true, Some(self.settings.record_values)),
                 keys::REAL_TIME => item_state(true, Some(self.settings.real_time)),
                 keys::SETTINGS => item_state(true, None),
-                keys::RUN => item_state(self.can_run(view, shown).is_ok(), None),
+                keys::RUN => item_state(offers.no_run.is_none(), None),
                 keys::STOP => item_state(self.running.as_ref().is_some_and(|running| !running.stopping()), None),
                 // The entry of `Run` that shows a panel, whatever it is.
                 "view.toggle_panel" if command.params.get("on").is_some() => item_state(project, None),
@@ -3554,6 +3555,9 @@ impl Ide {
             return Err(format!("Run: here, {why}"));
         }
         let Some(function) = function else { return Err("Run: no function shown".to_owned()) };
+        if view.is_shipped(function) {
+            return Err(format!("Run: `{function}` belongs to a library of LabCraft; run a function of your project that calls it"));
+        }
         // An external function has no body (spec 4.1): a run starts only at a function written in LabCraft (`LC8113`).
         if let Some(listed) = view.functions.iter().find(|listed| listed.function == function)
             && listed.external

@@ -380,7 +380,7 @@ pub(crate) fn show_view_keys(bar: &mut MenuBar, keymap: &Keymap) {
 }
 
 /// What this window has to offer, which decides what its menus and its command palette hold.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Offers {
     /// AI is on (ide.md 8): it has the panel `Agent`.
     pub ai: bool,
@@ -405,6 +405,8 @@ pub struct Offers {
     pub forward: bool,
     /// Why the diagram shown cannot be exported now; none when it can.
     pub no_export: Option<&'static str>,
+    /// Why `Run` starts no run of the function shown now; none when it does.
+    pub no_run: Option<String>,
 }
 
 impl Offers {
@@ -463,11 +465,11 @@ pub fn menus(offers: &Offers) -> MenuBar {
         file.push(entry(DOWNLOAD));
     }
     // Greyed where it cannot run, with the reason.
-    let export = match (entry(EXPORT_DIAGRAM), offers.no_export) {
+    let or_why = |id: &str, why: Option<&str>| match (entry(id), why) {
         (Node::Item(item), Some(why)) => Node::Item(item.tooltip(why)),
         (node, _) => node,
     };
-    let file = vec![file, vec![export], entries(&[HOME, SETTINGS, "view.close_function"])];
+    let file = vec![file, vec![or_why(EXPORT_DIAGRAM, offers.no_export)], entries(&[HOME, SETTINGS, "view.close_function"])];
     let edit = vec![
         entries(&["history.undo", "history.redo"]),
         entries(&[CUT, COPY, PASTE, DUPLICATE, DELETE, RENAME]),
@@ -515,7 +517,7 @@ pub fn menus(offers: &Offers) -> MenuBar {
         entries(&["view.operator_window"]),
     ];
     let run = vec![
-        entries(&[RUN, STOP, RECORD, REAL_TIME]),
+        [or_why(RUN, offers.no_run.as_deref())].into_iter().chain(entries(&[STOP, RECORD, REAL_TIME])).collect(),
         entries(&["view.open_trace", OPEN_TRACE]),
         // It shows the panel, and never folds it as `View` does.
         vec![entry(REAL_HARDWARE), entry(show_panel("build"))],
@@ -553,6 +555,7 @@ mod tests {
         back: true,
         forward: true,
         no_export: None,
+        no_run: None,
     };
 
     #[test]
