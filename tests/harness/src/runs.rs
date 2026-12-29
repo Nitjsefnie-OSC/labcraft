@@ -398,11 +398,11 @@ fn the_nodes_of_two_loops_of_one_name_are_told_apart() {
     }
 }
 
-/// The SVG of one theme with each `var(--token)` replaced by the value that its `<style>` gives, and those values left out.
+/// The SVG of one theme with each `var(--token)` replaced by the value that its `<style>` gives, those values left\n/// out, and its spaces kept by an attribute too.
 fn with_values(svg: &str) -> String {
     let (before, rest) = svg.split_once("svg { ").unwrap();
     let (values, after) = rest.split_once(" }\n").unwrap();
-    let text = format!("{before}{after}");
+    let text = format!("{before}{after}").replacen(" data-schema=", " xml:space=\"preserve\" data-schema=", 1);
     values.split_terminator(';').fold(text, |text, value| {
         let (name, value) = value.trim().split_once(": ").unwrap();
         text.replace(&format!("var({name})"), value)

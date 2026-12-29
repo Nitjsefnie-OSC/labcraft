@@ -1,9 +1,17 @@
-//! The dialog `Export the diagram` (ide.md 2): the theme of the picture, and whether it shows the values of the last run. The app
+//! The dialog `Export the diagram` (ide.md 2): the format and the theme of the picture, and whether it shows the values of the last run. The app
 //! then asks where the file goes, and the session writes it.
 
 use egui::RichText;
 use kit_shell::dialog::{Side, buttons, width};
-use labcraft_engine::view::export::Export;
+use labcraft_engine::view::export::{Export, Format, PNG_SCALE};
+use serde_json::Value;
+
+/// What the last export asked for, and the next one starts with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Last {
+    pub format: Format,
+    pub dark: bool,
+}
 
 /// The dialog, open on a function or not.
 #[derive(Debug, Default)]
@@ -19,19 +27,25 @@ impl Dialog {
         *self = Dialog { function: Some(function.to_owned()), has_values, values: has_values };
     }
 
-    /// Shows the dialog while it is open: the function to export, and how, once the user asks. `dark`: the theme, kept for the next one.
-    pub fn show(&mut self, ctx: &egui::Context, dark: &mut bool) -> Option<(String, Export)> {
+    /// Shows the dialog while it is open: the function to export, and how, once the user asks. `last`: the format and the theme, kept for
+    /// the next one.
+    pub fn show(&mut self, ctx: &egui::Context, last: &mut Last) -> Option<(String, Export)> {
         let function = self.function.clone()?;
         let (mut asked, mut close) = (false, false);
         let modal = egui::Modal::new(egui::Id::unique("ide-export")).show(ctx, |ui| {
             ui.set_width(width(ctx, 420.0));
             ui.label(RichText::new("Export the diagram").strong().size(16.0));
-            ui.label(RichText::new(format!("The whole of `{function}` in an SVG file, every arm of its structures drawn.")).weak());
+            ui.label(RichText::new(format!("The whole of `{function}`, every arm of its structures drawn.")).weak());
             ui.add_space(6.0);
             ui.horizontal(|ui| {
+                ui.label("Format");
+                ui.radio_value(&mut last.format, Format::Png, "PNG");
+                ui.radio_value(&mut last.format, Format::Svg, "SVG");
+            });
+            ui.horizontal(|ui| {
                 ui.label("Theme");
-                ui.radio_value(dark, false, "Light");
-                ui.radio_value(dark, true, "Dark");
+                ui.radio_value(&mut last.dark, false, "Light");
+                ui.radio_value(&mut last.dark, true, "Dark");
             });
             ui.add_enabled(self.has_values, egui::Checkbox::new(&mut self.values, "Values of the last run"))
                 .on_disabled_hover_text("The diagram shows no values of a run now");
@@ -44,6 +58,17 @@ impl Dialog {
         if asked || close || modal.should_close() {
             self.function = None;
         }
-        asked.then_some((function, Export { dark: *dark, values: self.values }))
+        asked.then_some((function, Export { format: last.format, dark: last.dark, values: self.values }))
     }
+}
+
+/// What the status bar says of a picture written: where it is, and the scale of one that would be too large at two pixels for a unit.
+pub fn said(result: &Value) -> Option<String> {
+    let path = result.get("written")?.as_str()?;
+    Some(match result.get("scale").and_then(Value::as_f64) {
+        Some(scale) if scale < PNG_SCALE => {
+            format!("Exported to `{path}`, at {scale:.2} pixels for a unit instead of {PNG_SCALE}: the diagram is too large for more")
+        }
+        _ => format!("Exported to `{path}`"),
+    })
 }

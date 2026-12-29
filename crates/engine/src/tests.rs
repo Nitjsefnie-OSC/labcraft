@@ -10,6 +10,7 @@ use labcraft_runtime::native::{Described, LibraryCode, LibraryDiagnostic, Librar
 use labcraft_types::Limits;
 use serde_json::{Value, json};
 
+use crate::view::export::{Export, Format, Png};
 use crate::workspace::{Entry, Metadata, Read};
 use crate::{Config, Memory, Session, Shipped, Workspace};
 
@@ -1282,7 +1283,8 @@ fn diagram_export_refuses_what_it_cannot_draw_or_would_lose() {
     let with_values = json!({ "function": "double", "path": "new.svg", "values": true });
     let refused = [
         (to("dobule", "new.svg"), "params.invalid"),
-        (to("double", "new.png"), "path.invalid"),
+        (to("double", "new.gif"), "path.invalid"),
+        (to("double", "new.png"), "params.invalid"),
         (to("double", "../new.svg"), "path.outside_project"),
         (to("double", "logo.svg"), "path.exists"),
         (with_values.clone(), "params.invalid"),
@@ -1312,10 +1314,19 @@ fn diagram_export_refuses_what_it_cannot_draw_or_would_lose() {
 fn a_picture_goes_where_the_window_says() {
     let (mut session, counting) = session();
     ok(&mut session, "view.open", json!({ "folder": "." }));
-    let export = crate::view::export::Export::default();
+    let export = Export { format: Format::Svg, ..Export::default() };
     assert_eq!(session.export_at("double", Path::new("/elsewhere/d.svg"), export).unwrap(), json!({ "written": "/elsewhere/d.svg" }));
     assert!(counting.memory.get("/elsewhere/d.svg").unwrap().starts_with(b"<svg"));
     assert_eq!(session.export_at("double", Path::new("/p/double.lcf/d.svg"), export).unwrap_err().code, "file.unwritable");
+    // A PNG is what the window draws from the SVG, or why it did not.
+    let png = Export { format: Format::Png, ..export };
+    session.with_png(|svg| Ok(Png { bytes: svg.as_bytes().to_vec(), scale: 0.5 }));
+    let written = json!({ "written": "/elsewhere/d.png", "scale": 0.5 });
+    assert_eq!(session.export_at("double", Path::new("/elsewhere/d.png"), png).unwrap(), written);
+    assert_eq!(counting.memory.get("/elsewhere/d.png"), counting.memory.get("/elsewhere/d.svg"));
+    session.with_png(|_| Err("no".to_owned()));
+    let refused = session.export_at("double", Path::new("/elsewhere/d.png"), png).unwrap_err();
+    assert_eq!((refused.code, refused.message.as_str()), ("file.unwritable", "`/elsewhere/d.png` cannot be drawn: no"));
 }
 
 #[test]

@@ -50,7 +50,7 @@ use kit_shell::status::{Entry, Middle, Segment};
 use kit_shell::top_bar::{self, Answer, Bar, Tool};
 use labcraft_editor::{Canvas, Helped, Intent, Selection, Shown, Step, Theme};
 use labcraft_engine::settings::{self as keyed, Stores, Values};
-use labcraft_engine::view::export::Export;
+use labcraft_engine::view::export::{Export, Format};
 use labcraft_engine::view::jumps::{self, Way};
 use labcraft_engine::view::{
     Opened, Published, Shown as WindowShown, Tab, ViewKind, views_of,
@@ -170,6 +170,9 @@ pub struct Prefs {
     /// The theme of the last diagram exported, for the next one (ide.md 2).
     #[serde(deserialize_with = "or_default", skip_serializing_if = "is_default")]
     pub export_dark: bool,
+    /// The last diagram was exported as an SVG, not as a PNG.
+    #[serde(deserialize_with = "or_default", skip_serializing_if = "is_default")]
+    pub export_svg: bool,
     /// The insertions of this user, the most recent first, which order quick insertion (notation 2.6): kept on their
     /// machine, with their settings.
     pub recent: Vec<String>,
@@ -231,6 +234,7 @@ impl Default for Prefs {
             help_folded: false,
             help_part: None,
             export_dark: false,
+            export_svg: false,
             recent: Vec::new(),
             fields: Fields::default(),
             fields_taken: false,
@@ -1943,11 +1947,15 @@ impl Ide {
         }
         self.show_settings(ui.ctx(), host, &view, &mut outward);
         self.connect.show(ui.ctx());
-        let mut dark = self.prefs.export_dark;
-        if let Some((function, export)) = self.export.show(ui.ctx(), &mut dark) {
+        let kept = export::Last { format: if self.prefs.export_svg { Format::Svg } else { Format::Png }, dark: self.prefs.export_dark };
+        let mut last = kept;
+        if let Some((function, export)) = self.export.show(ui.ctx(), &mut last) {
             outward.push(Outward::ExportDiagram(function, export));
         }
-        self.prefs_changed |= std::mem::replace(&mut self.prefs.export_dark, dark) != dark;
+        if last != kept {
+            (self.prefs.export_svg, self.prefs.export_dark) = (last.format == Format::Svg, last.dark);
+            self.prefs_changed = true;
+        }
         if std::mem::take(&mut self.unskip) {
             self.write_setting(keyed::UPDATES_SKIPPED, Value::Null, false, host, &view, &mut outward);
         }
@@ -2343,7 +2351,7 @@ impl Ide {
                 match id.as_str() {
                     "history.undo" => (undone, redone) = (number.zip(step_named(&result)).map(|step| (reply.window(), step)), None),
                     "history.redo" => redone = number,
-                    "diagram.export" => exported = result.get("written").and_then(Value::as_str).map(|path| format!("Exported to `{path}`")),
+                    "diagram.export" => exported = export::said(&result),
                     _ => {}
                 }
                 false

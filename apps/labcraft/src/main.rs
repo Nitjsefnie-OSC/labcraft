@@ -981,7 +981,9 @@ impl App {
                 self.dialogs.ask(FileDialog::open().title("Open a trace").filter("Trace", &["jsonl"]), Ask::Trace(function))
             }
             Outward::ExportDiagram(function, export) => {
-                let dialog = FileDialog::save().title("Export the diagram").file_name(format!("{function}.svg")).filter("SVG", &["svg"]);
+                let extension = export.format.extension();
+                let name = format!("{function}.{extension}");
+                let dialog = FileDialog::save().title("Export the diagram").file_name(name).filter(extension.to_uppercase(), &[extension]);
                 self.dialogs.ask(dialog, Ask::Export(function, export));
             }
             Outward::ConnectAgent => self.connect_agents(ctx),

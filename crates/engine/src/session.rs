@@ -66,6 +66,8 @@ pub struct Session {
     pub(crate) keeps_history: bool,
     /// Whether a window of the IDE shows it (`with_window`).
     pub(crate) has_window: bool,
+    /// How the window draws a PNG from an SVG (`with_png`).
+    pub(crate) to_png: Option<crate::view::export::ToPng>,
     /// Whether the runs of the session keep the text of each output, for the window that shows them (cli.md 6.7, review of
     /// #493): the command line keeps them for its human form, and the page of `labcraft-web` runs nothing (D-22).
     pub(crate) keeps_texts: bool,
@@ -106,6 +108,7 @@ impl Session {
             history: crate::history::History::default(),
             keeps_history: true,
             has_window: false,
+            to_png: None,
             keeps_texts: false,
             known: crate::external::Known::default(),
             journal,
@@ -335,6 +338,11 @@ impl Session {
     /// A session that a window of the IDE shows: the commands of the window are enabled (commands.md 6.7, "The window").
     pub fn with_window(&mut self) {
         self.has_window = true;
+    }
+
+    /// A session whose window draws the PNG of an export (ide.md 2): the font and the renderer are the window's.
+    pub fn with_png(&mut self, to_png: crate::view::export::ToPng) {
+        self.to_png = Some(to_png);
     }
 
     /// A session whose window can open windows of the system: the setting `view.functions_in_windows` holds there alone

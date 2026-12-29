@@ -31,6 +31,8 @@ labcraft-ide = { workspace = true, features = ["native-windows"] }
 labcraft-mcp = { workspace = true }
 labcraft-types = { workspace = true }
 notify = { workspace = true }
+png = { workspace = true }
+resvg = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 winit = { workspace = true }

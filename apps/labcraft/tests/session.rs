@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use labcraft::session::Session;
+use labcraft_engine::view::export::{Export, Format};
 use labcraft_ide::{Host, RunOn, Running};
 use serde_json::{Value, json};
 
@@ -409,10 +410,36 @@ fn a_new_project_is_main_in_an_empty_folder() {
 fn a_diagram_is_exported_where_the_window_says() {
     let (folder, elsewhere) = (Folder::new(&[("main.lcf", ONE)]), Folder::new(&[]));
     let session = spawn(&folder.0, false, None);
-    let export = labcraft_engine::view::export::Export::default();
-    let written = |path: PathBuf| session.export_diagram("main".to_owned(), path, export).wait(Duration::from_secs(30)).unwrap();
+    let written = |path: PathBuf| {
+        let format = if path.extension().is_some_and(|extension| extension == "png") { Format::Png } else { Format::Svg };
+        session.export_diagram("main".to_owned(), path, Export { format, ..Export::default() }).wait(Duration::from_secs(30)).unwrap()
+    };
     let path = elsewhere.0.join("main.svg");
     assert_eq!(written(path.clone()).unwrap(), json!({ "written": path.display().to_string() }));
-    assert!(std::fs::read_to_string(&path).unwrap().starts_with("<svg"));
+    let svg = std::fs::read_to_string(&path).unwrap();
+    assert!(svg.starts_with("<svg"));
+    // The PNG has two pixels for a unit of the SVG.
+    let path = elsewhere.0.join("main.png");
+    assert_eq!(written(path.clone()).unwrap(), json!({ "written": path.display().to_string(), "scale": 2.0 }));
+    let png = std::fs::read(&path).unwrap();
+    let side = |name: &str, at: usize| {
+        let length: f64 = svg.split_once(&format!(" {name}=\"")).unwrap().1.split('"').next().unwrap().parse().unwrap();
+        (f64::from(u32::from_be_bytes(png[at..at + 4].try_into().unwrap())), (length * 2.0).round())
+    };
+    for (drawn, wanted) in [side("width", 16), side("height", 20)] {
+        assert_eq!(drawn, wanted);
+    }
     assert_eq!(written(folder.0.join("main.lcf/main.svg")).unwrap_err().code, "file.unwritable");
+}
+
+/// `diagram.export` in the folder of the project: a PNG replaces one that LabCraft wrote, and no other.
+#[test]
+fn an_exported_png_replaces_only_a_picture_of_a_diagram() {
+    let folder = Folder::new(&[("main.lcf", ONE)]);
+    let (mut session, _) = open(&folder.0);
+    let mut export = |path: &str| session.execute("diagram.export", &json!({ "function": "main", "path": path, "theme": "dark" }));
+    assert_eq!(export("main.png").unwrap(), json!({ "written": "main.png", "scale": 2.0 }));
+    assert_eq!(export("main.png").unwrap(), json!({ "written": "main.png", "scale": 2.0 }));
+    std::fs::write(folder.0.join("photo.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+    assert_eq!(export("photo.png").unwrap_err().code, "path.exists");
 }
