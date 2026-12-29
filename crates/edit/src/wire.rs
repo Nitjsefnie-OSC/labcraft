@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use labcraft_graph::{
-    Arg, Attached, Comment, Function, Gather, Label, LayoutKind, Operand, OrderRef, Path, Pattern, Rhs, Statement, StatementKind, Target,
+    Arg, Attached, Comment, Function, Gather, Label, LayoutKind, Operand, OrderRef, Path, Pattern, Rhs, Statement, StatementKind, Target, Terminal,
 };
 use labcraft_types::{Bound as TypeBound, Code, Diagnostic, Name};
 
@@ -360,6 +360,15 @@ pub(crate) fn connect(
             format!("a field goes to an input of a node or of a structure: `{to}` takes a value itself (commands.md 6.7)"),
         ));
     }
+    // The output that gives this `next` already: the wire is there, and nothing changes.
+    if let (End::NextBound { loc, carry }, true, Some((node_text, output))) = (&end, replace, from.split_once('.'))
+        && let Some(found) = output_of_node(edit, judge, &function, &NodeName::parse(node_text), output)
+        && found.loc == *loc
+        && let Some(StatementKind::Binding { targets, .. }) = scope::statement(&function, loc).map(|statement| &statement.kind)
+        && matches!(targets.get(found.index), Some(Target::Next(_, given)) if given == carry)
+    {
+        return Ok(());
+    }
     // The template of a `string.format` is text written in the call: it has no terminal, so no wire reaches it (spec 5.4).
     if crate::constant::is_template(edit, &function, &end) {
         return Err(EditError::invalid(
@@ -548,6 +557,15 @@ fn start_seen_from(
         _ => resolve_start(edit, judge, &function, &from, reader, edited)?,
     };
     Ok((start, from))
+}
+
+/// [`output_named`] for a part of a loop: `text` as it is when it names no output of a node, a constant or a path.
+pub(crate) fn output_or_text(edit: &mut Edit, judge: &dyn Judge, text: &str, edited: &mut Edited) -> Result<String, EditError> {
+    let text = text.trim();
+    let function = edit.body_function()?;
+    let of_a_node = |(node_text, output)| output_of_node(edit, judge, function, &NodeName::parse(node_text), output).is_some();
+    let named = if text.split_once('.').is_some_and(of_a_node) { output_named(edit, judge, text, edited)? } else { None };
+    Ok(named.unwrap_or_else(|| text.to_owned()))
 }
 
 /// The name of the value that `text` names as `node.output` (9.2), an output without a name getting one, for a command that
@@ -1648,7 +1666,7 @@ pub(crate) fn forget_wire(edit: &mut Edit, judge: &dyn Judge, value: Name, node:
         LayoutKind::Wire { from, to, .. } => {
             let this = from.node.name == value && to.node.name == node && to.node.is_label == is_label;
             let named_input = to.terminal.is_some() && to.terminal == input;
-            let unnamed = to.terminal.is_none() || (selects && to.terminal == Some(labcraft_graph::Terminal::Place(0)));
+            let unnamed = to.terminal.is_none() || (selects && to.terminal == Some(Terminal::Place(0)));
             !(this && (named_input || (unnamed && !still_reaches)))
         }
         LayoutKind::Node { .. }
@@ -2264,21 +2282,18 @@ pub(crate) fn resolve_start(
         let target = targets.get(index).copied();
         let name = match target {
             Some(Target::Name(_, name)) => name,
-            Some(Target::Skip(_)) => {
+            Some(Target::Next(_, carry)) if only_passes_a_value_on(function, &statement) => {
+                let message = format!("`{node_text}` gives `next {}` a value that another node makes: name that value", edit.text(carry));
+                return Err(EditError::new("edit.unknown", message).of("from"));
+            }
+            Some(Target::Skip(_) | Target::Next(..)) => {
                 let base = base_of_output(edit, callable.as_ref(), &statement, index).unwrap_or_else(|| output.to_owned());
                 let given = fresh(&base, &taken_for_a_value(edit, judge));
                 let name = edit.intern(&given);
-                let id = edit.id();
-                let function_mut = edit.body_function_mut()?;
-                if let Some(StatementKind::Binding { targets, .. }) = scope::statement_mut(function_mut, &loc).map(|statement| &mut statement.kind)
-                    && let Some(slot) = targets.get_mut(index)
-                {
-                    *slot = Target::Name(id, name);
-                }
+                name_output(edit, judge, &loc, index, name)?;
                 edited.names.insert("output", given);
                 name
             }
-            Some(Target::Next(..)) => return Err(step_five("from", "the `next` of a loop")),
             None => return Err(EditError::new("edit.unknown", format!("`{node_text}` writes fewer targets than its outputs")).of("from")),
         };
         let function = edit.body_function()?;
@@ -2314,6 +2329,52 @@ pub(crate) fn resolve_start(
         }
         _ => Err(EditError::new("edit.ambiguous", format!("`{from}` names several values that the input sees")).of("from")),
     }
+}
+
+/// Whether the line `next x = v` reads a value, or a hole, and so makes none that a wire could start at.
+fn only_passes_a_value_on(function: &Function, statement: &Statement) -> bool {
+    match &statement.kind {
+        StatementKind::Binding { value: Rhs::Operand(Operand::Hole(_)), .. } => true,
+        StatementKind::Binding { value: Rhs::Operand(held @ Operand::Path(_)), .. } => !crate::constant::values_read(function, held).is_empty(),
+        _ => false,
+    }
+}
+
+/// The output `index` of the node at `loc`, which bound `_` or the `next x` of its loop, binds `name`: `next x = f(a)` becomes `name = f(a)`
+/// and a line `next x = name` (commands.md 9.2). The entries of `layout` that name the node by its line follow, and so does the route of the
+/// wire to the `next`, which started at the label of the node while its value had no name (spec 11).
+fn name_output(edit: &mut Edit, judge: &dyn Judge, loc: &Loc, index: usize, name: Name) -> Result<(), EditError> {
+    let statement = scope::statement(edit.body_function()?, loc).ok_or_else(|| EditError::internal("a node that went"))?;
+    let (label, before) = (statement.label.map(|label| label.name), scope::line_name(statement));
+    let named = crate::fragment::nodes_named(edit, judge, |line| Some(line) == before)?;
+    let id = edit.id();
+    let Some(StatementKind::Binding { targets, .. }) = scope::statement_mut(edit.body_function_mut()?, loc).map(|statement| &mut statement.kind)
+    else {
+        return Err(EditError::internal("a node that went"));
+    };
+    let sets_one = targets.iter().filter(|target| matches!(target, Target::Next(..))).count() == 1;
+    let slot = targets.get_mut(index).ok_or_else(|| EditError::internal("an output that went"))?;
+    let Target::Next(_, carry) = std::mem::replace(slot, Target::Name(id, name)) else {
+        return crate::fragment::follow_names(edit, &named);
+    };
+    crate::fragment::follow_names(edit, &named)?;
+    let holder = loop_of(loc)?;
+    let end = scope::statement(edit.body_function()?, &holder).and_then(statement_node);
+    if let (Some(label), Some(layout)) = (label, &mut edit.file.layout) {
+        for item in &mut layout.items {
+            if let LayoutKind::Wire { from, to, .. } = &mut item.kind
+                && from.node.is_label
+                && from.node.name == label
+                && end == Some((to.node.name, to.node.is_label))
+                && to.terminal.map_or(sets_one, |terminal| terminal == Terminal::Name(carry))
+            {
+                (from.node.name, from.node.is_label) = (name, false);
+                to.terminal = Some(Terminal::Name(carry));
+            }
+        }
+    }
+    let value = Operand::Path(Path { id: edit.id(), first: name, rest: Box::new([]) });
+    add_next(edit, &holder, carry, value, Vec::new())
 }
 
 /// Why the reader at `reader` does not see `value`: it is inside a loop, up to the body that both see (the reader's own,

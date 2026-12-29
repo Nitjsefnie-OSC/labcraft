@@ -633,7 +633,9 @@ impl Wiring {
         if !is_free(&other_ends(drawing, self.from, input), &end) {
             return None;
         }
-        let name = format!("{} -> {end}", drawing.ports.get(self.from)?.value);
+        // None from an output without a name, which the command names.
+        let value = drawing.ports.get(self.from).map(|port| port.value.as_str()).filter(|value| !value.is_empty())?;
+        let name = format!("{value} -> {end}");
         let (j, to) = (branch.at, (input.x, input.y));
         // A junction that the file cannot write where it is, off the grid of units, is left to the drawing.
         if (j.0 - branch.origin.0) % 100 != 0 || (j.1 - branch.origin.1) % 100 != 0 {
@@ -731,6 +733,10 @@ impl Wiring {
     pub fn routes(&self, drawing: &Drawing, port: usize, through: &[&str]) -> (Vec<Route>, usize) {
         let (Some(start), Some(end)) = (drawing.ports.get(self.from), drawing.ports.get(port)) else { return (Vec::new(), self.bends.len()) };
         let (source, reader) = if start.input { (end, start) } else { (start, end) };
+        // An output without a name gets one from the command: the drawing cannot name its wire.
+        if source.value.is_empty() {
+            return (Vec::new(), self.bends.len());
+        }
         // Out of a loop, the wire in the frame of its value goes to the loop, which names it (`value -> loop`); past its
         // passage, its value has a name that the command gives: those bends are left out.
         let (frames, mut left_out) = if through.is_empty() {

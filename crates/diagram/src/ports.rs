@@ -249,17 +249,16 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
         }
         for (rank, (terminal, &(x, y))) in node.outputs.iter().zip(&at.outputs).enumerate() {
             let value = node.values.get(rank).cloned().flatten();
-            // The `next x` of a loop is no value that a wire leaves (step 5 of M1), nor an output with no name.
-            let carried = value.as_deref().is_some_and(|value| value.starts_with("next."));
             let bound = value.filter(|value| is_plain(value));
+            // An output that binds `_` or the `next x` of a loop is named by its node, and a wire from it gives it a name (commands.md 9.2):
+            // not that of a structure, which has no signature to name it by.
             let from = match &bound {
-                _ if carried => String::new(),
                 Some(value) => value.clone(),
-                None if !name.is_empty() && !terminal.name.is_empty() && terminal.name != "_" => format!("{name}.{}", terminal.name),
+                None if !structure && !name.is_empty() && !terminal.name.is_empty() => format!("{name}.{}", terminal.name),
                 None => String::new(),
             };
             let end = graph::End::Node { node: index, terminal: rank };
-            let group = leaving.get(&(node.body, end)).copied().filter(|_| bound.is_some());
+            let group = leaving.get(&(node.body, end)).copied().filter(|_| !from.is_empty());
             let port = Port {
                 x,
                 y,
