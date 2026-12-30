@@ -825,6 +825,18 @@ reaches, and the errors found elsewhere in the folder. A `refused` run then ends
 `error` gives the error with its category, its message and where it came from (spec 7.1); a `fault`,
 the first line of a diagnostic (`file:line:column: error[LC8001]: fault: …`); an `aborted` run, how and
 when it was aborted, where each loop was, and the warning that the instruments are in an unknown state.
+After the outputs, each error that the run lost (`lost_errors`, [commands.md](commands.md), section 7) is a line, at the
+node whose `err` output is wired nowhere, whatever the status, which it does not change, nor the exit code:
+
+```text
+main: ok, 0 ms simulated, 4 ms real
+  text = ""
+main.lcf:6:5: warning: `text` lost an error: file.not_found: `missing.txt`: No such file or directory (os error 2)
+resources: 0 opened, 0 open
+```
+
+A node that lost the same error several times, in a loop, has one line with the count (`lost 100 errors`), and an error made at
+another node says where it came from, as the error of a run does.
 While a run goes on, a terminal on stderr shows the clock and where each loop is, once a second; never
 with `--json` or when stderr is not a terminal.
 

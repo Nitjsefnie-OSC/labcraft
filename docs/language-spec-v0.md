@@ -1162,6 +1162,8 @@ into its `others`. Nothing is lost. With no error among the arguments, the resul
   nor is the output of `errors.clear`, since it is always `none` (A.2).
 - **At run time**: when the top-level function returns an error on its `err` output, the run ends
   with a failure status and the error is reported (CLI, MCP, IDE). Never a dialog box.
+  An error that comes out of an `err` output wired nowhere, the case of the warning above, changes neither the
+  status nor what runs: the report says that the run lost it, with its node and how many times.
 
 ## 8. Execution
 

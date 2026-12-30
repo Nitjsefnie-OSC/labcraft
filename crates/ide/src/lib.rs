@@ -712,8 +712,8 @@ pub struct Ide {
     save_from: Option<Opened>,
     /// The detached tab in whose window the last run was started: its end is said there.
     run_from: Option<Opened>,
-    /// The function of the last run said by a message, which a click on it shows.
-    run_said_of: Option<String>,
+    /// The function of the last run said by a message, which a click on it shows, and the error that it lost, whose node a click shows instead.
+    run_said_of: Option<(String, Option<Box<running::Lost>>)>,
     /// A detached window asked for that of the project, by its button or for a view, which only it has: it comes to the front.
     project_raised: bool,
     /// The detached tab whose window led to a view so: `Run` and `Problems` stay on it, until the user presses anywhere else
@@ -1246,10 +1246,13 @@ impl Ide {
         self.messages.say(Kind::Tip, done);
     }
 
-    /// Says how a run ended, or why it did not start, in the window where it was started: a click on the message shows `Run`.
-    fn say_run(&mut self, function: &str, failed: bool, how: &str) {
-        self.run_said_of = Some(function.to_owned());
-        self.messages.say_in(self.run_from.clone(), Kind::Run { failed }, format!("Run {function}: {how}"));
+    /// Says how a run ended, or why it did not start, in the window where it was started: a click on the message shows `Run`, or the node that
+    /// lost an error.
+    fn say_run(&mut self, function: &str, told: running::Told) {
+        let running::Told { failed, how, lost } = told;
+        let kind = Kind::Run { failed, lost: lost.is_some() };
+        self.run_said_of = Some((function.to_owned(), lost));
+        self.messages.say_in(self.run_from.clone(), kind, format!("Run {function}: {how}"));
     }
 
     /// Whether the user sees the end of a run of `function` in the panel `Run`, from the window where they started it.
@@ -1744,11 +1747,13 @@ impl Ide {
             {
                 match chosen {
                     Some(running::RunOn::File(file)) if !self.simulations.files.contains(&file) => {
-                        self.say_run(&function, true, &format!("the simulation file `{file}` is gone; choose what it runs on in Run"));
+                        let how = format!("the simulation file `{file}` is gone; choose what it runs on in Run");
+                        self.say_run(&function, running::Told::failed(how));
                     }
                     // Never on the hardware for want of knowing whether the project has a simulation file.
                     None if !self.simulations.known => {
-                        self.say_run(&function, true, "the simulation files of the project are not known; choose what it runs on in Run");
+                        let how = "the simulation files of the project are not known; choose what it runs on in Run";
+                        self.say_run(&function, running::Told::failed(how));
                     }
                     _ => {
                         let on = self.bench(Some(&function));
@@ -2806,9 +2811,9 @@ impl Ide {
                 let by_operator = self.running.take().is_some_and(|running| running.by_operator())
                     && view.operator.as_ref().is_some_and(|operator| operator.function == function);
                 if let Some(told) = &outcome.told
-                    && (told.failed || !(by_operator || self.sees_end_of(&function, view)))
+                    && (told.failed || told.lost.is_some() || !(by_operator || self.sees_end_of(&function, view)))
                 {
-                    self.say_run(&function, told.failed, &told.how);
+                    self.say_run(&function, told.clone());
                 }
                 self.outcomes.insert(function, outcome);
             }
@@ -2816,7 +2821,7 @@ impl Ide {
                 // The lines heard before stay in `Console`.
                 let console = self.running.take().map(running::Running::into_console).unwrap_or_default();
                 let outcome = running::Outcome { said: format!("Failed: {message}"), console, ..running::Outcome::default() };
-                self.say_run(&function, true, &message);
+                self.say_run(&function, running::Told::failed(message));
                 self.outcomes.insert(function, outcome);
             }
         }
@@ -2939,13 +2944,7 @@ impl Ide {
         match &self.running {
             Some(running) if running.function == function => {
                 let ended = self.panel_values.as_ref().is_some_and(|values| running.run() == Some(values.run.as_str()) && values.ended());
-                Some(panels::RunSaid {
-                    said: running.said(ended, now),
-                    not_run: None,
-                    leads: false,
-                    unrecorded: false,
-                    queues: running.queues.lines().to_vec(),
-                })
+                Some(panels::RunSaid { said: running.said(ended, now), queues: running.queues.lines().to_vec(), ..panels::RunSaid::default() })
             }
             _ => {
                 let outcome = self.outcomes.get(function)?;
@@ -2959,7 +2958,15 @@ impl Ide {
                     return None;
                 }
                 let leads = not_run.as_ref().and_then(|not_run| not_run.fault.as_ref()).is_some_and(|fault| problems::leads(view, fault));
-                Some(panels::RunSaid { said: outcome.said.clone(), not_run, leads, unrecorded: outcome.unrecorded, queues: Vec::new() })
+                Some(panels::RunSaid {
+                    said: outcome.said.clone(),
+                    not_run,
+                    leads,
+                    unrecorded: outcome.unrecorded,
+                    queues: Vec::new(),
+                    lost: outcome.lost.clone(),
+                    lost_more: outcome.lost_more,
+                })
             }
         }
     }
@@ -3855,7 +3862,11 @@ impl Ide {
         if command == REVEAL_RUN || command == REVEAL_RUN_SAID {
             self.messages.take_back_run();
             let said = self.run_said_of.take().filter(|_| command == REVEAL_RUN_SAID);
-            return Some(said.map_or(panels::Asked::Reveal(Pane::Run), panels::Asked::RevealRun));
+            return Some(match said {
+                Some((_, Some(lost))) => panels::to_lost(&lost),
+                Some((function, None)) => panels::Asked::RevealRun(function),
+                None => panels::Asked::Reveal(Pane::Run),
+            });
         }
         if command == REPORT_SAID {
             return self.messages.bug().map(|error| panels::Asked::Report { error: error.to_owned(), file: None });

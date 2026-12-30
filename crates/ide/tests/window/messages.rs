@@ -406,6 +406,43 @@ fn an_end_that_the_panel_does_not_show_is_said_in_the_status_bar() {
     assert!(harness.query_by_label_contains("Ended in 9 ms\ny = 3.5").is_some());
 }
 
+/// ide.md 2 and 4: a run that ends well and lost an error (spec 7.5) says so in the panel `Run`, a line for each node, and in the status bar though
+/// the user sees that panel; a click on either selects the node. The run is that of the engine: `12 V` is no number (spec A.2).
+#[test]
+fn an_error_that_a_run_lost_is_said_and_a_click_goes_to_its_node() {
+    let read = "labcraft 1\n\nuse core\nuse string\n\n/// Reads a voltage written with its unit, which `string.to_f64` refuses.\nfn read() -> (double: f64) {\n    volts, _ = string.to_f64(\"12 V\")\n    double = core.mul(volts, 2.0)\n}\n";
+    for theme in ["light", "dark"] {
+        let mut harness = harness_with(fake_with(&[("/p/read.lcf", read)]), simulated(prefs_with("appearance.theme", json!(theme))));
+        run_in_palette(&mut harness, "view.show_function {\"function\": \"read\"}");
+        steps(&mut harness, 4);
+        harness.key_press(Key::F5);
+        steps(&mut harness, 12);
+        assert!(in_front(&harness, &Pane::Run));
+        let lost = "volts lost an error: string.parse: ";
+        let labels = |harness: &Harness<'_, State>| -> Vec<(String, egui::Rect)> {
+            harness.query_all(By::new()).filter_map(|node| Some((said_by(&node)?, node.rect()))).collect()
+        };
+        let found = labels(&harness);
+        let line = found.iter().find(|(text, _)| text.starts_with(lost)).unwrap_or_else(|| panic!("no line in `Run`: {found:?}")).1;
+        let bottom = harness.ctx.content_rect().bottom();
+        let bar = found.iter().find(|(text, rect)| text.starts_with("Run read: Ended") && text.contains(lost) && in_bar(*rect, bottom));
+        let bar = bar.unwrap_or_else(|| panic!("nothing in the status bar: {found:?}")).1;
+        shot(&mut harness, &format!("lost-error-{theme}"));
+        let goes_to_the_node = |harness: &mut Harness<'_, State>, at: egui::Pos2| {
+            run_in_palette(harness, "view.select {\"function\": \"read\"}");
+            steps(harness, 2);
+            assert!(selection(harness).nodes.is_empty());
+            click_at(harness, at, Modifiers::NONE);
+            steps(harness, 6);
+            assert_eq!(selection(harness).nodes, ["volts"], "{at:?}");
+        };
+        // The message first: its time starts at the first key.
+        goes_to_the_node(&mut harness, bar.center());
+        assert!(!labels(&harness).iter().any(|(text, _)| text.starts_with("Run read: Ended")), "the message goes once it is clicked");
+        goes_to_the_node(&mut harness, line.left_center() + egui::vec2(8.0, 0.0));
+    }
+}
+
 /// A run that an agent starts in the session changes nothing in front of the user.
 #[test]
 fn a_run_of_an_agent_leaves_the_panels_as_they_are() {

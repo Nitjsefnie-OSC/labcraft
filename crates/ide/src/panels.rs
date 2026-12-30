@@ -26,7 +26,7 @@ use crate::grid;
 use crate::help_on::{self, On, Topic};
 use crate::host::{Host, Reply};
 use crate::refused::{Fault, NotRun};
-use crate::running::RunOn;
+use crate::running::{Lost, RunOn};
 use crate::search::{self, of_callable};
 use crate::{keys, table};
 
@@ -927,6 +927,7 @@ pub fn badge(errors: u64, lasting: usize) -> Option<Badge> {
 }
 
 /// What the `Run` panel says of the run of a function that the window started.
+#[derive(Default)]
 pub struct RunSaid {
     /// Going, or how it ended and its outputs.
     pub said: String,
@@ -938,6 +939,17 @@ pub struct RunSaid {
     pub unrecorded: bool,
     /// While it goes, how full each of its queues is, a line each.
     pub queues: Vec<String>,
+    /// Once it ended, the errors it lost, a line each, and how many besides.
+    pub lost: Vec<Lost>,
+    pub lost_more: u64,
+}
+
+/// The node that lost an error, shown where it is.
+pub(crate) fn to_lost(lost: &Lost) -> Asked {
+    // As a diagnostic writes it: a label without its `#`, and no name for a line that has none, `@7` (commands.md 8).
+    let name = Some(lost.node.trim_start_matches('#').to_owned()).filter(|name| !name.starts_with('@'));
+    let node = labcraft_types::Node { name, text: String::new() };
+    Asked::ShowAt { function: lost.function.clone(), file: lost.file.clone(), line: lost.line, column: lost.column, node: Some(node) }
 }
 
 /// What the panel `Run` is given besides the window shown.
@@ -1061,6 +1073,16 @@ fn run_body(ui: &mut egui::Ui, shown: &Shown, values_shown: bool, panel: &RunPan
         }
         for queue in &said.queues {
             ui.label(queue);
+        }
+        for lost in &said.lost {
+            let line = egui::Label::new(RichText::new(&lost.said).color(ui.visuals().warn_fg_color)).sense(egui::Sense::click());
+            let line = ui.add(line).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if line.on_hover_text(format!("{}:{}: click to go to the node", lost.file, lost.line)).clicked() {
+                asked = Some(to_lost(lost));
+            }
+        }
+        if said.lost_more > 0 {
+            ui.label(RichText::new(format!("{} more lost", counted(said.lost_more, "error"))).color(ui.visuals().warn_fg_color));
         }
     }
     let unrecorded = said.is_some_and(|said| said.unrecorded);

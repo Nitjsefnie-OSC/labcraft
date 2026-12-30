@@ -282,7 +282,8 @@ palette, the status bar, the hovers and the panels. The menus and the context me
   they may be away. The window where the run was started says it, and that of
   the project for the operator window. A run that ends well says so in the same way (`Run projectile: Ended in 9 ms`, with no
   mark) when the user does not see its end in the panel `Run`: its area is folded or shows `Console`, another
-  function is shown by then, or the run was started in a detached window. A run that is aborted says nothing there, nor does one that ends well while the operator window that started it is open, which has it beside its `Run`. A click in a detached window also brings the window of the project, which
+  function is shown by then, or the run was started in a detached window. One that ends well and lost an error (section 4) always says it, with the orange mark and the
+  first of them (`Run main: Ended in 4 ms, but text lost an error: file.not_found: …`), and a click goes to the node that lost it. A run that is aborted says nothing there, nor does one that ends well and lost nothing while the operator window that started it is open, which has it beside its `Run`. A click in a detached window also brings the window of the project, which
   has the panel, to the front; so does `Show in Problems` (section 3).
 - **A problem of LabCraft that lasts** is a line at the top of `Problems`, under the name LabCraft, with what it can
   offer, until it is solved: the settings of the user that cannot be read or written, and a file of `--style` that is
@@ -964,7 +965,9 @@ not read opens on `Text`.
   and the panel says No simulation. Where the host has no native library (the web), the bench with no file is said No
   simulation. While a run goes, it says how full each of its queues is, in a line of its own (`Queue readings: 2 of 8`), at most
   100 of them (`run.queues`, [commands.md](commands.md) 6.4). `Values of the last run` is beside `Open a trace…`, and goes back from a trace opened to the values of the last run; it is
-  greyed otherwise, since they are shown already, or no run wrote a trace. When the user starts a run in the window (F5, the button, the menu, the command palette, `Run` of a line
+  greyed otherwise, since they are shown already, or no run wrote a trace. Under how the run ended, each error that it lost (spec 7.5) has a line
+  in the colour of a warning, for the first 100: the node whose `err` output is wired nowhere, how many times, and the error
+  (`text lost an error: file.not_found: …`); a click goes to the node. When the user starts a run in the window (F5, the button, the menu, the command palette, `Run` of a line
   of `Project`), the panel comes in front of the others of its area, but not of `Console`, where the user reads the lines of the run; an area that is folded stays folded, and the status bar
   says how the run ended (section 2). A run of an agent, or of the operator window, leaves the panels as they are.
   A run that does not start for an error, `Run` greyed (section 3) or a run refused, is said in the colour of an error, with the node and the code last:

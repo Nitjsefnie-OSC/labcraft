@@ -1053,7 +1053,7 @@ where it is written: `engine` and the app decide.
   `tests/harness`, the corpus of runs (10.11), and the trace of `check_voltage` read back by the reader of the viewer
   (`trace::Reader`), against an `Expected` written by hand from the nodes the function draws, with no event left over.
 - **A report is bounded** by `ReportOf::limit`, 4 MiB for a result (commands.md 2): what is never cut is written first,
-  then the values of the outputs and of the panel take what is left, each within its own budget, then the commands of the
+  then the values of the outputs and of the panel take what is left, each within its own budget, then the errors that the run lost, then the commands of the
   instruments and the logs, which give way first, each list with its brackets counted. The outputs and the settings of
   the panel that do not fit even with their value cut are counted in `outputs_more` and `panel_more`, and the loops of a
   fault or an abort past 1,000 in `loops_more`. The `check` and the trace are given within their own bounds: in the order

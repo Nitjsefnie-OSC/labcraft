@@ -83,8 +83,9 @@ pub(crate) enum Kind {
     Refusal,
     /// What a gesture that was done left out or broke, or what it added where the user does not look.
     Tip,
-    /// A run that ended, and `failed` or not: the user may be away, so its time starts at the first thing they do in a window.
-    Run { failed: bool },
+    /// A run that ended, and `failed` or not, or `lost` an error: the user may be away, so its time starts at the first thing they do in a
+    /// window.
+    Run { failed: bool, lost: bool },
     /// Why `Run` started nothing: an error of the program, where the window goes. It keeps its time, whatever is shown and selected
     /// on the way.
     NotRun,
@@ -139,7 +140,7 @@ impl Messages {
     pub fn say_in(&mut self, window: Option<Opened>, kind: Kind, text: impl Into<String>) {
         self.said += 1;
         let text = text.into();
-        if matches!(kind, Kind::Refusal | Kind::NotRun | Kind::Run { failed: true }) {
+        if matches!(kind, Kind::Refusal | Kind::NotRun | Kind::Run { failed: true, .. }) {
             self.error = Some((text.clone(), None));
         }
         self.message = Some(Message { text, kind, window, since: None, shown: false });
@@ -258,9 +259,9 @@ impl Messages {
             Kind::Refusal if is_bug(&message.text) => segment.command(REPORT_SAID).hover("Click to report this bug").alert(),
             Kind::Refusal => segment.alert(),
             Kind::NotRun => segment.error(),
-            Kind::Run { failed } => {
-                let segment = segment.command(REVEAL_RUN_SAID).hover("Click to show Run");
-                if failed { segment.alert() } else { segment }
+            Kind::Run { failed, lost } => {
+                let segment = segment.command(REVEAL_RUN_SAID).hover(if lost { "Click to go to the node" } else { "Click to show Run" });
+                if failed || lost { segment.alert() } else { segment }
             }
             Kind::Tip | Kind::Save | Kind::Undone(_) => segment,
         };
@@ -393,12 +394,12 @@ mod tests {
     #[test]
     fn a_run_that_failed_waits_for_the_user_and_goes_when_another_starts() {
         let mut messages = Messages::default();
-        messages.say(Kind::Run { failed: true }, "Run main: no");
+        messages.say(Kind::Run { failed: true, lost: false }, "Run main: no");
         assert!(said(&mut messages, 0.0).is_some() && said(&mut messages, 3_600.0).is_some());
         messages.moved = true;
         assert!(said(&mut messages, 3_601.0).is_some() && said(&mut messages, 3_608.9).is_some());
         assert!(said(&mut messages, 3_609.0).is_none());
-        messages.say(Kind::Run { failed: true }, "Run main: no");
+        messages.say(Kind::Run { failed: true, lost: false }, "Run main: no");
         messages.take_back_run();
         assert!(said(&mut messages, 3_610.0).is_none());
         messages.say(Kind::Refusal, "no");
@@ -430,7 +431,7 @@ mod tests {
         messages.follow_tab(Some(&second));
         assert!(messages.message.is_some(), "docking the message's own tab keeps the refusal");
 
-        messages.say(Kind::Run { failed: false }, "Run broken: Ended in 9 ms");
+        messages.say(Kind::Run { failed: false, lost: false }, "Run broken: Ended in 9 ms");
         assert!(said(&mut messages, 1.0).is_some());
         messages.follow_tab(Some(&first));
         assert!(said(&mut messages, 1.1).is_some(), "a run result keeps its time");
