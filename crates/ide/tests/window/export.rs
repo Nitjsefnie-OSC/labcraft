@@ -132,7 +132,8 @@ fn the_entry_is_greyed_where_nothing_can_be_exported() {
         assert!(menu_item(harness, ENTRY).unwrap().accesskit_node().is_disabled(), "{why}");
         assert!(harness.state().outward.is_empty());
     };
-    let mut broken = harness(fake());
+    let twice = "labcraft 1\n\nfn broken(x: f64) -> (y: f64) {\n    y = x\n    x = 1.0\n}\n";
+    let mut broken = harness(fake_with(&[("/p/broken.lcf", twice)]));
     broken.state().host.send("view.show_function", json!({ "function": "broken" })).take().unwrap().unwrap();
     steps(&mut broken, 4);
     refused(&mut broken, "This function does not draw now");

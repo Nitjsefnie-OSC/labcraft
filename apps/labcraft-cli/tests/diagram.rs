@@ -94,7 +94,7 @@ fn svgs_under(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn broken(a: f64) -> (y: f64) {\n    y = core.neg(a)\n    y = a\n}\n";
+const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn broken(a: f64) -> (y: f64) {\n    y = core.neg(a)\n    a = 1.0\n}\n";
 const POWER: &str = "labcraft 1\n\nuse core\n\nfn power(voltage: f64[V], current: f64[A]) -> (p: f64[V]) {\n    p = core.add(voltage, current)\n}\n";
 
 /// Scenario 6, point 2: the SVG of each function of the repository, as `diagram --svg --one-ink` writes it, is its
@@ -271,7 +271,7 @@ fn a_function_that_is_not_drawable_shows_its_diagnostics_and_the_others_their_ma
     let output = folder.run(&["--svg", "--out", "diagrams", "lib"]);
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("lib/broken.lcf:7:5: error[LC2012]: `y` is defined twice in this body"), "{text}");
+    assert!(text.contains("lib/broken.lcf:7:5: error[LC2012]: `a` is defined twice in this body"), "{text}");
     assert!(text.contains("\nnot drawn broken: diagrams/broken.svg, its diagnostics\n"), "{text}");
     assert!(text.contains("\ndrawn power: diagrams/power.svg, 1 node\n"), "{text}");
     assert!(text.ends_with("\ndiagram: 2 functions, 1 drawn, 1 not drawn: 2 errors, 0 warnings\n"), "{text}");

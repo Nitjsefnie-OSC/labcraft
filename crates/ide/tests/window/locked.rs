@@ -90,8 +90,8 @@ fn breaks(harness: &Harness<'_, State>, text: &str, lock: Lock) {
             host.release();
         }
         Lock::Kept => {
-            // `a` is defined twice, `LC2012`, which the drawing cannot get past (cli.md 7.1).
-            let broken = text.replace("core.mul(x, 2.0)", "core.mul(x, 2.0)\n    a = core.mul(x, 3.0)");
+            // `x` is defined twice, `LC2012`, which the drawing cannot get past (cli.md 7.1).
+            let broken = text.replace("core.mul(x, 2.0)", "core.mul(x, 2.0)\n    x = 3.0");
             let mut session = host.session.borrow_mut();
             session.execute("file.write", &json!({ "path": "main.lcf", "text": broken })).unwrap();
             session.files_changed();

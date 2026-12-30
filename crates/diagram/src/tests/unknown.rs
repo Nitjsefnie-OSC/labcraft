@@ -44,10 +44,11 @@ fn nodes(drawing: &crate::Drawing) -> Vec<&str> {
     nodes
 }
 
-/// The terminals that a wire reaches, each with the value it brings.
+/// The nodes that a wire reaches, each with the value it brings: an unknown function names its terminals by their places.
 fn ends(drawing: &crate::Drawing) -> std::collections::BTreeSet<String> {
     let wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref());
-    wires.flat_map(|wire| wire.to.iter().map(move |to| format!("{} -> {to}", wire.value))).collect()
+    let node = |to: &str| to.rsplit_once('.').map_or(to, |(node, _)| node).to_owned();
+    wires.flat_map(|wire| wire.to.iter().map(move |to| format!("{} -> {}", wire.value, node(to)))).collect()
 }
 
 #[test]
@@ -87,7 +88,7 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
         (&["LC2001", "LC2007"], vec![("main.lcf", OF_A_TYPE), ("State.lct", STATE)], vec![("main.lcf", OF_A_TYPE)], &["Report", "State.Init"], &[]),
         (&["LC2004"], vec![("main.lcf", LIBRARY), ("maths/half.lcf", HALF)], vec![("main.lcf", LIBRARY)], &["block half"], &[]),
         (&["LC2005"], vec![], vec![("main.lcf", "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    y = maths.half(x)\n}\n")], &["block half"], &[]),
-        (&["LC2001"], vec![("main.lcf", "labcraft 1\n\nuse core\n\nfn main(x: f64, bias: f64) -> (y: f64) {\n    y = core.add(x, bias)\n}\n")], vec![("main.lcf", VALUE)], &["bias"], &["bias -> y.b"]),
+        (&["LC2001"], vec![("main.lcf", "labcraft 1\n\nuse core\n\nfn main(x: f64, bias: f64) -> (y: f64) {\n    y = core.add(x, bias)\n}\n")], vec![("main.lcf", VALUE)], &["bias"], &["bias -> y"]),
         (&["LC2001", "LC2011"], vec![], vec![("main.lcf", LABEL)], &["#shut, e9"], &[]),
         (&["LC2008"], vec![], vec![("main.lcf", UNIT)], &["2 Vx", "[Vx]", "\u{2192}Qx"], &[]),
         (&["LC2003"], vec![], vec![("main.lcf", CHANNEL)], &["Sample"], &[]),
@@ -114,7 +115,7 @@ fn meet(a: Area, b: Area) -> bool {
 }
 
 /// #1381, "a pill must not cover a name or a wire": in the frame of a loop and of an arm, beside other pills, over a block, for the
-/// terminals of a frame. The pill of a field or of an input stands on its own wire, which enters it.
+/// terminals of a frame. The pill of a field or of an input stands on its own wire, and that of a default on the wire of its input.
 #[test]
 fn the_pill_of_an_unknown_name_covers_no_other_name_and_no_wire() {
     let main = "labcraft 1
@@ -165,7 +166,7 @@ fn main(v: f64[V], w: f64[Vx], mode: Mode = Mode.Quick, r: Range) -> (a: f64[V],
                         Shape::Text { detail, .. } if (other, Some(rank)) != (at, name) && *detail != Detail::Title => {
                             assert!(!meet(pill, area(shape)), "{pill:?} covers {:?}", said(shape));
                         }
-                        Shape::Wire { points, .. } if other != at => {
+                        Shape::Wire { points, .. } if other != at && !(group.terminals.is_some() && points[0].1 == pill.1 + pill.3 / 2) => {
                             for pair in points.windows(2) {
                                 let ((x0, y0), (x1, y1)) = (pair[0], pair[1]);
                                 let run = (x0.min(x1), y0.min(y1), (x0 - x1).abs().max(1), (y0 - y1).abs().max(1));

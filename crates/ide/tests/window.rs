@@ -418,8 +418,8 @@ fn a_project_opens_with_its_panels_and_the_function_shown_in_its_tab() {
     // `main` has its tab, which took the place of the start page.
     assert!(harness.query_all_by_label("main").count() >= 1);
     assert!(harness.query_by_label("Start").is_none());
-    // The broken function says its error in `Project`, and `Problems` names its code.
-    assert!(harness.query_by_label_contains("broken  (1 error)").is_some());
+    // The function that holds a name not known draws, so `Project` counts no error on its line; `Problems` names its code.
+    assert!(harness.query_by_label("broken").is_some());
     assert!(harness.query_by_label_contains("LC2001").is_some());
     // The top bar starts with the logo: its mark, then the name (ide.md 2).
     let mark = harness.get_by_label("labcraft logo").rect();
@@ -439,7 +439,7 @@ fn project_holds_the_tree_under_a_root_line_whose_menu_writes_at_the_root() {
         ("/p/Volts.lct", "labcraft 1\n\ntype Volts = f64[V]\n"),
     ]));
     let root = harness.get_by_label("p").rect();
-    for line in ["broken  (1 error)", "helper", "type Volts", "power", "check_power"] {
+    for line in ["broken", "helper", "type Volts", "power", "check_power"] {
         let rect = harness.get_by_label(line).rect();
         assert!(rect.top() > root.top() && rect.left() >= root.left(), "`{line}` at {rect:?}, under the root line at {root:?}");
     }
@@ -466,7 +466,7 @@ fn a_click_in_project_shows_the_function_in_preview_and_the_next_preview_takes_i
     assert_eq!(view.preview, Some(Opened::Function("helper".to_owned())));
     assert_eq!(view.opened, ["main", "helper"]);
     // The next preview takes its place.
-    harness.get_by_label("broken  (1 error)").click();
+    harness.get_by_label("broken").click();
     steps(&mut harness, 4);
     let view = harness.state().host.snapshot().view;
     assert_eq!(view.opened, ["main", "broken"]);
@@ -4969,10 +4969,10 @@ fn choose_chart(harness: &mut Harness<'static, State>) {
 
 /// ide.md 3 (#611): the `Inspector` edits the panel of a function that does not draw, whether it never drew or its drawing
 /// is kept: a change of kind, which fixes the free elements in the same step (a batch of `panel.*`), is written. Worked out
-/// by hand from ide.md 3: `y`, an `f64`, shows in a `chart`; defined twice (`LC2012`), it keeps the function from being drawn.
+/// by hand from ide.md 3: `y`, an `f64`, shows in a `chart`; `level`, defined twice (`LC2012`), keeps the function from being drawn.
 #[test]
 fn the_inspector_edits_the_panel_of_a_function_that_does_not_draw() {
-    let broken = METER.replace("y = level", "y = level\n    y = level");
+    let broken = METER.replace("y = level", "y = level\n    level = 1.0");
     let mut harness = panel_of("meter", &broken);
     assert!(!drawn(&harness, "meter") && !harness.state().host.session.borrow().view().main.kept, "never drawn");
     choose_chart(&mut harness);
@@ -5007,7 +5007,7 @@ fn the_inspector_edits_the_panel_of_a_function_that_does_not_draw() {
 #[test]
 fn the_default_of_an_input_is_edited_on_a_function_that_never_drew() {
     use egui_kittest::kittest::NodeT as _;
-    let mut harness = panel_of("meter", &METER.replace("y = level", "y = level\n    y = level"));
+    let mut harness = panel_of("meter", &METER.replace("y = level", "y = level\n    level = 1.0"));
     let level = element_rect(&harness, "level");
     click(&mut harness, level.center());
     let field = harness

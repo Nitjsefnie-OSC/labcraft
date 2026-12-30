@@ -44,7 +44,7 @@ fn a_function_in_preview_whose_node_is_moved_keeps_its_tab() {
     drag_from(&mut harness, on_y, on_y + egui::vec2(60.0, 40.0));
     assert!(text_of(&harness, "/p/helper.lcf").contains("layout {"), "the node is moved");
     assert_eq!(tabs(&harness), names(&["main", "helper"], None));
-    click_line(&mut harness, "broken  (1 error)");
+    click_line(&mut harness, "broken");
     assert_eq!(tabs(&harness), names(&["main", "helper", "broken"], Some("broken")));
     shot(&mut harness, "edited-preview");
 }
@@ -76,7 +76,7 @@ fn a_preview_whose_text_is_typed_keeps_its_tab() {
             assert_eq!(text_of(&harness, "/p/helper.lcf"), HELPER, "not written yet");
             assert_eq!(tabs(&harness), names(&["main", "helper"], Some("helper")), "typed, not written");
         }
-        click_line(&mut harness, "broken  (1 error)");
+        click_line(&mut harness, "broken");
         assert_eq!(text_of(&harness, "/p/helper.lcf"), format!("{HELPER}\n// a note\n"), "paused: {paused}");
         assert_eq!(tabs(&harness), names(&["main", "helper", "broken"], Some("broken")), "paused: {paused}");
     }
@@ -89,7 +89,7 @@ fn a_preview_whose_documentation_is_left_for_another_line_keeps_its_tab() {
     click_line(&mut harness, "helper");
     fill(&mut harness, &["Adds 1."]);
     assert_eq!(text_of(&harness, "/p/helper.lcf"), HELPER, "not written yet");
-    click_line(&mut harness, "broken  (1 error)");
+    click_line(&mut harness, "broken");
     assert_eq!(text_of(&harness, "/p/helper.lcf"), HELPER.replace("Adds one.", "Adds 1."));
     assert_eq!(tabs(&harness), names(&["main", "helper", "broken"], Some("broken")));
 }

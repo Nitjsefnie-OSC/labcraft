@@ -13,11 +13,15 @@ const STEP: (&str, &str) = ("Step.lct", "labcraft 1\n\ntype Step = struct { high
 const STATE: (&str, &str) = ("State.lct", "labcraft 1\n\ntype State = enum { Init, Stop }\n");
 const AGAIN: (&str, &str) = ("again.lcf", "labcraft 1\n\nfn again(s: State) -> (t: State) {\n    t = s\n}\n");
 
+/// The code of the name; the program, as [`project`] takes it; the command; the line that it leaves, and whether the name is gone with it.
+type Row<'a> = (&'a str, (&'a str, &'a str, &'a str, &'a [(&'a str, &'a str)]), (&'a str, Value), &'a str, bool);
+
 /// The project of `main.lcf`, whose body is `line`, open on its diagram.
 fn project(uses: &str, signature: &str, line: &str, others: &[(&str, &str)]) -> (Session, Arc<Memory>, String) {
     let main = format!("labcraft 1\n\n{uses}fn main{signature} {{\n    {line}\n}}\n");
     let files: Vec<(&str, &str)> = [("main.lcf", main.as_str())].iter().chain(others).copied().collect();
     let (mut session, memory) = bench(&files);
+    session.with_window();
     ok(&mut session, "view.open", json!({ "folder": "." }));
     let entry = ok(&mut session, "view.show_function", json!({ "function": "main" }));
     assert_eq!(entry["drawn"], json!(true), "{main}");
@@ -33,9 +37,8 @@ fn an_unknown_name_is_rewired_and_taken_away() {
     let write = |to: &str, value: &str| ("input.set_constant", json!({ "to": to, "value": value, "replace": true }));
     let clear = |to: &str| ("input.clear_constant", json!({ "to": to }));
     let cut = |wire: &str| ("wire.disconnect", json!({ "wire": wire }));
-    // The code of the name; the program; the command; the line that it leaves, and whether the name is gone with it.
     #[rustfmt::skip]
-    let rows: Vec<(&str, (&str, &str, &str, &[(&str, &str)]), (&str, Value), &str, bool)> = vec![
+    let rows: Vec<Row<'_>> = vec![
         ("LC2002", ("", ends, "y = gone(x, d)", &[]), cut("x -> y.0"), "y = gone(?, d)", false),
         ("LC2002", ("", ends, "y = gone(x, d)", &[]), connect("x", "y.1"), "y = gone(x, x)", false),
         ("LC2002", ("", ends, "y = gone(x, d)", &[]), write("y.1", "2 s"), "y = gone(x, 2 s)", false),
@@ -83,7 +86,7 @@ fn a_node_with_an_unknown_name_is_selected_moved_and_deleted() {
         ok(&mut session, "view.select", json!({ "function": "main", "nodes": ["y"] }));
         ok(&mut session, "node.move", json!({ "file": "main.lcf", "nodes": ["y"], "by": [16, 8] }));
         let moved = text(&memory, "/p/main.lcf");
-        assert!(moved.starts_with(&main) && moved[main.len()..].starts_with("\nlayout {\n    node y at ("), "{moved}");
+        assert!(moved.strip_prefix(&main).is_some_and(|layout| layout.starts_with("\nlayout {\n    node y at (")), "{moved}");
         ok(&mut session, "node.delete", json!({ "file": "main.lcf", "nodes": ["y"] }));
         let left = text(&memory, "/p/main.lcf");
         assert!(!left.contains(line) && !left.contains("node y"), "{left}");

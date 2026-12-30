@@ -19,7 +19,7 @@ use common::{Folder, ONE, TWO, follow, spawn};
 /// A run of the window with two outputs: an `error` with nothing in it, and a `string`.
 const TEXTS: &str = "labcraft 1\n\nfn main() -> (err: error, s: string) {\n    err = none\n    s = \"hi\"\n}\n";
 
-const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n    y = x\n}\n";
+const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n    x = 1.0\n}\n";
 
 /// The session of the project at `folder`, opened: what `view.open` returned.
 fn open(folder: &Path) -> (Session, Value) {

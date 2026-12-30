@@ -35,9 +35,9 @@ fn through_a_node() -> String {
         .replace("(reading, low)", "(reading_now, low)")
 }
 
-/// `text` with `below` defined twice (`LC2012`), which keeps it from being drawn.
+/// `text` with `spare` defined twice (`LC2012`), which keeps it from being drawn.
 fn twice(text: &str) -> String {
-    text.replace("    below =", "    below = core.lt(low, low)\n    below =")
+    text.replace("    below =", "    spare = low\n    spare = low\n    below =")
 }
 
 /// The diagram of `main`, whose file holds `text`, with the terminal `terminal` selected.
@@ -187,8 +187,8 @@ fn the_band_names_the_error_that_stops_the_drawing() {
     let mut harness = on(LIMITS, "input reading");
     rewrite(&mut harness, &twice(&element()));
     assert!(of_main(&harness).first().is_some_and(|code| code.starts_with("LC2001")), "{:?}", of_main(&harness));
-    // The second `below`: line 8, column 5 of the text.
-    assert_eq!(in_the_band(&harness, "LC2012"), "`below` is defined twice in this body  ·  LC2012  8:5");
+    // The second `spare`: line 8, column 5 of the text.
+    assert_eq!(in_the_band(&harness, "LC2012"), "`spare` is defined twice in this body  ·  LC2012  8:5");
     assert!(harness.query_by_label(READ_AS_A_VALUE).is_none() && harness.query_by_label(BY_A_NODE).is_some());
 }
 

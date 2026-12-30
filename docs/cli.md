@@ -1071,8 +1071,8 @@ The human-readable form gives the diagnostics as section 4.1 does, then one line
 point order of their names, then the summary:
 
 ```text
-broken.lcf:7:5: error[LC2012]: `y` is defined twice in this body
-  in function `broken`, node `y`: y = a
+broken.lcf:7:5: error[LC2012]: `a` is defined twice in this body
+  in function `broken`, node `a`: a = 1.0
 drawn check_voltage: diagrams/check_voltage.svg, 12 nodes
 not drawn broken: diagrams/broken.svg, its diagnostics
 diagram: 2 functions, 1 drawn, 1 not drawn: 1 error, 0 warnings

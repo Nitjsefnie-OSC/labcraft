@@ -214,7 +214,7 @@ fn what_is_no_jump_adds_no_place() {
     select(&mut harness, "a, helper");
     assert!(!live(&harness, "Back"));
     // Two single clicks, then Back: to `main`, not to the first of them.
-    for name in ["helper", "broken  (1 error)"] {
+    for name in ["helper", "broken"] {
         let at = line_at(&harness, name);
         click_at(&mut harness, at, Modifiers::NONE);
         steps(&mut harness, 3);

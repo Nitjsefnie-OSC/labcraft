@@ -466,7 +466,7 @@ fn nothing_is_fixed_from_a_drawing_kept() {
     for selected in [json!({ "nodes": ["raw"] }), json!({ "nodes": ["raw", "out"] }), json!({ "terminals": ["input gain"] })] {
         let mut harness = on(MAIN, Prefs::default());
         select(&mut harness, selected.clone());
-        let broken = MAIN.replace("scale(raw, 1.5)", "scale(raw, 1.5)\n    out = raw");
+        let broken = MAIN.replace("scale(raw, 1.5)", "scale(raw, 1.5)\n    gain = 1.0");
         harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "main.lcf", "text": broken })).unwrap();
         checked_again(&mut harness);
         assert!(harness.state().host.session.borrow().view().main.kept);

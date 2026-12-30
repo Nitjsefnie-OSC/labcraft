@@ -525,10 +525,15 @@ pub(crate) const AROUND_A_NAME: i64 = 200;
 /// A name that `check` does not know, in a place that shows it as a text (notation 3.4): from `x`, its ink and the dashed box
 /// around it those of a hole.
 pub fn unknown_name(text: &Text, x: i64, middle: i64, detail: Detail) -> Vec<Shape> {
+    boxed_name(text, x, middle, AROUND_A_NAME, detail)
+}
+
+/// [`unknown_name`], whose box goes past its text by `past` on each side.
+fn boxed_name(text: &Text, x: i64, middle: i64, past: i64, detail: Detail) -> Vec<Shape> {
     let height = line_height(text.size);
     let paint = Paint::both("pill.fill", HOLE_TOKEN, style::outline()).dashed();
-    let (width, radius) = (text.width + 2 * AROUND_A_NAME, height / 2);
-    let around = Shape::Rect { x: x - AROUND_A_NAME, y: middle - height / 2, width, height, radius, paint };
+    let (width, radius) = (text.width + 2 * past, height / 2);
+    let around = Shape::Rect { x: x - past, y: middle - height / 2, width, height, radius, paint };
     vec![around, text.shown_from(x, middle, HOLE_TOKEN, detail)]
 }
 
@@ -1546,7 +1551,11 @@ impl Sizer {
         // The centre: the icon, scaled to fit what the band leaves (#580); else the name, cut to the width.
         let centre = top + (height - top) / 2;
         let face = |text: &Text, middle: i64| match node.unknown {
-            Some(_) => unknown_name(text, (width - text.width) / 2, middle, Detail::Label),
+            // The box takes what the block leaves around the name, which is cut no shorter for it.
+            Some(_) => {
+                let left = (width - text.width) / 2;
+                boxed_name(text, left, middle, (left - 100).clamp(0, AROUND_A_NAME), Detail::Label)
+            }
             None => vec![text.centred(width / 2, middle, inks.ink)],
         };
         match (glyph, icon) {
@@ -1561,8 +1570,7 @@ impl Sizer {
                         .unwrap_or(0);
                     shapes.push(Shape::Icon { x, y: y - up, width: drawn_width, height: drawn_height, icon: raised });
                 }
-                let around = if node.unknown.is_some() { 2 * AROUND_A_NAME } else { 0 };
-                let below = Text::new(&text.shown.text(), cells_in(width - 200 - around, small()), small());
+                let below = Text::new(&text.shown.text(), cells_in(width - 200, small()), small());
                 shapes.extend(face(&below, 3 * crate::block::PITCH));
             }
             // The glyph of a primitive that is a text (notation 3.2).
