@@ -873,6 +873,31 @@ colours are the developer's. The guidance, for whoever draws one:
   the SVG the whole path. The values of a run (6.1) keep the whole path. **Variant constructor**
   (`Reading.Value(v)`): small `Reading.Value` block.
 
+### 3.4 A name that is not known
+
+A function whose text writes a name that `check` does not know (`LC2001` to `LC2011`) is drawn, with its nodes and its
+wires. The name stands where a known one would, as the text writes it, in `mark.invalid`, in a pill with a dashed outline of the same
+token, as a hole is ([2.5](diagram-editing.md)) but with the name in it. The node has the outline and the disc of any error.
+
+- **A value** (`core.add(x, bias)`): the pill of a constant, on its terminal. So are a number with an unknown unit (`2 Vx`), a
+  variant that its type does not have, alone (`Report`), one whose type is not known, whole (`State.Init`), and an array
+  that holds any of them. No wire comes there.
+- **A field** (`step.low`): its pill on the wire, which starts at the struct as before.
+- **A named argument or a field of a construction that does not exist**: its name before its constant, in one pill
+  (`wait: 30 s`), or in a pill on its wire (`wait:`).
+- **A function, a library or a type**: the outline of the block dashed and its name in `mark.invalid`, on no colour of a
+  library. Its inputs are the arguments of the text, in their order, since nothing says what it takes.
+- **An element of the panel**: its name on the face of the `ui.get` or the `ui.set`, or its tag. **A unit** of
+  `core.with_unit` and `core.unitless`, and **the type** of a `queue.new` or a `notifier.new`: on the face too.
+- **What an `after:` waits on** (`e9`, `#shut`): one pill for all the names not known, above the block and left of it, with a
+  line to the order terminal.
+- **The title of an arm** that names an unknown variant or source: in its tab, or over its frame. **A bound of a range**: the square
+  of the range has the dashed outline.
+- **The unit of an input or an output of the function**: after its name (`[Vx]`).
+
+A pill of this kind covers no other name and no wire but its own. One that finds its place taken steps outward, as a
+constant does (3.2).
+
 ## 4. Wires
 
 **One value = one wire** (spec 5.1). The wire starts at a named output terminal; it splits at
