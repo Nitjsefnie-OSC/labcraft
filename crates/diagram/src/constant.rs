@@ -5,7 +5,6 @@
 use labcraft_types::text;
 
 use crate::graph::{Base, Family};
-use crate::marks::ON_INVALID;
 use crate::shape::{Detail, InBox, Paint, Run, Shape, Token, token_of};
 use crate::size::{HOLE_TOKEN, Text, any_text, cells_in, compact_constant, compact_text, half_cap, medium, small, wire_token};
 use crate::style;
@@ -353,11 +352,7 @@ impl ConstantBox {
                 shapes
             }
             Shown::Hole(text) => {
-                let mut sign = text.at(x + (width - text.width) / 2, middle, ON_INVALID);
-                if let Shape::Text { runs, .. } = &mut sign {
-                    runs.iter_mut().for_each(|run| run.bold = true);
-                }
-                vec![rect(height / 2, Paint::both(token, token, style::outline())), sign]
+                vec![rect(height / 2, outlined.dashed()), text.at(x + (width - text.width) / 2, middle, token)]
             }
             Shown::Folded(text) => vec![rect(style::radius(), outlined), text.at(x + padding, middle, "pill.text")],
             Shown::Lines { array, lines, .. } => {
@@ -446,7 +441,7 @@ fn with_unit(mut text: Shape, digits: usize, token: Token) -> Shape {
         && let [run] = runs.as_mut_slice()
         && let Some((value, unit)) = run.text.split_at_checked(digits).filter(|(_, unit)| !unit.is_empty())
     {
-        *runs = vec![Run::new(run.token, value), Run::new(token, unit)];
+        *runs = vec![Run { token: run.token, text: value.to_owned() }, Run { token, text: unit.to_owned() }];
     }
     text
 }
@@ -465,14 +460,14 @@ pub fn first_baseline() -> i64 {
 
 /// What does not hold: the last line of an enlarged constant.
 fn more(at: i64) -> Line {
-    Line { texts: vec![(at, medium(), 1, vec![Run::new("ink.muted", text::ELLIPSIS)])] }
+    Line { texts: vec![(at, medium(), 1, vec![Run { token: "ink.muted", text: text::ELLIPSIS.to_string() }])] }
 }
 
 /// Append `piece` with `token` to `runs`, merging into the last run when the token matches.
 fn push_run(runs: &mut Vec<Run>, token: Token, piece: &str) {
     match runs.last_mut() {
         Some(last) if last.token == token => last.text.push_str(piece),
-        _ => runs.push(Run::new(token, piece)),
+        _ => runs.push(Run { token, text: piece.to_owned() }),
     }
 }
 
@@ -562,7 +557,7 @@ fn array_lines(first: &[Constant], count: usize, width: i64, most: usize, token:
             };
             let place = place.to_string();
             let cells = text::cells(&place);
-            Line { texts: vec![(edge, small(), cells, vec![Run::new("ink.muted", place)]), (start, medium(), shown.shown.cells, runs)] }
+            Line { texts: vec![(edge, small(), cells, vec![Run { token: "ink.muted", text: place }]), (start, medium(), shown.shown.cells, runs)] }
         })
         .collect();
     if count > kept {

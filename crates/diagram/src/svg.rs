@@ -389,7 +389,7 @@ fn group(shapes: &[Shape], pen: &Pen, out: &mut String) {
 fn runs(runs: &[Run], colours: &Colours, out: &mut String) {
     match runs {
         [one] => {
-            let _ = write!(out, " style=\"fill: {}{}\">", colours.token(one.token), if one.bold { "; font-weight: bold" } else { "" });
+            let _ = write!(out, " style=\"fill: {}\">", colours.token(one.token));
             escape(&one.text, out);
         }
         _ => {

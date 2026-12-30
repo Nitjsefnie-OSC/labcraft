@@ -157,7 +157,7 @@ pub fn contrasts() -> Vec<(&'static str, &'static str, f64)> {
         ("ink.faint", "node.fill"),
         ("pill.text", "pill.fill"),
         ("mark.invalid", "pill.fill"),
-        // The `?` of a hole and the `!` of a disc.
+        // The `!` of the disc of an error.
         ("badge.text", "mark.invalid"),
         // The box of a constant (2.7): its outline, its mark and its unit, and the signs of one enlarged.
         ("wire.data", "pill.fill"),

@@ -10,7 +10,7 @@ use labcraft_types::{Interner, Name};
 
 use crate::block::Block;
 use crate::graph::{Builder, Kind};
-use crate::shape::{Drawing, Paint, Run, Shape};
+use crate::shape::{Drawing, Paint, Shape};
 use crate::{DiagramLimits, PLACE_PITCH, ViewState, extent, shift};
 
 /// The block of a function, alone.
@@ -206,7 +206,7 @@ const INSERTED_TOKEN: &str = "select.stroke";
 /// [`call`] gives, the only `?` of a call alone: each a box that holds such a `?`, and the line to its terminal.
 fn take_holes(drawing: &mut Drawing) -> Vec<Shape> {
     let is_mark = |shape: &Shape| match shape {
-        Shape::Text { runs, .. } => matches!(runs.as_slice(), [run] if run.bold),
+        Shape::Text { runs, .. } => matches!(runs.as_slice(), [run] if run.token == crate::size::HOLE_TOKEN),
         Shape::Poly { paint, .. } => paint.stroke_token() == Some(crate::size::HOLE_TOKEN),
         _ => false,
     };
@@ -225,7 +225,7 @@ fn take_holes(drawing: &mut Drawing) -> Vec<Shape> {
         }
         let is_pill = |shape: &Shape| match shape {
             Shape::Rect { x, y, width, height, paint, .. } => {
-                paint.fill_token() == Some(crate::size::HOLE_TOKEN)
+                paint.fill_token() == Some("pill.fill")
                     && marks.iter().any(|&(tx, ty)| (*x..=*x + *width).contains(&tx) && (*y..=*y + *height).contains(&ty))
             }
             _ => false,
@@ -245,7 +245,7 @@ fn inserted(shape: Shape) -> Shape {
             Shape::Rect { x, y, width, height, radius, paint: Paint::both("pill.fill", INSERTED_TOKEN, paint.width).dashed() }
         }
         Shape::Text { x, y, size, width, mut runs, detail, ground } => {
-            runs.iter_mut().for_each(|run| *run = Run::new(INSERTED_TOKEN, std::mem::take(&mut run.text)));
+            runs.iter_mut().for_each(|run| run.token = INSERTED_TOKEN);
             Shape::Text { x, y, size, width, runs, detail, ground }
         }
         Shape::Poly { points, closed, paint } => Shape::Poly { points, closed, paint: Paint::stroke(INSERTED_TOKEN, paint.width) },

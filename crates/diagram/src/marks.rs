@@ -82,7 +82,7 @@ fn line(diagnostic: &Diagnostic, x: i64, middle: i64) -> Shape {
         let kept = if cut { format!("{kept}\u{2026}") } else { kept };
         let shown = text::show(&kept, u64::MAX);
         cells = cells.saturating_add(shown.cells);
-        runs.extend(shown.runs.into_iter().map(|(ink, text)| Run::new(token_of(ink, token), text)));
+        runs.extend(shown.runs.into_iter().map(|(ink, text)| Run { token: token_of(ink, token), text }));
     }
     let width = text::width(cells, crate::size::medium()).unwrap_or(i64::MAX / 4);
     let y = middle + crate::size::half_cap(crate::size::medium());
@@ -264,8 +264,8 @@ fn around(placed: &Placed) -> Shape {
 pub const DISC: i64 = 700;
 const DISC_RING: i64 = DISC + 100;
 
-/// The ink of the `!` of a disc and of the `?` of a hole, on `mark.invalid`.
-pub const ON_INVALID: Token = "badge.text";
+/// The ink of the `!` of a disc, on `mark.invalid`.
+const ON_INVALID: Token = "badge.text";
 
 /// The disc of an error, over the marks (diagram-editing.md 2.5): its centre, and what it is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -7386,7 +7386,7 @@ fn the_terminal_of_a_function_reference_is_f() {
                 y: y + 171,
                 size: 619,
                 width: 373,
-                runs: vec![crate::shape::Run::new(token, "ƒ")],
+                runs: vec![crate::shape::Run { token, text: "ƒ".to_owned() }],
                 detail: crate::Detail::Title,
                 ground: None,
             },
@@ -7590,25 +7590,25 @@ fn an_svg_does_not_grow_with_the_length_of_its_wires() {
 
 const HOLES: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    _ = match ? {\n        _ => {}\n    }\n    _ = handle ? {\n        ok => {}\n        _ => {}\n    }\n    _ = for item in ? {}\n    _ = loop {\n        until ?\n    }\n    k = \"?\"\n    y = core.add(x, ?)\n}\n";
 
-/// Notation 2.5 and 2.7: a hole is a pill `?` filled in `mark.invalid`, wherever nothing feeds a place yet: an input, what a
+/// Notation 2.5 and 2.7: a hole is a pill `?` dashed in `mark.invalid`, wherever nothing feeds a place yet: an input, what a
 /// `match` or a `handle` looks at, what a `for` goes over, an `until`. The text `"?"` is a constant like another.
 #[test]
-fn a_hole_is_a_red_pill() {
+fn a_hole_is_a_dashed_pill() {
     let drawing = drawing_that_says(&[("main.lcf", HOLES)], &["LC2101"]);
     let shapes: Vec<&Shape> = drawing.loose.iter().chain(drawing.groups.iter().flat_map(|group| &group.shapes)).collect();
-    let red = shapes
+    let dashed = shapes
         .iter()
-        .filter(|shape| matches!(shape, Shape::Rect { paint, .. } if !paint.dashed && paint.fill_token() == Some("mark.invalid")))
+        .filter(|shape| matches!(shape, Shape::Rect { paint, .. } if paint.dashed && paint.stroke_token() == Some("mark.invalid")))
         .count();
-    let marks = shapes.iter().filter(|shape| matches!(shape, Shape::Text { runs, .. } if runs.iter().any(|run| run.bold && run.text == "?"))).count();
-    assert_eq!((red, marks), (5, 5));
+    let marks = shapes.iter().filter(|shape| matches!(shape, Shape::Text { runs, .. } if runs.iter().any(|run| run.token == "mark.invalid"))).count();
+    assert_eq!((dashed, marks), (5, 5));
     let text = |wanted: &str| {
         shapes.iter().find_map(|shape| match shape {
             Shape::Text { runs, .. } => runs.iter().find(|run| run.text == wanted).map(|run| run.token),
             _ => None,
         })
     };
-    assert_eq!(text("?"), Some("badge.text"));
+    assert_eq!(text("?"), Some("mark.invalid"));
     // The line of each, from its box to its terminal.
     let lines =
         shapes.iter().filter(|shape| matches!(shape, Shape::Poly { closed: false, paint, .. } if paint.stroke_token() == Some("mark.invalid")));
@@ -7633,8 +7633,8 @@ fn a_required_input_left_out_is_drawn_as_a_hole() {
     }
     assert_eq!((&port("q.b").holds, port("q.b").constant), (&Holds::Default("2.0".to_owned()), None));
     let shapes = drawing.loose.iter().chain(drawing.groups.iter().flat_map(|group| &group.shapes));
-    let red = shapes.filter(|shape| matches!(shape, Shape::Rect { paint, .. } if paint.fill_token() == Some("mark.invalid")));
-    assert_eq!(red.count(), 5);
+    let dashed = shapes.filter(|shape| matches!(shape, Shape::Rect { paint, .. } if paint.dashed && paint.stroke_token() == Some("mark.invalid")));
+    assert_eq!(dashed.count(), 5);
 }
 
 /// Scenario 6 of acceptance-0.8.0.md: a structure that gives nothing has no terminal on its right edge, and no `_`; one

@@ -1413,7 +1413,7 @@ IDE, the diagram takes its colors from this table.
   mark token, and every text token (`node.title`, `ink.muted`, `ink.faint`, `pill.text`), against
   `canvas.fill` and each `frame.fill`; and every text on its own fill: `node.title`, `ink.muted` and
   `ink.faint` on `node.fill`, `pill.text`, `ink.muted`, and the colors of the box of a constant (`wire.data`, `wire.error`
-  and each `type.*`, [2.7](diagram-editing.md)) on `pill.fill`, `badge.text` on `badge.fill` and on `mark.invalid` (the `?` of a hole and the `!` of the disc of an error, [2.5](diagram-editing.md)), `band.text` on
+  and each `type.*`, [2.7](diagram-editing.md)) on `pill.fill`, `badge.text` on `badge.fill` and on `mark.invalid` (the `!` of the disc of an error, [2.5](diagram-editing.md)), `band.text` on
   `band.fill`, `node.title` on `frame.band` and `frame.band.error` (the title of a structure), `node.title` and
   `ink.muted` on `tab.fill` (a tab, an iteration selector), and the texts of a value bubble (`node.title`, `ink.muted`,
   `wire.error`, `mark.invalid`) on `probe.fill`.

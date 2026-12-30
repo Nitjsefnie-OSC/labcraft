@@ -250,12 +250,6 @@ impl Painted {
                             );
                             (area, theme.color(ground.token))
                         });
-                        // The font has no bold: the text twice, a little apart.
-                        if runs.iter().any(|run| run.bold) {
-                            let apart = Vec2::new(*size as f32 / 100.0 * step * 0.035, 0.0);
-                            texts.push(Text { at: text.at + apart, galley: text.galley.clone(), detail: text.detail, ground: None });
-                            text.at -= apart;
-                        }
                         texts.push(text);
                     }
                 }
