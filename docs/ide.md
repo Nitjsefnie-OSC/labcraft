@@ -300,7 +300,7 @@ palette, the status bar, the hovers and the panels. The menus and the context me
   status bar once the project that the window opens on is there.
 - **The readers of the screen** announce a message and the last step of the history, once each, and not the gestures
   under the pointer. With several windows, the one that has the focus when a step is made announces it.
-- What speaks of one view stays on that view: the band of a function that no longer draws (section 3), the line of a
+- What speaks of one view stays on that view: the band over its canvas (section 3), the line of a
   function that is read only. So do the questions of an agent and the notice of its edits (section 8).
 
 Each of these is a command of [commands.md](commands.md) 6.7, and so is the help (`view.toggle_help`).
@@ -574,7 +574,7 @@ Each change is one command of [commands.md](commands.md) 9.4, one step of undo: 
 function that the project does not hold, or an `extern`, is shown read only, with a line that says why.
 
 **A function that no longer draws**: when its file holds an error
-that the drawing cannot get past (a value that nothing names, a name that a library takes…), the view `Diagram` keeps
+that the drawing cannot get past (a value defined twice, a name that a library takes…), the view `Diagram` keeps
 its last drawing ([architecture.md](architecture.md), the window), dimmed and read only, as the diagram of a text that
 does not parse ([commands.md](commands.md) 9.1): it is no longer the file, so what acts on it does not edit the function,
 neither a gesture on the canvas nor a command of a menu, a key or the inspector on what it shows. The kind, the type and the
@@ -586,14 +586,20 @@ drawing, tinted with the colour of errors and a line of that colour under it, sa
 then the message of the error that stops the drawing, its code and its place, the first of them in the order of
 `Problems`: an error that is drawn, as a hole is, is not named while another one stops it. A text too long for the band is
 cut at its end, and is whole on hover. At the end of the band are the ways out (#1377): "Undo" (`history.undo`), greyed when there is no
-step to undo, which takes back the last step of the project; when the body reads an input as what it is not, since its kind changed,
-the button that finishes the change, one step (`signature.update_readers`, [commands.md](commands.md) 6.7), "Read it with ui.get" for
-an input made an element and "Read it without ui.get" for one made a value; and "Show in Problems", which brings the panel
-`Problems` forward. On a canvas narrower than 900 points they have a second row of their own *(proposed)*. The change of kind does not do it by itself: a value is fixed when the call starts, while a `ui.get` reads the element
-when it runs, so where it stands is a choice of the developer. The band goes, and the drawing comes back, as soon as the function draws again. A change of
+step to undo, which takes back the last step of the project; the button that finishes a change of kind, when an input has one to finish
+(below); and "Show in Problems", which brings the panel
+`Problems` forward. On a canvas narrower than 900 points they have a second row of their own *(proposed)*. The band goes, and the drawing comes back, as soon as the function draws again. A change of
 appearance (`appearance.block_fill`, `appearance.color_by_type`, the colours of the libraries, [commands.md](commands.md)
 9.7) reaches the drawing kept: it is drawn again in it, from the folder as it was when the function last drew. A function that has
-never drawn has no drawing to keep: its frame shows its name and lists its diagnostics instead.
+never drawn has no drawing to keep: its frame shows its name and lists its diagnostics instead. A name that nothing has does not stop
+the drawing: it is drawn as the text writes it (notation 3.4), and the function is edited as any other (#1381).
+
+**An input that changes its kind** while the body reads it: the function draws, each reader with its mark, and the same band is over the
+canvas, which stays live under it. It says "`reading` is an element, and is read as a value", or "`reading` is a value, and is read with
+ui.get", and has the same ways out, with the button that finishes the change, one step (`signature.update_readers`,
+[commands.md](commands.md) 6.7): "Read it with ui.get" for an input made an element, "Read it without ui.get" for one made a value. The
+change of kind does not do it by itself: a value is fixed when the call starts, while a `ui.get` reads the element when it runs, so where
+it stands is a choice of the developer. The band goes once the body reads the input as what it is.
 
 **The view `Panel`** shows the front panel of the function:
 each element of its `panel` section drawn by its kind (spec 10), with its label, at its place of `layout` or placed
@@ -603,8 +609,7 @@ containers that a window resized will rearrange (a grid, a stack, tabs) come lat
 still shows its panel, what its file declares now, even an empty one; the panel is not the drawing kept, so the view
 and the `Inspector` edit it as usual, the field `default` of a control that shows an input giving the default of that
 input in the file, and the `Palette` lists the kinds; an element added removes the error that named it (`LC2010`, a
-`ui.get`, a `ui.set` or an element argument naming an element that the panel lacks), and the diagram comes back once the
-function draws again. Only a function with no panel to show, whose file `check` cannot read, says "This function is not
+`ui.get`, a `ui.set` or an element argument naming an element that the panel lacks), and the diagram shows its name as a known one. Only a function with no panel to show, whose file `check` cannot read, says "This function is not
 drawn now: see Problems", as the diagram does, and a bug of the tool that leaves the view without its panel says "This
 function has no panel to show now: see Problems", as the view `Block` does: never "Drawing…" for good (#611).
 

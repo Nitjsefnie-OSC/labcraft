@@ -226,6 +226,8 @@ list of diagnostics. The shape of a mark doubles its color (principle
   terminal, which would read as an output left unwired. On the edge of a structure it stands left of the terminal that
   waits, what a `match` or a `handle` looks at included, and beside the name of an `until` or of a `collect`.
   A constant written there has its box in the same place (#741).
+- **A name that is not known** (`LC2001` to `LC2011`): the name in a pill dashed as that of a hole, where a known one would
+  stand ([3.4](visual-notation.md)). It is edited as a constant, wired as an input that holds one, and Delete takes it away.
 - **A broken wire** (`LC3001`, written with "accept it"): in `mark.invalid`, stopped short of the terminal as a unit
   error is ([4.2](visual-notation.md)), with the disc of an error on it. An export draws it whole, as [4.2](visual-notation.md) says.
 - **A diagnostic on a node**: a mark on the top-right corner of its body, a disc of 14 in `mark.invalid` with a `!` in `badge.text`
@@ -838,6 +840,7 @@ written on a terminal, named ([3.1](visual-notation.md)), the default of an inpu
 | Enumeration, error category, `none`, function reference | a box with a small arrow on its right | opens the list of its values |
 | Array of constants | a box between brackets, its first elements, then how many it has (`0.1, 0.2, … 12`) | opens a field |
 | Hole `?` | a box dashed in `mark.invalid` (2.5) | opens what its type says: the list for what is picked and for a boolean, else a field |
+| A name that is not known | the same box, with the name in it ([3.4](visual-notation.md)) | opens what its type says, as for a hole |
 
 - **Its box** is 12 high, so that it clears the wires of the places next to its own, 8 above and 8 below. A
   line joins it to its terminal, always, however short. A text is cut at 12 cells, the others at 8; a number is whole in
