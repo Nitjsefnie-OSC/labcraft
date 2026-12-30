@@ -112,6 +112,12 @@ impl Flow {
         self.defs.get(&id).map(|&(body, end, _, _)| (body, end))
     }
 
+    /// The input by which `value` enters a structure from outside: its node, and that input.
+    pub(super) fn crossing(&self, structure: Id, value: Id) -> Option<(usize, usize)> {
+        let node = *self.statement_node.get(&structure)?;
+        self.crossings.get(&(node, value)).map(|&input| (node, input))
+    }
+
     /// The end that gives the value `def`.
     pub(super) fn defined_at(&self, def: Id) -> Option<End> {
         self.defs.get(&def).map(|&(_, end, _, _)| end)
