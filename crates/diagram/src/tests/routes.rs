@@ -222,6 +222,63 @@ fn an_entry_that_a_second_name_makes_ambiguous_routes_none_beside_a_hole_too() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Spec 11: an entry names its wire by the value, so by any name of it, whichever the wire shows, and by a label where the output has no
+/// name. In turn: a node that reads the second name alone, and the first one alone; one value at two places of an array, one wire for an
+/// entry without a place; a label whose output goes to `next`.
+#[test]
+fn an_entry_follows_its_wire_by_any_name_of_the_value() {
+    const NEG: &str = "u = core.neg(x)\nyield u";
+    const PAIR: &str = "u = [1.0, 2.0]\nyield u";
+    let rows: [Row; 5] = [
+        ("f64", ["v = x\nt = core.add(v, 1)\nyield t", NEG], &["x -> t", "x -> t.a", "v -> t"], &[(1, "t.a")]),
+        ("f64", ["v = x\nt = core.add(x, 1)\nyield t", NEG], &["v -> t", "v -> t.a", "x -> t"], &[(1, "t.a")]),
+        ("[f64]", ["v = x\nt = [x, v]\nyield t", PAIR], &["x -> t", "v -> t"], &[(1, "t.0"), (1, "t.1")]),
+        ("[f64]", ["v = x\nt = [x, v]\nyield t", PAIR], &["x -> t.1", "v -> t.1"], &[(1, "t.1")]),
+        (
+            "f64",
+            ["t = for v in xs, carry s = x {\n    #inc: next s = core.add(s, v)\n}\nyield t", NEG],
+            &["#inc -> t.s", "#inc -> t"],
+            &[(2, "next.s")],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (ty, arms, entries, expected) in rows {
+        let expected: Vec<(usize, String)> = expected.iter().map(|&(body, reader)| (body, reader.to_owned())).collect();
+        for entry in entries {
+            let found = routed(&two_arms(ty, arms, entry));
+            if found != (Vec::new(), expected.clone()) {
+                wrong.push(format!("{entry} in {arms:?}: {found:?}, not {expected:?}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Spec 11: `x` enters `t` for `n` and leaves the arm by the `yield` of its second name `h`. An entry without an input is for the wire that
+/// reaches an input without a name, the `yield`, whichever name it writes. Of a value yielded twice, it is for the wire of the name written.
+#[test]
+fn an_entry_goes_to_the_yield_of_a_second_name() {
+    let mut wrong = Vec::new();
+    for (yields, entry, expected) in [
+        ("(n, h)", "x -> t", (1, "yield.1")),
+        ("(n, h)", "h -> t", (1, "yield.1")),
+        ("(n, h)", "x -> t.x", (0, "t.x")),
+        ("(x, h)", "x -> t", (1, "yield.0")),
+        ("(x, h)", "h -> t", (1, "yield.1")),
+    ] {
+        let main = format!(
+            "labcraft 1\n\nuse core\n\nfn main(x: f64, ok: bool) -> (y: f64) {{\n    t, u = match ok {{\n        true => {{\n            h = x\n            \
+             n = core.abs(h)\n            yield {yields}\n        }}\n        false => yield (2.0, 1.0)\n    }}\n    p = core.add(t, u)\n    y = p\n}}\n\n\
+             layout {{\n    wire {entry} via (8, 8)\n}}\n"
+        );
+        let found = routed(&main);
+        if found != (Vec::new(), vec![(expected.0, expected.1.to_owned())]) {
+            wrong.push(format!("{entry} with {yields}: {found:?}, not {expected:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// Spec 11: each name of a value enters a structure by a wire of its own, `j` for `j = k` beside `k`, and an entry routes the one that it
 /// names. A name that nothing reads inside is another name of the wire that enters. A selector serves as the notch of its value: `c -> y.c`
 /// is its wire when `c` alone is read inside, and leaves the wire of the second name `d` alone.
