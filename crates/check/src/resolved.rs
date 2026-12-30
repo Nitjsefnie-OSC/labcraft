@@ -123,6 +123,9 @@ pub struct Resolved {
     /// What each entry `input total.k at y` of the `layout` section names (spec 11), by the id of the item: the statement of the structure
     /// and what defines the value. None for an entry that names no notch (`LC5004`, `LC5006`).
     notches: HashMap<Id, PlacedNotch>,
+    /// What each entry `wire k -> total.k` whose wire enters a structure from outside designates, by the id of the item: the statement of the
+    /// structure and what defines the value.
+    crossings: HashMap<Id, (Id, Id)>,
     /// Those of these entries whose value depends on what the structure gives (`LC5006`), in a function with an error too.
     notches_in_a_cycle: HashSet<Id>,
 }
@@ -143,6 +146,7 @@ impl Resolved {
             refused_wires: HashSet::new(),
             notches_in_a_cycle: HashSet::new(),
             notches: HashMap::new(),
+            crossings: HashMap::new(),
         }
     }
 
@@ -208,6 +212,16 @@ impl Resolved {
     /// for an open wire and in an `extern`, and past a budget.
     pub fn wire_refused(&self, item: Id) -> bool {
         self.refused_wires.contains(&item)
+    }
+
+    pub(crate) fn set_crossing(&mut self, item: Id, structure: Id, value: Id) {
+        self.crossings.insert(item, (structure, value));
+    }
+
+    /// The structure that the wire of the entry `wire k -> total.k` of this id enters, by its statement, and what defines the value that enters:
+    /// each name of a value enters by a wire of its own (spec 11). None for an entry of another wire, or of none.
+    pub fn crossing(&self, item: Id) -> Option<(Id, Id)> {
+        self.crossings.get(&item).copied()
     }
 
     pub(crate) fn set_notch(&mut self, item: Id, notch: PlacedNotch) {

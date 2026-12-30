@@ -1446,6 +1446,8 @@ impl<'a> Builder<'a> {
         let Some(layout) = &self.file.file.layout else { return vias };
         let coordinate = |numeral: &Numeral| coordinate(*numeral, self.names).map(|value| value * 100);
         let mut index: Option<WiresByReader> = None;
+        // The wires that enter a structure from outside, by its node and its input: none for a value that the header takes, the notch of its value.
+        let entering = OnceCell::new();
         // The points that the entries without a place give to several wires each: bounded, since `[x, x, …]` can have a
         // million elements and a route thousands of points. Past the bound, those wires take their automatic route.
         // The points of the entries whose name designates several nodes are counted apart, and so take none from the others.
@@ -1466,6 +1468,12 @@ impl<'a> Builder<'a> {
             // `check` also counts wires that the graph does not have under this name: those of a second name of the value, and of
             // a label from an outer body. It takes no start that names a terminal, nor an input that only the graph names.
             if self.resolved().wire_refused(item.id) {
+                continue;
+            }
+            // Each name of a value enters by a wire of its own, and `check` says which one the entry designates.
+            if let Some((structure, value)) = self.resolved().crossing(item.id) {
+                let wire = flow.crossing(structure, value).and_then(|end| entering.get_or_init(|| wires_entering(graph)).get(&end));
+                vias.extend(wire.map(|&wire| (wire, points)));
                 continue;
             }
             let found = matched.entry((from.node.is_label, from.node.name, name, entry)).or_insert_with(|| {
@@ -2823,6 +2831,20 @@ fn numbered(node: &Node<'_>, terminal: usize) -> bool {
     }
 }
 
+/// The wires that bring a value of the frame around into a structure, by the node and its input.
+fn wires_entering(graph: &Graph<'_>) -> HashMap<(usize, usize), (usize, usize)> {
+    let mut found = HashMap::new();
+    for (body, frame) in graph.bodies.iter().enumerate() {
+        for (at, wire) in frame.wires.iter().enumerate() {
+            let End::Node { node, terminal } = wire.to else { continue };
+            if matches!(graph.nodes.get(node).map(|node| &node.kind), Some(Kind::Structure(structure)) if terminal >= structure.own_inputs) {
+                found.insert((node, terminal), (body, at));
+            }
+        }
+    }
+    found
+}
+
 /// `wires`, by each way in which the end of a `wire` entry can name the input that they reach (spec 11), in the order given.
 fn by_input(graph: &Graph<'_>, wires: &[(usize, usize)]) -> HashMap<InputNamed, Vec<(usize, usize)>> {
     let mut found: HashMap<InputNamed, Vec<(usize, usize)>> = HashMap::new();
@@ -2839,7 +2861,7 @@ fn by_input(graph: &Graph<'_>, wires: &[(usize, usize)]) -> HashMap<InputNamed, 
                 };
                 // The name of a variadic parameter is that of every value of it, which counts as one wire when they are one value.
                 let value = input.place.map(|place| InputNamed::Value(input.name.clone(), place));
-                [Some(InputNamed::Name(input.name.clone())), place.map(InputNamed::Place), value]
+                [Some(InputNamed::Name(crate::entering(input).to_owned())), place.map(InputNamed::Place), value]
             }
             Some(End::Order(_)) => [Some(InputNamed::Name("after".to_owned())), None, None],
             // `next x` at its input `x`; an output, `until`, `collect` and `yield` have no name.

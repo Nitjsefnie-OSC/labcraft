@@ -2646,7 +2646,7 @@ fn unread_input<'a>(graph: &'a Graph<'_>, wire: &graph::Wire) -> Option<&'a grap
 }
 
 /// The name by which an outer value enters a structure by its input `input`.
-fn entering(input: &graph::Terminal) -> &str {
+pub(crate) fn entering(input: &graph::Terminal) -> &str {
     input.seldom().enters_as.as_deref().unwrap_or(&input.name)
 }
 
@@ -2818,8 +2818,8 @@ fn to_a_source(graph: &Graph<'_>, wire: &graph::Wire) -> bool {
 }
 
 /// A wire as `wire.route` and a `wire` entry of `layout` name it (spec 11): as an editing command does, and also the
-/// wires that no editing command names yet: into a structure, by its carry, its clause or the outer value that crosses
-/// its edge (`k -> total.k`), or by the selector (`c -> m`); from inside, to `next x` (`grown -> total.acc`), or to
+/// wires that no editing command names yet: into a structure, by its carry, its clause or the name of the outer value that
+/// crosses its edge (`k -> total.k`, `k -> total.m` for `m = k`), or by the selector (`c -> m`); from inside, to `next x` (`grown -> total.acc`), or to
 /// `until`, `collect` or `yield` (`stop -> n`); the notifier of an arm by its name (`quit -> h.quit`).
 fn entry_wire(
     graph: &Graph<'_>,
@@ -2842,7 +2842,9 @@ fn entry_wire(
         graph::End::Node { node, terminal } => {
             let name = names.get(node)?.as_deref()?;
             match graph.nodes.get(node)?.inputs.get(terminal) {
-                Some(input) if !input.name.is_empty() => format!("{name}.{}", input.name),
+                // A field enters by its path, which no entry writes.
+                Some(input) if input.name.contains('.') => format!("{name}.{}", input.name),
+                Some(input) if !input.name.is_empty() => format!("{name}.{}", entering(input)),
                 _ => name.to_owned(),
             }
         }
