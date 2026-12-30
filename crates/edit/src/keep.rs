@@ -516,6 +516,15 @@ impl Ends<'_> {
             (_, _, []) => {}
             _ => return Now::Gone,
         }
+        // A carry given up for its initial value leaves that value to cross the edge of the loop, by a name of its own.
+        let crosses = |inputs: &Inputs, at: usize| inputs.list.get(at) == Some(&Input::Crossing) && inputs.origins.get(at) == Some(&origin);
+        if matches!(was, Input::Named(_))
+            && origin.is_some()
+            && !(0..self.reached.list.len()).any(|at| crosses(&self.reached, at))
+            && let Some(at) = (0..self.now.list.len()).find(|&at| crosses(&self.now, at))
+        {
+            return Now::At(at, true);
+        }
         // The selector serves as the notch of its value, one wire outside for both (spec 11), and so does the duration of a
         // `timeout`: a value that becomes one of them, or that is it no more, keeps that wire.
         let header = |input: &Input| matches!(input, Input::Selector | Input::Duration);
