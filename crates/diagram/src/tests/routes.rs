@@ -221,3 +221,43 @@ fn an_entry_that_a_second_name_makes_ambiguous_routes_none_beside_a_hole_too() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Spec 11: each name of a value enters a structure by a wire of its own, `j` for `j = k` beside `k`, and an entry routes the one that it
+/// names. A name that nothing reads inside is another name of the wire that enters. A selector serves as the notch of its value, so
+/// `c -> y.c` leaves the wire of the second name `d` alone.
+#[test]
+fn each_name_of_a_value_that_enters_a_structure_has_its_route() {
+    const HEAD: &str = "labcraft 1\n\nuse core\n\nfn main(v: [f64], k: f64, c: bool) -> (y: [f64]) {\n    j = k\n    d = c\n";
+    let loops =
+        |first: &str| format!("    y = for x in v {{\n        a = core.add(x, {first})\n        b = core.mul(a, j)\n        collect b\n    }}\n");
+    let carried = "    s, y = for x in v, carry k = k {\n        n = core.add(k, j)\n        next k = n\n        collect x\n    }\n".to_owned();
+    let arms = "    y = match c {\n        true => {\n            e = core.select(d, k, 1.0)\n            yield [e]\n        }\n        false => {\n            f = core.select(c, k, 1.0)\n            yield [f]\n        }\n    }\n".to_owned();
+    let rows: [(&str, String, &[&str], &[&str]); 12] = [
+        ("both names", loops("k"), &["k -> y.k"], &["k -> y.k"]),
+        ("both names", loops("k"), &["k -> y.j"], &["k -> y.j"]),
+        ("both names", loops("k"), &["j -> y.j"], &["k -> y.j"]),
+        ("both names", loops("k"), &["j -> y.k"], &["k -> y.k"]),
+        ("both names", loops("k"), &["k -> y.k", "j -> y.j"], &["k -> y.j", "k -> y.k"]),
+        ("the second name alone", loops("j"), &["k -> y"], &["k -> y.j"]),
+        ("the second name alone", loops("j"), &["k -> y.k"], &["k -> y.j"]),
+        ("the second name alone", loops("j"), &["j -> y.j"], &["k -> y.j"]),
+        ("a carry of the first name", carried.clone(), &["k -> s.k"], &["k -> s.k"]),
+        ("a carry of the first name", carried, &["j -> s.j"], &["k -> s.j"]),
+        ("a selector", arms.clone(), &["d -> y.d"], &["c -> y.d"]),
+        ("a selector", arms, &["c -> y.c"], &[]),
+    ];
+    let mut wrong = Vec::new();
+    for (case, lines, entries, expected) in rows {
+        let entries: String = entries.iter().map(|entry| format!("    wire {entry} via (16, 200) (40, 200)\n")).collect();
+        let main = format!("{HEAD}{lines}}}\n\nlayout {{\n{entries}}}\n");
+        let drawing = drawing_that_says(&[("main.lcf", &main)], &[]);
+        let wires = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).filter(|wire| wire.body == 0);
+        let mut found: Vec<&str> =
+            wires.flat_map(|wire| wire.vias.iter().zip(&wire.entries).filter(|(via, _)| **via).filter_map(|(_, entry)| entry.as_deref())).collect();
+        found.sort_unstable();
+        if found != expected {
+            wrong.push(format!("{case}: {found:?}, not {expected:?}\n{main}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
