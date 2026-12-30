@@ -18,6 +18,7 @@ use std::collections::BTreeMap;
 
 use crate::detour::Extent;
 use crate::graph::End;
+use crate::routing::Anchor;
 use crate::style;
 
 /// The side of a terminal, which the wire leaves or reaches in that direction (notation 2.2).
@@ -47,11 +48,15 @@ pub struct At {
     pub head: Option<[(i64, i64); 3]>,
     /// An input on the right edge of its block: the routing brings the wire down beside that edge, then into it here.
     pub foot: Option<(i64, i64)>,
+    /// An input on the left, with the pills of its wires before it (notation 3.3): how far left of it the outermost starts, and how far left of
+    /// it a wire comes to its height to enter them from outside.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub pills: Option<(i64, i64)>,
 }
 
 impl At {
     pub fn side(x: i64, y: i64, side: Side) -> At {
-        At { x, y, side, approach: y, head: None, foot: None }
+        At { x, y, side, approach: y, head: None, foot: None, pills: None }
     }
 
     /// Moved by `dx` and `dy`, with every point it holds.
@@ -1887,6 +1892,7 @@ fn next_from_source(pending: &std::collections::VecDeque<Pending<'_>>, starts_on
 /// branch included, to the next, the corner is free when the two are not in line (notation 3.2, #685).
 fn waypoints_from(mut points: Vec<(i64, i64)>, waypoints: &[(i64, i64)], found: &Ends, walls: &[Extent], left: &mut usize) -> Vec<(i64, i64)> {
     // The source alone, or a branch up to its junction, which is a waypoint.
+    let junction = points.last().copied().filter(|_| points.len() > 1);
     if points.len() == 1 {
         from_source(&mut points, waypoints, walls, left);
     } else {
@@ -1896,7 +1902,29 @@ fn waypoints_from(mut points: Vec<(i64, i64)>, waypoints: &[(i64, i64)], found: 
         points.push((x, found.to.approach));
     }
     tail(&found.to, &mut points);
-    simplify_keeping(points, waypoints)
+    let points = simplify_keeping(points, waypoints);
+    let Some((starts, clear)) = found.to.pills else { return points };
+    let stay: Vec<(i64, i64)> = junction.into_iter().chain(waypoints.iter().copied()).collect();
+    outside_pills(points, Some((found.to.x - starts, found.to.x - clear)), &stay)
+}
+
+/// `points`, a route that ends at pills on its last horizontal, `before` being where they start and where it comes to their height to enter them
+/// from outside. One that comes to it later, among the pills or past them, does so there instead, so that each pill is on its wire (notation
+/// 3.3). It leaves from its last waypoint, and the `waypoints` stay on the route, those that it turns back from too (2.2, #1078).
+pub fn outside_pills(mut points: Vec<(i64, i64)>, before: Option<(i64, i64)>, waypoints: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let Some((starts, clear)) = before else { return points };
+    let &[.., from, turn, end] = points.as_slice() else { return points };
+    if turn.1 != end.1 || from.0 != turn.0 || turn.0 <= starts {
+        return points;
+    }
+    // One at the height of the pills is on the way through them, unless it is past the end, in the block.
+    let leaves_at = |at: (i64, i64)| (at != turn || turn.0 > end.0) && on_segment(from, turn, at);
+    let leaves = waypoints.iter().rev().copied().find(|&at| leaves_at(at)).unwrap_or(from);
+    let enters = (clear, end.1);
+    let last = points.len() - 2;
+    points.splice(last..=last, [leaves, (clear, leaves.1), enters]);
+    let kept: Vec<(i64, i64)> = waypoints.iter().copied().chain([enters]).collect();
+    simplify_keeping(points, &kept)
 }
 
 /// Goes on from the last of `points` to `to`: across then down, or down then across when only that crosses none of `walls`,
@@ -1957,6 +1985,28 @@ pub fn leaving(drawing: &crate::Drawing, body: usize, from: (i64, i64)) -> Vec<(
     let (dx, dy) = found.origin;
     let head = found.leaves.iter().find(|head| head.first() == Some(&(from.0 - dx, from.1 - dy)));
     head.map(|head| head.iter().map(|&(x, y)| (x + dx, y + dy)).collect()).unwrap_or_default()
+}
+
+/// Where the pills before the reader `reader` of the wire `group` of `drawing` start, and where a wire comes to their height to enter them from
+/// outside ([`At::pills`]), in the coordinates of the drawing: what [`outside_pills`] takes, for the preview of a drag. None without a pill there.
+pub fn pills_before(drawing: &crate::Drawing, group: usize, reader: usize) -> Option<(i64, i64)> {
+    let wire = drawing.groups.get(group)?.wire.as_ref()?;
+    let &(x, y) = wire.readers.get(reader)?.1.last()?;
+    let (dx, dy) = drawing.bodies.get(wire.body)?.origin;
+    let routing = drawing.routing.get(wire.body)?;
+    let of_group = routing.ends.iter().zip(&routing.drawn).filter(|(_, drawn)| drawn.is_some_and(|drawn| drawn.group == group));
+    let ends = of_group.filter_map(|(ends, _)| {
+        let (.., anchor, to) = (*ends)?;
+        let (left, top) = match anchor {
+            Anchor::Node(local) => routing.nodes.get(local).map(|node| (node.x, node.y))?,
+            Anchor::Left => (0, 0),
+            Anchor::Right => (routing.width, 0),
+        };
+        Some((dx + left + to.x, dy + top + to.y, to.pills))
+    });
+    // A path goes on from the end of its route to the terminal, at most the width of a square: its end is the nearest.
+    let (end, _, pills) = ends.min_by_key(|&(at, height, _)| (at - x).abs() + (height - y).abs())?;
+    pills.map(|(starts, clear)| (end - starts, end - clear))
 }
 
 /// Goes on from the last of `points`, a wire leaving its source, through `waypoints`: across then down to the first, as
@@ -2665,7 +2715,7 @@ mod tests {
                     (column, draw.range(top / unit, bottom / unit) * unit)
                 };
                 let to = if draw.below(8) == 0 {
-                    At { x: 0, y: to + dy, side: Side::Top, approach: to - draw.range(8, 30) * unit + dy, head: None, foot: None }
+                    At { x: 0, y: to + dy, side: Side::Top, approach: to - draw.range(8, 30) * unit + dy, head: None, foot: None, pills: None }
                 } else {
                     At::side(0, to + dy, Side::Left)
                 };

@@ -943,3 +943,82 @@ fn a_long_chain_of_second_names_keeps_its_field() {
     let body = format!("    a0 = s.low\n{lines}    y = core.abs(a{})\n", links - 1);
     assert_eq!(pills("(s: Limits) -> (y: f64)", &body), ["y.x .low"]);
 }
+
+/// #1078, notation 3.3: a wire whose `via` turns among the pills before its end, or past them, still enters its pill from outside, and keeps its
+/// waypoint (2.2). The first point is that of the issue. A wire without a pill beside another that has one enters that one so.
+#[test]
+fn a_route_that_turns_among_the_pills_still_reaches_its_pill() {
+    const ENDS: &str = "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n";
+    const SAME: &str = "labcraft 1\n\nfn same(v: [i32]) -> (w: [i32]) {\n    w = v\n}\n";
+    let programs = [
+        ("fn main(s: Ends, t: Ends) -> (y: [i32]) {\n    y = for i in s.n..t.k {\n        collect i\n    }\n}", "t", "node y at (240, 80)"),
+        ("fn main(s: Ends, t: Ends) -> (y: i32) {\n    y = core.add(s.n, t.k)\n}", "t", "node y at (240, 80)"),
+        ("fn main(j: i32, t: Ends) -> (y: i32) {\n    y = t.k\n}", "t", "frame size (400, 400)"),
+        ("fn main(j: i32, t: Ends) -> (y: [i32]) {\n    y = same([j, t.k])\n}", "j", "node y at (240, 80)"),
+    ];
+    let mut turned = 0;
+    for (function, value, place) in programs {
+        let uses = if function.contains("core.") { "use core\n\n" } else { "" };
+        let draw = |entry: &str| {
+            let main = format!("labcraft 1\n\n{uses}{function}\n\nlayout {{\n    {place}\n{entry}}}\n");
+            super::drawing_seen(&[("main.lcf", &main), ("Ends.lct", ENDS), ("same.lcf", SAME)], &[], &ViewState::default())
+        };
+        let mut points = vec![(192, 300)];
+        for x in (120..=400).step_by(8) {
+            points.extend((8..=240).step_by(8).map(|y| (x, y)));
+        }
+        for (x, y) in points {
+            let drawing = draw(&format!("    wire {value} -> y via ({x}, {y})\n"));
+            let wire = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).find(|wire| wire.value == value).unwrap();
+            assert!(wire.via, "{function} {:?}", wire.entries);
+            let origin = drawing.bodies[0].origin;
+            let at = (origin.0 + 100 * x, origin.1 + 100 * y);
+            let path = &wire.readers[0].1;
+            assert!(path.windows(2).any(|pair| crate::on_segment(pair[0], pair[1], at)), "{function} via {:?}: {path:?}", (x, y));
+            let pills = pills_drawn(&drawing);
+            let pill = pills.iter().find(|pill| pill.text == ".k" && drawing.groups[pill.at.0].wire.as_ref().is_some_and(|wire| wire.value == "t"));
+            let (left, top, _, height) = pill.unwrap().area;
+            let enters = |pair: &[(i64, i64)]| {
+                let level = top + height / 2;
+                pair[0].1 == level && pair[1].1 == level && pair[0].0.min(pair[1].0) < left && pair[0].0.max(pair[1].0) >= left
+            };
+            assert!(path.windows(2).any(enters), "{function} via {:?}: {path:?} and the pill at {left}, {top}", (x, y));
+            turned += usize::from(at.0 > left);
+        }
+    }
+    assert!(turned > 100, "{turned}");
+}
+
+/// The same for two wires of one value whose waypoints are among the pills of both, one of which can start on the other (2.4): every waypoint is on
+/// the wire, and each wire enters its own pill from outside.
+#[test]
+fn a_branch_among_the_pills_still_reaches_its_pill() {
+    const ENDS: &str = "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n";
+    let mut branches = 0;
+    for x in (184..=240).step_by(8) {
+        for (first, second) in (40..=320).step_by(40).flat_map(|first| (40..=320).step_by(40).map(move |second| (first, second))) {
+            let main = format!(
+                "labcraft 1\n\nuse core\n\nfn main(t: Ends) -> (y: i32, z: i32) {{\n    y = core.abs(t.k)\n    z = core.abs(t.n)\n}}\n\n\
+                 layout {{\n    node y at (240, 80)\n    node z at (240, 240)\n    wire t -> y via ({x}, {first})\n    wire t -> z via ({x}, {second})\n}}\n"
+            );
+            let drawing = super::drawing_seen(&[("main.lcf", &main), ("Ends.lct", ENDS)], &[], &ViewState::default());
+            let wire = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).find(|wire| wire.value == "t").unwrap();
+            let paths: Vec<_> = wire.readers.iter().map(|(_, path)| path.windows(2).map(|pair| (pair[0], pair[1])).collect::<Vec<_>>()).collect();
+            let origin = drawing.bodies[0].origin;
+            for y in [first, second] {
+                let at = (origin.0 + 100 * x, origin.1 + 100 * y);
+                assert!(paths.iter().flatten().any(|&(a, b)| crate::on_segment(a, b, at)), "{at:?} for {x}, {first} and {second}: {paths:?}");
+            }
+            let pills = pills_drawn(&drawing);
+            assert_eq!(pills.len(), 2);
+            for pill in pills {
+                let (left, top, _, height) = pill.area;
+                let level = top + height / 2;
+                let enters = |&(a, b): &((i64, i64), (i64, i64))| a.1 == level && b.1 == level && a.0 < left && left <= b.0;
+                assert!(paths.iter().flatten().any(enters), "{} for {x}, {first} and {second}: {paths:?}", pill.text);
+            }
+            branches += usize::from(wire.via && paths.len() == 2);
+        }
+    }
+    assert!(branches > 0);
+}
