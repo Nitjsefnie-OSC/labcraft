@@ -32,6 +32,8 @@ pub struct Inks {
     pub band_text: Token,
     /// The label, the icon and the unit of a primitive in the centre.
     pub ink: Token,
+    /// The outline dashed: a block whose function or type `check` does not know (notation 3.4).
+    pub dashed: bool,
 }
 
 impl Default for Inks {
@@ -42,11 +44,27 @@ impl Default for Inks {
             band: Colour::Token("band.fill"),
             band_text: "band.text",
             ink: "node.title",
+            dashed: false,
         }
     }
 }
 
 impl Inks {
+    /// The inks of a block whose function or type `check` does not know (notation 3.4), or of another one.
+    pub fn known(known: bool) -> Inks {
+        let inks = Inks::default();
+        if known {
+            return inks;
+        }
+        Inks { stroke: Colour::Token(crate::size::HOLE_TOKEN), ink: crate::size::HOLE_TOKEN, dashed: true, ..inks }
+    }
+
+    /// The paint of its outline, over `fill` when there is one.
+    pub fn outlined(&self, fill: Option<Colour>) -> Paint {
+        let paint = Paint::inks(fill, Some(self.stroke), style::outline());
+        if self.dashed { paint.dashed() } else { paint }
+    }
+
     /// The inks of a block whose file writes `colours`, from the style in force.
     pub fn of(colours: &Colours) -> Inks {
         let mut inks = Inks::default();

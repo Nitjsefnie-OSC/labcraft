@@ -38,6 +38,8 @@ pub struct TerminalLabel {
     pub start: i64,
     pub name: Text,
     pub unit: Option<Text>,
+    /// Whether that unit is not in the table (notation 3.4).
+    pub unknown_unit: bool,
     pub constant: Option<Box<ConstantBox>>,
 }
 
@@ -54,8 +56,10 @@ impl TerminalLabel {
     pub fn of(found: &FrameTerminal) -> TerminalLabel {
         let terminal = &found.terminal;
         let start = name_start(found.within, found.edge, terminal.family);
-        let label = TerminalLabel::new(start, &terminal.name, terminal.unit.as_deref(), None);
-        TerminalLabel { constant: ConstantBox::at(terminal).filter(|_| found.edge != Edge::Input).map(Box::new), ..label }
+        let unknown = terminal.seldom().unknown_unit.as_deref();
+        let label = TerminalLabel::new(start, &terminal.name, unknown.or(terminal.unit.as_deref()), None);
+        let constant = ConstantBox::at(terminal).filter(|_| found.edge != Edge::Input).map(Box::new);
+        TerminalLabel { unknown_unit: unknown.is_some(), constant, ..label }
     }
 
     pub fn new(start: i64, name: &str, unit: Option<&str>, constant: Option<(&Constant, Family)>) -> TerminalLabel {
@@ -63,8 +67,14 @@ impl TerminalLabel {
             start,
             name: Text::new(name, crate::size::any_text(), crate::size::medium()),
             unit: unit.map(|unit| Text::new(&format!("[{unit}]"), crate::size::any_text(), crate::size::small())),
+            unknown_unit: false,
             constant: constant.map(|(constant, family)| Box::new(ConstantBox::of(constant, family))),
         }
+    }
+
+    /// How far the box of a unit that is not known goes past it on each side, off the name and off what comes after.
+    fn around_unit(&self) -> i64 {
+        if self.unknown_unit { crate::size::AROUND_A_NAME } else { 0 }
     }
 
     /// How far it reaches from the edge of its frame.
@@ -74,7 +84,7 @@ impl TerminalLabel {
 
     pub fn width(&self) -> i64 {
         self.name.width
-            + self.unit.as_ref().map_or(0, |unit| style::padding() + unit.width)
+            + self.unit.as_ref().map_or(0, |unit| style::padding() + unit.width + 2 * self.around_unit())
             + self.constant.as_ref().map_or(0, |constant| style::grid() + constant.width)
     }
 
@@ -86,8 +96,8 @@ impl TerminalLabel {
     /// Where its parts are, inside the frame whose edge on its side, the right one when `right`, is at `x`.
     pub fn at(&self, right: bool, x: i64) -> LabelAt {
         let name = if right { x - self.reach() } else { x + self.start };
-        let unit = name + self.name.width + style::padding();
-        let named = self.unit.as_ref().map_or(name + self.name.width, |found| unit + found.width);
+        let unit = name + self.name.width + style::padding() + self.around_unit();
+        let named = self.unit.as_ref().map_or(name + self.name.width, |found| unit + found.width + self.around_unit());
         LabelAt { name, unit, constant: named + style::grid(), named }
     }
 }
@@ -1006,10 +1016,10 @@ fn own_pills(structure: &crate::graph::Structure, found: &Node<'_>) -> i64 {
 }
 
 /// The constant that the input `index` of a structure shows on a pill left of its header: the duration of the `timeout`
-/// of an `events` (notation 5.3), and a hole (2.5), what a `match` or a `handle` looks at included; another constant
+/// of an `events` (notation 5.3), a hole (2.5) and a name not known (3.4), what a `match` or a `handle` looks at included; another constant
 /// selector is in the title alone.
 fn header_constant(structure: &crate::graph::Structure, index: usize, input: &Terminal) -> Option<OutsideConstant> {
-    let shows = index < structure.header_inputs() && (structure.kind == StructureKind::Events || input.is_hole());
+    let shows = index < structure.header_inputs() && (structure.kind == StructureKind::Events || input.is_hole() || input.is_unknown());
     if shows { OutsideConstant::of(input) } else { None }
 }
 

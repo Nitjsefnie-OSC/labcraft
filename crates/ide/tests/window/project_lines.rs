@@ -217,7 +217,7 @@ fn the_keyboard_goes_to_the_view_of_the_tab_opened() {
 /// of its line, and its text is where the name was: nothing moves in the tree.
 #[test]
 fn a_click_on_another_line_enters_the_name_typed() {
-    for other in ["broken  (1 error)", "main"] {
+    for other in ["broken", "main"] {
         let mut harness = harness(fake_with(&FOLDERS));
         click_line(&mut harness, "helper");
         let (before, under) = (line(&harness, "helper").unwrap(), line(&harness, "main").unwrap());

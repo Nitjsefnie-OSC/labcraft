@@ -34,6 +34,8 @@ pub enum Form {
     Hole,
     /// A value that has no constant of its own: a construction folded (3.1), the default of a struct.
     Folded,
+    /// What holds a name that `check` does not know: whole, dashed as a hole is (3.4).
+    Unknown,
 }
 
 /// The elements of an array that its box can show: more never hold in 8 cells, `1, 2, 3`.
@@ -45,7 +47,7 @@ impl Form {
         match self {
             Form::Toggle(on) => crate::Opening::Toggle(*on),
             Form::List => crate::Opening::List,
-            Form::Number { .. } | Form::Text(_) | Form::Array { .. } | Form::Hole | Form::Folded => crate::Opening::Field,
+            Form::Number { .. } | Form::Text(_) | Form::Array { .. } | Form::Hole | Form::Folded | Form::Unknown => crate::Opening::Field,
         }
     }
 
@@ -60,6 +62,10 @@ impl Constant {
         Constant { text: labcraft_graph::HOLE.to_owned(), form: Form::Hole }
     }
 
+    pub fn unknown(text: String) -> Constant {
+        Constant { text, form: Form::Unknown }
+    }
+
     /// An empty text, `""`.
     pub fn empty_text() -> Constant {
         Constant { text: "\"\"".to_owned(), form: Form::Text(String::new()) }
@@ -67,6 +73,10 @@ impl Constant {
 
     pub fn is_hole(&self) -> bool {
         self.form == Form::Hole
+    }
+
+    pub fn is_unknown(&self) -> bool {
+        self.form == Form::Unknown
     }
 }
 
@@ -186,7 +196,8 @@ pub struct ConstantBox {
     pub width: i64,
     pub height: i64,
     shown: Shown,
-    /// The colour of its family (4.3), the neutral ink without the mode, `mark.invalid` for a hole, `ink.muted` for no default.
+    /// The colour of its family (4.3), the neutral ink without the mode, `mark.invalid` for a hole and for a name not known, `ink.muted` for
+    /// no default.
     token: Token,
     /// For an array whose elements read wires, which end at its box: how the wire that goes on from it to its terminal is drawn (notation 3.3), on
     /// the fill of the canvas until [`crate::on_ground`] gives it that of its frame.
@@ -201,6 +212,7 @@ enum Shown {
     Text(Text),
     List(Text),
     Array(Text),
+    /// A hole, or a name not known.
     Hole(Text),
     /// The `?` of an input of the function that has no default.
     NoDefault(Text),
@@ -231,7 +243,7 @@ impl ConstantBox {
     /// The box of the constant of `terminal`, outside it, as [`ConstantBox::of`]; none without a constant.
     pub fn at(terminal: &Terminal) -> Option<ConstantBox> {
         let constant = terminal.constant.as_deref()?;
-        let reads = matches!(constant.form, Form::Array { .. }) && !terminal.seldom().in_parts.is_empty();
+        let reads = matches!(constant.form, Form::Array { .. } | Form::Unknown) && !terminal.seldom().in_parts.is_empty();
         let goes_on = reads.then(|| wire_style(terminal.family, "canvas.fill"));
         Some(ConstantBox { goes_on, ..ConstantBox::of(constant, terminal.family) })
     }
@@ -270,7 +282,7 @@ impl ConstantBox {
     fn cut(constant: &Constant, family: Family, (number, list): (u64, u64)) -> ConstantBox {
         let height = style::constant_height();
         let round = round();
-        let token = if constant.is_hole() { HOLE_TOKEN } else { wire_token(family) };
+        let token = if constant.is_hole() || constant.is_unknown() { HOLE_TOKEN } else { wire_token(family) };
         let cut = |max: u64| Text::new(&constant.text, max, medium());
         let (width, shown) = match &constant.form {
             Form::Toggle(on) => (2 * height, Shown::Toggle(*on)),
@@ -293,8 +305,8 @@ impl ConstantBox {
                 let text = Text::new(&elements(first, *count), u64::MAX, medium());
                 (2 * (BRACKET + style::padding()) + text.width, Shown::Array(text))
             }
-            Form::Hole => {
-                let text = cut(compact_constant());
+            Form::Hole | Form::Unknown => {
+                let text = cut(any_text());
                 (2 * round + text.width, Shown::Hole(text))
             }
             Form::Folded => {
@@ -583,7 +595,8 @@ fn array_lines(first: &[Constant], count: usize, width: i64, most: usize, token:
                 Form::Number { value, unit } => ((width - edge - shown.width).max(at), if unit.is_some() { value.len() + 1 } else { usize::MAX }),
                 _ => (at, usize::MAX),
             };
-            let runs = match with_unit(shown.at(0, 0, "pill.text"), digits, token) {
+            let ink = if element.is_unknown() { HOLE_TOKEN } else { "pill.text" };
+            let runs = match with_unit(shown.at(0, 0, ink), digits, token) {
                 Shape::Text { runs, .. } => runs,
                 _ => Vec::new(),
             };

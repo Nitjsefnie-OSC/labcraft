@@ -347,7 +347,7 @@ fn a_node_whose_function_is_gone_says_so() {
     harness.state().host.send("file.delete", json!({ "path": "scale.lcf" })).take().unwrap().unwrap();
     harness.state().host.session.borrow_mut().files_changed();
     steps(&mut harness, 6);
-    assert!(harness.state().host.snapshot().view.main.kept, "CONTROL: the drawing is the last one");
+    assert!(!harness.state().host.snapshot().view.main.kept, "CONTROL: the call still draws");
     assert!(texts(&harness).iter().any(|text| text.starts_with("No function of this name")), "{:?}", texts(&harness));
     assert!(harness.query_by_label("The block of scale").is_none());
 }

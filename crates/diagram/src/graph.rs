@@ -10,14 +10,16 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
-use labcraft_check::{Checked, CheckedFile, DeclaredLibrary, LineNames, Meaning, PrimitiveLibrary, Resolved, Terminal as Wiring, read_escapes};
+use labcraft_check::{
+    Checked, CheckedFile, DeclaredLibrary, LineNames, Meaning, PrimitiveLibrary, Resolved, Terminal as Wiring, read_escapes, unit_of,
+};
 pub(crate) use labcraft_format::signed_coordinate as coordinate;
 use labcraft_format::{BodyOrders, canonical_orders, write_operand};
 use labcraft_graph::{
-    Arg, Body, Call, Decl, File, Function, Icon, Id, LayoutKind, Numeral, Operand, Rhs, Signature, Statement, StatementKind, StructLit, Target,
-    Terminal as Reference, View,
+    Arg, Body, Call, Decl, File, Function, Icon, Id, LayoutKind, Numeral, Operand, OrderRef, Rhs, Signature, Statement, StatementKind, StructLit,
+    Target, Terminal as Reference, UnitExpr, UnitTerm, View,
 };
-use labcraft_types::{Interner, LibraryId, Name, Ty, TyId, TypeTable, cut_text};
+use labcraft_types::{Interner, LibraryId, Name, Ty, TyId, TypeTable, UnitError, cut_text};
 
 /// How many bytes of a constant are written before it is cut: far more than the 40 cells a pill shows.
 pub(crate) const CONSTANT_BYTES: usize = 1024;
@@ -81,6 +83,8 @@ pub struct Seldom {
     /// The name of the element of the caller that the argument of an element parameter names (spec 10.1): a tag a little
     /// before the input, wired to it (notation 3.1). No wire of a value reaches it.
     pub element: Option<String>,
+    /// Whether that name is no element of the caller (`LC2010`), and its tag shows it so (notation 3.4).
+    pub unknown_element: bool,
     /// The default of a parameter that no argument wires, as the text writes it, for its tooltip (notation 3.2).
     pub default: Option<String>,
     /// The type of the value of an output as a trace writes it, when `check` converts it into what the line binds
@@ -114,6 +118,11 @@ pub struct Seldom {
     pub enters_as: Option<String>,
     /// For an input of the function: whether it is variadic, which a call may give no value and which takes no default (spec 5.4).
     pub variadic: bool,
+    /// The name that the text gives an input, when what the node calls or builds has none of that name (`LC2006`, `LC2009`): what
+    /// stands before it says it (notation 3.4).
+    pub not_an_input: Option<String>,
+    /// For a terminal of the frame of the function whose unit is not in the table (`LC2008`): that unit, as the text writes it.
+    pub unknown_unit: Option<String>,
 }
 
 impl labcraft_check::places::Slot for Terminal {
@@ -297,6 +306,7 @@ impl Terminal {
             literal: None,
             pills: Vec::new(),
             element: None,
+            unknown_element: false,
             default: None,
             traced: None,
             typed: false,
@@ -309,6 +319,8 @@ impl Terminal {
             bound_in: None,
             enters_as: None,
             variadic: false,
+            not_an_input: None,
+            unknown_unit: None,
         };
         self.seldom.as_deref().unwrap_or(&NONE)
     }
@@ -336,6 +348,25 @@ impl Terminal {
     /// Whether a hole fills it (spec 5.1). A constant text of that value has its quotes.
     pub fn is_hole(&self) -> bool {
         self.constant.as_deref().is_some_and(Constant::is_hole)
+    }
+
+    /// Whether a name that `check` does not know is written there.
+    pub fn is_unknown(&self) -> bool {
+        self.constant.as_deref().is_some_and(Constant::is_unknown)
+    }
+
+    /// Says that no input has the name `written` (notation 3.4): in front of its constant, or of what its wire reads
+    /// ([`Builder::pills`]). Nothing without one.
+    fn is_no_input(&mut self, written: Option<String>) {
+        let Some(name) = written else { return };
+        if let Some(constant) = &mut self.constant {
+            constant.text = format!("{name}: {}", constant.text);
+            if !constant.is_hole() {
+                constant.form = Form::Unknown;
+            }
+        }
+        self.name.clone_from(&name);
+        self.seldom_mut().not_an_input = Some(name);
     }
 
     /// Makes it a required input that the call leaves out: drawn as a hole (notation 2.5), which the file does not write,
@@ -452,6 +483,8 @@ pub struct FrameTerminal {
     /// How many bounds of a range are wires: with two, its square is a place taller, a terminal for each, the start above
     /// (notation 5.1).
     pub wired: usize,
+    /// Whether a bound of a range writes a name that `check` does not know.
+    pub unknown_bound: bool,
     /// What a value that an arm binds is, of the value of the selector (notation 6.1): the variant whose values it takes
     /// and its place among them, or none for a wildcard, which binds the whole value.
     pub bound: Option<(Option<String>, usize)>,
@@ -466,7 +499,7 @@ pub struct FrameTerminal {
 
 impl FrameTerminal {
     pub fn new(terminal: Terminal, edge: Edge) -> FrameTerminal {
-        FrameTerminal { terminal, edge, start: None, wired: 0, bound: None, shows: None, line: 0, within: Within::Function }
+        FrameTerminal { terminal, edge, start: None, wired: 0, unknown_bound: false, bound: None, shows: None, line: 0, within: Within::Function }
     }
 
     /// Whether a value crosses the edge of its frame there, by a square with a terminal inside (notation 2, 5). In an arm,
@@ -595,6 +628,15 @@ pub enum Glyph {
     Unit(String),
 }
 
+/// A name that `check` does not know, on the face of a node (notation 3.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unknown {
+    /// The function or the type of the node.
+    Callee,
+    /// The element of a node of `ui`, the unit of `with_unit` and `unitless`, or the type of `queue.new` and `notifier.new`.
+    Part,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Node<'a> {
     pub kind: Kind<'a>,
@@ -628,6 +670,10 @@ pub struct Node<'a> {
     pub label: Option<String>,
     pub always: bool,
     pub after: bool,
+    /// What its face shows that `check` does not know (notation 3.4).
+    pub unknown: Option<Unknown>,
+    /// What its `after:` names that `check` does not know (`e9, #close`).
+    pub unknown_after: Option<String>,
     /// The `layout` section gives it `view standard`.
     pub standard: bool,
     /// A call to a function with a variadic parameter, or an array: in compact view, one place per value it gives, no
@@ -657,6 +703,8 @@ pub struct BodyOf {
     pub arm: Option<usize>,
     /// An arm of an `events` that waits on a notifier (spec 6.5): its title in the colour of channels (notation 5.3).
     pub channel: bool,
+    /// An arm whose patterns name a variant or a source that `check` does not know.
+    pub unknown: bool,
     /// Indices in `Graph::nodes`, in canonical order.
     pub nodes: Vec<usize>,
     /// The structure that holds it.
@@ -777,6 +825,8 @@ pub struct Pill {
     pub conversion: Option<String>,
     /// The field that it shows, for the pill of a field (`.low`); none for a conversion alone.
     pub field: Option<PillField>,
+    /// Whether it shows a name that `check` does not know: a field, or the input that the wire goes to.
+    pub unknown: bool,
 }
 
 /// The field that a pill shows (notation 3.3): its path after the value where the wire starts (`low`, `source.limit`), the family of
@@ -819,6 +869,8 @@ struct Callee<'a> {
     opens: String,
     /// The position of the template of `string.format`, whose fields are its other inputs (spec 5.4); none for another.
     template: Option<usize>,
+    /// Whether it takes arguments that its parameters do not name: `core.call` and `string.format`.
+    open: bool,
     /// The position of the category of `errors.make` and `errors.raise_if` (spec A.2), which is no terminal; none for
     /// another; with its name.
     category: Option<(usize, &'static str)>,
@@ -918,15 +970,25 @@ fn draws_a_node(statement: &Statement, resolved: &Resolved) -> bool {
     }
 }
 
+/// The type of what a wire of `body` carries from where it starts; none for an order.
+fn start_type(graph: &Graph<'_>, body: &BodyOf, from: &End) -> Option<TyId> {
+    match *from {
+        End::Node { node, terminal } => graph.nodes.get(node)?.outputs.get(terminal).map(|output| output.ty),
+        End::Left(index) => body.left.get(index).map(|terminal| terminal.terminal.ty),
+        End::Right(_) | End::Order(_) => None,
+    }
+}
+
 /// A constant written by a writer that stops at `LITERAL_BYTES`: none when it does not hold in them, where the writer ends
 /// what it wrote with `…`, which a whole constant never does (a `…` of a string is inside its quotes).
 fn whole(written: String) -> Option<String> {
     (!written.ends_with('\u{2026}')).then_some(written)
 }
 
-/// An operand that gives a constant rather than reading a wire: a literal, a variant without values, a function.
+/// An operand that gives a constant rather than reading a wire: a literal, a variant without values, a function, or a name that
+/// `check` does not know, drawn where a constant would be (notation 3.4).
 fn is_constant(operand: &Operand, resolved: &Resolved) -> bool {
-    !matches!(operand, Operand::Path(_)) || matches!(resolved.of(operand.id()), Meaning::Variant { .. } | Meaning::Function { .. })
+    !matches!(operand, Operand::Path(_)) || matches!(resolved.of(operand.id()), Meaning::Variant { .. } | Meaning::Function { .. } | Meaning::None)
 }
 
 pub struct Builder<'a> {
@@ -1130,6 +1192,8 @@ impl<'a> Builder<'a> {
             kind,
             key: short.clone(),
             alone: true,
+            unknown: None,
+            unknown_after: None,
             stable: short,
             folded: None,
             has_a_hole: false,
@@ -1155,6 +1219,7 @@ impl<'a> Builder<'a> {
             pattern: String::new(),
             traced: String::new(),
             channel: false,
+            unknown: false,
             arm: None,
             nodes: vec![0],
             owner: None,
@@ -1653,20 +1718,28 @@ impl<'a> Builder<'a> {
     /// The pills on the wires, of what stands on each ([`Wire::way`]).
     fn pills(&self, graph: &Graph<'_>) -> HashMap<(usize, usize), Pill> {
         let mut pills = HashMap::new();
+        // The paths that each type has, for the fields that none of them is.
+        let mut known: HashMap<TyId, HashSet<String>> = HashMap::new();
+        let nothing = Way::default();
         for (body, frame) in graph.bodies.iter().enumerate() {
             for (index, wire) in frame.wires.iter().enumerate() {
-                let Some(way) = wire.way.as_deref() else { continue };
+                let way = wire.way.as_deref().unwrap_or(&nothing);
                 let conversion = way.conversion.map(|(from, to)| self.conversion(from, to));
-                let text = match (way.fields.as_str(), &conversion) {
-                    ("", None) => continue,
-                    ("", Some((shown, _))) => shown.clone(),
-                    (fields, None) => fields.to_owned(),
-                    (fields, Some((shown, _))) => format!("{fields} {shown}"),
-                };
                 let reader = match wire.to {
                     End::Node { node, terminal } => Some((node, terminal)),
                     _ => None,
                 };
+                // The input that it goes to, by its name when what the node calls has no such input: an array written there says it itself.
+                let no_input = reader
+                    .and_then(|(node, terminal)| graph.nodes.get(node)?.inputs.get(terminal))
+                    .filter(|input| input.constant.is_none())
+                    .and_then(|input| input.seldom().not_an_input.as_ref())
+                    .map(|name| format!("{name}:"));
+                let parts = [no_input.as_deref().unwrap_or_default(), &way.fields, conversion.as_ref().map_or("", |(shown, _)| shown)];
+                let text = parts.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(" ");
+                if text.is_empty() {
+                    continue;
+                }
                 let field = (!way.fields.is_empty()).then(|| {
                     // At the edge of a structure, no line reads the value: it is that of the terminal.
                     let input = reader.and_then(|(node, terminal)| graph.nodes.get(node)?.inputs.get(terminal));
@@ -1677,7 +1750,17 @@ impl<'a> Builder<'a> {
                         reader,
                     }
                 });
-                pills.insert((body, index), Pill { text, conversion: conversion.map(|(_, whole)| whole), field });
+                let unknown = no_input.is_some()
+                    || field.as_ref().is_some_and(|field| field.family.is_none())
+                        && start_type(graph, frame, &wire.from).filter(|&ty| !self.types().has_error(ty)).is_some_and(|ty| {
+                            let fields = known.entry(ty).or_insert_with(|| {
+                                let path =
+                                    |field: &labcraft_check::Field| field.path.iter().map(|name| self.names.resolve(*name)).collect::<Vec<_>>();
+                                self.checked.fields_of(ty).list.iter().map(|field| path(field).join(".")).collect()
+                            });
+                            !fields.contains(way.fields.trim_start_matches('.'))
+                        });
+                pills.insert((body, index), Pill { text, conversion: conversion.map(|(_, whole)| whole), field, unknown });
             }
         }
         pills
@@ -1849,6 +1932,8 @@ impl<'a> Builder<'a> {
             label: statement.label.map(|label| format!("#{}", self.text(label.name))),
             always,
             after,
+            unknown: self.unknown_on_the_face(statement),
+            unknown_after: self.unknown_after(statement),
             standard: false,
             per_value,
             view: None,
@@ -1866,6 +1951,70 @@ impl<'a> Builder<'a> {
                 _ => Vec::new(),
             },
         })
+    }
+
+    /// Whether an operand writes a name that `check` does not know: a value, a variant, a function, a unit.
+    fn is_unknown(&self, operand: &Operand) -> bool {
+        match operand {
+            Operand::Path(path) => self.resolved().of(path.id) == Meaning::None,
+            Operand::Number(_, _, unit) => unit.as_ref().is_some_and(|unit| self.is_unknown_unit(unit)),
+            // `[V/s]` can only be a unit, written where a value goes.
+            Operand::Bracket(id, unit) => {
+                let named = matches!(unit.first, UnitTerm::Named { exponent: None, .. }) && unit.rest.is_empty();
+                named && self.resolved().of(*id) == Meaning::None
+            }
+            Operand::Array(_, values) => values.iter().any(|value| self.is_unknown(value)),
+            Operand::Text(..) | Operand::Bool(..) | Operand::None(_) | Operand::Hole(_) => false,
+        }
+    }
+
+    fn is_unknown_unit(&self, unit: &UnitExpr) -> bool {
+        matches!(unit_of(unit, self.names), Err(UnitError::Unknown(_)))
+    }
+
+    /// What the face of the node of a line shows that `check` does not know ([`Node::unknown`]).
+    fn unknown_on_the_face(&self, statement: &Statement) -> Option<Unknown> {
+        let call = match &statement.kind {
+            StatementKind::Binding { value: Rhs::Struct(lit), .. } => {
+                return (self.resolved().of(lit.id) == Meaning::None).then_some(Unknown::Callee);
+            }
+            StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. } => call,
+            _ => return None,
+        };
+        let resolved = self.resolved().call(call.id);
+        let part = match resolved.map_or(Meaning::None, |resolved| resolved.callee) {
+            Meaning::None => return Some(Unknown::Callee),
+            Meaning::Primitive { library: PrimitiveLibrary::Ui, .. } => match call.args.first() {
+                Some(Arg::Value { value: Operand::Path(path), .. }) => self.resolved().of(path.id) == Meaning::None,
+                _ => false,
+            },
+            Meaning::Primitive { library: PrimitiveLibrary::Queue | PrimitiveLibrary::Notifier, .. } => {
+                resolved.is_some_and(|resolved| resolved.type_args.iter().any(|&ty| self.types().has_error(ty)))
+            }
+            Meaning::Primitive { library: PrimitiveLibrary::Core, .. } => call.args.iter().any(|arg| match arg {
+                Arg::Value { value: Operand::Bracket(id, unit), .. } => self.resolved().of(*id) == Meaning::Unit && self.is_unknown_unit(unit),
+                _ => false,
+            }),
+            _ => false,
+        };
+        part.then_some(Unknown::Part)
+    }
+
+    /// What the `after:` of a line names that `check` does not know ([`Node::unknown_after`]).
+    fn unknown_after(&self, statement: &Statement) -> Option<String> {
+        let (StatementKind::Call(call) | StatementKind::Binding { value: Rhs::Call(call), .. }) = &statement.kind else { return None };
+        let refs = call.args.iter().flat_map(|arg| match arg {
+            Arg::After { refs, .. } => refs.as_slice(),
+            Arg::Value { .. } => &[],
+        });
+        let names: Vec<String> = refs
+            .filter_map(|reference| match reference {
+                OrderRef::Value(Operand::Path(path)) if self.resolved().of(path.id) == Meaning::None => Some(path_text(path, self.names)),
+                OrderRef::Label(label) if self.resolved().of(label.id) == Meaning::None => Some(format!("#{}", self.text(label.name))),
+                _ => None,
+            })
+            .collect();
+        (!names.is_empty()).then(|| cut_text(&names.join(", ")).into_owned())
     }
 
     fn target_text(&self, target: &Target) -> String {
@@ -1957,7 +2106,10 @@ impl<'a> Builder<'a> {
                     .args
                     .iter()
                     .find_map(|arg| match arg {
-                        Arg::Value { value: Operand::Path(path), .. } if matches!(self.resolved().of(path.id), Meaning::Element(_)) => {
+                        // An element that is not on the panel by its name too.
+                        Arg::Value { value: Operand::Path(path), .. }
+                            if matches!(self.resolved().of(path.id), Meaning::Element(_) | Meaning::None) =>
+                        {
                             Some(cut_text(&path_text(path, self.names)).into_owned())
                         }
                         _ => None,
@@ -1981,10 +2133,15 @@ impl<'a> Builder<'a> {
                 };
                 // A primitive whose glyph does not read (a unit that is not written) has the ordinary block.
                 let block = if signature.glyph.is_some() && glyph.is_none() { None } else { signature.block.clone() };
+                // The library that the text names, when nothing says what the call is.
+                let library = || match callee {
+                    Meaning::None => qualified.rsplit_once('.').map(|(library, _)| library.to_owned()),
+                    _ => None,
+                };
                 Kind::Call {
+                    library: signature.band.clone().or_else(library),
                     qualified,
                     short,
-                    library: signature.band.clone(),
                     glyph,
                     icon: signature.icon,
                     block,
@@ -2037,6 +2194,7 @@ impl<'a> Builder<'a> {
             primitive: None,
             opens: String::new(),
             template: None,
+            open: false,
             category: None,
             variables: &[],
         };
@@ -2194,6 +2352,7 @@ impl<'a> Builder<'a> {
                             default: param.default.map(|default| default.text().to_owned()),
                         })
                         .collect();
+                    found.open = primitive.open;
                     found.template = primitive.open.then(|| primitive.params.iter().position(|param| param.name == "template")).flatten();
                     found.outputs = primitive.outputs.map_or_else(Vec::new, |outputs| outputs.iter().map(|&output| output.to_owned()).collect());
                     found.always = primitive.always();
@@ -2267,7 +2426,29 @@ impl<'a> Builder<'a> {
         let mut unwired = callee.wires.iter().copied().peekable();
         // The place of each value in its variadic parameter.
         let mut places: HashMap<usize, usize> = HashMap::new();
-        for &(position, _, operand) in &wired {
+        // The place of each argument among those without a name, by which a command names it.
+        let mut place = 0;
+        let ranks: Vec<usize> = call
+            .args
+            .iter()
+            .map(|arg| {
+                let rank = place;
+                place += usize::from(matches!(arg, Arg::Value { name: None, .. }));
+                rank
+            })
+            .collect();
+        let calls = self.resolved().call(call.id).map_or(Meaning::None, |resolved| resolved.callee);
+        let unknown_name = |index: usize| {
+            let Some(Arg::Value { name: Some(name), .. }) = call.args.get(index) else { return None };
+            let name = self.text(*name);
+            let known = match calls {
+                Meaning::Function { .. } | Meaning::Primitive { .. } => callee.open || callee.params.iter().any(|param| param.name == name),
+                // The values of a variant have no name; nothing says what those of an unknown function are.
+                other => !matches!(other, Meaning::Variant { .. }),
+            };
+            (!known).then_some(name)
+        };
+        for &(position, index, operand) in &wired {
             // The parameters that come before, and that no argument wires: a terminal each, so that the drawing shows
             // where (a missing one, which `check` says, or one with a default).
             while let Some(free) = unwired.next_if(|&free| free < position) {
@@ -2277,7 +2458,9 @@ impl<'a> Builder<'a> {
             let Some(param) = callee.params.get(position) else {
                 // A value of no parameter (one too many for a variant, which `check` says): still drawn, by its
                 // position, so that the drawing shows where, as an argument too many for a function.
-                inputs.push(self.input(position.to_string(), operand, None));
+                let mut input = self.input(position.to_string(), operand, None);
+                input.is_no_input(unknown_name(index));
+                inputs.push(input);
                 continue;
             };
             if param.is_wire {
@@ -2297,6 +2480,7 @@ impl<'a> Builder<'a> {
                     input.place = Some(*place);
                     *place += 1;
                 }
+                input.is_no_input(unknown_name(index));
                 inputs.push(input);
             }
         }
@@ -2306,8 +2490,14 @@ impl<'a> Builder<'a> {
         let Some(position) = callee.template else {
             // What `core.call` passes, an argument too many, of an unknown name or of an unknown callee, in its order.
             for (index, name, operand) in free {
-                let name = name.map_or_else(|| index.to_string(), |name| self.text(name));
-                inputs.push(self.not_named(name, operand));
+                let name = name.map_or_else(|| ranks.get(index).copied().unwrap_or(index).to_string(), |name| self.text(name));
+                let mut input = self.not_named(name, operand);
+                if calls == Meaning::None {
+                    // Nothing says what it takes: a wire goes where the text has one already.
+                    input.expects = Expects::Any;
+                }
+                input.is_no_input(unknown_name(index));
+                inputs.push(input);
             }
             return inputs;
         };
@@ -2391,9 +2581,13 @@ impl<'a> Builder<'a> {
     /// has its diagnostic, and is drawn as it is written.
     fn element_argument(&self, input: &mut Terminal, operand: &Operand) {
         if let Operand::Path(path) = operand
-            && matches!(self.resolved().of(path.id), Meaning::Element(_))
+            && let meaning @ (Meaning::Element(_) | Meaning::None) = self.resolved().of(path.id)
         {
-            input.seldom_mut().element = Some(cut_text(&path_text(path, self.names)).into_owned());
+            input.constant = None;
+            input.set_literal(None);
+            let seldom = input.seldom_mut();
+            seldom.element = Some(cut_text(&path_text(path, self.names)).into_owned());
+            seldom.unknown_element = meaning == Meaning::None;
         }
         input.expects = Expects::Never(ELEMENT);
     }
@@ -2403,6 +2597,10 @@ impl<'a> Builder<'a> {
     /// no wire.
     fn not_named(&self, name: String, operand: &Operand) -> Terminal {
         let mut input = self.input(name, operand, None);
+        // It may be a unit: nothing says what goes there.
+        if let Operand::Bracket(..) = operand {
+            input.constant = Some(Box::new(Constant { text: self.constant_text(operand), form: Form::Folded }));
+        }
         input.expects = Expects::Never("no parameter of the callee, nor a field of its template, names this argument: it takes no wire");
         input
     }
@@ -2457,7 +2655,7 @@ impl<'a> Builder<'a> {
         let ty = declared.filter(|ty| !self.types().has_error(*ty)).unwrap_or_else(|| self.resolved().ty(operand.id()));
         let constant = match operand {
             Operand::Path(path) => match self.resolved().of(path.id) {
-                Meaning::Value(_) | Meaning::None | Meaning::Element(_) => None,
+                Meaning::Value(_) | Meaning::Element(_) => None,
                 _ => Some(self.constant(operand)),
             },
             _ => Some(self.constant(operand)),
@@ -2504,6 +2702,19 @@ impl<'a> Builder<'a> {
         whole(labcraft_format::write_operand(operand, self.names, LITERAL_BYTES))
     }
 
+    /// Whether what stands before the last name of a path is a type of the library of the file, or of the library that it names.
+    fn names_a_type(&self, path: &labcraft_graph::Path) -> bool {
+        let (library, ty) = match path.rest.as_ref() {
+            [_] => (self.own.to_owned(), path.first),
+            [between @ .., ty, _] => {
+                let names = std::iter::once(&path.first).chain(between).map(|name| self.names.resolve(*name));
+                (names.collect::<Vec<_>>().join("."), *ty)
+            }
+            [] => return false,
+        };
+        self.checked.libraries.iter().any(|declared| declared.name == library && declared.types.contains_key(&ty))
+    }
+
     /// An inline constant as the text writes it: a string in quotes with its escapes read, which the drawing shows by
     /// their signs (notation 2.3); the others in their canonical form.
     fn constant_text(&self, operand: &Operand) -> String {
@@ -2514,8 +2725,8 @@ impl<'a> Builder<'a> {
                 format!("\"{}{more}", read_escapes(raw))
             }
             // A value of an enumeration shows its variant alone: the terminal gives the type (notation 3.3), in an
-            // array too.
-            Operand::Path(path) if matches!(self.resolved().of(path.id), Meaning::Variant { .. }) => {
+            // array too. So does one that its type does not have, while a type that is not known is written.
+            Operand::Path(path) if matches!(self.resolved().of(path.id), Meaning::Variant { .. }) || self.names_a_type(path) => {
                 path.segments().last().map(|name| cut_text(self.names.resolve(name)).into_owned()).unwrap_or_default()
             }
             Operand::Array(_, values)
@@ -2541,9 +2752,13 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// A constant, as its text and as what its shape shows of its type (notation 2.7).
+    /// A constant, as its text and as what its shape shows of its type (notation 2.7); what holds a name that `check` does not know
+    /// as that alone (3.4).
     fn constant(&self, operand: &Operand) -> Constant {
         let text = self.constant_text(operand);
+        if self.is_unknown(operand) {
+            return Constant::unknown(text);
+        }
         let form = match operand {
             Operand::Bool(_, on) => Form::Toggle(*on),
             Operand::Number(_, _, unit) => {
@@ -2598,7 +2813,9 @@ impl<'a> Builder<'a> {
     /// reads a value.
     fn folded(&self, lit: &StructLit, stable: &str) -> Option<bool> {
         let view = self.folding?;
-        let constant = |operand: &Operand| is_constant(operand, self.resolved()) && !operand.has_a_hole() && self.reads(operand).is_empty();
+        let constant = |operand: &Operand| {
+            is_constant(operand, self.resolved()) && !operand.has_a_hole() && !self.is_unknown(operand) && self.reads(operand).is_empty()
+        };
         lit.fields.iter().all(|field| constant(&field.value)).then(|| !view.unfolded.contains(stable) && !view.kept_open.contains(stable))
     }
 
@@ -2615,7 +2832,8 @@ impl<'a> Builder<'a> {
         };
         if folded {
             let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
-            let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form: Form::Folded };
+            let form = if self.resolved().of(lit.id) == Meaning::None { Form::Unknown } else { Form::Folded };
+            let value = Constant { text: format!("{type_name} {{\u{2026}}}"), form };
             let kind = Kind::Constant {
                 name,
                 value,
@@ -2638,7 +2856,14 @@ impl<'a> Builder<'a> {
             let place: HashMap<Name, usize> = declared.iter().enumerate().rev().map(|(position, name)| (*name, position)).collect();
             fields.sort_by_key(|field| place.get(&field.name).copied().unwrap_or(usize::MAX));
         }
-        let inputs = fields.iter().map(|field| self.input(self.text(field.name), &field.value, None)).collect();
+        let inputs = fields
+            .iter()
+            .map(|field| {
+                let mut input = self.input(self.text(field.name), &field.value, None);
+                input.is_no_input((!declared.is_empty() && !declared.contains(&field.name)).then(|| self.text(field.name)));
+                input
+            })
+            .collect();
         (Kind::Construction { ty: type_name, library: band }, inputs)
     }
 

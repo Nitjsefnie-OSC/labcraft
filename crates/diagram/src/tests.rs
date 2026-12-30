@@ -19,6 +19,7 @@ mod preview;
 mod reframing;
 mod routes;
 mod surrounding;
+mod unknown;
 mod written;
 
 use std::borrow::Cow;
@@ -7303,7 +7304,7 @@ fn the_names_that_the_drawing_does_not_show_are_on_it() {
                 inner = w\n            e2 = time.wait(1 s, err: e1)\n            #last_one: time.wait(1 s, err: e2)\n            \
                 yield e2\n        }\n        false => yield e1\n    }\n}\n";
     let drawing = drawing_that_says(&[("main.lcf", main)], &["LC2001", "LC4101"]);
-    assert_eq!(drawing.unshown_names.iter().map(String::as_str).collect::<Vec<_>>(), ["alone", "inner", "pause", "waited", "wrong"]);
+    assert_eq!(drawing.unshown_names.iter().map(String::as_str).collect::<Vec<_>>(), ["alone", "inner", "pause", "waited"]);
 }
 
 /// A queue made and used by two loops, and a notifier: the program of the tests of the channels (notation 4.1).
