@@ -626,6 +626,7 @@ fn shapes(
         // What the frame of a structure grows upward stands above its block (`Sized::over`): its box, its label.
         let over = sized.over;
         let mut squares = crossing::Drawn::default();
+        let around = frame_fill(placement.frames.get(node.body).map_or(0, |frame| frame.depth));
         if let Kind::Structure(structure) = &node.kind {
             // The frame, then the wires in the margins of a `match`.
             let margins = std::mem::take(&mut shapes);
@@ -639,12 +640,15 @@ fn shapes(
                 ((sized.width, sized.height), &sized.inputs, &sized.outputs),
                 in_tabs,
             );
+            on_ground(&mut shapes, around);
             shapes.extend(margins);
             shapes.extend(sized_label(node, &place::NodeAt { y: at.y - over, ..*at }));
             // In tabs, each arm draws its own margins.
             for ((_, arm), margins) in arms.iter_mut().zip(sized.arms) {
                 arm.extend(margins.into_iter().map(|shape| moved(shape, at.x, at.y)));
             }
+        } else {
+            on_ground(&mut shapes, around);
         }
         let (width, height) = (sized.width, sized.height + over);
         let type_args = match &node.kind {
@@ -1519,6 +1523,7 @@ fn frame_terminals(body: &graph::BodyOf, frame: &place::FrameAt) -> (Vec<Shape>,
             }
         }
     }
+    on_ground(&mut shapes, frame_fill(frame.depth));
     let (mut all, fine) = squares.listed();
     over_wires.iter_mut().for_each(|(from, to)| (*from, *to) = (*from + all.len(), *to + all.len()));
     all.extend(shapes);
@@ -2043,7 +2048,7 @@ fn wire_groups(
             if let Some(field) = &pill.field {
                 if let Some(family) = field.family.filter(|&family| of.wires.get(wire).is_some_and(|wire| wire.family != family)) {
                     let past = Some(size::wire_style(family, core));
-                    stubs.insert(wire, routing::FieldStub { pill: from_end(area, end), past, row: None });
+                    stubs.insert(wire, routing::FieldStub { pill: from_end(area, end), past, row: None, array: None });
                 }
                 if field.reader.is_some() {
                     placed.insert((body, wire), area);
@@ -2053,21 +2058,26 @@ fn wire_groups(
         }
     }
     // Where a wire ends at a point with the pill of another one, or with several, the first in the text nearest the point, it stops at the
-    // outermost pill, and the piece between two pills is that of the wire that enters the inner one: so no wire is over the pill of another.
+    // outermost pill, and the piece between two pills is that of the wire that enters the inner one: so no wire is over the pill of another. Where
+    // it is an element of an array written there, none is over the box of the array either: what enters it stops at its outer edge.
+    let arrays = array_boxes(graph, body, sized);
+    let no_pills = BTreeMap::new();
     for routed in routes {
         for (&wire, branch) in routed.wires.iter().zip(&routed.branches) {
-            let Some((row, &end)) = branch.last().and_then(|end| Some((rows.get(end)?, end))) else { continue };
-            if row.len() == 1 && row.contains_key(&wire) {
+            let Some(&end) = branch.last() else { continue };
+            let (row, array) = (rows.get(&end).unwrap_or(&no_pills), arrays.get(&wire).copied());
+            let alone = row.len() == 1 && row.contains_key(&wire);
+            if alone && array.is_none() {
                 continue;
             }
-            let Some((_, &outermost)) = row.last_key_value() else { continue };
+            let Some(outermost) = row.last_key_value().map(|(_, &area)| from_end(area, end)).or(array) else { continue };
             // A wire without a pill (`v` of `[v, s.low]`) goes no further, nor does that of the outermost pill.
             let next = row.get(&wire).and_then(|_| row.range(wire + 1..).next()).map(|(_, &area)| from_end(area, end));
             let nearest = row.first_key_value().is_some_and(|(&first, _)| first == wire);
             let own = of.wires.get(wire).map(|wire| size::wire_style(wire.family, core));
             let past = stubs.get(&wire).map_or(own, |stub| stub.past).filter(|_| nearest);
-            let pill = row.get(&wire).copied().unwrap_or(outermost);
-            stubs.insert(wire, routing::FieldStub { pill: from_end(pill, end), past, row: Some((from_end(outermost, end), next)) });
+            let pill = row.get(&wire).map_or(outermost, |&area| from_end(area, end));
+            stubs.insert(wire, routing::FieldStub { pill, past, row: (!alone).then_some((outermost, next)), array });
         }
     }
     let groups = routes
@@ -2248,6 +2258,44 @@ pub(crate) fn pill_places(graph: &Graph<'_>, body: usize, sized: &[size::Sized])
     places
 }
 
+/// The box of the array written at the end of each wire of `body` that one of its elements reads, by wire, from the end of the route of the wire:
+/// outside the block that the wire reaches (notation 3.2), or past the name of a terminal on the right edge of the frame. None where the block
+/// shows the array in its row (3.1).
+pub(crate) fn array_boxes(graph: &Graph<'_>, body: usize, sized: &[size::Sized]) -> HashMap<usize, Area> {
+    let Some(of) = graph.bodies.get(body) else { return HashMap::new() };
+    let box_at = |end: graph::End| match end {
+        graph::End::Node { node, terminal } => {
+            let (found, sized) = (graph.nodes.get(node)?, sized.get(node)?);
+            let &(x, y) = sized.inputs.get(terminal)?;
+            if let Kind::Structure(structure) = &found.kind {
+                return Some(place::outside_constant(graph, found, structure, terminal)?.area(x, 0));
+            }
+            found.inputs.get(terminal)?.constant.as_ref()?;
+            let (left, top, width, height) = sized.constants.get(terminal).copied().flatten()?;
+            let in_its_row = left >= 0 && top >= 0 && left + width <= sized.width && top + height <= sized.height;
+            (!in_its_row).then_some((left - x, top - y, width, height))
+        }
+        graph::End::Right(terminal) => {
+            let label = place::TerminalLabel::of(of.right.get(terminal).filter(|found| found.terminal.constant.is_some())?);
+            let boxed = label.constant.as_ref()?;
+            Some(boxed.area(label.at(true, 0).constant - label.route_end(), 0))
+        }
+        _ => None,
+    };
+    // Each end once: an array can have thousands of elements.
+    let mut found: HashMap<graph::End, Option<Area>> = HashMap::new();
+    of.wires.iter().enumerate().filter_map(|(index, wire)| Some((index, (*found.entry(wire.to).or_insert_with(|| box_at(wire.to)))?))).collect()
+}
+
+/// Puts the wires among `shapes`, those that go on from the box of an array to its terminal, on `ground`, the fill of the frame that they are in.
+pub(crate) fn on_ground(shapes: &mut [Shape], ground: Token) {
+    for shape in shapes {
+        if let Shape::Wire { style, .. } = shape {
+            *style = WireStyle { ground, core: style.core.map(|_| ground), ..*style };
+        }
+    }
+}
+
 /// `area`, from the end `end` of a wire.
 fn from_end((x, y, width, height): Area, end: (i64, i64)) -> Area {
     (x - end.0, y - end.1, width, height)
@@ -2279,7 +2327,12 @@ pub(crate) fn stubbed_net_shapes(
                 tail
             }),
         };
-        past.extend(tail.zip(stub.past).map(|(points, style)| Shape::Wire { points, style }));
+        past.extend(tail.zip(stub.past).map(|(mut points, style)| {
+            if let Some(array) = stub.array {
+                cut_before(&mut points, array);
+            }
+            Shape::Wire { points, style }
+        }));
     }
     let mut shapes = net_shapes(&cut, styles, junctions);
     shapes.extend(past);

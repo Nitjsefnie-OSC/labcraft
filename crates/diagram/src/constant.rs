@@ -4,9 +4,9 @@
 
 use labcraft_types::text;
 
-use crate::graph::{Base, Family};
-use crate::shape::{Detail, InBox, Paint, Run, Shape, Token, token_of};
-use crate::size::{HOLE_TOKEN, Text, any_text, cells_in, compact_constant, compact_text, half_cap, medium, small, wire_token};
+use crate::graph::{Base, Family, Terminal};
+use crate::shape::{Detail, InBox, Paint, Run, Shape, Token, WireStyle, token_of};
+use crate::size::{HOLE_TOKEN, Text, any_text, cells_in, compact_constant, compact_text, half_cap, medium, small, wire_style, wire_token};
 use crate::style;
 
 /// A constant as the drawing needs it.
@@ -188,6 +188,9 @@ pub struct ConstantBox {
     shown: Shown,
     /// The colour of its family (4.3), the neutral ink without the mode, `mark.invalid` for a hole.
     token: Token,
+    /// For an array whose elements read wires, which end at its box: how the wire that goes on from it to its terminal is drawn (notation 3.3), on
+    /// the fill of the canvas until [`crate::on_ground`] gives it that of its frame.
+    goes_on: Option<WireStyle>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -223,6 +226,14 @@ impl Line {
 }
 
 impl ConstantBox {
+    /// The box of the constant of `terminal`, outside it, as [`ConstantBox::of`]; none without a constant.
+    pub fn at(terminal: &Terminal) -> Option<ConstantBox> {
+        let constant = terminal.constant.as_deref()?;
+        let reads = matches!(constant.form, Form::Array { .. }) && !terminal.seldom().in_parts.is_empty();
+        let goes_on = reads.then(|| wire_style(terminal.family, "canvas.fill"));
+        Some(ConstantBox { goes_on, ..ConstantBox::of(constant, terminal.family) })
+    }
+
     /// The box of `constant`, of the family of what it feeds: a text cut at 12 cells, the others at 8.
     pub fn of(constant: &Constant, family: Family) -> ConstantBox {
         ConstantBox::cut(constant, family, (compact_constant(), compact_constant()))
@@ -276,7 +287,7 @@ impl ConstantBox {
                 (2 * style::padding() + text.width, Shown::Folded(text))
             }
         };
-        ConstantBox { width, height, shown, token }
+        ConstantBox { width, height, shown, token, goes_on: None }
     }
 
     /// The box of a text or an array enlarged by hand: of its size, 16 each way at the least, its text whole, what does
@@ -294,7 +305,7 @@ impl ConstantBox {
                 if scrolls { (true, Vec::new(), lines) } else { (true, lines, Vec::new()) }
             }
         };
-        ConstantBox { width, height, shown: Shown::Lines { array, lines, rows }, token }
+        ConstantBox { width, height, shown: Shown::Lines { array, lines, rows }, token, goes_on: None }
     }
 
     /// For an array that scrolls, each line it scrolls through, its left edge at `x` and its first line on `middle`, as if
@@ -371,9 +382,14 @@ impl ConstantBox {
         middle - if matches!(self.shown, Shown::Lines { .. }) { FIRST_LINE } else { self.height / 2 }
     }
 
-    /// The line that joins it to its terminal, always, however short: from `from`, on its edge, to `to`.
+    /// The line that joins it to its terminal, always, however short: from `from`, on its edge, to `to`. That of an array whose elements read
+    /// wires is a wire, which carries the array.
     pub fn lead(&self, from: (i64, i64), to: (i64, i64)) -> Shape {
-        Shape::Poly { points: vec![from, to], closed: false, paint: Paint::stroke(self.token, style::width_data()) }
+        let points = vec![from, to];
+        match self.goes_on {
+            Some(style) => Shape::Wire { points, style },
+            None => Shape::Poly { points, closed: false, paint: Paint::stroke(self.token, style::width_data()) },
+        }
     }
 }
 

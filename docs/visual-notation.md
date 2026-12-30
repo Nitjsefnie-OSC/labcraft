@@ -856,6 +856,13 @@ colours are the developer's. The guidance, for whoever draws one:
   block or the frame keeps for all of them. Between two pills, the wire is the one that enters the inner pill, that of the
   struct before a field, which says that this pill too reads a struct; past the nearest one, it is that of the field or of
   the converted value ([2.7](diagram-editing.md)). A wire without a pill that ends there too stops at the outermost pill.
+- **The wires of an array written at a terminal** (`station(bench, [a, b])`, `yield [a, b]`, `collect [a, b]`): the array is
+  one box (2.7), and the wires of its elements end at its outer edge, at the height of the terminal, on whichever side of a
+  block it stands. From the box to the terminal goes one short piece in the style of the array (4.1). The pill of a field or
+  of a conversion stays past the box (`[s.low, a]`): the wires stop at the outermost pill, as above, and the piece past
+  the nearest one stops at the box. Before a terminal on the right edge of a frame, the box is between the name and the
+  terminal, and the wires go to it under the name. In standard view, the block shows the array in its row (3.1), and the
+  wires go to the terminal.
 - **An array of wires** (`y = [a, b]`): a block `[ ]` with one input per element, in order, one output,
   as the IR builds it; an array of constants is an inline constant.
 - **Construction** (`StepResult { name: n, … }`): block with the header `StepResult { }`, one
