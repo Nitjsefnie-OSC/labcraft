@@ -878,17 +878,22 @@ pub(crate) fn needs_its_input(edit: &Edit, judge: &dyn Judge, from: &TerminalRef
 
 /// The `wire` entries that designate the wire of the entry `from -> to` ([`Left::of_wires`]).
 pub(crate) fn of_one_wire(edit: &Edit, judge: &dyn Judge, from: &TerminalRef, to: &TerminalRef) -> Result<HashSet<Id>, EditError> {
+    of_these_wires(edit, judge, &[Asked { from: *from, to: *to, node: None }])
+}
+
+/// The `wire` entries that designate one of the wires `asked` ([`Left::of_wires`]).
+pub(crate) fn of_these_wires(edit: &Edit, judge: &dyn Judge, asked: &[Asked]) -> Result<HashSet<Id>, EditError> {
     let end = |to: &TerminalRef| (to.node.is_label, to.node.name);
-    let at_its_end = |item: &LayoutItem| matches!(&item.kind, LayoutKind::Wire { to: other, .. } if end(other) == end(to));
+    let ends: HashSet<(bool, Name)> = asked.iter().map(|wire| end(&wire.to)).collect();
+    let at_an_end = |item: &LayoutItem| matches!(&item.kind, LayoutKind::Wire { to, .. } if ends.contains(&end(to)));
     let items = || edit.file.layout.iter().flat_map(|layout| &layout.items);
-    if !items().any(at_its_end) {
+    if !items().any(at_an_end) {
         return Ok(HashSet::new());
     }
     let function = edit.body_function()?;
     let entries_of = entry_index(function, &index(function));
     let outputs = OutputWires::of(edit, judge, function, items());
-    let asked = Asked { from: *from, to: *to, node: None };
-    Ok(Left::of(&outputs, &entries_of).of_wires(function, &[asked], items()))
+    Ok(Left::of(&outputs, &entries_of).of_wires(function, asked, items()))
 }
 
 /// The node of each `wire`, `node` and `frame` entry that names one of these nodes by the name of its line, by the id of the entry, before a
@@ -1358,9 +1363,10 @@ pub(crate) fn settle_routes(clip: &Edit, judge: &dyn Judge, items: &mut Vec<Kept
 
 /// Takes out of the `layout` section each entry of `moved`, which a command has renamed, that designates a wire that another entry designates
 /// already (`LC5007`), whatever names of its value the two write. One that names several wires, or none, one that numbers no place of the several
-/// that its value reaches, whose place [`crate::keep`] writes, and one past the budget of [`Namesakes`], stay.
-pub(crate) fn one_per_wire(edit: &mut Edit, judge: &dyn Judge, moved: &HashSet<Id>) -> Result<(), EditError> {
-    let gone = named_twice(edit, judge, moved)?;
+/// that its value reaches, whose place [`crate::keep`] writes, and one past the budget of [`Namesakes`], stay. An entry of `entering`, some of
+/// `moved`, goes too when no wire is left for it.
+pub(crate) fn one_per_wire(edit: &mut Edit, judge: &dyn Judge, moved: &HashSet<Id>, entering: &HashSet<Id>) -> Result<(), EditError> {
+    let gone = named_in_vain(edit, judge, moved, entering)?;
     if let Some(layout) = &mut edit.file.layout {
         layout.items.retain(|item| !gone.contains(&item.id));
     }
@@ -1368,7 +1374,7 @@ pub(crate) fn one_per_wire(edit: &mut Edit, judge: &dyn Judge, moved: &HashSet<I
 }
 
 /// The entries that [`one_per_wire`] takes out.
-fn named_twice(edit: &Edit, judge: &dyn Judge, moved: &HashSet<Id>) -> Result<HashSet<Id>, EditError> {
+fn named_in_vain(edit: &Edit, judge: &dyn Judge, moved: &HashSet<Id>, entering: &HashSet<Id>) -> Result<HashSet<Id>, EditError> {
     let mut gone: HashSet<Id> = HashSet::new();
     let Some(layout) = &edit.file.layout else { return Ok(gone) };
     let end_of = |item: &LayoutItem| match &item.kind {
@@ -1377,7 +1383,7 @@ fn named_twice(edit: &Edit, judge: &dyn Judge, moved: &HashSet<Id>) -> Result<Ha
     };
     let ends: HashSet<(bool, Name)> = layout.items.iter().filter(|item| moved.contains(&item.id)).filter_map(end_of).collect();
     let asked: Vec<&LayoutItem> = layout.items.iter().filter(|item| end_of(item).is_some_and(|end| ends.contains(&end))).collect();
-    if asked.len() <= ends.len() {
+    if asked.len() <= ends.len() && entering.is_empty() {
         // Each is alone at its end.
         return Ok(gone);
     }
@@ -1390,8 +1396,8 @@ fn named_twice(edit: &Edit, judge: &dyn Judge, moved: &HashSet<Id>) -> Result<Ha
     for is_moved in [false, true] {
         for item in asked.iter().filter(|item| moved.contains(&item.id) == is_moved) {
             let LayoutKind::Wire { from, to, .. } = &item.kind else { continue };
-            let Some(wire) = left.node_wire(function, from, to) else { continue };
-            if !named.insert(wire) && is_moved {
+            let is_twice = left.node_wire(function, from, to).is_some_and(|wire| !named.insert(wire)) && is_moved;
+            if is_twice || (entering.contains(&item.id) && !left.is_left(from, to)) {
                 gone.insert(item.id);
             }
         }

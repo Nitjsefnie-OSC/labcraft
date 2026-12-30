@@ -4,12 +4,12 @@
 use std::collections::{BTreeSet, HashSet};
 
 use labcraft_check::{NoNotch, carry_is_no_notch};
-use labcraft_graph::{ClauseKind, Id, LayoutKind, Operand, OrderRef, Path, Rhs, Statement, StatementKind, Target, Terminal};
+use labcraft_graph::{ClauseKind, Id, LayoutKind, NodeRef, Operand, OrderRef, Path, Rhs, Statement, StatementKind, Target, Terminal, TerminalRef};
 use labcraft_types::Name;
 
 use super::{carry_param, clauses_of, follow_name, line_name_at, put_back, remove_target, structure_at, take_values_out};
 use crate::delete::{Reader, forget_in_layout, label_readers, readers, take_out};
-use crate::fragment::one_per_wire;
+use crate::fragment::{Asked, of_these_wires, one_per_wire};
 use crate::model::Edit;
 use crate::names::{fresh, rename_after, rename_sources, taken_for_a_value};
 use crate::places::{args_mut, operand_mut, reads, rename_read, slots};
@@ -63,6 +63,14 @@ pub(crate) fn inline_carry(edit: &mut Edit, judge: &dyn Judge, structure: &str, 
             }
         }
     }
+    let outer_name = outer.as_ref().map(|path| path.first);
+    let (mut first, mut round) = (HashSet::new(), HashSet::new());
+    if let Some(holder) = holder {
+        let lines = scope::subs(&statement).into_iter().flat_map(|(body, _)| &body.statements);
+        let given = lines.filter(|line| is_its_next(line, name)).flat_map(crate::wire::deep_reads).collect();
+        first = entries_into(edit, judge, (statement.id, holder), name, outer_name.into_iter().collect())?;
+        round = entries_into(edit, judge, (statement.id, holder), name, given)?;
+    }
     // The output: what reads it outside loses it.
     let output: Vec<Value> =
         scope::values(&function).into_iter().filter(|value| matches!(&value.bound, Bound::Line(at, i) if *at == loc && *i == rank)).collect();
@@ -95,12 +103,10 @@ pub(crate) fn inline_carry(edit: &mut Edit, judge: &dyn Judge, structure: &str, 
     if read.first != name || !read.rest.is_empty() {
         read_instead(edit, &found, name, &read)?;
     }
-    let mut moved = HashSet::new();
+    let (mut moved, mut entering) = (HashSet::new(), HashSet::new());
     if let Some(holder) = holder {
         let outputs = output.iter().map(|value| value.name).collect();
-        let carried = !found.is_empty();
-        moved = Routes { holder, name, outer: outer.as_ref().map(|path| path.first), now: read.first, inside, structures, outputs, read: carried }
-            .follow(edit);
+        (moved, entering) = Routes { holder, name, outer: outer_name, now: read.first, inside, structures, outputs, first, round }.follow(edit);
     }
     follow_name(edit, &loc, before)?;
     // After the loop has its new name: a node of the `next` may take the old one.
@@ -120,8 +126,31 @@ pub(crate) fn inline_carry(edit: &mut Edit, judge: &dyn Judge, structure: &str, 
         edited.names.insert("value", edit.text(line).to_owned());
     }
     forget_in_layout(edit, &gone)?;
+    // A notch that `layout` places brings its value in too: its entry names the loop as the loop is named now.
+    crate::notches::follow(edit)?;
     // The value read now can have a second name, by which another entry names the same wire.
-    one_per_wire(edit, judge, &moved)
+    one_per_wire(edit, judge, &moved, &entering)
+}
+
+/// Whether the line only gives the carry `name` its next value, `next x = v`: it goes with the carry.
+fn is_its_next(line: &Statement, name: Name) -> bool {
+    matches!(&line.kind, StatementKind::Binding { targets, value: Rhs::Operand(_) }
+        if matches!(&**targets, [Target::Next(_, found)] if *found == name))
+}
+
+/// The entries of `layout` that designate the wire from one of `values` to the input of the carry `name` of the loop `holder`, whose line is `id`:
+/// also one that writes another name of the value, or no input when the value has no other wire to the loop (spec 11).
+fn entries_into(
+    edit: &Edit,
+    judge: &dyn Judge,
+    (id, holder): (Id, (Name, bool)),
+    name: Name,
+    values: HashSet<Name>,
+) -> Result<HashSet<Id>, EditError> {
+    let end = |(name, is_label), terminal| TerminalRef { id, node: NodeRef { id, is_label, name }, terminal };
+    let to = end(holder, Some(Terminal::Name(name)));
+    let asked: Vec<Asked> = values.into_iter().map(|value| Asked { from: end((value, false), None), to, node: None }).collect();
+    of_these_wires(edit, judge, &asked)
 }
 
 /// Whether `name`, read by a clause of the loop at `loc`, is a value: one that the frame of the loop sees, or an output
@@ -256,11 +285,11 @@ fn drop_next(
     names.extend(lines.iter().flat_map(crate::wire::deep_reads).map(|read| edit.text(read).to_owned()));
     let mut dropped = Vec::new();
     for (index, line) in lines.iter().enumerate() {
-        let StatementKind::Binding { targets, value } = &line.kind else { continue };
+        let StatementKind::Binding { targets, .. } = &line.kind else { continue };
         if !targets.iter().any(|target| matches!(target, Target::Next(_, found) if *found == name)) {
             continue;
         }
-        if targets.len() == 1 && matches!(value, Rhs::Operand(_)) {
+        if is_its_next(line, name) {
             dropped.push(index);
             if let Some(label) = line.label {
                 let found = label_readers(edit.body_function()?, label.name);
@@ -311,8 +340,9 @@ struct Routes {
     structures: HashSet<(Name, bool)>,
     /// The output of the carry, which goes.
     outputs: HashSet<Name>,
-    /// Whether the body read the carry: otherwise the initial value enters the loop by no notch.
-    read: bool,
+    /// The entries of the wire of its initial value, and those of the wires to its `next` ([`entries_into`]).
+    first: HashSet<Id>,
+    round: HashSet<Id>,
 }
 
 impl Routes {
@@ -320,11 +350,12 @@ impl Routes {
     /// its route kept; the wires to the `next` go, and so do those from the output to its readers outside, which lost it.
     /// The wires inside, from the carry to the nodes of the body and to the loop itself (an `until`, a `collect`), are
     /// those of the value read now, into a structure of the body by the name of that value. An entry that would say what
-    /// another entry says already goes: one entry per wire (`LC5007`). Gives the entries renamed, by their ids.
-    fn follow(&self, edit: &mut Edit) -> HashSet<Id> {
-        let Some(layout) = &mut edit.file.layout else { return HashSet::new() };
+    /// another entry says already goes: one entry per wire (`LC5007`). Gives the entries renamed, by their ids, and among them those of the
+    /// initial value, which may enter the loop no more.
+    fn follow(&self, edit: &mut Edit) -> (HashSet<Id>, HashSet<Id>) {
+        let Some(layout) = &mut edit.file.layout else { return (HashSet::new(), HashSet::new()) };
         let node_of = |node: &labcraft_graph::NodeRef| (node.name, node.is_label);
-        let (mut moved, mut dropped) = (HashSet::new(), HashSet::new());
+        let (mut moved, mut dropped, mut entering) = (HashSet::new(), HashSet::new(), HashSet::new());
         for (index, item) in layout.items.iter_mut().enumerate() {
             // An open wire of the carry is one of the value read now; one of the output goes with it (spec 11).
             if let LayoutKind::OpenWire { from, .. } = &mut item.kind {
@@ -338,18 +369,17 @@ impl Routes {
             let LayoutKind::Wire { from, to, .. } = &mut item.kind else { continue };
             let (start, end) = (node_of(&from.node), node_of(&to.node));
             let at_holder = end == self.holder;
-            let gone = if at_holder && to.terminal == Some(Terminal::Name(self.name)) {
-                match self.outer {
-                    Some(outer) if start == (outer, false) && self.read => {
-                        to.terminal = Some(Terminal::Name(outer));
-                        moved.insert(index);
-                        false
-                    }
-                    _ => true,
-                }
-            } else {
-                self.outputs.contains(&start.0) && !start.1 && !at_holder && !self.inside.contains(&end)
-            };
+            let names_the_carry = at_holder && to.terminal == Some(Terminal::Name(self.name));
+            // One that writes no input is left to [`crate::keep`], which knows the wire by its value.
+            if names_the_carry && (self.first.contains(&item.id) || self.outer.is_some_and(|outer| start == (outer, false))) {
+                to.terminal = Some(Terminal::Name(from.node.name));
+                moved.insert(index);
+                entering.insert(item.id);
+                continue;
+            }
+            let gone = names_the_carry
+                || self.round.contains(&item.id)
+                || self.outputs.contains(&start.0) && !start.1 && !at_holder && !self.inside.contains(&end);
             if gone {
                 dropped.insert(index);
                 continue;
@@ -375,6 +405,6 @@ impl Routes {
             index += 1;
             kept
         });
-        renamed
+        (renamed, entering)
     }
 }
