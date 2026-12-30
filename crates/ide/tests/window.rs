@@ -1709,15 +1709,15 @@ fn a_function_that_no_longer_draws_keeps_its_drawing_under_a_band_until_it_draws
     let (on_a, _) = canvas_element(&harness, "a, core.mul");
     click_at(&mut harness, on_a, egui::Modifiers::NONE);
     assert_eq!(selection(&harness).nodes, ["a"]);
-    // `nowhere` is a value that nothing names, `LC2001`, which the drawing cannot get past (cli.md 7.1).
-    let broken = MAIN.replace("core.mul(x, 2.0)", "core.mul(nowhere, 2.0)");
+    // `a` is defined twice, `LC2012`, which the drawing cannot get past (cli.md 7.1).
+    let broken = MAIN.replace("core.mul(x, 2.0)", "core.mul(x, 2.0)\n    a = core.mul(x, 3.0)");
     harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "main.lcf", "text": broken })).unwrap();
     harness.state().host.session.borrow_mut().files_changed();
     steps(&mut harness, 4);
     assert!(harness.state().host.session.borrow().view().main.kept);
     assert!(harness.query_by_label(band).is_some(), "the band");
-    // Its first error: the message, then the code and the place of `nowhere`, line 6, column 18 of the text written above.
-    let first = "unknown value `nowhere`: nothing in this body, its signature or its library has this name  ·  LC2001  6:18";
+    // Its first error: the message, then the code and the place of the second `a`, line 7, column 5 of the text written above.
+    let first = "`a` is defined twice in this body  ·  LC2012  7:5";
     assert!(harness.query_by_label(first).is_some(), "the first error");
     // "Show in Problems" brings `Problems` forward, from behind `Run`, and back once its area is folded.
     click_role(&mut harness, "Run", egui::accesskit::Role::Tab);
@@ -4886,22 +4886,20 @@ fn drawn(harness: &Harness<'_, State>, function: &str) -> bool {
     harness.state().host.snapshot().view.window_of(function).is_some_and(|window| window.drawn)
 }
 
-/// ide.md 3 (decision of the owner, 2026-12-07, #611): a function that does not draw because its `ui.get` names an element
-/// that its panel lacks (`LC2010`) shows its panel, what the file declares, here an empty one, editable; the `Palette`
-/// lists the kinds, and the element added and named `stop` removes the error, and the function draws again. The same
-/// once the function drew and its panel went: the drawing is kept, and the panel is still the file. Worked out by hand
-/// from spec 10 (`LC2010`) and ide.md 3.
+/// ide.md 3 (#611, #1381): a function whose `ui.get` names an element that its panel lacks (`LC2010`) draws, and shows its panel,
+/// what the file declares, here an empty one, editable; the `Palette` lists the kinds, and the element added and named `stop`
+/// removes the error. The same once its panel went. Worked out by hand from spec 10 (`LC2010`) and ide.md 3.
 #[test]
-fn a_function_that_does_not_draw_shows_its_panel_and_draws_once_the_element_is_added() {
+fn an_element_that_the_panel_lacks_is_added_to_it_and_leaves_no_error() {
     let bare = GATE.replace("\npanel {\n    control stop: button\n}\n", "");
     let hint = "No element on the panel. Drag one from the Palette.";
     let mut harness = panel_of("gate", &bare);
     assert!(codes(&harness).iter().any(|code| code.starts_with("LC2010")), "{:?}", codes(&harness));
-    assert!(!drawn(&harness, "gate"));
+    assert!(drawn(&harness, "gate"));
     assert!(harness.query_by_label_contains("Drawing…").is_none());
     assert!(harness.query_by_label_contains("This function is not drawn now").is_none());
     let ground = harness.query_by_label(hint).expect("the empty panel, editable").rect().center() + egui::vec2(0.0, 60.0);
-    shot(&mut harness, "panel-not-drawn");
+    shot(&mut harness, "panel-without-its-element");
     // The ground of the panel, then the `Palette`, behind `Project`.
     click(&mut harness, ground);
     let tab = harness.query_all_by_label("Palette").next().expect("the tab of the palette").rect();
@@ -4924,12 +4922,12 @@ fn a_function_that_does_not_draw_shows_its_panel_and_draws_once_the_element_is_a
     harness.state().host.session.borrow_mut().files_changed();
     steps(&mut harness, 6);
     assert!(!codes(&harness).iter().any(|code| code.starts_with("LC2010")), "{:?}", codes(&harness));
-    assert!(drawn(&harness, "gate"), "the function draws again");
-    // Drawn, then its panel gone: its drawing is kept, and the view `Panel` still shows the panel of the file, editable.
+    assert!(drawn(&harness, "gate"));
+    // Then its panel gone: it still draws, and the view `Panel` shows the panel of the file, editable.
     harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "gate.lcf", "text": bare })).unwrap();
     harness.state().host.session.borrow_mut().files_changed();
     steps(&mut harness, 6);
-    assert!(harness.state().host.session.borrow().view().main.kept, "the drawing is kept");
+    assert!(drawn(&harness, "gate") && !harness.state().host.session.borrow().view().main.kept);
     assert!(harness.query_by_label(hint).is_some(), "the empty panel, editable");
     assert!(harness.query_by_label_contains("This function is not drawn now").is_none());
 }
@@ -4971,10 +4969,10 @@ fn choose_chart(harness: &mut Harness<'static, State>) {
 
 /// ide.md 3 (#611): the `Inspector` edits the panel of a function that does not draw, whether it never drew or its drawing
 /// is kept: a change of kind, which fixes the free elements in the same step (a batch of `panel.*`), is written. Worked out
-/// by hand from ide.md 3: `y`, an `f64`, shows in a `chart`; `nowhere` is an unknown value (`LC2001`).
+/// by hand from ide.md 3: `y`, an `f64`, shows in a `chart`; defined twice (`LC2012`), it keeps the function from being drawn.
 #[test]
 fn the_inspector_edits_the_panel_of_a_function_that_does_not_draw() {
-    let broken = METER.replace("y = level", "y = nowhere");
+    let broken = METER.replace("y = level", "y = level\n    y = level");
     let mut harness = panel_of("meter", &broken);
     assert!(!drawn(&harness, "meter") && !harness.state().host.session.borrow().view().main.kept, "never drawn");
     choose_chart(&mut harness);
@@ -5009,7 +5007,7 @@ fn the_inspector_edits_the_panel_of_a_function_that_does_not_draw() {
 #[test]
 fn the_default_of_an_input_is_edited_on_a_function_that_never_drew() {
     use egui_kittest::kittest::NodeT as _;
-    let mut harness = panel_of("meter", &METER.replace("y = level", "y = nowhere"));
+    let mut harness = panel_of("meter", &METER.replace("y = level", "y = level\n    y = level"));
     let level = element_rect(&harness, "level");
     click(&mut harness, level.center());
     let field = harness

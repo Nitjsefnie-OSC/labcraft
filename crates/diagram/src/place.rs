@@ -71,6 +71,11 @@ impl TerminalLabel {
         }
     }
 
+    /// How far the box of a unit that is not known goes past it on each side, off the name and off what comes after.
+    fn around_unit(&self) -> i64 {
+        if self.unknown_unit { crate::size::AROUND_A_NAME } else { 0 }
+    }
+
     /// How far it reaches from the edge of its frame.
     pub fn reach(&self) -> i64 {
         self.start + self.width()
@@ -78,7 +83,7 @@ impl TerminalLabel {
 
     pub fn width(&self) -> i64 {
         self.name.width
-            + self.unit.as_ref().map_or(0, |unit| style::padding() + unit.width)
+            + self.unit.as_ref().map_or(0, |unit| style::padding() + unit.width + 2 * self.around_unit())
             + self.constant.as_ref().map_or(0, |constant| style::grid() + constant.width)
     }
 
@@ -90,8 +95,8 @@ impl TerminalLabel {
     /// Where its parts are, inside the frame whose edge on its side, the right one when `right`, is at `x`.
     pub fn at(&self, right: bool, x: i64) -> LabelAt {
         let name = if right { x - self.reach() } else { x + self.start };
-        let unit = name + self.name.width + style::padding();
-        let named = self.unit.as_ref().map_or(name + self.name.width, |found| unit + found.width);
+        let unit = name + self.name.width + style::padding() + self.around_unit();
+        let named = self.unit.as_ref().map_or(name + self.name.width, |found| unit + found.width + self.around_unit());
         LabelAt { name, unit, constant: named + style::grid(), named }
     }
 }

@@ -520,7 +520,7 @@ pub fn wire_pill(text: &Text, x: i64, middle: i64, conversion: bool, unknown: bo
 }
 
 /// How far the box of [`unknown_name`] goes past its text on each side.
-const AROUND_A_NAME: i64 = 200;
+pub(crate) const AROUND_A_NAME: i64 = 200;
 
 /// A name that `check` does not know, in a place that shows it as a text (notation 3.4): from `x`, its ink and the dashed box
 /// around it those of a hole.
@@ -1561,7 +1561,8 @@ impl Sizer {
                         .unwrap_or(0);
                     shapes.push(Shape::Icon { x, y: y - up, width: drawn_width, height: drawn_height, icon: raised });
                 }
-                let below = Text::new(&text.shown.text(), cells_in(width - 200, small()), small());
+                let around = if node.unknown.is_some() { 2 * AROUND_A_NAME } else { 0 };
+                let below = Text::new(&text.shown.text(), cells_in(width - 200 - around, small()), small());
                 shapes.extend(face(&below, 3 * crate::block::PITCH));
             }
             // The glyph of a primitive that is a text (notation 3.2).
@@ -1848,7 +1849,9 @@ impl Sizer {
         let library = drawn.rfind('.').filter(|_| matches!(node.kind, Kind::Call { .. })).map(|dot| dot + 1);
         let always = node.always.then(|| Text::new("always", any_text(), medium()));
         let category = category_box(node);
-        let mut header = style::side() + title_text.width + style::side();
+        // The element of a node of `ui`, when the panel has none of that name.
+        let element = drawn.find(' ').filter(|_| node.unknown == Some(Unknown::Part) && matches!(node.kind, Kind::Ui { .. })).map(|space| space + 1);
+        let mut header = style::side() + title_text.width + element.map_or(0, |_| 2 * AROUND_A_NAME) + style::side();
         if let Some(category) = &category {
             header += style::grid() + category.width;
         }
@@ -1918,18 +1921,23 @@ impl Sizer {
         // The header: the library part muted, the name in the ink of titles; on a colour, both in the ink that it holds.
         let (library_ink, name_ink) = match coloured {
             Some((_, ink)) => (ink, ink),
-            None if node.unknown.is_some() => (HOLE_TOKEN, HOLE_TOKEN),
+            None if !named => (HOLE_TOKEN, HOLE_TOKEN),
             None => ("ink.muted", "node.title"),
         };
         let mut x = style::side();
-        match library {
+        match library.or(element) {
             Some(split) => {
                 let (muted, name) = (drawn.get(..split).unwrap_or_default(), drawn.get(split..).unwrap_or_default());
                 let muted = Text::measured(ShownText::plain(muted), large());
-                shapes.push(muted.at(x, style::standard_header() / 2, library_ink));
+                shapes.push(muted.at(x, style::standard_header() / 2, if element.is_some() { name_ink } else { library_ink }));
                 x += muted.width;
                 let name = Text::measured(ShownText::plain(name), large());
-                shapes.push(name.at(x, style::standard_header() / 2, name_ink));
+                if element.is_some() {
+                    shapes.extend(unknown_name(&name, x + AROUND_A_NAME, style::standard_header() / 2, Detail::Label));
+                    x += 2 * AROUND_A_NAME;
+                } else {
+                    shapes.push(name.at(x, style::standard_header() / 2, name_ink));
+                }
                 x += name.width;
             }
             None => {

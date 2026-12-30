@@ -269,8 +269,8 @@ fn ctrl_s_does_not_wait_for_a_field_that_nothing_can_write() {
         harness.state().host.session.borrow_mut().files_changed();
         steps(harness, 6);
     };
-    // A value that nothing names: the diagram keeps its last drawing, read only.
-    write(&mut harness, &MAIN.replace("core.mul(x, 2.0)", "core.mul(nowhere, 2.0)"));
+    // A value defined twice: the diagram keeps its last drawing, read only.
+    write(&mut harness, &MAIN.replace("core.mul(x, 2.0)", "core.mul(x, 2.0)\n    a = core.mul(x, 3.0)"));
     ctrl_s_after(&mut harness, []);
     steps(&mut harness, 8);
     assert!(!already_written(&harness), "the name is not written");
