@@ -389,6 +389,11 @@ fn the_messages_say_what_to_write() {
             "`wire raw.x -> …` names no wire: a wire starts at the name of the value it carries, without a terminal (11)",
         ]
     );
+    // Another name of a value that enters by two: the names proposed are inputs of `y`, not of the one written.
+    let text = "fn f(v: [f64], k: f64) -> (y: [f64]) {\n    j = k\n    m = j\n    y = for x in v {\n        a = core.add(x, k)\n        b = core.mul(a, j)\n        collect b\n    }\n}";
+    let found = judged(&format!("{text}\n\nlayout {{\n    wire m -> y.m\n}}"));
+    let messages: Vec<&str> = found.iter().map(|(_, message)| message.as_str()).collect();
+    assert_eq!(messages, ["`wire m -> y.m` is ambiguous: 2 wires join them: name the input, `y.j` or `y.k` (11)"]);
 }
 
 #[test]

@@ -753,9 +753,9 @@ impl<'a> Sections<'_, 'a> {
             // Of several, the one that reaches an input without a name: the selector, a value of a variant, an element of an array, and
             // inside `until`, `collect`, `yield` (spec 11).
             if matched.count > 1 && unnamed.count == 1 {
-                return self.one_of(item, &unnamed, &start, &end, wires);
+                return self.one_of(item, &unnamed, &start, (&end, ""), wires);
             }
-            return self.one_of(item, &matched, &start, &end, wires);
+            return self.one_of(item, &matched, &start, (&end, ""), wires);
         };
         if matched.count == 0 {
             matched = by_another_name;
@@ -769,12 +769,19 @@ impl<'a> Sections<'_, 'a> {
             self.refuse_wire_entry(Code::Lc5004, message, item);
             return None;
         }
-        let end = format!("{end}.{}", self.entry_text(input));
-        self.one_of(item, &matched, &start, &end, wires)
+        let input = format!(".{}", self.entry_text(input));
+        self.one_of(item, &matched, &start, (&end, &input), wires)
     }
 
-    /// The one wire that an entry matches, or the wires that count as one.
-    fn one_of(&mut self, item: &'a LayoutItem, matched: &Matched, start: &str, end: &str, wires: &Wires) -> Option<(Designated, Option<Counted>)> {
+    /// The one wire that an entry matches, or the wires that count as one. `written`: the input that the entry names, with its dot.
+    fn one_of(
+        &mut self,
+        item: &'a LayoutItem,
+        matched: &Matched,
+        start: &str,
+        (end, written): (&str, &str),
+        wires: &Wires,
+    ) -> Option<(Designated, Option<Counted>)> {
         match (matched.count, matched.sample.as_slice()) {
             (1, [only]) => {
                 if let Some(Wire { input: Input::Crossing(value), end: End::Node(structure), .. }) = wires.list.get(only.first as usize) {
@@ -787,7 +794,7 @@ impl<'a> Sections<'_, 'a> {
                 }
             }
             (0, _) => {
-                let message = format!("`wire {start} -> {end}` names no wire: `{start}` does not go to `{end}` (11)");
+                let message = format!("`wire {start} -> {end}{written}` names no wire: `{start}` does not go to `{end}{written}` (11)");
                 self.refuse_wire_entry(Code::Lc5006, message, item);
                 None
             }
@@ -803,7 +810,7 @@ impl<'a> Sections<'_, 'a> {
                 // Only when the names tell every wire apart: otherwise naming the input would not settle it.
                 let hint = if inputs.len() == count { format!(": name the input, {}", inputs.join(" or ")) } else { String::new() };
                 if self.clean {
-                    let message = format!("`wire {start} -> {end}` is ambiguous: {count} wires join them{hint} (11)");
+                    let message = format!("`wire {start} -> {end}{written}` is ambiguous: {count} wires join them{hint} (11)");
                     self.say(Code::Lc5006, message, item.id, Vec::new());
                 }
                 self.resolved.refuse_wire(item.id);

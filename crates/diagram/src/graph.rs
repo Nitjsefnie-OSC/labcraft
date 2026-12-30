@@ -1446,7 +1446,7 @@ impl<'a> Builder<'a> {
         let Some(layout) = &self.file.file.layout else { return vias };
         let coordinate = |numeral: &Numeral| coordinate(*numeral, self.names).map(|value| value * 100);
         let mut index: Option<WiresByReader> = None;
-        // The wires that enter a structure from outside, by its node and its input: none for a value that the header takes, the notch of its value.
+        // The wires that enter a structure from outside, by its node and its input.
         let entering = OnceCell::new();
         // The points that the entries without a place give to several wires each: bounded, since `[x, x, …]` can have a
         // million elements and a route thousands of points. Past the bound, those wires take their automatic route.
@@ -2831,16 +2831,26 @@ fn numbered(node: &Node<'_>, terminal: usize) -> bool {
     }
 }
 
-/// The wires that bring a value of the frame around into a structure, by the node and its input.
+/// The wires that bring a value of the frame around into a structure, by the node and its input. An input on the header, such as a selector,
+/// serves as the notch of its value (notation 5): its wire is one of them when it is the only wire of that value there.
 fn wires_entering(graph: &Graph<'_>) -> HashMap<(usize, usize), (usize, usize)> {
     let mut found = HashMap::new();
     for (body, frame) in graph.bodies.iter().enumerate() {
+        let mut on_the_header = Vec::new();
+        // How many wires each value has to each structure.
+        let mut reaching: HashMap<(End, usize), usize> = HashMap::new();
         for (at, wire) in frame.wires.iter().enumerate() {
             let End::Node { node, terminal } = wire.to else { continue };
-            if matches!(graph.nodes.get(node).map(|node| &node.kind), Some(Kind::Structure(structure)) if terminal >= structure.own_inputs) {
+            let Some(Kind::Structure(structure)) = graph.nodes.get(node).map(|node| &node.kind) else { continue };
+            *reaching.entry((wire.from, node)).or_default() += 1;
+            if terminal >= structure.own_inputs {
                 found.insert((node, terminal), (body, at));
+            } else if terminal < structure.header_inputs() {
+                on_the_header.push((wire.from, (node, terminal), at));
             }
         }
+        let alone = on_the_header.into_iter().filter(|(from, (node, _), _)| reaching.get(&(*from, *node)) == Some(&1));
+        found.extend(alone.map(|(_, end, at)| (end, (body, at))));
     }
     found
 }
