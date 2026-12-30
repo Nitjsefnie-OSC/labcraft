@@ -223,16 +223,20 @@ fn an_entry_that_a_second_name_makes_ambiguous_routes_none_beside_a_hole_too() {
 }
 
 /// Spec 11: each name of a value enters a structure by a wire of its own, `j` for `j = k` beside `k`, and an entry routes the one that it
-/// names. A name that nothing reads inside is another name of the wire that enters. A selector serves as the notch of its value, so
-/// `c -> y.c` leaves the wire of the second name `d` alone.
+/// names. A name that nothing reads inside is another name of the wire that enters. A selector serves as the notch of its value: `c -> y.c`
+/// is its wire when `c` alone is read inside, and leaves the wire of the second name `d` alone.
 #[test]
 fn each_name_of_a_value_that_enters_a_structure_has_its_route() {
     const HEAD: &str = "labcraft 1\n\nuse core\n\nfn main(v: [f64], k: f64, c: bool) -> (y: [f64]) {\n    j = k\n    d = c\n";
     let loops =
         |first: &str| format!("    y = for x in v {{\n        a = core.add(x, {first})\n        b = core.mul(a, j)\n        collect b\n    }}\n");
     let carried = "    s, y = for x in v, carry k = k {\n        n = core.add(k, j)\n        next k = n\n        collect x\n    }\n".to_owned();
-    let arms = "    y = match c {\n        true => {\n            e = core.select(d, k, 1.0)\n            yield [e]\n        }\n        false => {\n            f = core.select(c, k, 1.0)\n            yield [f]\n        }\n    }\n".to_owned();
-    let rows: [(&str, String, &[&str], &[&str]); 12] = [
+    let arms = |first: &str| {
+        format!(
+            "    y = match c {{\n        true => {{\n            e = core.select({first}, k, 1.0)\n            yield [e]\n        }}\n        false => {{\n            f = core.select(c, k, 1.0)\n            yield [f]\n        }}\n    }}\n"
+        )
+    };
+    let rows: [(&str, String, &[&str], &[&str]); 14] = [
         ("both names", loops("k"), &["k -> y.k"], &["k -> y.k"]),
         ("both names", loops("k"), &["k -> y.j"], &["k -> y.j"]),
         ("both names", loops("k"), &["j -> y.j"], &["k -> y.j"]),
@@ -243,8 +247,10 @@ fn each_name_of_a_value_that_enters_a_structure_has_its_route() {
         ("the second name alone", loops("j"), &["j -> y.j"], &["k -> y.j"]),
         ("a carry of the first name", carried.clone(), &["k -> s.k"], &["k -> s.k"]),
         ("a carry of the first name", carried, &["j -> s.j"], &["k -> s.j"]),
-        ("a selector", arms.clone(), &["d -> y.d"], &["c -> y.d"]),
-        ("a selector", arms, &["c -> y.c"], &[]),
+        ("a selector", arms("d"), &["d -> y.d"], &["c -> y.d"]),
+        ("a selector", arms("d"), &["c -> y.c"], &[]),
+        ("a selector read by its name alone", arms("c"), &["c -> y.c"], &["c -> y.0"]),
+        ("a selector read by its name alone", arms("c"), &["c -> y"], &["c -> y.0"]),
     ];
     let mut wrong = Vec::new();
     for (case, lines, entries, expected) in rows {
