@@ -931,3 +931,82 @@ fn an_entry_by_another_name_goes_when_the_second_name_moves_into_a_function() {
         keeps(body, &[&entry, own], "function.extract", params(), &[own]);
     }
 }
+
+/// Probe: every pair of entries that a file without a finding can have on the wires of a carry, before and after the command.
+#[test]
+fn osc_probe_inline_routes() {
+    let (mut tried, mut wrong) = (0, Vec::new());
+    for reader in ["", "        s = core.neg(f)\n", "        last f\n", "        g = f\n"] {
+        for next in ["f", "i", "g"] {
+            if (next == "g") != reader.contains("g = f") {
+                continue;
+            }
+            for notch in [false, true] {
+                let targets = if reader.contains("last") { "b, l" } else { "b" };
+                let body = format!(
+                    "labcraft 1\n\nuse core\n\nfn h(n: i32) -> (y: i32) {{\n    h = n\n    {targets} = for i in 0..3, carry f = n {{\n{reader}        next f = {next}\n    }}\n    y = h\n}}\n"
+                );
+                // Each with a point of its own: the routes of the first value are at 16 and 20, those round the loop at 92, the notch at 40.
+                let all = [
+                    "wire n -> b via (16, 16)",
+                    "wire n -> b.f via (16, 16)",
+                    "wire h -> b.f via (20, 20)",
+                    "wire f -> b via (92, 40)",
+                    "wire f -> b.f via (92, 44)",
+                    "wire n -> b.n via (40, 16)",
+                    "wire h -> b.n via (40, 20)",
+                ];
+                for (at, one) in all.iter().enumerate() {
+                    for two in all.iter().skip(at + 1).copied().chain([""]) {
+                        let mut entries: Vec<&str> = if notch { vec!["input b.n at 80"] } else { Vec::new() };
+                        entries.push(one);
+                        entries.extend(Some(two).filter(|two| !two.is_empty()));
+                        let start = with(&body, &entries);
+                        if check(&start).iter().any(|said| said.starts_with("LC50") && !said.starts_with("LC5026")) {
+                            continue;
+                        }
+                        tried += 1;
+                        let (mut session, memory) = session();
+                        memory.put("/p/h.lcf", start.as_str());
+                        ok(&mut session, "structure.inline_carry", json!({ "file": "h.lcf", "structure": "b", "carry": "f" }));
+                        let now = text(&memory, "/p/h.lcf");
+                        let found: Vec<String> =
+                            check(&now).into_iter().filter(|said| said.starts_with("LC50") && !said.starts_with("LC5026")).collect();
+                        let layout = |text: &str| text.split_once("layout {").map(|(_, rest)| rest.trim().replace('\n', ";")).unwrap_or_default();
+                        let enters = notch || reader.contains("neg") || reader.contains("last") || reader.contains("g = f");
+                        let had_first = start.contains("via (16") || start.contains("via (20");
+                        let had_notch = start.contains("via (40");
+                        let has_first = now.contains("via (16") || now.contains("via (20");
+                        let mut said = Vec::new();
+                        if !found.is_empty() {
+                            said.push(format!("{found:?}"));
+                        }
+                        if had_first && enters && !had_notch && !has_first {
+                            said.push("the route of the first value is lost".to_owned());
+                        }
+                        if had_notch && !now.contains("via (40") {
+                            said.push("the route of the notch is lost".to_owned());
+                        }
+                        if !reader.contains("last") && now.contains("via (92") {
+                            said.push("a route round the loop is left".to_owned());
+                        }
+                        if !said.is_empty() {
+                            wrong.push(format!(
+                                "[{}] next {next} notch {notch}: {} => {} :: {}",
+                                reader.trim(),
+                                layout(&start),
+                                layout(&now),
+                                said.join(", ")
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("OSC tried {tried}, wrong {}", wrong.len());
+    for line in &wrong {
+        println!("OSC {line}");
+    }
+    assert!(wrong.is_empty());
+}
