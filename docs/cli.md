@@ -836,7 +836,8 @@ resources: 0 opened, 0 open
 ```
 
 A node that lost the same error several times, in a loop, has one line with the count (`lost 100 errors`), and an error made at
-another node says where it came from, as the error of a run does.
+another node says where it came from, as the error of a run does. A node with no name is said by the function that it calls
+(`` `file.read_text` lost an error ``).
 While a run goes on, a terminal on stderr shows the clock and where each loop is, once a second; never
 with `--json` or when stderr is not a terminal.
 
