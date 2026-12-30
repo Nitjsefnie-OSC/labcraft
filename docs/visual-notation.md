@@ -338,7 +338,7 @@ are the nodes that a `layout` section does not place (spec 11).
   the nodes (#795) still costs more below the main chain.
 - Order wires are routed like the others.
 - The waypoints that a `via` gives (spec 11) are kept, and the routing joins them: across, then down to each, and
-  from the last down to the height of the reader. From one waypoint to the next, when the two are not in
+  from the last down to the height of the reader, outside its pills when it lies among them (3.3). From one waypoint to the next, when the two are not in
   line, the corner is free: down then across when only that crosses no node and no label of a node (3.2, #685); so is
   the corner from the last waypoint to the end of an open wire, and from the last bend to the pointer of a wire by
   clicks, or from the pointer to the first bend of one drawn back from an input ([2.7](diagram-editing.md), #834). A waypoint stays in the route even where the route comes back along the same line, as for a bend
@@ -846,7 +846,9 @@ colours are the developer's. The guidance, for whoever draws one:
   wire, a field or a conversion (4.2), is cut at 10 cells (`text.label_line`), and steps outward past the pill of a
   neighbour as an inline constant does (3.2). Before an input that has a box outside, that of a range (5.1) or that of
   an array written there, it stands past the box, 8 from it, or 4 above or below a block. Before a terminal on the right edge of a
-  frame, it stands left of the name of the terminal, in room that the frame keeps for it.
+  frame, it stands left of the name of the terminal, in room that the frame keeps for it. A wire whose `via` turns among
+  the pills, or past them, still enters its pill from outside: it comes to the height of the terminal 8 before
+  all that stands before the block or the edge, and its waypoints stay on it (2.2).
 - **Several pills on one terminal**: those of the elements of an array written there (`same([s.low, s.high])`,
   `yield [s.low, s.high]`), and those of the two bounds of a range (`for i in s.first..s.last`), each at the height where
   its bound enters (5.1). The first in the text stands nearest the terminal, where one alone does; each other one steps

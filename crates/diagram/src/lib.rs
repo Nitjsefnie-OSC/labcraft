@@ -67,7 +67,7 @@ pub use ports::{
 };
 pub use preview::{PREVIEW_WORK, Preview, preview, preview_notch, square};
 pub use reframing::{Leaving, Reframing, reframing};
-pub use route::{Walls, leaving, on_segment, prefix_to, simplify, simplify_keeping, through_points, turns};
+pub use route::{PillsBefore, Walls, leaving, on_segment, outside_pills, pills_before, prefix_to, simplify, simplify_keeping, through_points, turns};
 pub use routing::Routing;
 pub use shape::{
     Area, ArmOf, ArrayBox, ArrayScroll, BEAD, BodyDrawn, BranchOf, CHEVRON_STROKE, COARSE_NODE, CategoryBox, Colour, Corner, Detail, DraggedElement,
@@ -2232,7 +2232,7 @@ type PillsPlaced = HashMap<(usize, usize), Area>;
 
 /// Where the pill of each wire of `body` stands, by wire: how far left of the end of the wire it starts, and how far below that end its middle
 /// is, as the block that the wire reaches keeps it (notation 3.2), or the right edge of the frame ([`right_pills`]).
-fn pill_places(graph: &Graph<'_>, body: usize, sized: &[size::Sized]) -> HashMap<usize, (i64, i64)> {
+pub(crate) fn pill_places(graph: &Graph<'_>, body: usize, sized: &[size::Sized]) -> HashMap<usize, (i64, i64)> {
     let mut places: HashMap<usize, (i64, i64)> = right_pills(graph, body).into_iter().map(|(wire, reach)| (wire, (reach, 0))).collect();
     // How many pills of each input are before this one, in the order of the text.
     let mut ranks: HashMap<(usize, usize), usize> = HashMap::new();

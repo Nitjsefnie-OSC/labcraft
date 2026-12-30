@@ -105,7 +105,7 @@ pub(crate) type Waypoints = Option<Vec<(i64, i64)>>;
 
 /// What an end of a wire is at: a node of the body, by its place in it, whose corner its point is measured from; a
 /// terminal on the left of the frame, measured across from its left edge; one on the right, from its right edge.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub(crate) enum Anchor {
     Node(usize),
