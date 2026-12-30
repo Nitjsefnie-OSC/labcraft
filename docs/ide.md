@@ -967,7 +967,7 @@ not read opens on `Text`.
   100 of them (`run.queues`, [commands.md](commands.md) 6.4). `Values of the last run` is beside `Open a trace…`, and goes back from a trace opened to the values of the last run; it is
   greyed otherwise, since they are shown already, or no run wrote a trace. Under how the run ended, each error that it lost (spec 7.5) has a line
   in the colour of a warning, for the first 100: the node whose `err` output is wired nowhere, how many times, and the error
-  (`text lost an error: file.not_found: …`); a click goes to the node. When the user starts a run in the window (F5, the button, the menu, the command palette, `Run` of a line
+  (`text lost an error: file.not_found: …`), a node with no name by the function that it calls (`file.read_text lost an error: …`), and one of another function than the one that was run after that function (`half › volts lost an error: …`); a click goes to the node. When the user starts a run in the window (F5, the button, the menu, the command palette, `Run` of a line
   of `Project`), the panel comes in front of the others of its area, but not of `Console`, where the user reads the lines of the run; an area that is folded stays folded, and the status bar
   says how the run ended (section 2). A run of an agent, or of the operator window, leaves the panels as they are.
   A run that does not start for an error, `Run` greyed (section 3) or a run refused, is said in the colour of an error, with the node and the code last:

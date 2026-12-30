@@ -481,11 +481,12 @@ pub fn human(report: &Json, texts: &[Option<String>]) -> String {
     out
 }
 
-/// Each error that the run lost (spec 7.5): the node that lost it, as a warning of `check` is written, how many times, its category and its
-/// message, then where it came from when that is another node.
+/// Each error that the run lost (spec 7.5): the node that lost it, or what it calls when it has no name, as a warning of `check` is
+/// written, how many times, its category and its message, then where it came from when that is another node.
 fn lost_text(out: &mut String, report: &Json) {
     for lost in report["lost_errors"].as_array().map(Vec::as_slice).unwrap_or_default() {
-        let (node, error) = (lost["node"].as_str().unwrap_or_default(), &lost["error"]);
+        let error = &lost["error"];
+        let node = lost["calls"].as_str().or_else(|| lost["node"].as_str()).unwrap_or_default();
         let times = match lost["count"].as_u64() {
             Some(count) if count > 1 => format!("lost {count} errors"),
             _ => "lost an error".to_owned(),

@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use labcraft_graph::Id;
-use labcraft_ir::{FunctionId, Node};
-use labcraft_types::Name;
+use labcraft_ir::{FunctionId, Node, NodeKind, Program};
+use labcraft_types::{Interner, Name};
 
 use crate::native::LogBudget;
 use crate::value::{ErrorData, error_size};
@@ -20,6 +20,8 @@ pub const LOST_MAX: usize = 1000;
 pub struct LostAt {
     pub function: FunctionId,
     pub node: Name,
+    /// What it calls, for a node that has no name but its line, `@7`.
+    pub calls: Option<Box<str>>,
     /// The statement of the node, in the file of its function.
     pub origin: Id,
     /// The first of them.
@@ -52,9 +54,21 @@ fn same(a: &ErrorData, b: &ErrorData) -> bool {
     (&a.category, a.code, &a.message, &a.origin) == (&b.category, b.code, &b.message, &b.origin)
 }
 
+/// The function that `node` calls, as reports name one, when the node has no name but its line.
+fn called(node: &Node, (program, names): (&Program, &Interner)) -> Option<Box<str>> {
+    if !names.resolve(node.name).starts_with('@') {
+        return None;
+    }
+    match &node.kind {
+        NodeKind::Native { function, .. } | NodeKind::Call { function, .. } => Some(program.functions.get(function.0 as usize)?.shown.clone()),
+        NodeKind::Primitive { library, name, .. } => Some(format!("{}.{}", library.as_str(), names.resolve(*name)).into()),
+        _ => None,
+    }
+}
+
 impl Losses {
     /// `node`, of `function`, lost `error`. What is kept takes from `budget`, which the logs of the run share.
-    pub(super) fn add(&mut self, function: FunctionId, node: &Node, error: &Arc<ErrorData>, budget: &LogBudget) {
+    pub(super) fn add(&mut self, function: FunctionId, node: &Node, error: &Arc<ErrorData>, budget: &LogBudget, of: (&Program, &Interner)) {
         let says = (Arc::clone(&error.category), error.code, Arc::clone(&error.message));
         let places = self.places.get(&says).map_or(&[][..], Vec::as_slice);
         let here = |at: &LostAt| at.function == function && at.origin == node.origin;
@@ -72,7 +86,8 @@ impl Losses {
             return;
         }
         self.places.entry(says).or_default().push(self.lost.errors.len());
-        self.lost.errors.push(LostAt { function, node: node.name, origin: node.origin, error: Arc::clone(error), count: 1 });
+        let calls = called(node, of);
+        self.lost.errors.push(LostAt { function, node: node.name, calls, origin: node.origin, error: Arc::clone(error), count: 1 });
     }
 
     /// The errors lost, without those that the run ends with, which `reported` holds with what was merged into it: another path took them
