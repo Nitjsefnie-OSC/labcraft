@@ -672,12 +672,14 @@ enum Drag {
 }
 
 /// How a selection comes into view.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Reveal {
     /// Only when nothing of it is seen ([`Canvas::reveal_selection`]).
     Unseen,
     /// In the middle of the view, seen already or not ([`Canvas::centre_selection`]).
     Centred,
+    /// The node that a command names so, selected or not, when it is not seen ([`Canvas::reveal_node`]).
+    Node(String),
 }
 
 /// The canvas: the drawing shown, its viewport, its caches, the glide.
@@ -1266,6 +1268,11 @@ impl Canvas {
         self.revealing = Some(Reveal::Unseen);
     }
 
+    /// Brings the node that a command names `name` into view at the next frame, as [`Canvas::reveal_selection`] does the selection.
+    pub fn reveal_node(&mut self, name: &str) {
+        self.revealing = Some(Reveal::Node(name.to_owned()));
+    }
+
     /// The arms in tabs that hold the node that a command names `name`, each by the key of its structure and its rank: what the view
     /// state shows for the node to be seen (notation 5.2).
     pub fn arms_around(&self, name: &str) -> Vec<(String, usize)> {
@@ -1663,7 +1670,13 @@ impl Canvas {
             && let Some(reveal) = self.revealing.take()
         {
             let seen = self.viewport.seen(rect.size());
-            let selected = select::areas(&drawing, &self.found);
+            let selected = match &reveal {
+                Reveal::Node(name) => {
+                    let placed = drawing.placed.iter().position(|node| !name.is_empty() && node.name == *name);
+                    placed.and_then(|placed| select::node_rect(&drawing, placed)).into_iter().collect()
+                }
+                Reveal::Unseen | Reveal::Centred => select::areas(&drawing, &self.found),
+            };
             let zoom = self.viewport.zoom;
             let covered = self.covered.map(|area| Rect::from_min_size(seen.min + (area.min - rect.min) / zoom, area.size() / zoom));
             let is_covered =

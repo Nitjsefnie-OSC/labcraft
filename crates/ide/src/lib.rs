@@ -2713,6 +2713,7 @@ impl Ide {
             }
         });
         for (function, selection) in again {
+            self.search.names_no_line(&function);
             self.ask_select(host, &function, selection);
         }
         self.placing.retain_mut(|placing| {
