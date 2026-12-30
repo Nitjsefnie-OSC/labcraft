@@ -18,6 +18,7 @@ mod preview;
 mod reframing;
 mod routes;
 mod surrounding;
+mod unknown;
 mod written;
 
 use std::borrow::Cow;
