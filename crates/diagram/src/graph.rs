@@ -5,7 +5,7 @@
 use crate::block::Block;
 use crate::constant::{self, Constant, Content, Enlarged, Form};
 use crate::written::Types;
-use std::cell::{LazyCell, OnceCell};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -119,8 +119,7 @@ pub struct Seldom {
     /// The name that the text gives an input, when what the node calls or builds has none of that name (`LC2006`, `LC2009`): what
     /// stands before it says it (notation 3.4).
     pub not_an_input: Option<String>,
-    /// For a terminal of the frame of the function, or the result of `core.with_unit`, whose unit is not in the table (`LC2008`): that
-    /// unit, as the text writes it.
+    /// For a terminal of the frame of the function whose unit is not in the table (`LC2008`): that unit, as the text writes it.
     pub unknown_unit: Option<String>,
 }
 
@@ -358,9 +357,6 @@ impl Terminal {
             if !constant.is_hole() {
                 constant.form = Form::Unknown;
             }
-        }
-        if let Expects::Never(_) = self.expects {
-            self.expects = Expects::Never(NO_INPUT);
         }
         self.name.clone_from(&name);
         self.seldom_mut().not_an_input = Some(name);
@@ -998,8 +994,6 @@ pub struct Builder<'a> {
     conversions: HashMap<Id, (TyId, TyId)>,
     /// Which types hold a resource, found once for the drawing.
     holds: Holds,
-    /// The names of the elements of the panel and of the element parameters, read when an argument names a field of one.
-    elements: OnceCell<HashSet<Name>>,
     /// How many terminals the node being built may have before the graph passes its budget (`LC7002`): what a node of
     /// many terminals of its own, the fields of a template, stops building at.
     room: u64,
@@ -1022,7 +1016,6 @@ impl<'a> Builder<'a> {
             callees: HashMap::new(),
             conversions,
             holds: Holds::default(),
-            elements: OnceCell::new(),
             room: u64::MAX,
         }
     }
@@ -2067,7 +2060,7 @@ impl<'a> Builder<'a> {
         let alone = self.resolved().outputs_of(statement.id);
         // A call written alone has the outputs that `check` gives it: those of its callee, `core.call` those of the function it calls.
         let count = signature.outputs.len().max(targets.len()).max(if targets.is_empty() { alone.len() } else { 0 });
-        let mut outputs: Vec<Terminal> = (0..count)
+        let outputs = (0..count)
             .map(|index| {
                 let name = signature.outputs.get(index).cloned().unwrap_or_else(|| index.to_string());
                 if targets.is_empty() {
@@ -2078,12 +2071,6 @@ impl<'a> Builder<'a> {
                 }
             })
             .collect();
-        // The unit that `with_unit` gives its result, when it is not in the table: the type of the result cannot say it.
-        if let (Some("unit"), "with_unit", Some(unit), [result]) = (signature.glyph, short.as_str(), self.unit_operand(call), outputs.as_mut_slice())
-            && self.is_unknown_unit(unit)
-        {
-            result.seldom_mut().unknown_unit = Some(cut_text(&labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES)).into_owned());
-        }
         let written: Vec<String> =
             call.type_args.iter().map(|ty| cut_text(&labcraft_format::write_type(ty, self.names, CONSTANT_BYTES)).into_owned()).collect();
         let kind = match callee {
@@ -2424,12 +2411,11 @@ impl<'a> Builder<'a> {
             })
             .collect();
         let calls = self.resolved().call(call.id).map_or(Meaning::None, |resolved| resolved.callee);
-        let names: LazyCell<HashSet<&str>, _> = LazyCell::new(|| callee.params.iter().map(|param| param.name.as_str()).collect());
         let unknown_name = |index: usize| {
             let Some(Arg::Value { name: Some(name), .. }) = call.args.get(index) else { return None };
             let name = self.text(*name);
             let known = match calls {
-                Meaning::Function { .. } | Meaning::Primitive { .. } => callee.open || names.contains(name.as_str()),
+                Meaning::Function { .. } | Meaning::Primitive { .. } => callee.open || callee.params.iter().any(|param| param.name == name),
                 // The values of a variant have no name; nothing says what those of an unknown function are.
                 other => !matches!(other, Meaning::Variant { .. }),
             };
@@ -2572,24 +2558,11 @@ impl<'a> Builder<'a> {
         {
             input.constant = None;
             input.set_literal(None);
-            // `limits.armed`, where `limits` is an element: a field (`LC5023`), not a name that nothing has.
-            if meaning != Meaning::None || path.rest.is_empty() || !self.names_an_element(path.first) {
-                let seldom = input.seldom_mut();
-                seldom.element = Some(cut_text(&path_text(path, self.names)).into_owned());
-                seldom.unknown_element = meaning == Meaning::None;
-            }
+            let seldom = input.seldom_mut();
+            seldom.element = Some(cut_text(&path_text(path, self.names)).into_owned());
+            seldom.unknown_element = meaning == Meaning::None;
         }
         input.expects = Expects::Never(ELEMENT);
-    }
-
-    /// Whether the panel of the function has an element `name`, or the function an element parameter of that name.
-    fn names_an_element(&self, name: Name) -> bool {
-        let elements = || {
-            let of_the_panel = self.file.file.panel.iter().flat_map(|panel| &panel.items).map(|item| item.name);
-            let params = function_of(self.file).into_iter().flat_map(|function| &function.signature.params);
-            of_the_panel.chain(params.filter(|param| param.element).map(|param| param.name)).collect()
-        };
-        self.elements.get_or_init(elements).contains(&name)
     }
 
     /// An argument that no parameter of the callee names, nor a field of its template: what `core.call` passes, one too
@@ -2802,12 +2775,8 @@ impl<'a> Builder<'a> {
 
     /// The unit that `with_unit` or `unitless` takes, as written, without its brackets.
     fn unit_arg(&self, call: &Call) -> Option<String> {
-        self.unit_operand(call).map(|unit| labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES))
-    }
-
-    fn unit_operand<'c>(&self, call: &'c Call) -> Option<&'c UnitExpr> {
         call.args.iter().find_map(|arg| match arg {
-            Arg::Value { value: Operand::Bracket(_, unit), .. } => Some(&**unit),
+            Arg::Value { value: Operand::Bracket(_, unit), .. } => Some(labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES)),
             _ => None,
         })
     }
@@ -2856,15 +2825,15 @@ impl<'a> Builder<'a> {
             _ => Vec::new(),
         };
         let mut fields: Vec<&labcraft_graph::FieldInit> = lit.fields.iter().collect();
-        let place: HashMap<Name, usize> = declared.iter().enumerate().rev().map(|(position, name)| (*name, position)).collect();
-        if !place.is_empty() {
+        if !declared.is_empty() {
+            let place: HashMap<Name, usize> = declared.iter().enumerate().rev().map(|(position, name)| (*name, position)).collect();
             fields.sort_by_key(|field| place.get(&field.name).copied().unwrap_or(usize::MAX));
         }
         let inputs = fields
             .iter()
             .map(|field| {
                 let mut input = self.input(self.text(field.name), &field.value, None);
-                input.is_no_input((!place.is_empty() && !place.contains_key(&field.name)).then(|| self.text(field.name)));
+                input.is_no_input((!declared.is_empty() && !declared.contains(&field.name)).then(|| self.text(field.name)));
                 input
             })
             .collect();
@@ -2919,9 +2888,6 @@ pub(crate) const TEMPLATE: &str = "the template of `string.format` takes only te
 
 /// What the terminal of an element parameter says to a wire (spec 10.1).
 pub(crate) const ELEMENT: &str = "an element parameter takes an element of the panel, written by its name, not a wire (10.1)";
-
-/// What an argument of a name that the callee does not have says (notation 3.4): [`crate::Port::is_no_input`] knows it by this.
-pub(crate) const NO_INPUT: &str = "the callee has no input of this name: it takes no wire and no other constant";
 
 /// What a port whose name the drawing cut says: no command can name it (commands.md 9.2).
 const TOO_LONG: &str = "its name is longer than the drawing shows, so no command names it: it takes no wire";

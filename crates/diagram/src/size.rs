@@ -1868,14 +1868,10 @@ impl Sizer {
         }
         let names = |terminal: &Terminal, constant: bool| -> (Text, Option<Text>, Option<ConstantBox>) {
             let name = Text::new(&terminal.name, any_text(), large());
-            let unit = terminal.seldom().unknown_unit.as_ref().or(terminal.unit.as_ref());
-            let unit = unit.map(|unit| Text::new(&format!("[{unit}]"), any_text(), medium()));
+            let unit = terminal.unit.as_ref().map(|unit| Text::new(&format!("[{unit}]"), any_text(), medium()));
             let boxed = if constant { terminal.constant.as_ref().map(|constant| ConstantBox::whole(constant, terminal.family)) } else { None };
             (name, unit, boxed)
         };
-        // The box of a unit that is not in the table, off the name and off the edge.
-        let around = |terminal: &Terminal| if terminal.seldom().unknown_unit.is_some() { AROUND_A_NAME } else { 0 };
-        let around_units: i64 = node.outputs.iter().map(|output| 2 * around(output)).max().unwrap_or(0);
         let side_width = |(name, unit, boxed): &(Text, Option<Text>, Option<ConstantBox>)| {
             name.width + unit.as_ref().map_or(0, |unit| style::padding() + unit.width) + boxed.as_ref().map_or(0, |boxed| style::grid() + boxed.width)
         };
@@ -1889,7 +1885,7 @@ impl Sizer {
                 (Some(one), None) | (None, Some(one)) => style::side() + side_width(one) + style::side(),
                 (None, None) => 0,
             };
-            widest = widest.max(width + around_units);
+            widest = widest.max(width);
             rows.push((input, output));
         }
         let width = up(style::standard_width().max(header).max(widest));
@@ -2013,14 +2009,9 @@ impl Sizer {
                 shapes.extend(terminal(terminal_of.family, width, y, 100, terminal_of.ignored));
                 let mut x = width - style::side();
                 if let Some(unit) = unit {
-                    let around = around(terminal_of);
-                    x -= unit.width + around;
-                    if around > 0 {
-                        shapes.extend(unknown_name(unit, x, y, Detail::Name));
-                    } else {
-                        shapes.push(unit.shown_from(x, y, "ink.muted", Detail::Name));
-                    }
-                    x -= around + style::padding();
+                    x -= unit.width;
+                    shapes.push(unit.shown_from(x, y, "ink.muted", Detail::Name));
+                    x -= style::padding();
                 }
                 shapes.push(name.shown_from(x - name.width, y, "node.title", Detail::Name));
             }

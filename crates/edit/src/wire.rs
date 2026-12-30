@@ -617,7 +617,7 @@ pub(crate) fn add_yield(
         }
         let constant = crate::add::read_constant(edit, text)?;
         // A path that reads a value of the function (`w.v`, `x.volts`) is no constant: as `constant.set`, refused.
-        if crate::constant::reads_a_value(edit.body_function()?, &constant) {
+        if !crate::constant::values_read(edit.body_function()?, &constant).is_empty() {
             return Err(EditError::invalid(
                 "value",
                 format!("`{}` reads a value: give a value by its name, `node.output`, or a constant", crate::cut(text)),
@@ -2378,7 +2378,7 @@ pub(crate) fn resolve_start(
 fn only_passes_a_value_on(function: &Function, statement: &Statement) -> bool {
     match &statement.kind {
         StatementKind::Binding { value: Rhs::Operand(Operand::Hole(_)), .. } => true,
-        StatementKind::Binding { value: Rhs::Operand(held @ Operand::Path(_)), .. } => crate::constant::reads_a_value(function, held),
+        StatementKind::Binding { value: Rhs::Operand(held @ Operand::Path(_)), .. } => !crate::constant::values_read(function, held).is_empty(),
         _ => false,
     }
 }
