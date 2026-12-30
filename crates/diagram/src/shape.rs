@@ -1030,6 +1030,12 @@ impl Port {
     pub fn is_template(&self) -> bool {
         self.input && self.never == crate::graph::TEMPLATE
     }
+
+    /// Whether it is an argument of a name that the callee does not have (notation 3.4): it takes nothing, and what it holds can only be
+    /// taken away.
+    pub fn is_no_input(&self) -> bool {
+        self.input && self.never == crate::graph::NO_INPUT
+    }
 }
 
 /// A field of a struct, as a path reads it after the value (`source.limit`), and its type, by its index in

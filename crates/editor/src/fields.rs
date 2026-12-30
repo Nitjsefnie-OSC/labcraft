@@ -314,6 +314,12 @@ pub(crate) fn takes_constant(drawing: &Drawing, port: &Port) -> bool {
         && (port.frame || node.holds.is_empty() || starts_a_carry(drawing, placed, port))
 }
 
+/// Whether the constant of an input can be taken away: where one can be written, and of an argument that the callee does not have, which
+/// takes no other (notation 3.4).
+pub(crate) fn gives_its_constant(drawing: &Drawing, port: &Port) -> bool {
+    matches!(port.holds, Holds::Constant(_)) && (takes_constant(drawing, port) || port.is_no_input())
+}
+
 /// Whether the input `port` of the structure `placed` is the initial value of a carry: its body has that carry.
 fn starts_a_carry(drawing: &Drawing, placed: usize, port: &Port) -> bool {
     carry_started(drawing, placed, port).next().is_some()

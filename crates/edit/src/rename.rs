@@ -197,7 +197,7 @@ pub(crate) fn set_template(edit: &mut Edit, judge: &dyn Judge, node_name: &str, 
         .enumerate()
         .filter_map(|(index, arg)| match arg {
             Arg::Value { name: Some(name), value, .. } if Some(index) != at && !fields.contains(edit.text(*name)) => {
-                Some((index, edit.text(*name).to_owned(), crate::constant::values_read(&function, value)))
+                Some((index, edit.text(*name).to_owned(), crate::constant::values_read(&function, value, &loc.body)))
             }
             _ => None,
         })

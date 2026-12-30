@@ -96,6 +96,40 @@ fn a_click_then_delete_clears_a_constant() {
     assert_eq!(body(&harness), MAIN.replace("core.and(x, true)", "core.and(x)"));
 }
 
+/// A name that `check` does not know is taken away as a constant is, by Delete and by the menu (#1381; notation 3.4): one where a value
+/// goes, and the argument that the function called no longer has, which takes no wire and no other constant. Then the call has neither.
+#[test]
+fn an_unknown_name_and_an_argument_that_the_function_lost_are_taken_away() {
+    let half = "labcraft 1\n\nuse core\n\nfn half(x: f64) -> (y: f64) {\n    y = core.mul(x, 0.5)\n}\n";
+    for (call, input, left) in [
+        ("half(x, wait: 30 s)", "y.wait", "half(x)"),
+        ("half(bias)", "y.x", "half()"),
+        ("core.add(x, bias)", "y.b", "core.add(x)"),
+        ("core.add(x, 2 Vx)", "y.b", "core.add(x)"),
+    ] {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64, b: f64) {{\n    b = core.neg(x)\n    y = {call}\n}}\n");
+        for by_menu in [false, true] {
+            let mut harness = harness(fake_with(&[(path(), main.as_str()), ("/p/half.lcf", half)]));
+            harness.state().host.send("view.show_function", json!({ "function": "main" })).take().unwrap().unwrap();
+            steps(&mut harness, 6);
+            let of_the_input = |port: &&labcraft_diagram::Port| port.name == input && port.input;
+            let pill = area(&harness, |drawing| drawing.ports.iter().find(of_the_input).and_then(|port| port.constant).unwrap());
+            if by_menu {
+                right_click(&mut harness, pill);
+                click_role(&mut harness, "Remove the constant Delete", egui::accesskit::Role::Button);
+            } else {
+                click_at(&mut harness, pill, Modifiers::NONE);
+                steps(&mut harness, 2);
+                harness.key_press(Key::Delete);
+            }
+            steps(&mut harness, 4);
+            assert_eq!(body(&harness), main.replace(call, left), "{call}, by the menu: {by_menu}");
+            undo(&mut harness);
+            assert_eq!(text_of(&harness, path()), main, "one step");
+        }
+    }
+}
+
 const WAIT: &str =
     "labcraft 1\n\nuse core\nuse time\n\nfn main(x: bool) -> (y: bool, b: error) {\n    b = time.wait(200 ms)\n    y = core.and(x, true)\n}\n";
 

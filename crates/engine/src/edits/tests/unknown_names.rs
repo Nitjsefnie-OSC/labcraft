@@ -51,6 +51,10 @@ fn an_unknown_name_is_rewired_and_taken_away() {
         ("LC2008", (core, ends, "y = core.add(x, 2 Vx)", &[]), clear("y.b"), "y = core.add(x)", true),
         ("LC2006", (core, of_a_step, "y = core.ge(v, step.low)", &[STEP]), cut("step -> y.b"), "y = core.ge(v)", true),
         ("LC2006", (core, of_a_step, "y = core.ge(v, step.low)", &[STEP]), connect("v", "y.b"), "y = core.ge(v, v)", true),
+        ("LC2006", ("", "(x: f64) -> (y: Step)", "y = Step { high: x, middle: 1.0 }", &[STEP]), clear("y.middle"), "y = Step { high: x }", true),
+        ("LC2006", ("", "(x: f64) -> (y: Step)", "y = Step { middle: x, high: x }", &[STEP]), cut("x -> y.middle"), "y = Step { high: x }", true),
+        ("LC2006", ("", "() -> (y: Step)", "y = Step { middle: 1.0 }", &[STEP]), clear("y.middle"), "y = Step { middle: ? }", false),
+        ("LC2101", ("", "(x: f64) -> (y: Step)", "y = Step { high: x, middle: ? }", &[STEP]), cut("x -> y.high"), "y = Step { high: ?, middle: ? }", false),
         ("LC2007", ("", "() -> (y: State)", "y = again(State.Report)", &[AGAIN, STATE]), write("y.s", "State.Init"), "y = again(State.Init)", true),
         ("LC2001", ("use time\n\n", "(e: error) -> (y: error)", "y = time.wait(2 s, after: (e, e9))", &[]), clear("y.after"), "y = time.wait(2 s, after: e)", true),
         ("LC2011", ("use time\n\n", "() -> (y: error)", "y = time.wait(2 s, after: #shut)", &[]), clear("y.after"), "y = time.wait(2 s)", true),
@@ -92,6 +96,31 @@ fn a_node_with_an_unknown_name_is_selected_moved_and_deleted() {
         assert!(!left.contains(line) && !left.contains("node y"), "{left}");
         assert!(code == "LC2004" || !error_codes(&mut session).iter().any(|found| found == code), "{left}");
     }
+}
+
+/// A value that only another body binds is not known where it is read (R-3): its name is cleared there, and is a wire where it is bound.
+#[test]
+fn a_name_that_only_another_body_binds_is_cleared_as_unknown() {
+    let body = "m = match b {
+        true => {
+            bias = core.neg(x)
+            yield bias
+        }
+        false => yield bias
+    }
+    y = core.add(m, bias)";
+    for (params, from, left) in [
+        (json!({ "file": "main.lcf", "to": "y.b" }), "core.add(m, bias)", "core.add(m)"),
+        (json!({ "file": "main.lcf", "to": "m", "arm": "false" }), "false => yield bias", "false => yield ?"),
+    ] {
+        let (mut session, memory, main) = project("use core\n\n", "(x: f64, b: bool) -> (y: f64)", body, &[]);
+        ok(&mut session, "input.clear_constant", params);
+        assert_eq!(text(&memory, "/p/main.lcf"), main.replace(from, left));
+    }
+    let (mut session, memory, main) = project("use core\n\n", "(x: f64, b: bool) -> (y: f64)", body, &[]);
+    let error = session.execute("input.clear_constant", &json!({ "file": "main.lcf", "to": "m", "arm": "true" })).unwrap_err();
+    assert_eq!(error.code, "params.invalid", "{}", error.message);
+    assert_eq!(text(&memory, "/p/main.lcf"), main);
 }
 
 /// Nothing says what an unknown function takes: an input that the text does not write is no input.

@@ -13,7 +13,7 @@ use crate::model::Edit;
 use crate::places::{Slot, args, args_mut, hole_where_read, leave_out_args, operand_mut, out_of_after, reads, slots_apart};
 use crate::refs::{NodeName, node};
 use crate::scope::{self, Bound, Loc, Value};
-use crate::{Callable, EditError, Input, Judge, Lookup};
+use crate::{Callable, EditError, Input, Judge, Kind, Lookup};
 
 /// A place that reads a value: a slot, the `after:` of a call, or the arm of an `events` at this place among its arms,
 /// whose source names it (spec 6.5).
@@ -154,6 +154,7 @@ pub(crate) fn callee(edit: &Edit, judge: &dyn Judge, statement: &Statement) -> O
 /// and a fragment keeps the name for where it is pasted.
 pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bool, readers: &[Reader]) -> Result<(), EditError> {
     let mut leave_out: Vec<(Loc, usize)> = Vec::new();
+    let mut fields: Vec<(Loc, usize)> = Vec::new();
     let mut waiting: Vec<&Loc> = Vec::new();
     for reader in readers {
         match reader {
@@ -161,11 +162,12 @@ pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bo
                 let function = edit.body_function_mut()?;
                 let Some(statement) = scope::statement_mut(function, loc) else { continue };
                 let Some(operand) = operand_mut(statement, *slot) else { continue };
-                if hole_where_read(operand, &|read| read == name)
-                    && matches!(operand, labcraft_graph::Operand::Hole(_))
-                    && let Slot::Arg(index) = slot
-                {
-                    leave_out.push((loc.clone(), *index));
+                if hole_where_read(operand, &|read| read == name) && matches!(operand, labcraft_graph::Operand::Hole(_)) {
+                    match slot {
+                        Slot::Arg(index) => leave_out.push((loc.clone(), *index)),
+                        Slot::Field(index) => fields.push((loc.clone(), *index)),
+                        _ => {}
+                    }
                 }
             }
             Reader::After(loc) => waiting.push(loc),
@@ -174,6 +176,7 @@ pub(crate) fn take_out(edit: &mut Edit, judge: &dyn Judge, name: Name, label: bo
     }
     // Before any `after:` goes: that would move the arguments behind it, and `leave_out` names them by their index.
     leave_out_holes(edit, judge, leave_out)?;
+    leave_out_fields(edit, judge, fields)?;
     for loc in waiting {
         let function = edit.body_function_mut()?;
         if let Some(args) = scope::statement_mut(function, loc).and_then(args_mut) {
@@ -200,6 +203,36 @@ pub(crate) fn leave_out_holes(edit: &mut Edit, judge: &dyn Judge, leave_out: Vec
         let function = edit.body_function_mut()?;
         if let Some(args) = scope::statement_mut(function, &loc).and_then(args_mut) {
             leave_out_args(args, &holes, callable.as_ref());
+        }
+    }
+    Ok(())
+}
+
+/// Leaves out each field at these places, a hole now, that the type of its construction does not have (9.1): one that it has is required.
+/// The text writes one field at least, so the last one left keeps its hole.
+pub(crate) fn leave_out_fields(edit: &mut Edit, judge: &dyn Judge, leave_out: Vec<(Loc, usize)>) -> Result<(), EditError> {
+    let mut constructions: BTreeMap<Loc, HashSet<usize>> = BTreeMap::new();
+    for (loc, index) in leave_out {
+        constructions.entry(loc).or_default().insert(index);
+    }
+    for (loc, mut holes) in constructions {
+        let Some(StatementKind::Binding { value: Rhs::Struct(construction), .. }) =
+            scope::statement(edit.body_function()?, &loc).map(|statement| &statement.kind)
+        else {
+            continue;
+        };
+        let ty = construction.path.segments().map(|segment| edit.text(segment)).collect::<Vec<_>>().join(".");
+        let Some(Callable { kind: Kind::Struct, inputs, .. }) = judge.resolved(&edit.path, &ty) else { continue };
+        let known: HashSet<&str> = inputs.iter().map(|input| input.name.as_str()).collect();
+        holes.retain(|&index| construction.fields.get(index).is_some_and(|field| !known.contains(edit.text(field.name))));
+        if holes.len() == construction.fields.len() {
+            holes.remove(&0);
+        }
+        if let Some(StatementKind::Binding { value: Rhs::Struct(construction), .. }) =
+            scope::statement_mut(edit.body_function_mut()?, &loc).map(|statement| &mut statement.kind)
+        {
+            let mut index = 0..;
+            construction.fields.retain(|_| !index.next().is_some_and(|index| holes.contains(&index)));
         }
     }
     Ok(())
