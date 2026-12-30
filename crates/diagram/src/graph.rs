@@ -528,6 +528,8 @@ pub struct Wire {
     pub family: Family,
     /// The value it carries, as the diagram writes it on the wire: `dmm`, `step.low`.
     pub name: String,
+    /// What defines the name that is read, a second name included; the label where an order wire starts, or one to `next`.
+    pub value: Id,
     /// Where a line reads it, or the target that a line binds it to; none for an order and at the edge of a structure, which no line reads.
     pub read: Option<Id>,
     /// What stands on it, which its pill shows; none too for an `after:`, which shows no pill.
@@ -700,8 +702,8 @@ pub struct TerminalsAt {
     pub right: HashMap<usize, i64>,
 }
 
-/// The wires of each value to each reader.
-type WiresByReader = HashMap<(String, Reader), WiresToReader>;
+/// The wires to each reader, by what defines the value they carry, whichever of its names each shows (spec 11).
+type WiresByReader = HashMap<Reader, HashMap<Id, WiresToReader>>;
 
 /// The wires of one value to one reader, by body and index: all of them, and those of each input, found once an entry names one.
 #[derive(Default)]
@@ -1261,6 +1263,7 @@ impl<'a> Builder<'a> {
                 flow.statement_node.insert(statement.id, at);
                 if let Some(label) = statement.label {
                     flow.label_node.insert(label.id, at);
+                    flow.ids.entry((true, label.name)).or_default().push(label.id);
                 }
                 if let Some(designation) = designated {
                     flow.designations.entry(designation).or_default().push(at);
@@ -1454,6 +1457,8 @@ impl<'a> Builder<'a> {
         let (mut spread, mut shared_spread) = (0_usize, 0_usize);
         // The wires of each entry, by what it writes: a second entry that writes the same looks for them no more.
         let mut matched: HashMap<_, Vec<(usize, usize)>> = HashMap::new();
+        // The values that the start of an entry names, found once for each name.
+        let mut named: HashMap<(bool, Name), HashSet<Id>> = HashMap::new();
         for item in &layout.items {
             let LayoutKind::Wire { from, to, via } = &item.kind else { continue };
             if via.is_empty() {
@@ -1465,8 +1470,8 @@ impl<'a> Builder<'a> {
             let entry = to.terminal;
             let name = (to.node.is_label, to.node.name);
             let several = flow.designations.get(&name).is_some_and(|nodes| nodes.len() > 1);
-            // `check` also counts wires that the graph does not have under this name: those of a second name of the value, and of
-            // a label from an outer body. It takes no start that names a terminal, nor an input that only the graph names.
+            // `check` also counts the wires of a label from an outer body, which the graph does not have. It takes no start that names a
+            // terminal, nor an input that only the graph names.
             if self.resolved().wire_refused(item.id) {
                 continue;
             }
@@ -1477,10 +1482,8 @@ impl<'a> Builder<'a> {
                 continue;
             }
             let found = matched.entry((from.node.is_label, from.node.name, name, entry)).or_insert_with(|| {
-                let value = match from.node.is_label {
-                    true => format!("#{}", self.names.resolve(from.node.name)),
-                    false => self.names.resolve(from.node.name).to_owned(),
-                };
+                let start = (from.node.is_label, from.node.name);
+                let values = named.entry(start).or_insert_with(|| flow.values_named(start));
                 // The wires of that value to the nodes of that name, or to that output: an index made once, so that each entry
                 // costs the wires it may name, not all of them, nor a search for each node.
                 let index = index.get_or_insert_with(|| {
@@ -1501,7 +1504,7 @@ impl<'a> Builder<'a> {
                             };
                             // No entry names a node that nothing designates.
                             let Some(reader) = reader else { continue };
-                            index.entry((wire.name.split('.').next().unwrap_or_default().to_owned(), reader)).or_default().all.push((body, at));
+                            index.entry(reader).or_default().entry(flow.root(wire.value)).or_default().all.push((body, at));
                         }
                     }
                     index
@@ -1510,7 +1513,11 @@ impl<'a> Builder<'a> {
                 // both are read, and an output, which has no input to name, is the one of an entry without a terminal, as `check` has it.
                 let output = (entry.is_none() && !to.node.is_label).then(|| self.names.resolve(to.node.name).to_owned());
                 let readers = [Some(Reader::Node(name)), output.map(Reader::Output)];
-                let lists = readers.into_iter().flatten().filter_map(|reader| index.get(&(value.clone(), reader)));
+                // Through the shorter of the two lists: a name can be that of a value in each of many bodies, and a node read many values.
+                let lists = readers.into_iter().flatten().filter_map(|reader| index.get(&reader)).flat_map(|read| match values.len() < read.len() {
+                    true => values.iter().filter_map(|value| read.get(value)).collect::<Vec<_>>(),
+                    false => read.iter().filter(|(value, _)| values.contains(*value)).map(|(_, wires)| wires).collect(),
+                });
                 let mut found: Vec<(usize, usize)> = match entry {
                     None => lists.flat_map(|wires| &wires.all).copied().collect(),
                     Some(entry) => {
@@ -1552,6 +1559,13 @@ impl<'a> Builder<'a> {
                             Some(End::Right(right)) => body == 0 || frame.right.get(right).is_some_and(|terminal| terminal.edge != Edge::Register),
                             _ => false,
                         }
+                    });
+                }
+                // One value given twice to one `yield`, once by a second name, is one wire for `check`: the one that shows the name written.
+                if !one_wire(&found) {
+                    let written = self.names.resolve(from.node.name);
+                    found.retain(|&(body, at)| {
+                        graph.bodies.get(body).and_then(|frame| frame.wires.get(at)).is_some_and(|wire| wire.name.split('.').next() == Some(written))
                     });
                 }
                 if !one_wire(&found) {
