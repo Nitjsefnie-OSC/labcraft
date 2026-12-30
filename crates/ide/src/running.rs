@@ -196,7 +196,7 @@ impl Told {
 /// An error that a run lost (spec 7.5): the node whose `err` output it came out of, wired nowhere.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lost {
-    /// The node, how many times, and the error, on one line.
+    /// The node, after its function when it is not the one that was run, how many times, and the error, on one line.
     pub said: String,
     pub function: String,
     pub node: String,
@@ -426,6 +426,7 @@ fn lost_count(report: &Value) -> u64 {
 
 /// The errors that a run lost, from its report, and how many errors these lines count.
 fn lost(report: &Value) -> (Vec<Lost>, u64) {
+    let ran = text(report, "function");
     let entries = report.get("lost_errors").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
     let entries = entries.get(..LOST_SHOWN).unwrap_or(entries);
     let lines = entries.iter().map(|entry| {
@@ -437,7 +438,10 @@ fn lost(report: &Value) -> (Vec<Lost>, u64) {
             count => format!("{count} errors"),
         };
         let colon = if message.is_empty() { "" } else { ": " };
-        let said = format!("{} lost {count}: {}{colon}{message}", text(entry, "node"), text(&error, "category"));
+        let of = Some(text(entry, "function")).filter(|of| *of != ran).map(|of| format!("{of} › ")).unwrap_or_default();
+        // The line of a node without a name, `@7`, is nowhere on the diagram.
+        let node = entry.get("calls").and_then(Value::as_str).map_or_else(|| text(entry, "node"), str::to_owned);
+        let said = format!("{of}{node} lost {count}: {}{colon}{message}", text(&error, "category"));
         let at = |pointer: &str| entry.pointer(pointer).and_then(Value::as_u64).and_then(|at| u32::try_from(at).ok()).unwrap_or(1);
         Lost {
             said: labcraft_types::printed::printable_line(&said),
@@ -877,7 +881,7 @@ mod tests {
                 "count": count, "error": { "category": "file.not_found", "code": 2, "message": message, "others": [] }
             })
         };
-        let of = |status: &str, entries: Value| json!({ "status": status, "lost_errors": entries });
+        let of = |status: &str, entries: Value| json!({ "status": status, "function": "main", "lost_errors": entries });
         let one = of("ok", json!([entry("text", 1, json!("no file"))]));
         let (lines, shown) = lost(&one);
         let first = Lost {
@@ -894,6 +898,14 @@ mod tests {
         let two = of("ok", json!([entry("text", 100, json!("")), entry("b", 1, json!({ "$len": 4000, "$head": "long" }))]));
         assert_eq!(how(&two).0, "Ended, but text lost 100 errors: file.not_found, and 1 other was lost");
         assert_eq!(lost(&two).0[1].said, "b lost an error: file.not_found: long");
+        // A call without a name by what it calls, and a node of another function after that function.
+        let mut unnamed = entry("@11", 1, json!("no file"));
+        unnamed["calls"] = json!("file.read_text");
+        let mut elsewhere = unnamed.clone();
+        elsewhere["function"] = json!("half");
+        let both = of("ok", json!([elsewhere, unnamed]));
+        assert_eq!(how(&both).0, "Ended, but half › file.read_text lost an error: file.not_found: no file, and 1 other was lost");
+        assert_eq!(lost(&both).0[1].said, "file.read_text lost an error: file.not_found: no file");
         let mut failed = of("error", json!([entry("text", 1, json!("no file"))]));
         failed["error"] = json!({ "message": "no reply" });
         assert_eq!(how(&failed), ("Ended with an error: no reply".to_owned(), false));
