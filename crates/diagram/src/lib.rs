@@ -59,7 +59,7 @@ pub use labcraft_check::{PathSegment, path_segments};
 pub use labcraft_format::NAMELESS;
 pub use labcraft_graph::{BlockSide, MAX_PLACES, Rgb};
 pub use labcraft_trace::Trace;
-pub use marks::{MAX_LINES, mark, undrawn};
+pub use marks::{DISC, Disc, DiscOn, MAX_LINES, mark, undrawn};
 pub use own::{BlockFields, CallBlock, Insertion, OutlineChoice, OwnBlock, drawn_area, hole_to_come, written_rgb};
 pub use ports::{
     Entrance, FieldFit, Notched, Refusal, Verdict, beside_a_notch, constant_wiring, entrances, field_wiring, fields_for, occupied, passage_refusal,

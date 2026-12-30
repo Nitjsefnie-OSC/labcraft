@@ -953,6 +953,8 @@ does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` 
     (notation 5): the mark holds them too, after its wires. A
     warning has no mark: the report lists it. On a function that is not drawn, each line of a diagnostic is its
     mark. Which diagnostics an SVG shows does not depend on `--max-report`;
+  - each node that a mark outlines has the disc of an error on its corner, once, and with `--arms tabs` so has each tab that leads to an
+    error ([diagram-editing.md](diagram-editing.md) 2.5): a `<g>` with no attribute, over the marks;
   - each value of a run (7.3) is a `<g data-value="raw">`, named after its wire, and its `<title>` holds
     the value, as its tooltip does (notation 6.1); a value whose bubble finds no place has its `<g>` and its
     `<title>` with no shape drawn.

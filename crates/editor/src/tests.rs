@@ -19,6 +19,7 @@ mod clicks;
 mod coming_back;
 mod constants;
 mod corners;
+mod discs;
 mod edge_scroll;
 mod events;
 mod gestures;
@@ -258,12 +259,14 @@ fn the_mark_of_an_error_shows_with_its_arm() {
     let mut canvas = Canvas::new();
     canvas.set_drawing(Arc::new(drawing), false);
     canvas.set_viewport(1.0, Vec2::ZERO);
-    let ink = Theme::Light.color("mark.invalid");
+    // Not the disc of its tab, which shows with every arm and has the ink of its `!` too.
+    let (ink, of_a_disc) = (Theme::Light.color("mark.invalid"), Theme::Light.color("badge.text"));
+    let has = |mesh: &egui::Mesh, ink| mesh.vertices.iter().any(|vertex| vertex.color == ink);
     let mut marked = |arm: usize, time: f64| {
         let shown = Shown { arms: [(structure.clone(), arm)].into(), ..Shown::default() };
         frame(&ctx, &mut canvas, &shown, input(time));
         let (painted, _) = frame(&ctx, &mut canvas, &shown, input(time + 0.05));
-        leaves(&painted).iter().any(|shape| matches!(shape, Painted::Mesh(mesh) if mesh.vertices.iter().any(|vertex| vertex.color == ink)))
+        leaves(&painted).iter().any(|shape| matches!(shape, Painted::Mesh(mesh) if has(mesh, ink) && !has(mesh, of_a_disc)))
     };
     assert_eq!([marked(1, 0.0), marked(0, 1.0), marked(2, 2.0)], [true, false, false]);
 }

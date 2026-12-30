@@ -182,13 +182,14 @@ fn an_array_is_between_brackets_with_its_count() {
 }
 
 #[test]
-fn a_hole_is_dashed_in_the_ink_of_what_is_wrong() {
+fn a_hole_is_plain_in_the_ink_of_what_is_wrong() {
     let boxed = ConstantBox::of(&Constant::hole(), family(Base::Number));
     assert_eq!((boxed.width, boxed.height), (600 + 602 + 600, 1200));
     let shapes = boxed.shapes(0, 600);
-    let dashed = Paint::both("pill.fill", "mark.invalid", 100).dashed();
-    assert_eq!(shapes[0], Shape::Rect { x: 0, y: 0, width: 1802, height: 1200, radius: 600, paint: dashed });
-    assert_eq!(written(&shapes), [[("?".to_owned(), "mark.invalid")]]);
+    let plain = Paint::both("mark.invalid", "mark.invalid", 100);
+    assert_eq!(shapes[0], Shape::Rect { x: 0, y: 0, width: 1802, height: 1200, radius: 600, paint: plain });
+    assert_eq!(written(&shapes), [[("?".to_owned(), "badge.text")]]);
+    assert!(matches!(&shapes[1], Shape::Text { runs, .. } if runs[0].bold));
     assert!(matches!(boxed.lead((1802, 600), (2602, 600)), Shape::Poly { paint, .. } if paint.stroke_token() == Some("mark.invalid")));
 }
 

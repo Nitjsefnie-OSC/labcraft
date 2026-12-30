@@ -1156,7 +1156,8 @@ chain crosses the frame in a straight line (2.1).
   of the `+` of the canvas ([2.7](diagram-editing.md)), `tabs.gap` then a square of `tabs.height`, 24, which an image leaves empty, so that the
   `+` stays in the frame: 158.27 is all the tabs can widen the frame; `‹` and `›` show the
   branch before and after, round, and a click on the title lists the branches to choose one. The
-  title of the selector stays filled with `tab.fill`. A branch has no title of its own in tabs, and its frame starts `frame.pad` (16) under
+  title of the selector stays filled with `tab.fill`. The tab of a branch that holds an error has a disc, and so has the title of the
+  selector while a branch that is not shown holds one ([2.5](diagram-editing.md)). A branch has no title of its own in tabs, and its frame starts `frame.pad` (16) under
   the tabs; all the branches start from one corner, moved down so that their error chains meet on one line: the frame is
   as high as the lowest.
   For a structure in tabs, the zone that takes the structure ([2.6](diagram-editing.md)) ends at the bottom of the tabs; under them, down to
@@ -1412,7 +1413,7 @@ IDE, the diagram takes its colors from this table.
   mark token, and every text token (`node.title`, `ink.muted`, `ink.faint`, `pill.text`), against
   `canvas.fill` and each `frame.fill`; and every text on its own fill: `node.title`, `ink.muted` and
   `ink.faint` on `node.fill`, `pill.text`, `ink.muted`, and the colors of the box of a constant (`wire.data`, `wire.error`
-  and each `type.*`, [2.7](diagram-editing.md)) on `pill.fill`, `badge.text` on `badge.fill`, `band.text` on
+  and each `type.*`, [2.7](diagram-editing.md)) on `pill.fill`, `badge.text` on `badge.fill` and on `mark.invalid` (the `?` of a hole and the `!` of the disc of an error, [2.5](diagram-editing.md)), `band.text` on
   `band.fill`, `node.title` on `frame.band` and `frame.band.error` (the title of a structure), `node.title` and
   `ink.muted` on `tab.fill` (a tab, an iteration selector), and the texts of a value bubble (`node.title`, `ink.muted`,
   `wire.error`, `mark.invalid`) on `probe.fill`.

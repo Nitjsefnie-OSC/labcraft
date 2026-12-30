@@ -356,6 +356,9 @@ fn write_svg(seen: &Seen<'_>, theme: Theme, colours: Colours) -> String {
         }
         out.push_str("</g>\n");
     }
+    for disc in drawing.discs(None).iter().filter(|disc| drawing.disc_shown(&seen.arms, disc)) {
+        group(&crate::Disc::shapes((disc.x, disc.y)), &pen, &mut out);
+    }
     if let Some(overlay) = overlay.filter(|overlay| !overlay.banner.is_empty()) {
         group(&overlay.banner, &pen, &mut out);
     }
@@ -386,7 +389,7 @@ fn group(shapes: &[Shape], pen: &Pen, out: &mut String) {
 fn runs(runs: &[Run], colours: &Colours, out: &mut String) {
     match runs {
         [one] => {
-            let _ = write!(out, " style=\"fill: {}\">", colours.token(one.token));
+            let _ = write!(out, " style=\"fill: {}{}\">", colours.token(one.token), if one.bold { "; font-weight: bold" } else { "" });
             escape(&one.text, out);
         }
         _ => {

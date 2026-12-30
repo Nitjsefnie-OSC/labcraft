@@ -218,7 +218,7 @@ the message of the diagnostic (or, for a required input that a call leaves out, 
 list of diagnostics. The shape of a mark doubles its color (principle
 [2](visual-notation.md)).
 
-- **A hole** `?` (spec 5.1, `LC2101`): a pill with `?` in it, its outline dashed in `mark.invalid`, where a constant
+- **A hole** `?` (spec 5.1, `LC2101`): a pill filled in `mark.invalid`, with a bold `?` in `badge.text` in it, where a constant
   would sit, as the text writes it. A required input that the call leaves out (`LC2101` too, [commands.md](commands.md),
   9.1) is drawn the same, since for the user who draws it is the same state: a value must reach it and nothing does.
   Each such pill has its tooltip, "required input, not wired", even where `check`
@@ -228,9 +228,14 @@ list of diagnostics. The shape of a mark doubles its color (principle
   A constant written there has its box in the same place (#741).
 - **A broken wire** (`LC3001`, written with "accept it"): in `mark.invalid`, stopped short of the terminal as a unit
   error is ([4.2](visual-notation.md)), with the disc of an error on it. An export draws it whole, as [4.2](visual-notation.md) says.
-- **A diagnostic on a node**: a mark on the top-right corner of its body, a disc of 14 in `mark.invalid` with a white
-  `!` for an error, a triangle of 16 in `mark.warning` with a white `!` for a warning (`LC4101`, an `err` wired nowhere).
-  The top-left corner is the pin's.
+- **A diagnostic on a node**: a mark on the top-right corner of its body, a disc of 14 in `mark.invalid` with a `!` in `badge.text`
+  for an error, a triangle of 16 in `mark.warning` with a white `!` for a warning (`LC4101`, an `err` wired nowhere).
+  The top-left corner is the pin's. The disc stands higher, or further right, where it would cover a terminal, the label or the name of
+  the node. On the canvas, it is never smaller than 10 points of the screen *(proposed)*, so that it is seen at any zoom.
+- **An error in an arm in tabs** ([5.2](visual-notation.md)), at any depth: the disc is on the tab of that arm too, whichever arm is shown. On a
+  selector, it is on the title while an arm that is not shown holds an error, and in the list on the line of each arm that holds one.
+- **A node just added** nearly always has empty inputs: its disc, and the one that it would give a tab, wait until the user leaves the node,
+  by selecting something else or adding another node. Its `?` are red at once. Only the canvas waits: an export has every disc.
 
 **Inserting, fixing, branching.**
 
@@ -282,7 +287,7 @@ list of diagnostics. The shape of a mark doubles its color (principle
 center 12 to the left of its terminal in compact view, within the place where a pill would sit; in standard view, inside
 the block, where a constant would sit after the name ([3.1](visual-notation.md)). There is a value, and the tooltip and the inspector say
 which (principle [7](visual-notation.md)). A dot is not a pill: it never takes the place of a constant, and never grows a node. At a glance an input is
-wired, given a constant (a pill with its value), left to its default (a dot) or a hole (a dashed `?`). The inputs of the
+wired, given a constant (a pill with its value), left to its default (a dot) or a hole (a red `?`). The inputs of the
 function keep their value beside them ([2](visual-notation.md)): there the default is part of the signature being drawn. An empty pill was
 set aside: too close to a constant at a glance, and heavy on a wide node.
 
@@ -827,7 +832,7 @@ written on a terminal, named ([3.1](visual-notation.md)), the default of an inpu
 | Text | a box with a bar on its left | opens a field |
 | Enumeration, error category, `none`, function reference | a box with a small arrow on its right | opens the list of its values |
 | Array of constants | a box between brackets, its first elements, then how many it has (`0.1, 0.2, … 12`) | opens a field |
-| Hole `?` | a box dashed in `mark.invalid` (2.5) | opens what its type says: the list for what is picked and for a boolean, else a field |
+| Hole `?` | a box filled in `mark.invalid` (2.5) | opens what its type says: the list for what is picked and for a boolean, else a field |
 
 - **Its box** is 12 high, so that it clears the wires of the places next to its own, 8 above and 8 below. A
   line joins it to its terminal, always, however short. A text is cut at 12 cells, the others at 8; a number is whole in

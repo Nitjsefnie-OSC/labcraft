@@ -147,7 +147,7 @@ impl Text {
             y: middle + half_cap(self.size),
             size: self.size,
             width: self.width,
-            runs: self.shown.runs.iter().map(|(ink, run)| Run { token: token_of(*ink, token), text: run.clone() }).collect(),
+            runs: self.shown.runs.iter().map(|(ink, run)| Run::new(token_of(*ink, token), run.as_str())).collect(),
             detail: Detail::Label,
             ground: None,
         }
@@ -457,7 +457,7 @@ fn function_terminal(x: i64, y: i64, half: i64, token: Token) -> Shape {
         y: y + scaled(above.saturating_sub(below) / 2),
         size,
         width: text::width(1, size).unwrap_or(0),
-        runs: vec![Run { token, text: text::FUNCTION_GLYPH.to_string() }],
+        runs: vec![Run::new(token, text::FUNCTION_GLYPH)],
         detail: Detail::Title,
         ground: None,
     }
@@ -496,7 +496,7 @@ pub fn order_terminal(x: i64, y: i64) -> Shape {
     Shape::Poly { points: vec![(x - half, y - half), (x + half, y), (x - half, y + half)], closed: false, paint: Paint::stroke("wire.order", 150) }
 }
 
-/// The token of a hole, its pill and its `?` (notation 2.5).
+/// The token of a hole, its pill and the line to its terminal (diagram-editing.md 2.5).
 pub const HOLE_TOKEN: Token = "mark.invalid";
 
 /// The pill of a wire just before its reader: a field it reads (notation 3.3), or a conversion: its arrow, and what it
@@ -2038,7 +2038,7 @@ impl Sizer {
                                 x: text_of(x),
                                 y: text_of(y),
                                 size: text_of(size),
-                                runs: shown.runs.iter().map(|(ink, run)| Run { token: token_of(*ink, token), text: run.clone() }).collect(),
+                                runs: shown.runs.iter().map(|(ink, run)| Run::new(token_of(*ink, token), run.as_str())).collect(),
                             },
                             IconDrawn::Text { x: float(x), y: float(y), size: float(size) },
                         )

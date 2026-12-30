@@ -143,6 +143,15 @@ pub struct Run {
     #[cfg_attr(feature = "serde", serde(with = "crate::shape::serial::token"))]
     pub token: Token,
     pub text: String,
+    /// Drawn bold: the `?` of a hole (diagram-editing.md 2.5).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub bold: bool,
+}
+
+impl Run {
+    pub fn new(token: Token, text: impl Into<String>) -> Run {
+        Run { token, text: text.into(), bold: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1515,6 +1524,9 @@ pub struct Mark {
     /// As [`Group::within`]: a diagnostic of two arms in tabs has a mark in each.
     #[cfg_attr(feature = "serde", serde(default))]
     pub within: Option<usize>,
+    /// The nodes that it outlines, by their index in [`Drawing::placed`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub nodes: Vec<usize>,
 }
 
 /// A body drawn: the height of its main error chain, whether its file places a node of it, and its frame (`x`, `y`,

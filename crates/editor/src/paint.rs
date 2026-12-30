@@ -66,6 +66,7 @@ pub struct Painter {
     groups: HashMap<usize, Arc<Painted>>,
     tabs: HashMap<(usize, bool), Arc<Painted>>,
     marks: HashMap<usize, Arc<Painted>>,
+    disc: Option<Arc<Painted>>,
     /// The lines of the enlarged arrays that scroll, by the index of the node in [`Drawing::placed`] and the line.
     rows: HashMap<(usize, usize), Arc<Painted>>,
     values: HashMap<Over, Arc<Painted>>,
@@ -100,6 +101,7 @@ impl Painter {
             self.groups.clear();
             self.tabs.clear();
             self.marks.clear();
+            self.disc = None;
             self.rows.clear();
             self.values.clear();
             self.boxes.clear();
@@ -137,6 +139,12 @@ impl Painter {
     pub fn mark(&mut self, ctx: &egui::Context, drawing: &Drawing, index: usize, theme: Theme, step: f32) -> Option<Arc<Painted>> {
         let mark = drawing.marks.get(index)?;
         Some(self.marks.entry(index).or_insert_with(|| Arc::new(Painted::of(ctx, drawing, &mark.shapes, theme, step))).clone())
+    }
+
+    /// The disc of an error, around the origin.
+    pub fn disc(&mut self, ctx: &egui::Context, drawing: &Drawing, theme: Theme, step: f32) -> Arc<Painted> {
+        let shapes = || labcraft_diagram::Disc::shapes((0, 0));
+        self.disc.get_or_insert_with(|| Arc::new(Painted::of(ctx, drawing, &shapes(), theme, step))).clone()
     }
 
     /// The values of a run changed, an iteration moved: only what is painted of them goes, not the drawing.
@@ -242,6 +250,12 @@ impl Painted {
                             );
                             (area, theme.color(ground.token))
                         });
+                        // The font has no bold: the text twice, a little apart.
+                        if runs.iter().any(|run| run.bold) {
+                            let apart = Vec2::new(*size as f32 / 100.0 * step * 0.035, 0.0);
+                            texts.push(Text { at: text.at + apart, galley: text.galley.clone(), detail: text.detail, ground: None });
+                            text.at -= apart;
+                        }
                         texts.push(text);
                     }
                 }

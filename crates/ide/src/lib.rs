@@ -2432,14 +2432,21 @@ impl Ide {
         let mut moved_back = Vec::new();
         let mut relabelled = Vec::new();
         let mut inserted = Vec::new();
+        let mut added = Vec::new();
         let mut templates = Vec::new();
         let mut units = Vec::new();
         let mut labels_gone = Vec::new();
         self.edits.retain(|(function, reply, then)| match reply.take() {
             None => true,
             Some(Ok(result)) => {
+                if matches!(then, Some(Then::Remember(_) | Then::AddStructure))
+                    && let Some(node) = node_inserted(&result).or_else(|| structure_made(&result))
+                {
+                    added.push((function.clone(), node));
+                }
                 let call = match then {
                     Some(Then::Remember(call)) => Some(call),
+                    Some(Then::AddStructure) => None,
                     Some(Then::SayLabelGone(label)) => {
                         labels_gone.push(format!("label `{label}` removed"));
                         None
@@ -2625,6 +2632,9 @@ impl Ide {
         // A node named by its line that a command gave a label stays selected by its label (decision of the owner,
         // 2026-11-17), and a node or a terminal that the user renamed by its new name.
         for (function, renamed) in relabelled {
+            if let Some(drawn) = self.drawn.get_mut(&function) {
+                drawn.canvas.nodes_renamed(&renamed);
+            }
             if let Some(inspected) = self.inspected.get_mut(&function) {
                 inspected.follow(&renamed);
             }
@@ -2644,6 +2654,11 @@ impl Ide {
             let wires = selection.wires.iter().filter(|wire| stays(&wire.wire)).cloned().collect();
             let asked = Selection { nodes: now(&selection.nodes), wires, terminals: now(&selection.terminals) };
             self.ask_select(host, &function, asked);
+        }
+        for (function, node) in added {
+            if let Some(drawn) = self.drawn.get_mut(&function) {
+                drawn.canvas.node_added(&node);
+            }
         }
         self.reselect_renamed.extend(reselect);
         let mut to_reselect = Vec::new();
@@ -5220,11 +5235,12 @@ impl Ide {
                 };
                 let Some((id, params)) = insert::command(&list.file, &list.quick, &picked, &catalog, arms) else { return };
                 let reply = host.send(&id, params);
-                let call = match &picked {
-                    insert::Picked::Entry(entry) => Some(entry.call.clone()),
-                    insert::Picked::Constant(_) | insert::Picked::Structure(_) => None,
+                let then = match &picked {
+                    insert::Picked::Entry(entry) => Some(Then::Remember(entry.call.clone())),
+                    insert::Picked::Structure(_) => Some(Then::AddStructure),
+                    insert::Picked::Constant(_) => None,
                 };
-                self.edits.push((list.function.clone(), reply, call.map(Then::Remember)));
+                self.edits.push((list.function.clone(), reply, then));
                 self.say_left_out(&list.quick);
             }
         }
@@ -6862,6 +6878,8 @@ struct LineNode {
 enum Then {
     /// The call goes among the recent insertions (notation 2.6).
     Remember(String),
+    /// A structure was added.
+    AddStructure,
     /// The status bar says that this label went with the line of its constant.
     SayLabelGone(String),
 }
@@ -7021,6 +7039,12 @@ fn node_inserted(result: &Value) -> Option<String> {
         }
     }
     Some(node)
+}
+
+/// The structure that a command made, `names.structure` of its `structure.surround`: alone, or the first in a `commands.batch`.
+fn structure_made(result: &Value) -> Option<String> {
+    let named = |result: &Value| Some(result.get("names")?.get("structure")?.as_str()?.to_owned());
+    named(result).or_else(|| result.get("commands")?.as_array()?.iter().find_map(named))
 }
 
 /// The elements selected on the panel of `function`, as the session holds them (`view.select`).
@@ -8404,7 +8428,7 @@ impl Content<'_> {
                 Intent::Structure { new, nodes, within, at, size } => {
                     if let Some(file) = file_of(view, function) {
                         let reply = self.host.send("structure.surround", structures::surround(&file, &new, &nodes, &within, at, size));
-                        self.ide.edits.push((function.to_owned(), reply, None));
+                        self.ide.edits.push((function.to_owned(), reply, Some(Then::AddStructure)));
                     }
                 }
                 Intent::Paste(at) => self.ide.ask_paste(function.to_owned(), Some(at)),
