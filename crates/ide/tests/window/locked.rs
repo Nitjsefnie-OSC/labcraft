@@ -426,11 +426,12 @@ fn a_rename_from_project_is_refused_while_the_text_does_not_parse() {
     assert!(harness.query_all_by_value("renamed").next().is_some(), "the field stays open");
 }
 
-/// The function and its file take the name (commands.md 6.7), the rest of the text as it was.
+/// The function and its file take the name (commands.md 6.7), the rest of the text as `breaks` left it: `x`, written before `a`,
+/// which reads it.
 #[test]
 fn a_rename_from_project_goes_through_while_the_drawing_is_kept() {
     let (harness, _) = rename(Lock::Kept);
-    let renamed = "labcraft 1\n\nuse core\n\nfn renamed(x: f64) -> (y: f64) {\n    a = core.mul(x, 2.0)\n    a = core.mul(x, 3.0)\n    y = core.add(a, 1.0)\n}\n";
+    let renamed = "labcraft 1\n\nuse core\n\nfn renamed(x: f64) -> (y: f64) {\n    x = 3.0\n    a = core.mul(x, 2.0)\n    y = core.add(a, 1.0)\n}\n";
     assert_eq!((file(&harness, PATH), file(&harness, "/p/renamed.lcf").as_deref()), (None, Some(renamed)));
 }
 

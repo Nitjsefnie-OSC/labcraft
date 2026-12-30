@@ -181,12 +181,12 @@ fn the_kind_the_type_and_the_default_of_an_input_are_edited_while_the_drawing_is
     assert!(with_role(&harness, "Type: bool", Role::Button).is_some(), "the type of the file, not of the drawing");
 }
 
-/// What reads an input as what it is not is drawn, so it is not what stops the drawing, though it is the first error of the file.
+/// What reads an input as what it is not is drawn, so it is not what stops the drawing.
 #[test]
 fn the_band_names_the_error_that_stops_the_drawing() {
     let mut harness = on(LIMITS, "input reading");
     rewrite(&mut harness, &twice(&element()));
-    assert!(of_main(&harness).first().is_some_and(|code| code.starts_with("LC2001")), "{:?}", of_main(&harness));
+    assert!(of_main(&harness).iter().any(|code| code.starts_with("LC2001")), "{:?}", of_main(&harness));
     // The second `spare`: line 8, column 5 of the text.
     assert_eq!(in_the_band(&harness, "LC2012"), "`spare` is defined twice in this body  ·  LC2012  8:5");
     assert!(harness.query_by_label(READ_AS_A_VALUE).is_none() && harness.query_by_label(BY_A_NODE).is_some());

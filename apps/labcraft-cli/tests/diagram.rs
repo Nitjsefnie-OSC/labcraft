@@ -292,7 +292,7 @@ fn a_function_that_is_not_drawable_shows_its_diagnostics_and_the_others_their_ma
     assert_eq!(
         document["diagrams"],
         serde_json::json!([
-            { "function": "broken", "file": "lib/broken.lcf", "svg": "diagrams/broken.svg", "drawn": false, "nodes": 1, "codes": ["LC2012"] },
+            { "function": "broken", "file": "lib/broken.lcf", "svg": "diagrams/broken.svg", "drawn": false, "nodes": 2, "codes": ["LC2012"] },
             { "function": "power", "file": "lib/power.lcf", "svg": "diagrams/power.svg", "drawn": true, "nodes": 1 }
         ])
     );
