@@ -6175,6 +6175,8 @@ mod descriptions;
 mod detached;
 #[path = "window/dialogs.rs"]
 mod dialogs;
+#[path = "window/discs.rs"]
+mod discs;
 #[path = "window/edited_preview.rs"]
 mod edited_preview;
 #[path = "window/entering.rs"]
