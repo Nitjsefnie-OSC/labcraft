@@ -11,11 +11,12 @@ fn program(lines: &str) -> String {
     format!("labcraft 1\n\nuse errors\nuse time\n\nfn f() -> (err: error) {{\n{lines}}}\n")
 }
 
-/// What the run says that it lost: the function and the node, the category and how many times.
+/// What the run says that it lost: the function and the node, with what it calls when it has no name, the category and how many times.
 fn lost(ran: &Ran) -> Vec<String> {
     let said = ran.end.lost.errors.iter().map(|at| {
         let function = &ran.program.functions[at.function.0 as usize].shown;
-        format!("{function} {}: {} x{}", ran.names.resolve(at.node), at.error.category, at.count)
+        let calls = at.calls.as_deref().map(|calls| format!(" ({calls})")).unwrap_or_default();
+        format!("{function} {}{calls}: {} x{}", ran.names.resolve(at.node), at.error.category, at.count)
     });
     said.collect()
 }
@@ -26,7 +27,7 @@ fn a_run_says_each_error_that_came_out_of_an_err_output_wired_nowhere() {
     let rows: [(&str, String, &[&str]); 14] = [
         ("a name that nothing reads", format!("e = {late}\nerr = none"), &["f e: io.timeout x1"]),
         ("a second name that nothing reads", format!("e = {late}\ne2 = e\nerr = none"), &["f e: io.timeout x1"]),
-        ("`_`", format!("_ = {late}\nerr = none"), &["f @7: io.timeout x1"]),
+        ("`_`", format!("_ = {late}\nerr = none"), &["f @7 (errors.make): io.timeout x1"]),
         ("a call alone", format!("#stop: {late}\nerr = none"), &["f #stop: io.timeout x1"]),
         ("no error", "e = time.wait(1 ms)\nerr = none".to_owned(), &[]),
         (
@@ -72,14 +73,14 @@ fn a_run_says_each_error_that_came_out_of_an_err_output_wired_nowhere() {
 /// the function returns is lost by the call.
 #[test]
 fn an_error_lost_in_a_function_called_is_said_where_it_was_lost() {
-    let main = "labcraft 1\n\nfn f() -> (err: error) {\n    a = g()\n    b = g(after: a)\n    #lost: gives()\n    err = none\n}\n";
+    let main = "labcraft 1\n\nfn f() -> (err: error) {\n    a = g()\n    b = g(after: a)\n    #lost: gives()\n    _ = gives()\n    err = none\n}\n";
     let g = "labcraft 1\n\nuse errors\n\nfn g() -> (err: error) {\n    e = errors.make(message: \"late\", category: io.timeout)\n    err = none\n}\n";
     let gives = "labcraft 1\n\nuse errors\n\nfn gives() -> (err: error) {\n    err = errors.make(message: \"late\", category: io.timeout)\n}\n";
     let files = [("f.lcf", main), ("g.lcf", g), ("gives.lcf", gives)];
     let ran = run_files(&files, vec![], Settings::default(), &Arc::default());
     let mut found = lost(&ran);
     found.sort_unstable();
-    assert_eq!(found, ["f #lost: io.timeout x1", "g e: io.timeout x2"]);
+    assert_eq!(found, ["f #lost: io.timeout x1", "f @7 (gives): io.timeout x1", "g e: io.timeout x2"]);
 }
 
 /// Past the bound, an error of another message is counted, not kept; one that a node said already still counts on its line.

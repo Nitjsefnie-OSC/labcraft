@@ -636,8 +636,9 @@ fn events(out: &mut String, end: &RunEnd, of: &ReportOf<'_>) {
     }
 }
 
-/// `,"lost_errors":[…]` (spec 7.5): each error that came out of an `err` output wired nowhere, with the node that lost it, the error itself
-/// and how many times that node lost it, within `left` bytes, then `lost_errors_more`; whether some were left out. Absent when the run lost none.
+/// `,"lost_errors":[…]` (spec 7.5): each error that came out of an `err` output wired nowhere, with the node that lost it, what it calls
+/// when it has no name, the error itself and how many times that node lost it, within `left` bytes, then `lost_errors_more`; whether some
+/// were left out. Absent when the run lost none.
 fn lost_errors(out: &mut String, end: &RunEnd, of: &ReportOf<'_>, json: Json<'_>, left: &mut usize) -> bool {
     // `,"lost_errors":[` … `],"lost_errors_more":N`.
     const FRAME: usize = 64;
@@ -654,6 +655,9 @@ fn lost_errors(out: &mut String, end: &RunEnd, of: &ReportOf<'_>, json: Json<'_>
     for at in &end.lost.errors {
         let mut entry = String::from(if kept > 0 { ",{" } else { "{" });
         place_fields(&mut entry, of, at.function, Some(at.node), Some(at.origin));
+        if let Some(calls) = &at.calls {
+            let _ = write!(entry, ",\"calls\":{}", quoted(&cut(calls)));
+        }
         let _ = write!(entry, ",\"count\":{},\"error\":", at.count);
         let value_room = room.saturating_sub(out.len() - start + entry.len() + 1);
         if value_room < VALUE_MIN

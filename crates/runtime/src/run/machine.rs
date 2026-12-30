@@ -1419,7 +1419,7 @@ impl<'p, 'o> Machine<'p, 'o> {
             && let Some(error) = outputs.get(at).and_then(Value::as_error)
             && let Some(function) = self.instance(instance).and_then(|found| self.frame(found.frame)).map(|frame| frame.function)
         {
-            self.losses.add(function, the_node, error, &self.budget);
+            self.losses.add(function, the_node, error, &self.budget, (self.program, self.names));
         }
         // A node of the body of a call, not of a structure inside it, whose function shows outputs.
         if let Some(frame) = self.instance(instance).map(|found| found.frame)

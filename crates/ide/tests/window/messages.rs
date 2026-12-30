@@ -443,6 +443,60 @@ fn an_error_that_a_run_lost_is_said_and_a_click_goes_to_its_node() {
     }
 }
 
+/// ide.md 4: a call without a name is said by what it calls, a node of another function after that function, and a click goes to each. Then `Run`,
+/// greyed by an error of the program (section 3), says it on a line of its own above the errors that the run before lost.
+#[test]
+fn an_error_lost_without_a_name_or_in_another_function_says_where() {
+    let half = "labcraft 1\n\nuse core\nuse string\n\nfn half(text: string) -> (y: f64) {\n    volts, _ = string.to_f64(text)\n    y = core.div(volts, 2.0)\n}\n";
+    let gives = "labcraft 1\n\nuse errors\n\nfn gives() -> (err: error) {\n    err = errors.make(message: \"late\", category: io.timeout)\n}\n";
+    // The two calls without a name are on the lines 10 and 11.
+    let twins = "labcraft 1\n\nuse core\nuse string\n\nfn twins() -> (y: f64) {\n    a = half(\"x\")\n    volts, _ = string.to_f64(\"x\")\n    y = core.add(a, volts)\n    _, _ = string.to_f64(\"z\")\n    gives()\n}\n";
+    let files = [("/p/gives.lcf", gives), ("/p/half.lcf", half), ("/p/twins.lcf", twins)];
+    let mut harness = harness_with(fake_with(&files), simulated(Prefs::default()));
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"twins\"}");
+    steps(&mut harness, 4);
+    harness.key_press(Key::F5);
+    steps(&mut harness, 12);
+    let labels = |harness: &Harness<'_, State>| -> Vec<(String, egui::Rect)> {
+        harness.query_all(By::new()).filter_map(|node| Some((said_by(&node)?, node.rect()))).collect()
+    };
+    let line = |harness: &Harness<'_, State>, start: &str| {
+        let found = labels(harness);
+        found.iter().find(|(text, _)| text.starts_with(start)).unwrap_or_else(|| panic!("no `{start}`: {found:?}")).1.left_center()
+    };
+    shot(&mut harness, "lost-errors-where");
+    let bar = labels(&harness).into_iter().find(|(text, _)| text.starts_with("Run twins: Ended")).map(|(text, _)| text);
+    let bar = bar.expect("nothing in the status bar");
+    // The calls without a name come first in the canonical order (spec 5.2), which the run follows (spec 8).
+    assert!(bar.contains(", but string.to_f64 lost an error: string.parse: ") && bar.ends_with(", and 3 others were lost"), "{bar}");
+    // Its own `volts` is said without a function: the fourth line, below what the panel shows.
+    line(&harness, "volts lost an error: string.parse: ");
+    let rows = [
+        ("string.to_f64 lost an error: string.parse: ", "twins", "@10"),
+        ("gives lost an error: io.timeout: late", "twins", "@11"),
+        ("half › volts lost an error: string.parse: ", "half", "volts"),
+    ];
+    for (said, function, node) in rows {
+        let at = line(&harness, said) + egui::vec2(8.0, 0.0);
+        click_at(&mut harness, at, Modifiers::NONE);
+        steps(&mut harness, 8);
+        assert_eq!(harness.state().host.snapshot().view.main.function.as_deref(), Some(function), "{said}");
+        assert_eq!(selection(&harness).nodes, [node], "{said}");
+    }
+    run_in_palette(&mut harness, "view.show_function {\"function\": \"twins\"}");
+    let text = twins.replace("core.add(a, volts)", "core.add(a)");
+    harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "twins.lcf", "text": text })).unwrap();
+    written(&mut harness);
+    steps(&mut harness, 4);
+    harness.key_press(Key::F5);
+    steps(&mut harness, 8);
+    click_role(&mut harness, "Run", Role::Tab);
+    let not_run = line(&harness, "Not run: the required input `b` of `core.add` is not wired").y;
+    let last_run = line(&harness, "Last run: Ended").y;
+    let lost = line(&harness, "half › volts lost an error: ").y;
+    assert!(not_run < last_run && last_run < lost, "{not_run} {last_run} {lost}");
+}
+
 /// A run that an agent starts in the session changes nothing in front of the user.
 #[test]
 fn a_run_of_an_agent_leaves_the_panels_as_they_are() {
