@@ -8,28 +8,32 @@ use std::collections::HashSet;
 use labcraft_graph::{Arg, Attached, Call, Comment, LayoutKind, Operand, OrderRef, Rhs, StatementKind, Terminal};
 use labcraft_types::Code;
 
-use crate::delete::{callee, leave_out_holes};
+use crate::delete::{callee, leave_out_fields, leave_out_holes};
 use crate::model::{Edit, Inputs};
 use crate::places::{Slot, args_mut, operand, operand_mut, out_of_after};
 use crate::refs::{InputName, Part};
-use crate::scope::{self, Loc};
+use crate::scope::{self, Loc, Step};
 use crate::wire::{
     End, add_arg, add_field, call_args, edit_node_text, forget_wire, format_call, input_name, judge_types, occupied, resolve_end, statement_node,
 };
 use crate::{EditError, Edited, Input, Judge, Literal, cut};
 
-/// The values of the function that an operand reads: a wire, `p.volts` included (spec 11). A constant reads none; a
-/// variant such as `Verdict.Pass` names a type, not a value.
-pub(crate) fn values_read(function: &labcraft_graph::Function, held: &Operand) -> Vec<labcraft_types::Name> {
-    let params = function.signature.params.iter().filter(|param| !param.element).map(|param| param.name);
+/// The values that an operand reads in the body at `reader`, each once: a wire, `p.volts` included (spec 11). A constant reads
+/// none; a variant such as `Verdict.Pass` names a type, not a value, and a name that only another body binds is not known here (R-3).
+pub(crate) fn values_read(function: &labcraft_graph::Function, held: &Operand, reader: &[Step]) -> Vec<labcraft_types::Name> {
     let mut found: Vec<labcraft_types::Name> = Vec::new();
-    // A name bound in several arms is one value read.
-    for name in params.chain(scope::values(function).into_iter().map(|value| value.name)) {
-        if crate::places::reads(held, name) && !found.contains(&name) {
-            found.push(name);
-        }
+    crate::places::read_names(held, &mut found);
+    if !found.is_empty() {
+        let mut seen = scope::names_seen(function, reader);
+        found.retain(|name| seen.remove(name));
     }
     found
+}
+
+/// Whether an operand reads a name that some value of the function has, in whatever body: what a constant written by a command never does.
+pub(crate) fn reads_a_value(function: &labcraft_graph::Function, held: &Operand) -> bool {
+    let names = scope::value_names(function);
+    crate::places::reads_one(held, &|name| names.contains(&name))
 }
 
 /// Forgets the `wire` entries of the values that the place read, as `wire.disconnect` does.
@@ -111,7 +115,7 @@ pub(crate) fn set(
                     return Err(occupied(edit, to, held));
                 }
                 edit.replaced_input_of = crate::keep::replaced_node(statement, loc, *slot);
-                let read = values_read(&function, held);
+                let read = values_read(&function, held, &slot.read_in(loc));
                 forget_read(edit, judge, statement, *slot, &read);
             }
             // A library that the constant names comes in with it (commands.md 9.2), once what the input held is forgotten.
@@ -184,7 +188,7 @@ pub(crate) fn set_element(edit: &mut Edit, judge: &dyn Judge, to: &str, element:
             if element.is_none() && matches!(held, Some(Operand::Hole(_)) | None) {
                 return Err(no_element());
             }
-            let read = held.map(|held| values_read(&function, held)).unwrap_or_default();
+            let read = held.map(|held| values_read(&function, held, &slot.read_in(loc))).unwrap_or_default();
             let input = input_name(edit, judge, statement, *slot);
             let node = statement_node(statement);
             let function_mut = edit.body_function_mut()?;
@@ -338,7 +342,7 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
     let statement = scope::statement(&function, &loc).ok_or_else(|| EditError::internal("a node that went"))?;
     match operand(statement, slot) {
         // A wire, `p.volts` included, is unwired by `wire.disconnect`.
-        Some(held) if !literal && !values_read(&function, held).is_empty() => return Err(no_constant()),
+        Some(held) if !literal && !values_read(&function, held, &slot.read_in(&loc)).is_empty() => return Err(no_constant()),
         Some(Operand::Hole(_)) | None => return Err(no_constant()),
         Some(_) => {}
     }
@@ -349,6 +353,7 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
     *place = Operand::Hole(id);
     match slot {
         Slot::Arg(index) => leave_out_holes(edit, judge, vec![(loc, index)]),
+        Slot::Field(index) => leave_out_fields(edit, judge, vec![(loc, index)]),
         _ => Ok(()),
     }
 }
@@ -356,11 +361,12 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
 /// Takes out of the `after:` of the statement at `loc` the names of no value and no label that it sees, which no wire shows. Whether it
 /// had one.
 fn clear_after(edit: &mut Edit, function: &labcraft_graph::Function, loc: &Loc) -> Result<bool, EditError> {
-    let values = scope::values(function);
-    let labels = scope::labels(function);
+    let values = scope::names_seen(function, &loc.body);
+    let labels: HashSet<labcraft_types::Name> =
+        scope::labels(function).into_iter().filter(|(_, at)| loc.body.starts_with(&at.body)).map(|(name, _)| name).collect();
     let unknown = |reference: &OrderRef| match reference {
-        OrderRef::Value(Operand::Path(path)) => !values.iter().any(|value| value.name == path.first && scope::sees(function, value, &loc.body)),
-        OrderRef::Label(label) => !labels.iter().any(|(name, at)| *name == label.name && loc.body.starts_with(&at.body)),
+        OrderRef::Value(Operand::Path(path)) => !values.contains(&path.first),
+        OrderRef::Label(label) => !labels.contains(&label.name),
         OrderRef::Value(_) => false,
     };
     let statement = scope::statement_mut(edit.body_function_mut()?, loc).ok_or_else(|| EditError::internal("a node that went"))?;
@@ -420,7 +426,7 @@ pub(crate) fn remove_value(edit: &mut Edit, judge: &dyn Judge, to: &str) -> Resu
         _ => {}
     }
     if let Some(held) = &held {
-        for name in values_read(&function, held) {
+        for name in values_read(&function, held, &slot.read_in(&loc)) {
             forget_wire(edit, judge, name, statement_node(&statement), Some(&named));
         }
     }

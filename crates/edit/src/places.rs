@@ -42,6 +42,13 @@ pub(crate) enum Slot {
     Until,
 }
 
+impl Slot {
+    /// The body in which the operand at this slot of the statement at `loc` is read: an arm, for a value of its `yield`.
+    pub fn read_in(self, loc: &Loc) -> BodyPath {
+        if let Slot::Yield { arm, .. } = self { loc.sub(arm) } else { loc.body.clone() }
+    }
+}
+
 /// The slots of a statement, each with the body it is read in.
 pub(crate) fn slots(statement: &Statement, loc: &Loc) -> Vec<(Slot, BodyPath)> {
     let here = || loc.body.clone();

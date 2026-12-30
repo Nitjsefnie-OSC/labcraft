@@ -230,6 +230,11 @@ pub(crate) fn value_names(function: &Function) -> HashSet<Name> {
     values(function).into_iter().map(|value| value.name).collect()
 }
 
+/// The names that a reader in the body at `reader` sees a value of: the nearest one, when several bodies around it bind the name (R-3).
+pub(crate) fn names_seen(function: &Function, reader: &[Step]) -> HashSet<Name> {
+    values(function).into_iter().filter(|value| reader.starts_with(&value.seen_in)).map(|value| value.name).collect()
+}
+
 /// Whether a line designates no node, since it only gives a new name (spec 11): a path of one name, whatever it names (`d = w`), as
 /// `check` and canonical form judge it, or a field of one of `values` (`k = step.low`). A longer path that starts from another name
 /// is a variant, a constant: R-1 refuses to a value the name of a type that has variants and that of a library.

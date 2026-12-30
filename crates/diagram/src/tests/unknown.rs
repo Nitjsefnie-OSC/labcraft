@@ -72,6 +72,12 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
         "labcraft 1\n\nuse time\n\nfn main() -> (err: error) {\n    e1 = time.wait(1 s)\n    err = time.wait(2 s, after: (e1, #shut, e9))\n}\n";
     const UNIT: &str =
         "labcraft 1\n\nuse core\n\nfn main(x: f64[Vx]) -> (y: f64, z: bool) {\n    y = core.with_unit(3.0, [Qx])\n    z = core.lt(x, 2 Vx)\n}\n";
+    const UNIT_WHOLE: &str =
+        "labcraft 1\n\nuse core\n\nfn main() -> (y: f64) {\n    y = core.with_unit(3.0, [Qx])\n}\n\nlayout {\n    node y view standard\n}\n";
+    const WAIT_FOR: &str = "labcraft 1\n\nuse ui\n\nfn wait_for(stop: element bool) -> (y: bool) {\n    y = ui.get(stop)\n}\n";
+    const ELEMENT_FIELD: &str =
+        "labcraft 1\n\nfn main() -> (y: bool) {\n    y = wait_for(stop: limits.armed)\n}\n\npanel {\n    control limits: switch\n}\n";
+    const ELEMENT_GONE: &str = "labcraft 1\n\nfn main() -> (y: bool) {\n    y = wait_for(stop: limit)\n}\n\npanel {\n    control limits: switch\n}\n";
     const CHANNEL: &str =
         "labcraft 1\n\nuse queue\n\nfn main() -> (err: error) {\n    q, e1 = queue.new<Sample>(8)\n    err = queue.close(q, err: e1)\n}\n";
     const BUILT: &str = "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    s = Step { low: x, high: 2.0, middle: 1.0 }\n    y = s.low\n}\n";
@@ -91,6 +97,9 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
         (&["LC2001"], vec![("main.lcf", "labcraft 1\n\nuse core\n\nfn main(x: f64, bias: f64) -> (y: f64) {\n    y = core.add(x, bias)\n}\n")], vec![("main.lcf", VALUE)], &["bias"], &["bias -> y"]),
         (&["LC2001", "LC2011"], vec![], vec![("main.lcf", LABEL)], &["#shut, e9"], &[]),
         (&["LC2008"], vec![], vec![("main.lcf", UNIT)], &["2 Vx", "[Vx]", "\u{2192}Qx"], &[]),
+        (&["LC2008"], vec![], vec![("main.lcf", UNIT_WHOLE)], &["[Qx]"], &[]),
+        (&["LC5023"], vec![], vec![("main.lcf", ELEMENT_FIELD), ("wait_for.lcf", WAIT_FOR)], &[], &[]),
+        (&["LC2010"], vec![], vec![("main.lcf", ELEMENT_GONE), ("wait_for.lcf", WAIT_FOR)], &["limit"], &[]),
         (&["LC2003"], vec![], vec![("main.lcf", CHANNEL)], &["Sample"], &[]),
         (&["LC2006"], vec![], vec![("main.lcf", BUILT), step], &["middle: 1.0"], &[]),
         (&["LC2003"], vec![("main.lcf", "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    s = Step { low: x, high: 2.0 }\n    y = s.low\n}\n"), step], vec![("main.lcf", "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    s = Step { low: x, high: 2.0 }\n    y = s.low\n}\n")], &["block Step"], &[]),

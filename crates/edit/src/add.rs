@@ -181,7 +181,7 @@ pub(crate) fn named_constant(
             [Target::Name(_, bound)] => {
                 let output = loc.body.is_empty() && function.signature.outputs.iter().any(|output| output.name == *bound);
                 let constant = is_constant(held) || matches!(held, Operand::Hole(_)) || names_a_function(edit, judge, held);
-                !output && constant && crate::constant::values_read(function, held).is_empty()
+                !output && constant && crate::constant::values_read(function, held, &loc.body).is_empty()
             }
             _ => false,
         },
@@ -209,7 +209,7 @@ pub(crate) fn set_constant(edit: &mut Edit, judge: &dyn Judge, constant: &str, v
     let loc = named_constant(edit, judge, &function, constant, "constant")?;
     let operand = read_named_constant(edit, judge, value)?;
     crate::imports::import_operand(edit, judge, &operand, None, edited)?;
-    if !crate::constant::values_read(edit.body_function()?, &operand).is_empty() {
+    if crate::constant::reads_a_value(edit.body_function()?, &operand) {
         return Err(EditError::invalid(
             "value",
             format!("`{}` reads a value of the function: a named constant holds a constant", crate::cut(value.trim())),
@@ -387,7 +387,7 @@ pub(crate) fn read_named_constant(edit: &mut Edit, judge: &dyn Judge, value: &st
     }
     let id = edit.id();
     let operand = Operand::Path(Path { id, first: edit.intern(text), rest: Box::default() });
-    if !crate::constant::values_read(edit.body_function()?, &operand).is_empty() || !names_a_function(edit, judge, &operand) {
+    if crate::constant::reads_a_value(edit.body_function()?, &operand) || !names_a_function(edit, judge, &operand) {
         return Err(refusal);
     }
     Ok(operand)

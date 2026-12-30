@@ -345,7 +345,7 @@ impl Canvas {
     pub fn constant_in_focus(&self) -> Option<(String, Option<String>)> {
         let drawing = self.drawing.as_ref()?;
         let port = self.port_focus.and_then(|at| drawing.ports.get(at))?;
-        (port.input && matches!(port.holds, Holds::Constant(_)) && port.never.is_empty() && !port.name.is_empty())
+        (port.input && matches!(port.holds, Holds::Constant(_)) && (port.never.is_empty() || port.is_no_input()) && !port.name.is_empty())
             .then(|| (port.name.clone(), crate::fields::arm_of(port)))
     }
 
