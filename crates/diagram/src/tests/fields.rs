@@ -943,3 +943,46 @@ fn a_long_chain_of_second_names_keeps_its_field() {
     let body = format!("    a0 = s.low\n{lines}    y = core.abs(a{})\n", links - 1);
     assert_eq!(pills("(s: Limits) -> (y: f64)", &body), ["y.x .low"]);
 }
+
+/// #1078, notation 3.3: a wire whose `via` turns among the pills before its end, or past them, still enters its pill from outside, and keeps its
+/// waypoint (2.2). The first point is that of the issue.
+#[test]
+fn a_route_that_turns_among_the_pills_still_reaches_its_pill() {
+    const ENDS: &str = "labcraft 1\n\ntype Ends = struct { n: i32, k: i32 }\n";
+    let programs = [
+        ("fn main(s: Ends, t: Ends) -> (y: [i32]) {\n    y = for i in s.n..t.k {\n        collect i\n    }\n}", ".k", "node y at (240, 80)"),
+        ("fn main(s: Ends, t: Ends) -> (y: i32) {\n    y = core.add(s.n, t.k)\n}", ".k", "node y at (240, 80)"),
+        ("fn main(j: i32, t: Ends) -> (y: i32) {\n    y = t.k\n}", ".k", "frame size (400, 400)"),
+    ];
+    let mut turned = 0;
+    for (function, field, place) in programs {
+        let uses = if function.contains("core.") { "use core\n\n" } else { "" };
+        let draw = |entry: &str| {
+            let main = format!("labcraft 1\n\n{uses}{function}\n\nlayout {{\n    {place}\n{entry}}}\n");
+            super::drawing_seen(&[("main.lcf", &main), ("Ends.lct", ENDS)], &[], &ViewState::default())
+        };
+        let mut points = vec![(192, 300)];
+        for x in (120..=400).step_by(8) {
+            points.extend((8..=240).step_by(8).map(|y| (x, y)));
+        }
+        for (x, y) in points {
+            let drawing = draw(&format!("    wire t -> y via ({x}, {y})\n"));
+            let wire = drawing.groups.iter().filter_map(|group| group.wire.as_ref()).find(|wire| wire.value == "t").unwrap();
+            assert!(wire.via, "{function} {:?}", wire.entries);
+            let origin = drawing.bodies[0].origin;
+            let at = (origin.0 + 100 * x, origin.1 + 100 * y);
+            let path = &wire.readers[0].1;
+            assert!(path.windows(2).any(|pair| crate::on_segment(pair[0], pair[1], at)), "{function} via {:?}: {path:?}", (x, y));
+            let pills = pills_drawn(&drawing);
+            let pill = pills.iter().find(|pill| pill.text == field && drawing.groups[pill.at.0].wire.as_ref().is_some_and(|wire| wire.value == "t"));
+            let (left, top, _, height) = pill.unwrap().area;
+            let enters = |pair: &[(i64, i64)]| {
+                let level = top + height / 2;
+                pair[0].1 == level && pair[1].1 == level && pair[0].0.min(pair[1].0) < left && pair[0].0.max(pair[1].0) >= left
+            };
+            assert!(path.windows(2).any(enters), "{function} via {:?}: {path:?} and the pill at {left}, {top}", (x, y));
+            turned += usize::from(at.0 > left);
+        }
+    }
+    assert!(turned > 100, "{turned}");
+}
