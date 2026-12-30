@@ -1093,7 +1093,7 @@ impl Canvas {
         if frame.offsets.is_none() && !self.on_a_plain_rectangle(frame, at) {
             // The box of a constant, or of a hole; just around it, the terminal goes first. That of the default of an input of
             // the function is its terminal.
-            let boxed = fields::box_under(drawing, at, &visible);
+            let boxed = fields::box_under(drawing, at, &visible).or_else(|| fields::constant_under(drawing, at, &visible));
             let inside = boxed.filter(|(_, capsule)| capsule.contains(at));
             if inside.is_none()
                 && let Some(square) = wiring::square_at(drawing, at, &visible)

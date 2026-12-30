@@ -468,12 +468,12 @@ pub(crate) fn pill_under(drawing: &Drawing, unit: Pos2, visible: &dyn Fn(Option<
     held_under(drawing, unit, &|port| matches!(opening(port), Some((true, _))) && visible(port.within) && lifts_constant(drawing, port))
 }
 
-/// As [`pill_under`], on a structure too: what a click gives the focus to.
+/// As [`pill_under`], on a structure too, and on an argument that the callee does not have: what a click gives the focus to.
 pub(crate) fn constant_under(drawing: &Drawing, unit: Pos2, visible: &dyn Fn(Option<usize>) -> bool) -> Option<(usize, Rect)> {
-    held_under(drawing, unit, &|port| matches!(opening(port), Some((true, _))) && visible(port.within))
+    boxed_under(drawing, unit, &|port| gives_its_constant(drawing, port) && matches!(opening(port), Some((true, _))) && visible(port.within))
 }
 
-/// As [`constant_under`], the box of a hole too: what a double-click and a right-click take.
+/// As [`constant_under`], the box of a hole too, of an input that takes a constant: what a double-click and a right-click take.
 pub(crate) fn box_under(drawing: &Drawing, unit: Pos2, visible: &dyn Fn(Option<usize>) -> bool) -> Option<(usize, Rect)> {
     held_under(drawing, unit, &|port| opening(port).is_some() && visible(port.within))
 }
