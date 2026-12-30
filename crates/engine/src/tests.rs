@@ -1003,13 +1003,13 @@ fn a_function_of_a_shipped_library_opens_in_its_tab_read_only() {
 }
 
 /// #697: a function of a shipped library that does not resolve shows its error, as a function of the folder does, and
-/// the folder's counts stay its own. `nowhere` is an unknown function, `LC2002`, which keeps it from being drawn (cli.md 7.1).
+/// the folder's counts stay its own. `x` is defined twice, `LC2012`, which keeps it from being drawn (cli.md 7.1).
 #[test]
 fn a_shipped_function_that_does_not_resolve_says_why_and_leaves_the_folder_clean() {
     let shipped = Shipped::new(vec![crate::ShippedLibrary {
         name: "broken",
         manifest: "name = \"broken\"\n",
-        files: vec![crate::ShippedFile { name: "f.lcf", bytes: b"labcraft 1\n\nfn f(x: f64) -> (y: f64) {\n    y = nowhere(x)\n}\n" }],
+        files: vec![crate::ShippedFile { name: "f.lcf", bytes: b"labcraft 1\n\nfn f(x: f64) -> (y: f64) {\n    y = x\n    x = 1.0\n}\n" }],
         simulations: Vec::new(),
     }]);
     let config = Config {
@@ -1025,7 +1025,7 @@ fn a_shipped_function_that_does_not_resolve_says_why_and_leaves_the_folder_clean
     ok(&mut session, "view.open", json!({ "folder": "." }));
     let errors = session.view().errors;
     let entry = ok(&mut session, "view.show_function", json!({ "function": "broken.f" }));
-    assert_eq!((entry["drawn"].as_bool(), &entry["codes"]), (Some(false), &json!(["LC2002"])), "{entry}");
+    assert_eq!((entry["drawn"].as_bool(), &entry["codes"]), (Some(false), &json!(["LC2012"])), "{entry}");
     let view = session.view();
     assert_eq!((view.shipped[0].drawable, view.shipped[0].errors), (false, 1));
     assert_eq!(view.errors, errors, "the folder's counts stay its own");
@@ -1174,7 +1174,7 @@ fn the_signature_of_each_primitive_is_that_of_appendix_a() {
 // The viewer and `diagram.svg` (`docs/commands.md`, 6.5; decisions of the owner, 2026-11-11). The expected values come
 // from the files of `project()`: one function, `double`, drawable; `Verdict.lct` is a type and gets no entry.
 
-const DOUBLE_BROKEN: &str = "labcraft 1\n\nfn double(x: f64) -> (y: f64) {\n    y = nowhere(x)\n}\n";
+const DOUBLE_BROKEN: &str = "labcraft 1\n\nfn double(x: f64) -> (y: f64) {\n    y = x\n    x = 1.0\n}\n";
 
 #[test]
 fn diagram_svg_gives_the_svg_of_each_function_in_image_and_writes_nothing() {
@@ -1471,9 +1471,9 @@ fn a_file_written_by_a_command_is_read_again_by_the_next_command_of_the_viewer()
     ok(&mut session, "view.open", json!({ "folder": "." }));
     let drawn = session.view().main.drawing.clone().unwrap();
     ok(&mut session, "file.write", json!({ "path": "double.lcf", "text": DOUBLE_BROKEN }));
-    // `nowhere` is an unknown function, `LC2002`, of the family `LC20`: not drawable (`docs/cli.md`, 7.1). The last drawing stays.
+    // `x` is defined twice, `LC2012`: not drawable (`docs/cli.md`, 7.1). The last drawing stays.
     let entry = ok(&mut session, "view.show_function", json!({ "function": "double" }));
-    assert_eq!((entry["drawn"].as_bool(), &entry["codes"]), (Some(false), &json!(["LC2002"])), "{entry}");
+    assert_eq!((entry["drawn"].as_bool(), &entry["codes"]), (Some(false), &json!(["LC2012"])), "{entry}");
     let view = session.view();
     assert!(view.main.kept);
     assert!(Arc::ptr_eq(view.main.drawing.as_ref().unwrap(), &drawn));
@@ -1506,7 +1506,7 @@ fn a_drawing_kept_for_a_file_that_no_longer_draws_follows_block_fill() {
     let entry = ok(&mut session, "view.show_function", json!({ "function": "main" }));
     let drawn = session.view().main.drawing.clone().unwrap();
     assert!(tinted(&drawn), "the colour the file writes {entry} {}", session.view().errors);
-    counting.memory.put("/p/main.lcf", "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    y = nowhere(x)\n}\n");
+    counting.memory.put("/p/main.lcf", "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    y = x\n    x = 1.0\n}\n");
     let entry = ok(&mut session, "view.show_function", json!({ "function": "main" }));
     assert_eq!(entry["drawn"].as_bool(), Some(false), "{entry}");
     assert!(session.view().main.kept);
@@ -2890,12 +2890,12 @@ fn the_view_panel_gets_the_elements_of_its_function() {
 }
 
 /// ide.md 3 (decision of the owner, 2026-12-07, #611): a function that does not draw has the panel its file declares; once it
-/// drew, the drawing kept has the panel of the file now, an empty one when the file has none. Worked out by hand: `nowhere`
-/// is an unknown value (`LC2001`), which the drawing cannot get past (cli.md 7.1).
+/// drew, the drawing kept has the panel of the file now, an empty one when the file has none. Worked out by hand: `x`
+/// is defined twice (`LC2012`), which the drawing cannot get past (cli.md 7.1).
 #[test]
 fn a_function_that_does_not_draw_has_the_panel_of_its_file() {
     let drawn = "labcraft 1\n\nfn a(x: f64) -> (y: f64) {\n    y = x\n}\n\npanel {\n    control x: numeric\n}\n";
-    let broken = drawn.replace("y = x", "y = nowhere");
+    let broken = drawn.replace("y = x", "y = x\n    x = 1.0");
     let memory = Memory::new();
     memory.put("/p/a.lcf", broken.as_str());
     let mut session = session_on(Arc::new(memory));

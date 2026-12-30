@@ -654,8 +654,8 @@ mod tests {
             report.push(diagnostic(Code::Lc0005, "a.lcf", at(line, 1), "w"));
         }
         report.push(diagnostic(Code::Lc3002, "a.lcf", at(9, 1), "e"));
-        report.push(diagnostic(Code::Lc2001, "a.lcf", at(8, 1), "e"));
-        report.push(diagnostic(Code::Lc2001, "a.lcf", at(7, 1), "e"));
+        report.push(diagnostic(Code::Lc2012, "a.lcf", at(8, 1), "e"));
+        report.push(diagnostic(Code::Lc2012, "a.lcf", at(7, 1), "e"));
         let mut read = Report::new(1);
         read.push(diagnostic(Code::Lc4001, "", at(1, 1), "e"));
         read.push(diagnostic(Code::Lc1001, "", at(2, 1), "e"));
@@ -663,7 +663,7 @@ mod tests {
         report.merge(read);
         report.finish();
         assert_eq!(report.diagnostics().len(), 1);
-        assert_eq!(report.keeping_from_drawing("a.lcf"), [Code::Lc2001]);
+        assert_eq!(report.keeping_from_drawing("a.lcf"), [Code::Lc2012]);
         assert_eq!(report.keeping_from_drawing("b.lcf"), [Code::Lc1001, Code::Lc4001]);
         assert!(report.keeping_from_drawing("").is_empty() && report.keeping_from_drawing("c.lcf").is_empty());
     }

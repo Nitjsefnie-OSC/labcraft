@@ -540,8 +540,8 @@ fn a_run_that_failed_is_said_where_it_was_started() {
 #[test]
 fn problems_shown_from_a_detached_window_brings_the_window_of_the_project() {
     let mut harness = detached();
-    // `nowhere` is a value that nothing names, which the drawing cannot get past (cli.md 7.1).
-    let broken = HELPER.replace("core.add(x, 1.0)", "core.add(nowhere, 1.0)");
+    // `x` is defined twice, which the drawing cannot get past (cli.md 7.1).
+    let broken = HELPER.replace("core.add(x, 1.0)", "core.add(x, 1.0)\n    x = 1.0");
     {
         let mut session = harness.state().host.session.borrow_mut();
         session.execute("file.write", &json!({ "path": "helper.lcf", "text": broken })).unwrap();
@@ -558,7 +558,7 @@ fn problems_shown_from_a_detached_window_brings_the_window_of_the_project() {
     press(&mut harness, "helper", link, false);
     assert!(to_the_front(&mut harness));
     focus(&mut harness, None);
-    assert!(harness.query_by_label_contains("unknown value `nowhere`").is_some(), "`Problems` stays on `helper`");
+    assert!(harness.query_by_label_contains("`x` is defined twice").is_some(), "`Problems` stays on `helper`");
 }
 
 /// A command of the palette of the project on the function of the detached window, refused: said where it was typed.

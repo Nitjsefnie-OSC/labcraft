@@ -19,7 +19,7 @@ use common::{Folder, ONE, TWO, follow, spawn};
 /// A run of the window with two outputs: an `error` with nothing in it, and a `string`.
 const TEXTS: &str = "labcraft 1\n\nfn main() -> (err: error, s: string) {\n    err = none\n    s = \"hi\"\n}\n";
 
-const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    y = core.add(nowhere, 1.0)\n}\n";
+const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n    x = 1.0\n}\n";
 
 /// The session of the project at `folder`, opened: what `view.open` returned.
 fn open(folder: &Path) -> (Session, Value) {
@@ -73,7 +73,7 @@ fn a_state_refused_changes_nothing_and_an_entry_says_what_is_drawn() {
     assert!(session.snapshot().view.main.arms.is_empty());
     let entry = session.execute("view.set_state", &json!({ "function": "main", "state": { "arms": { "k": 1 } } })).unwrap();
     assert_eq!(entry["drawn"], json!(false));
-    assert_eq!(entry["codes"], json!(["LC2001"]));
+    assert_eq!(entry["codes"], json!(["LC2012"]));
     assert_eq!(session.snapshot().view.main.arms.get("k"), Some(&1));
 }
 
@@ -138,7 +138,7 @@ fn a_function_no_longer_drawable_keeps_its_last_drawing() {
     assert!(published.view.main.kept);
     assert!(Arc::ptr_eq(published.view.main.drawing.as_ref().unwrap(), &drawn));
     let codes: Vec<&str> = published.view.report.as_ref().unwrap().diagnostics().iter().map(|diagnostic| diagnostic.code().as_str()).collect();
-    assert!(codes.contains(&"LC2001"), "{codes:?}");
+    assert!(codes.contains(&"LC2012"), "{codes:?}");
     assert!(!published.view.functions[0].drawable && published.view.functions[0].errors == 1);
     // Never drawable: its diagnostics.
     let other = Folder::new(&[("main.lcf", BROKEN)]);

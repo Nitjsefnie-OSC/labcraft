@@ -5,12 +5,12 @@
 
 use std::collections::HashSet;
 
-use labcraft_graph::{Arg, Attached, Call, Comment, LayoutKind, Operand, Rhs, StatementKind, Terminal};
+use labcraft_graph::{Arg, Attached, Call, Comment, LayoutKind, Operand, OrderRef, Rhs, StatementKind, Terminal};
 use labcraft_types::Code;
 
 use crate::delete::{callee, leave_out_holes};
 use crate::model::{Edit, Inputs};
-use crate::places::{Slot, args_mut, operand, operand_mut};
+use crate::places::{Slot, args_mut, operand, operand_mut, out_of_after};
 use crate::refs::{InputName, Part};
 use crate::scope::{self, Loc};
 use crate::wire::{
@@ -327,6 +327,9 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
     let function = edit.body_function()?.clone();
     let end = resolve_end(edit, judge, &function, &InputName::parse(to, "to")?, None, arm)?;
     let no_constant = || EditError::invalid("to", format!("`{}` holds no constant", cut(to)));
+    if let End::After(loc) = &end {
+        return if clear_after(edit, &function, loc)? { Ok(()) } else { Err(no_constant()) };
+    }
     refuse_template(edit, &function, &end)?;
     refuse_element(edit, judge, &function, &end, "to")?;
     // A unit or a category is a constant, even if it starts with the name of a value (R-1, R-5).
@@ -348,6 +351,20 @@ pub(crate) fn clear(edit: &mut Edit, judge: &dyn Judge, to: &str, arm: Option<&s
         Slot::Arg(index) => leave_out_holes(edit, judge, vec![(loc, index)]),
         _ => Ok(()),
     }
+}
+
+/// Takes out of the `after:` of the statement at `loc` the names of no value and no label that it sees, which no wire shows. Whether it
+/// had one.
+fn clear_after(edit: &mut Edit, function: &labcraft_graph::Function, loc: &Loc) -> Result<bool, EditError> {
+    let values = scope::values(function);
+    let labels = scope::labels(function);
+    let unknown = |reference: &OrderRef| match reference {
+        OrderRef::Value(Operand::Path(path)) => !values.iter().any(|value| value.name == path.first && scope::sees(function, value, &loc.body)),
+        OrderRef::Label(label) => !labels.iter().any(|(name, at)| *name == label.name && loc.body.starts_with(&at.body)),
+        OrderRef::Value(_) => false,
+    };
+    let statement = scope::statement_mut(edit.body_function_mut()?, loc).ok_or_else(|| EditError::internal("a node that went"))?;
+    Ok(args_mut(statement).is_some_and(|args| out_of_after(args, unknown)))
 }
 
 /// `input.remove_value`.

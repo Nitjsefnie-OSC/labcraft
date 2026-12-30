@@ -94,7 +94,7 @@ fn svgs_under(folder: &Path) -> Vec<PathBuf> {
     found
 }
 
-const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn broken(a: f64) -> (y: f64) {\n    y = core.add(x, a)\n}\n";
+const BROKEN: &str = "labcraft 1\n\nuse core\n\nfn broken(a: f64) -> (y: f64) {\n    y = core.neg(a)\n    a = 1.0\n}\n";
 const POWER: &str = "labcraft 1\n\nuse core\n\nfn power(voltage: f64[V], current: f64[A]) -> (p: f64[V]) {\n    p = core.add(voltage, current)\n}\n";
 
 /// Scenario 6, point 2: the SVG of each function of the repository, as `diagram --svg --one-ink` writes it, is its
@@ -271,14 +271,14 @@ fn a_function_that_is_not_drawable_shows_its_diagnostics_and_the_others_their_ma
     let output = folder.run(&["--svg", "--out", "diagrams", "lib"]);
     assert_eq!(output.status.code(), Some(1));
     let text = String::from_utf8(output.stdout).unwrap();
-    assert!(text.contains("lib/broken.lcf:6:18: error[LC2001]: unknown value `x`"), "{text}");
+    assert!(text.contains("lib/broken.lcf:7:5: error[LC2012]: `a` is defined twice in this body"), "{text}");
     assert!(text.contains("\nnot drawn broken: diagrams/broken.svg, its diagnostics\n"), "{text}");
     assert!(text.contains("\ndrawn power: diagrams/power.svg, 1 node\n"), "{text}");
     assert!(text.ends_with("\ndiagram: 2 functions, 1 drawn, 1 not drawn: 2 errors, 0 warnings\n"), "{text}");
     // Not drawn: its frame, its name, its diagnostics placed from the folder, each with its code.
     let broken = folder.read("diagrams/broken.svg");
     assert!(broken.contains(" data-function=\"broken\" data-drawn=\"false\">"), "{broken}");
-    assert!(broken.contains("<g data-code=\"LC2001\">") && broken.contains(">broken.lcf:6:18: </tspan>"), "{broken}");
+    assert!(broken.contains("<g data-code=\"LC2012\">") && broken.contains(">broken.lcf:7:5: </tspan>"), "{broken}");
     assert!(!broken.contains("data-node"), "{broken}");
     // Drawn, with the wires of its type error in `mark.invalid`.
     let power = folder.read("diagrams/power.svg");
@@ -292,11 +292,11 @@ fn a_function_that_is_not_drawable_shows_its_diagnostics_and_the_others_their_ma
     assert_eq!(
         document["diagrams"],
         serde_json::json!([
-            { "function": "broken", "file": "lib/broken.lcf", "svg": "diagrams/broken.svg", "drawn": false, "nodes": 1, "codes": ["LC2001"] },
+            { "function": "broken", "file": "lib/broken.lcf", "svg": "diagrams/broken.svg", "drawn": false, "nodes": 2, "codes": ["LC2012"] },
             { "function": "power", "file": "lib/power.lcf", "svg": "diagrams/power.svg", "drawn": true, "nodes": 1 }
         ])
     );
-    assert_eq!(codes(&document), ["LC2001", "LC3002"]);
+    assert_eq!(codes(&document), ["LC2012", "LC3002"]);
     assert_eq!(document["check"]["summary"]["errors"], 2);
     assert_eq!(folder.read("diagrams/broken.svg"), broken);
 }
@@ -416,7 +416,7 @@ fn a_function_that_is_not_drawn_lists_its_first_diagnostics_from_its_folder() {
     let lines: String = (0..40)
         .map(|index| {
             format!(
-                "    v{index} = core.neg(x{index})
+                "    v = core.neg({index}.0)
 "
             )
         })
@@ -436,8 +436,8 @@ fn many() -> () {{
     let output = folder.run(&["--svg", "--out", "d", "lib"]);
     assert_eq!(output.status.code(), Some(1));
     let many = folder.read("d/sub/many.svg");
-    assert_eq!(many.matches("<g data-code=\"LC2001\">").count(), 32, "{many}");
-    assert!(many.contains(">8 more</text>") && many.contains(">sub/many.lcf:6:") && many.contains(" data-function=\"sub.many\""), "{many}");
+    assert_eq!(many.matches("<g data-code=\"LC2012\">").count(), 32, "{many}");
+    assert!(many.contains(">7 more</text>") && many.contains(">sub/many.lcf:7:") && many.contains(" data-function=\"sub.many\""), "{many}");
     let again = run_in(&folder.0.join("lib/sub"), &["--svg", "--out", "../../again", ".."]);
     assert_eq!(again.status.code(), Some(1));
     assert_eq!(folder.read("again/sub/many.svg"), many);
@@ -622,7 +622,7 @@ fn the_values_of_a_run_are_drawn_on_the_wires() {
     assert_eq!((exit, codes(&document)), (0, vec!["LC7102".to_owned()]), "{document}");
     assert!(!folder.read("d/half.svg").contains("data-value"));
     // A function that is not drawn: no values, but its trace is still read and judged.
-    folder.file("lib/double.lcf", "labcraft 1\n\nfn double(x: f64 = 2.0) -> (y: f64) {\n    y = nowhere(x)\n}\n");
+    folder.file("lib/double.lcf", "labcraft 1\n\nfn double(x: f64 = 2.0) -> (y: f64) {\n    y = x\n    y = x\n}\n");
     let (_, document) = folder.json(&["--svg", "--out", "d", "--trace", trace, "lib", "double"]);
     assert_eq!(
         (&document["trace"]["events"], &document["trace"]["stale"]),

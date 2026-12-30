@@ -6862,31 +6862,39 @@ const TEXT_LOCKED: &str = "The text does not read: fix it in the view Text";
 /// The line over a function of a shipped library (ide.md 3 and 4).
 const SHIPPED_READ_ONLY: &str = "A function of a shipped library: read only";
 
-/// The height of the band over a drawing kept.
+/// The height of the band over a canvas.
 const BAND: f32 = 30.0;
 
 /// A canvas narrower than this gives the band a second row, for its buttons: on one row they would leave no room for the error
 /// *(proposed)*.
 const ONE_ROW: f32 = 900.0;
 
-/// How high the band over a drawing kept is on a canvas of this width.
+/// How high that band is on a canvas of this width.
 fn band_height(width: f32) -> f32 {
     if width < ONE_ROW { 2.0 * BAND } else { BAND }
 }
 
-/// The band over the drawing kept of a function that no longer draws (ide.md 3), across the top of its canvas: tinted
-/// with the colour of errors, it names the error that stops the drawing and ends with the ways out: "Undo", of the step `undo`, the
-/// button that finishes the change of kind of an input when its readers do not read it as it is, and "Show in Problems". What was clicked.
-fn kept_band(
+/// What the band says of an input that the body reads as what it is not, `element` when that is an element (ide.md 3).
+fn misread_says(input: &str, element: bool) -> String {
+    if element { format!("`{input}` is an element, and is read as a value") } else { format!("`{input}` is a value, and is read with ui.get") }
+}
+
+/// The band across the top of the canvas of a function that no longer draws, over its drawing kept, or whose body reads an input as what it
+/// is not (ide.md 3): tinted with the colour of errors, it says `says`, names the error that stops the drawing, if one does, and ends with
+/// the ways out: "Undo", of the step `undo`, the button that finishes the change of kind of an input when its readers do not read it as it
+/// is, and "Show in Problems". What was clicked.
+fn canvas_band(
     ui: &mut egui::Ui,
     canvas: egui::Rect,
-    error: Option<&labcraft_types::Diagnostic>,
+    (says, error): (&str, Option<&labcraft_types::Diagnostic>),
     undo: Option<&str>,
     listed: Option<&labcraft_engine::view::Listed>,
     theme: Theme,
 ) -> Option<panels::Asked> {
     let band = egui::Rect::from_min_size(canvas.min, egui::vec2(canvas.width(), band_height(canvas.width())));
     let one_row = band.height() <= BAND;
+    // The canvas under it can be live: what is done on the band is not done on it.
+    ui.interact(band, ui.scope_id().with("canvas band"), egui::Sense::click_and_drag());
     let colour = ui.visuals().error_fg_color;
     let painter = ui.painter_at(band);
     painter.rect_filled(band, 0.0, theme.color("canvas.fill"));
@@ -6899,7 +6907,7 @@ fn kept_band(
     painter.text(centre + egui::vec2(0.0, 1.5), egui::Align2::CENTER_CENTER, "!", FontId::proportional(10.0), theme.color("canvas.fill"));
     let row = |top: f32| egui::Rect::from_min_max(egui::pos2(band.left() + 34.0, top), egui::pos2(band.right() - 12.0, top + BAND));
     let text = |ui: &mut egui::Ui| {
-        ui.label(RichText::new("Not drawn since the last change").color(colour).strong());
+        ui.label(RichText::new(says).color(colour).strong());
         if let Some(error) = error {
             // The message first: the band may cut what comes after it.
             let at = error.span.map(|span| format!("  {}:{}", span.start.line, span.start.column)).unwrap_or_default();
@@ -8384,10 +8392,16 @@ impl Content<'_> {
         let disabled = locked || kept;
         let response =
             if disabled { ui.add_enabled_ui(false, |ui| drawn.canvas.show(ui, theme, &shown)).inner } else { drawn.canvas.show(ui, theme, &shown) };
-        if kept {
-            let error = stopping_error(view, file.as_deref());
-            let listed = view.functions.iter().find(|listed| listed.function == function);
-            self.asked.extend(kept_band(ui, response.response.rect, error, self.ide.history.undo.as_deref(), listed, theme));
+        let listed = view.functions.iter().find(|listed| listed.function == function);
+        let says = if kept {
+            Some(("Not drawn since the last change".to_owned(), stopping_error(view, file.as_deref())))
+        } else {
+            // It draws, and what reads the input has its mark: the band has the ways out alone.
+            let misread = listed.and_then(|listed| listed.misread.as_ref()).filter(|_| !read_only);
+            misread.map(|(input, element)| (misread_says(input, *element), None))
+        };
+        if let Some((says, error)) = &says {
+            self.asked.extend(canvas_band(ui, response.response.rect, (says, *error), self.ide.history.undo.as_deref(), listed, theme));
         }
         // The canvas is the window's document canvas for the Craft runtime: Tab and its keys are its own (notation 2.6).
         if !disabled {
@@ -8395,7 +8409,8 @@ impl Content<'_> {
         }
         let at = if disabled { KeysAt::Nowhere } else { KeysAt::View(response.response.id) };
         if let Some(find) = self.ide.find.as_mut().filter(|find| !find.in_text && find.tab.function() == Some(function)) {
-            let asked = find.show(ui, response.response.rect, if kept { band_height(response.response.rect.width()) } else { 0.0 }, self.ide.now);
+            let asked =
+                find.show(ui, response.response.rect, if says.is_some() { band_height(response.response.rect.width()) } else { 0.0 }, self.ide.now);
             match asked {
                 Some(find::Asked::Close) => {
                     self.ide.find = None;

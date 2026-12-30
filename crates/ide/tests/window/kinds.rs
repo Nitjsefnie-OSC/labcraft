@@ -1,6 +1,7 @@
-//! An input of the function that changes its kind while its body reads it (ide.md 3, "A function that no longer draws"; spec 10.1): the
-//! diagram is kept, its band names the error that stops the drawing and has the ways out, and the kind, the type and the default of an
-//! input are still edited. Each text expected is written by hand from spec 5.2, 10.1 and commands.md 6.7.
+//! An input of the function that changes its kind while its body reads it (ide.md 3, "An input that changes its kind"; spec 10.1): the
+//! diagram still draws, and its band says what is wrong and has the ways out. While another error keeps the last drawing, the band names
+//! that error, and the kind, the type and the default of an input are still edited. Each text expected is written by hand from spec 5.2,
+//! 10.1 and commands.md 6.7.
 
 use super::*;
 use egui::accesskit::Role;
@@ -15,6 +16,9 @@ fn main(reading: f64[V], low: f64[V] = 220.0 V) -> (above: bool, below: bool) {
     below = core.le(reading, low)
 }
 ";
+const NOT_DRAWN: &str = "Not drawn since the last change";
+const READ_AS_A_VALUE: &str = "`reading` is an element, and is read as a value";
+const READ_BY_A_NODE: &str = "`reading` is a value, and is read with ui.get";
 const BY_WIRES: &str = "Read it without ui.get";
 const BY_A_NODE: &str = "Read it with ui.get";
 
@@ -31,6 +35,11 @@ fn through_a_node() -> String {
         .replace("(reading, low)", "(reading_now, low)")
 }
 
+/// `text` with `spare` defined twice (`LC2012`), which keeps it from being drawn.
+fn twice(text: &str) -> String {
+    text.replace("    below =", "    spare = low\n    spare = low\n    below =")
+}
+
 /// The diagram of `main`, whose file holds `text`, with the terminal `terminal` selected.
 fn on(text: &str, terminal: &str) -> Harness<'static, State> {
     let mut harness = harness(fake_with(&[("/p/main.lcf", text)]));
@@ -38,6 +47,12 @@ fn on(text: &str, terminal: &str) -> Harness<'static, State> {
     checked(&mut harness);
     assert!(drawn(&harness, "main"), "{:?}", codes(&harness));
     harness
+}
+
+/// Another tool writes the file of `main`, and the folder is checked.
+fn rewrite(harness: &mut Harness<'_, State>, text: &str) {
+    harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "main.lcf", "text": text })).unwrap();
+    checked(harness);
 }
 
 /// The session checks the folder again, as when its watcher sees a file change.
@@ -74,7 +89,7 @@ fn undo_of_the_band(harness: &Harness<'_, State>) -> egui::Pos2 {
 
 /// The error that the band names, whose text holds `part`.
 fn in_the_band(harness: &Harness<'_, State>, part: &str) -> String {
-    let row = harness.get_by_label("Not drawn since the last change").rect().y_range();
+    let row = harness.get_by_label(NOT_DRAWN).rect().y_range();
     let on_the_row = |node: &egui_kittest::Node<'_>| row.contains(node.rect().center().y);
     let said = harness.query_all_by_label_contains(part).find(on_the_row).unwrap_or_else(|| panic!("{part} in the band"));
     let said = said.accesskit_node();
@@ -100,14 +115,12 @@ fn write(harness: &mut Harness<'_, State>, name: &str, text: &str) {
 fn the_band_of_an_input_made_an_element_undoes_it_or_reads_it_through_one_node() {
     let mut harness = on(LIMITS, "input reading");
     press(&mut harness, "Element");
-    assert!(kept(&harness));
+    assert!(drawn(&harness, "main") && !kept(&harness));
     assert_eq!(main_text(&harness), element());
-    // The first reader: line 6, column 21 of the text above.
-    let said = in_the_band(&harness, "  ·  LC2001  6:21");
-    assert!(said.starts_with("`reading` is an element parameter"), "the message first: {said}");
-    shot(&mut harness, "kept-element");
+    assert!(harness.query_by_label(NOT_DRAWN).is_none());
+    shot(&mut harness, "band-element");
     let back = undo_of_the_band(&harness);
-    assert!(!harness.get_by_label("Not drawn since the last change").rect().contains(back), "the text leaves the button free");
+    assert!(!harness.get_by_label(READ_AS_A_VALUE).rect().contains(back), "the text leaves the button free");
     click(&mut harness, back);
     checked(&mut harness);
     assert_eq!(main_text(&harness), LIMITS, "the file as it was, byte for byte");
@@ -117,7 +130,7 @@ fn the_band_of_an_input_made_an_element_undoes_it_or_reads_it_through_one_node()
     press(&mut harness, BY_A_NODE);
     assert_eq!(main_text(&harness), through_a_node());
     assert!(drawn(&harness, "main") && of_main(&harness).is_empty(), "{:?}", of_main(&harness));
-    assert!(harness.query_by_label(BY_A_NODE).is_none(), "the band goes");
+    assert!(harness.query_by_label(BY_A_NODE).is_none() && harness.query_by_label(READ_AS_A_VALUE).is_none(), "the band goes");
     undo(&mut harness);
     checked(&mut harness);
     assert_eq!(main_text(&harness), element(), "one step");
@@ -127,9 +140,8 @@ fn the_band_of_an_input_made_an_element_undoes_it_or_reads_it_through_one_node()
 fn the_band_of_an_element_made_a_value_takes_its_nodes_out() {
     let mut harness = on(&through_a_node(), "input reading");
     press(&mut harness, "Value");
-    assert!(kept(&harness));
-    // Line 7, column 26 of `through_a_node`.
-    assert_eq!(in_the_band(&harness, "LC2010"), "`reading` is an input that is a value, not an element: read it without `ui.get`  ·  LC2010  7:26");
+    assert!(drawn(&harness, "main") && !kept(&harness));
+    assert!(harness.query_by_label(READ_BY_A_NODE).is_some());
     assert!(harness.query_by_label(BY_A_NODE).is_none());
     press(&mut harness, BY_WIRES);
     assert_eq!(main_text(&harness), LIMITS.replace("use core\n", "use core\nuse ui\n"));
@@ -141,20 +153,21 @@ fn the_band_of_an_element_made_a_value_takes_its_nodes_out() {
 fn the_kind_the_type_and_the_default_of_an_input_are_edited_while_the_drawing_is_kept() {
     let refused = "This function does not draw now: its drawing is not the file, see Problems";
     let mut harness = on(LIMITS, "input reading");
+    rewrite(&mut harness, &twice(LIMITS));
     press(&mut harness, "Element");
     assert!(kept(&harness));
     assert!(with_role(&harness, "Type: f64[V]", Role::Button).is_some(), "`Kind` says that it is an element");
     press(&mut harness, "Remove this input");
-    assert_eq!(main_text(&harness), element());
+    assert_eq!(main_text(&harness), twice(&element()));
     assert!(harness.query_by_label(refused).is_some());
     press(&mut harness, "Value");
-    assert_eq!(main_text(&harness), LIMITS);
-    assert!(drawn(&harness, "main"));
+    assert_eq!(main_text(&harness), twice(LIMITS));
+    assert!(kept(&harness));
 
-    // Another input, while `reading` keeps the function from being drawn.
+    // Another input.
     let mut harness = on(LIMITS, "input low");
-    harness.state().host.session.borrow_mut().execute("file.write", &json!({ "path": "main.lcf", "text": element() })).unwrap();
-    checked(&mut harness);
+    let element = || twice(&element());
+    rewrite(&mut harness, &element());
     assert!(kept(&harness));
     write(&mut harness, "Default", "210.0 V");
     assert_eq!(main_text(&harness), element().replace("220.0 V", "210.0 V"));
@@ -168,13 +181,29 @@ fn the_kind_the_type_and_the_default_of_an_input_are_edited_while_the_drawing_is
     assert!(with_role(&harness, "Type: bool", Role::Button).is_some(), "the type of the file, not of the drawing");
 }
 
-/// A hole is drawn (spec 5.6), so it is not what stops the drawing, though it is the first error of the file.
+/// What reads an input as what it is not is drawn, so it is not what stops the drawing.
 #[test]
 fn the_band_names_the_error_that_stops_the_drawing() {
-    let holed = |text: &str| text.replace("core.ge(reading, low)", "core.ge(?, low)");
-    let mut harness = on(&holed(LIMITS), "input reading");
+    let mut harness = on(LIMITS, "input reading");
+    rewrite(&mut harness, &twice(&element()));
+    assert!(of_main(&harness).iter().any(|code| code.starts_with("LC2001")), "{:?}", of_main(&harness));
+    // The second `spare`: line 8, column 5 of the text.
+    assert_eq!(in_the_band(&harness, "LC2012"), "`spare` is defined twice in this body  ·  LC2012  8:5");
+    assert!(harness.query_by_label(READ_AS_A_VALUE).is_none() && harness.query_by_label(BY_A_NODE).is_some());
+}
+
+/// The canvas under the band is live: a click on the band selects nothing on it, one below it does.
+#[test]
+fn what_is_clicked_on_the_band_is_not_clicked_on_the_canvas() {
+    let mut harness = on(LIMITS, "input reading");
     press(&mut harness, "Element");
-    assert_eq!(main_text(&harness), holed(&element()));
-    assert!(of_main(&harness).first().is_some_and(|code| !code.starts_with("LC2001")), "the hole is before: {:?}", of_main(&harness));
-    in_the_band(&harness, "  ·  LC2001  7:21");
+    let band = harness.get_by_label(READ_AS_A_VALUE).rect();
+    let selected = |harness: &Harness<'_, State>| selection(harness).terminals.clone();
+    assert_eq!(selected(&harness), ["input reading"]);
+    // Off its texts and its buttons, where the ground of the canvas would take the selection away.
+    click(&mut harness, egui::pos2(band.right() + 20.0, band.center().y));
+    assert_eq!(selected(&harness), ["input reading"]);
+    let (above, _) = canvas_element(&harness, "above, core.ge");
+    click(&mut harness, above);
+    assert_eq!(selection(&harness).nodes, ["above"]);
 }

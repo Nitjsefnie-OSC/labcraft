@@ -90,8 +90,8 @@ fn breaks(harness: &Harness<'_, State>, text: &str, lock: Lock) {
             host.release();
         }
         Lock::Kept => {
-            // `nowhere` is a value that nothing names, `LC2001`, which the drawing cannot get past (cli.md 7.1).
-            let broken = text.replace("core.mul(x, 2.0)", "core.mul(nowhere, 2.0)");
+            // `x` is defined twice, `LC2012`, which the drawing cannot get past (cli.md 7.1).
+            let broken = text.replace("core.mul(x, 2.0)", "core.mul(x, 2.0)\n    x = 3.0");
             let mut session = host.session.borrow_mut();
             session.execute("file.write", &json!({ "path": "main.lcf", "text": broken })).unwrap();
             session.files_changed();
@@ -426,11 +426,12 @@ fn a_rename_from_project_is_refused_while_the_text_does_not_parse() {
     assert!(harness.query_all_by_value("renamed").next().is_some(), "the field stays open");
 }
 
-/// The function and its file take the name (commands.md 6.7), the rest of the text as it was.
+/// The function and its file take the name (commands.md 6.7), the rest of the text as `breaks` left it: `x`, written before `a`,
+/// which reads it.
 #[test]
 fn a_rename_from_project_goes_through_while_the_drawing_is_kept() {
     let (harness, _) = rename(Lock::Kept);
-    let renamed = "labcraft 1\n\nuse core\n\nfn renamed(x: f64) -> (y: f64) {\n    a = core.mul(nowhere, 2.0)\n    y = core.add(a, 1.0)\n}\n";
+    let renamed = "labcraft 1\n\nuse core\n\nfn renamed(x: f64) -> (y: f64) {\n    x = 3.0\n    a = core.mul(x, 2.0)\n    y = core.add(a, 1.0)\n}\n";
     assert_eq!((file(&harness, PATH), file(&harness, "/p/renamed.lcf").as_deref()), (None, Some(renamed)));
 }
 
