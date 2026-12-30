@@ -200,7 +200,10 @@ impl Code {
     /// (`LC00`, `LC01`, `LC10`), a name does not resolve (`LC20`), or it has a cycle (`LC4001`).
     pub fn keeps_from_drawing(self) -> bool {
         let text = self.as_str();
-        self.severity() == Severity::Error && (["LC00", "LC01", "LC10", "LC20"].iter().any(|family| text.starts_with(family)) || self == Code::Lc4001)
+        // A name that is not known is drawn as the text writes it, with its mark.
+        let unknown = ("LC2001"..="LC2011").contains(&text);
+        let stops = ["LC00", "LC01", "LC10", "LC20"].iter().any(|family| text.starts_with(family)) || self == Code::Lc4001;
+        self.severity() == Severity::Error && stops && !unknown
     }
 }
 
@@ -244,10 +247,10 @@ mod tests {
     #[test]
     fn what_keeps_a_function_from_being_drawn_is_reading_names_and_cycles() {
         let kept: Vec<&str> = Code::ALL.iter().filter(|code| code.keeps_from_drawing()).map(|code| code.as_str()).collect();
-        assert!(kept.contains(&"LC0003") && kept.contains(&"LC0101") && kept.contains(&"LC1001") && kept.contains(&"LC2001"));
+        assert!(kept.contains(&"LC0003") && kept.contains(&"LC0101") && kept.contains(&"LC1001") && kept.contains(&"LC2012"));
         assert!(kept.contains(&"LC2025") && kept.contains(&"LC4001"));
-        // Warnings, types, the other errors of dataflow, and those of `diagram` itself, are marked on a drawing.
-        for drawn in ["LC0005", "LC0009", "LC2016", "LC2020", "LC2101", "LC3001", "LC4002", "LC5001", "LC7002"] {
+        // Warnings, names that are not known, types, the other errors of dataflow, and those of `diagram` itself, are marked on a drawing.
+        for drawn in ["LC0005", "LC0009", "LC2001", "LC2003", "LC2011", "LC2016", "LC2020", "LC2101", "LC3001", "LC4002", "LC5001", "LC7002"] {
             assert!(!kept.contains(&drawn), "{drawn}");
         }
     }

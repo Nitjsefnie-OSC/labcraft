@@ -7,8 +7,8 @@ use std::collections::{BinaryHeap, HashMap, HashSet};
 use labcraft_check::{Meaning, NoNotch, PlacedNotch, carry_is_no_notch};
 use labcraft_format::{write_operand, write_pattern};
 use labcraft_graph::{
-    Body, Carry, Clause, ClauseKind, Constant, Gather, Id, LayoutKind, Operand, OrderRef, Path, Pattern, Rhs, Signature, Statement, StatementKind,
-    Target,
+    Body, Carry, Clause, ClauseKind, Constant, Gather, Id, LayoutKind, NamedType, Operand, OrderRef, Path, Pattern, Rhs, Signature, Statement,
+    StatementKind, Target, TypeExpr,
 };
 use labcraft_types::{Name, TyId, cut_text};
 
@@ -161,9 +161,14 @@ impl<'a> Builder<'a> {
                                 Meaning::Variant { .. } => call.callee.segments().last().map(|name| self.text(name)).unwrap_or_default(),
                                 _ => path_text(&call.callee, self.names),
                             };
-                            Written { text: format!("{callee}(\u{2026})"), form: Form::List }
+                            let known = self.resolved().of(call.callee.id) != Meaning::None;
+                            Written { text: format!("{callee}(\u{2026})"), form: if known { Form::List } else { Form::Unknown } }
                         }
-                        Constant::Struct(lit) => Written { text: format!("{} {{\u{2026}}}", path_text(&lit.path, self.names)), form: Form::Folded },
+                        Constant::Struct(lit) => {
+                            let known = self.resolved().of(lit.id) != Meaning::None;
+                            let text = format!("{} {{\u{2026}}}", path_text(&lit.path, self.names));
+                            Written { text, form: if known { Form::Folded } else { Form::Unknown } }
+                        }
                     })
                 });
                 let literal = param
@@ -171,6 +176,7 @@ impl<'a> Builder<'a> {
                     .as_ref()
                     .and_then(|default| super::whole(labcraft_format::write_constant(default, self.names, super::LITERAL_BYTES)));
                 terminal.terminal.set_literal(literal);
+                self.unknown_unit(&mut terminal.terminal, &param.ty);
                 terminal
             })
             .collect();
@@ -180,7 +186,9 @@ impl<'a> Builder<'a> {
             .enumerate()
             .map(|(index, output)| {
                 let ty = declared.and_then(|declared| declared.outputs.get(index)).map_or(TyId::ERROR, |output| output.ty);
-                self.frame_terminal(self.text(output.name), ty, Edge::Output)
+                let mut terminal = self.frame_terminal(self.text(output.name), ty, Edge::Output);
+                self.unknown_unit(&mut terminal.terminal, &output.ty);
+                terminal
             })
             .collect();
         BodyOf {
@@ -188,6 +196,7 @@ impl<'a> Builder<'a> {
             pattern: String::new(),
             traced: String::new(),
             channel: false,
+            unknown: false,
             arm: None,
             nodes: Vec::new(),
             owner: None,
@@ -197,6 +206,21 @@ impl<'a> Builder<'a> {
             slots: Vec::new(),
             pair: (None, None),
             wires: Vec::new(),
+        }
+    }
+
+    /// Notes the unit of a terminal of the frame of the function that is not in the table, as its type `ty` writes it: a type that is
+    /// not known has none to show.
+    fn unknown_unit(&self, terminal: &mut Terminal, ty: &TypeExpr) {
+        let mut ty = ty;
+        while let TypeExpr::Array(array) = ty {
+            ty = &array.element;
+        }
+        if let TypeExpr::Named(NamedType { unit: Some(unit), .. }) = ty
+            && self.is_unknown_unit(unit)
+        {
+            let written = labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES);
+            terminal.seldom_mut().unknown_unit = Some(cut_text(&written).into_owned());
         }
     }
 
@@ -332,6 +356,7 @@ impl<'a> Builder<'a> {
             pattern: String::new(),
             traced: String::new(),
             channel: false,
+            unknown: false,
             arm,
             nodes: Vec::new(),
             owner: None,
@@ -367,6 +392,7 @@ impl<'a> Builder<'a> {
                                     if super::is_constant(operand, self.resolved()) { self.constant_text(operand) } else { "\u{B7}".to_owned() }
                                 };
                                 terminal.start = Some(format!("{}..{}", bound(&clause.source), bound(end)));
+                                terminal.unknown_bound = self.is_unknown(&clause.source) || self.is_unknown(end);
                                 terminal.wired =
                                     [&clause.source, end].into_iter().filter(|bound| !super::is_constant(bound, self.resolved())).count();
                             }
@@ -423,6 +449,10 @@ impl<'a> Builder<'a> {
                     .collect();
                 frame.caption = cut_text(&titles.join(", ")).into_owned();
                 frame.channel = arm_of.patterns().any(|pattern| self.notifier_of(pattern).is_some());
+                frame.unknown = arm_of.patterns().any(|pattern| match pattern {
+                    Pattern::Variant { path, .. } | Pattern::Source { source: path, .. } => self.resolved().of(path.id) == Meaning::None,
+                    _ => false,
+                });
                 let written: Vec<String> = arm_of
                     .patterns()
                     .map(|pattern| match pattern {

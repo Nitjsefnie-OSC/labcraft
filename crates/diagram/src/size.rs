@@ -11,8 +11,8 @@ use labcraft_types::{Interner, cut_text};
 
 use crate::block::Block;
 use crate::colour::Inks;
-use crate::constant::{self, ConstantBox};
-use crate::graph::{Base, Family, Glyph, Kind, Node, PerValue, Terminal};
+use crate::constant::{self, Constant, ConstantBox};
+use crate::graph::{Base, Family, Glyph, Kind, Node, PerValue, Terminal, Unknown};
 use crate::shape::{Area, COARSE_NODE, Colour, Detail, IconDrawing, IconDrawn, IconItem, IconShape, Paint, Run, Shape, Token, token_of};
 use crate::style;
 use labcraft_check::outline::{Drawn, Frame, crossing, draw};
@@ -496,13 +496,16 @@ pub fn order_terminal(x: i64, y: i64) -> Shape {
     Shape::Poly { points: vec![(x - half, y - half), (x + half, y), (x - half, y + half)], closed: false, paint: Paint::stroke("wire.order", 150) }
 }
 
-/// The token of a hole, its pill and its `?` (notation 2.5).
+/// The token of a hole, its pill and its `?` (notation 2.5), and of a name that `check` does not know (3.4).
 pub const HOLE_TOKEN: Token = "mark.invalid";
 
 /// The pill of a wire just before its reader: a field it reads (notation 3.3), or a conversion: its arrow, and what it
-/// arrives in, in `mark.coercion` on a ground without outline, never a round mark (notation 4.2).
-pub fn wire_pill(text: &Text, x: i64, middle: i64, conversion: bool) -> Vec<Shape> {
-    let (radius, paint, ink) = if conversion {
+/// arrives in, in `mark.coercion` on a ground without outline, never a round mark (notation 4.2). `unknown`: a name that `check`
+/// does not know (3.4).
+pub fn wire_pill(text: &Text, x: i64, middle: i64, conversion: bool, unknown: bool) -> Vec<Shape> {
+    let (radius, paint, ink) = if unknown {
+        (style::pill_height() / 2, Paint::both("pill.fill", HOLE_TOKEN, style::outline()).dashed(), HOLE_TOKEN)
+    } else if conversion {
         (style::radius(), Paint::fill("pill.fill"), "mark.coercion")
     } else {
         (style::pill_height() / 2, Paint::both("pill.fill", "pill.stroke", style::outline()), "pill.text")
@@ -511,6 +514,19 @@ pub fn wire_pill(text: &Text, x: i64, middle: i64, conversion: bool) -> Vec<Shap
         Shape::Rect { x, y: middle - style::pill_height() / 2, width: pill_width(text), height: style::pill_height(), radius, paint },
         text.at(x + style::padding(), middle, ink),
     ]
+}
+
+/// How far the box of [`unknown_name`] goes past its text on each side.
+const AROUND_A_NAME: i64 = 200;
+
+/// A name that `check` does not know, in a place that shows it as a text (notation 3.4): from `x`, its ink and the dashed box
+/// around it those of a hole.
+pub fn unknown_name(text: &Text, x: i64, middle: i64, detail: Detail) -> Vec<Shape> {
+    let height = line_height(text.size);
+    let paint = Paint::both("pill.fill", HOLE_TOKEN, style::outline()).dashed();
+    let (width, radius) = (text.width + 2 * AROUND_A_NAME, height / 2);
+    let around = Shape::Rect { x: x - AROUND_A_NAME, y: middle - height / 2, width, height, radius, paint };
+    vec![around, text.shown_from(x, middle, HOLE_TOKEN, detail)]
 }
 
 pub fn pill_width(text: &Text) -> i64 {
@@ -693,7 +709,7 @@ fn body(inks: &Inks, band: Option<&Text>, (left, right): (i64, i64), width: i64,
     let radius = style::radius();
     let outline = |paint| Shape::Rect { x: 0, y: 0, width, height, radius, paint };
     let Some(band) = band else {
-        shapes.push(outline(Paint::inks(Some(inks.body), Some(inks.stroke), style::outline())));
+        shapes.push(outline(inks.outlined(Some(inks.body))));
         return 0;
     };
     let band_height = style::band_height().min(height);
@@ -705,7 +721,7 @@ fn body(inks: &Inks, band: Option<&Text>, (left, right): (i64, i64), width: i64,
         paint: Paint::inks(None, Some(inks.stroke), style::outline()),
     });
     shapes.push(band.centred((left + width - right) / 2, band_height / 2, inks.band_text));
-    shapes.push(outline(Paint::inks(None, Some(inks.stroke), style::outline())));
+    shapes.push(outline(inks.outlined(None)));
     band_height
 }
 
@@ -1190,7 +1206,7 @@ impl Sizer {
                 } else if let Some(block) = block {
                     self.sectioned(node, short, band, icon, block)
                 } else {
-                    self.square(node, short, band, icon.and_then(BlockIcon::whole), &Inks::default())
+                    self.square(node, short, band, icon.and_then(BlockIcon::whole), &Inks::known(node.unknown != Some(Unknown::Callee)))
                 }
             }
             Kind::Construction { ty, .. } => {
@@ -1244,7 +1260,25 @@ impl Sizer {
             sized.label_end = Some((start + text.width + style::padding(), middle));
             sized.label = Some((start, middle - line_height(medium()) / 2, text.width, line_height(medium())));
         }
+        if let (Some(names), Some((x, y))) = (&node.unknown_after, sized.order) {
+            self.unknown_order(names, (x, y), &mut sized);
+        }
         sized
+    }
+
+    /// What the `after:` at `(x, y)` waits on that `check` does not know (notation 3.4): a pill left of the block and above it,
+    /// where no wire of the block and no label is, its line going to the terminal as an order wire does, from above.
+    fn unknown_order(&self, names: &str, (x, y): (i64, i64), sized: &mut Sized) {
+        let boxed = ConstantBox::of(&Constant::unknown(names.to_owned()), Family::ORDER);
+        // Past the pills of a top side, which can reach left of the block.
+        let base = if sized.top_side { sized.above } else { 0 };
+        let middle = -base - style::grid() - boxed.height / 2;
+        let end = x - style::grid();
+        sized.shapes.extend(boxed.shapes(end - boxed.width, middle));
+        let points = vec![(end, middle), (x, middle), (x, y - style::terminal() / 2)];
+        sized.shapes.push(Shape::Poly { points, closed: false, paint: Paint::stroke(HOLE_TOKEN, style::width_data()) });
+        sized.above = sized.above.max(base + style::grid() + boxed.height);
+        sized.left = sized.left.max(boxed.width - end);
     }
 
     /// A named constant, or a construction folded: its name, unless nobody chose it, its box, and its output, joined to it by
@@ -1404,7 +1438,9 @@ impl Sizer {
             // `with_unit` and `unitless`: as wide as their unit and 3 on each side, in whole places (spec 11.2); a sign
             // keeps the width of the section.
             let text = Text::new(unit, any_text(), large());
-            let wide = (text.width + 600 + crate::block::PITCH - 1) / crate::block::PITCH - 1;
+            // One that is not known has a box, which the cut corners leave its room.
+            let around = if node.unknown == Some(Unknown::Part) { 600 + 2 * style::chamfer() } else { 600 };
+            let wide = (text.width + around + crate::block::PITCH - 1) / crate::block::PITCH - 1;
             places.top = places.top.max(u32::try_from(wide).unwrap_or(u32::MAX));
         }
         // A sign is drawn by the icon of its file (spec A.1), and stays a text only without one; a unit is a text.
@@ -1497,6 +1533,10 @@ impl Sizer {
         };
         // The centre: the icon, scaled to fit what the band leaves (#580); else the name, cut to the width.
         let centre = top + (height - top) / 2;
+        let face = |text: &Text, middle: i64| match node.unknown {
+            Some(_) => unknown_name(text, (width - text.width) / 2, middle, Detail::Label),
+            None => vec![text.centred(width / 2, middle, inks.ink)],
+        };
         match (glyph, icon) {
             // A channel that writes its type (notation 3.2): its icon, the part of its bottom right raised to the top of
             // the rest, and the type on the line of the third place, which neither file gives a terminal, clear of the `err` of
@@ -1510,10 +1550,10 @@ impl Sizer {
                     shapes.push(Shape::Icon { x, y: y - up, width: drawn_width, height: drawn_height, icon: raised });
                 }
                 let below = Text::new(&text.shown.text(), cells_in(width - 200, small()), small());
-                shapes.push(below.centred(width / 2, 3 * crate::block::PITCH, inks.ink));
+                shapes.extend(face(&below, 3 * crate::block::PITCH));
             }
             // The glyph of a primitive that is a text (notation 3.2).
-            (Some(text), _) => shapes.push(text.centred(width / 2, centre, inks.ink)),
+            (Some(text), _) => shapes.extend(face(&text, centre)),
             (None, Some(icon)) => {
                 centred_icon(icon.centred(), width, height, top, &mut shapes);
             }
@@ -1761,16 +1801,24 @@ impl Sizer {
     /// band, cut to its width, never makes it wider.
     fn oblong(&self, node: &Node<'_>, label: Vec<Text>, band: Option<&ShownText>) -> Sized {
         let band = band.map(|band| Text::measured(band.clone(), small()));
-        let width = oblong_width(&label);
+        let inks = Inks::known(node.unknown != Some(Unknown::Callee));
+        // The element of a node of `ui`, the last line, when the panel has none of that name.
+        let named = if node.unknown == Some(Unknown::Part) { label.last().map(|line| line.width + 2 * AROUND_A_NAME) } else { None };
+        let width = oblong_width(&label).max(up(named.map_or(0, |named| named + 2 * style::label_padding())));
         let band_height = if band.is_some() { style::band_height() } else { 0 };
         let places = places(node, up(style::square().max(band_height + label_height(&label) + 2 * style::grid())));
         let height = places.height;
         let mut shapes = Vec::new();
-        let below = body(&Inks::default(), band.as_ref(), band_insets(node), width, height, &mut shapes);
+        let below = body(&inks, band.as_ref(), band_insets(node), width, height, &mut shapes);
         let row = line_height(label_size());
         let top = below + (height - below) / 2 - row * label.len() as i64 / 2;
         for (index, line) in label.iter().enumerate() {
-            shapes.push(line.centred(width / 2, top + row * index as i64 + row / 2, "node.title"));
+            let middle = top + row * index as i64 + row / 2;
+            if named.is_some() && index + 1 == label.len() {
+                shapes.extend(unknown_name(line, (width - line.width) / 2, middle, Detail::Label));
+            } else {
+                shapes.push(line.centred(width / 2, middle, inks.ink));
+            }
         }
         let drawn = self.terminals(node, &places, width, &mut shapes);
         let order = self.compact_marks(node, width, height, "node.title", &mut shapes);
@@ -1825,16 +1873,18 @@ impl Sizer {
             _ => None,
         };
         let colours = block.map(|block| block.colours).unwrap_or_default();
-        let inks = Inks::of(&colours);
+        let inks = if node.unknown == Some(Unknown::Callee) { Inks::known(false) } else { Inks::of(&colours) };
         let banded = banded && !self.neutral_blocks && !block.is_some_and(|block| matches!(block.band, Some(BandPlace::Hidden)));
-        let coloured = Inks::header(&colours).or_else(|| banded.then_some((inks.band, inks.band_text)));
+        // The ink of a name that is not known goes on no colour.
+        let named = node.unknown != Some(Unknown::Callee);
+        let coloured = Inks::header(&colours).or_else(|| banded.then_some((inks.band, inks.band_text))).filter(|_| named);
         let outline = |fill: Option<Colour>, stroke: Option<Colour>| Shape::Rect {
             x: 0,
             y: 0,
             width,
             height,
             radius: style::radius(),
-            paint: Paint::inks(fill, stroke, if stroke.is_some() { style::outline() } else { 0 }),
+            paint: if stroke.is_some() { inks.outlined(fill) } else { Paint::inks(fill, None, 0) },
         };
         // The body in `node.fill`, whatever the block writes: it holds the names, the constants and the colours of the wires.
         let fill = Some(Colour::Token("node.fill"));
@@ -1854,7 +1904,11 @@ impl Sizer {
             shapes.push(outline(None, Some(inks.stroke)));
         }
         // The header: the library part muted, the name in the ink of titles; on a colour, both in the ink that it holds.
-        let (library_ink, name_ink) = coloured.map_or(("ink.muted", "node.title"), |(_, ink)| (ink, ink));
+        let (library_ink, name_ink) = match coloured {
+            Some((_, ink)) => (ink, ink),
+            None if node.unknown.is_some() => (HOLE_TOKEN, HOLE_TOKEN),
+            None => ("ink.muted", "node.title"),
+        };
         let mut x = style::side();
         match library {
             Some(split) => {

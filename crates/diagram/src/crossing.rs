@@ -42,6 +42,8 @@ pub struct Crossing<'t> {
     ignored: bool,
     /// Whether nothing inside reads it, in which case its terminal inside is hollow (notation 5).
     unread: bool,
+    /// Whether a bound of its range is a name that `check` does not know (notation 3.4).
+    unknown: bool,
 }
 
 /// The shapes of a square: the square alone, which every zoom shows, then its terminals and its sign, which a small one
@@ -83,6 +85,7 @@ impl<'t> Crossing<'t> {
             bounds: (found.edge == Edge::Range).then(|| (found.start.as_deref().unwrap_or(".."), found.wired)),
             ignored: found.terminal.ignored,
             unread: found.terminal.seldom().unread,
+            unknown: found.unknown_bound,
         })
     }
 
@@ -95,6 +98,7 @@ impl<'t> Crossing<'t> {
             bounds: None,
             ignored: terminal.ignored,
             unread: terminal.seldom().unread,
+            unknown: false,
         }
     }
 
@@ -139,7 +143,11 @@ impl<'t> Crossing<'t> {
     fn square(&self, at: (i64, i64)) -> Shape {
         let (x, y, width, height) = self.area(at);
         let token = size::wire_token(self.inside);
-        let paint = if self.edge == Edge::Notch { Paint::fill(token) } else { Paint::both("node.fill", token, 150) };
+        let paint = match self.edge {
+            Edge::Notch => Paint::fill(token),
+            _ if self.unknown => Paint::both("node.fill", size::HOLE_TOKEN, 150).dashed(),
+            _ => Paint::both("node.fill", token, 150),
+        };
         Shape::Rect { x, y, width, height, radius: RADIUS, paint }
     }
 
@@ -156,7 +164,10 @@ impl<'t> Crossing<'t> {
         }
         fine.extend(size::terminal_to(self.inside, (x - way * terminal_at(), y), -way, self.unread));
         match self.range() {
-            Some((text, _)) => fine.push(text.centred(left + width / 2, top + height / 2, "node.title")),
+            Some((text, _)) => {
+                let ink = if self.unknown { size::HOLE_TOKEN } else { "node.title" };
+                fine.push(text.centred(left + width / 2, top + height / 2, ink));
+            }
             None => fine.extend(self.sign((x, y))),
         }
         Drawn { square, fine }

@@ -1117,12 +1117,20 @@ fn selector_least() -> i64 {
     2 * style::tab_height() + 2 * style::tab_gap() + cells + 2 * style::padding()
 }
 
+/// The title of an arm, for its tab: whether it waits on a notifier, and whether it holds a name that `check` does not know.
+#[derive(Clone, Copy, Default)]
+struct Caption<'t> {
+    text: &'t str,
+    channel: bool,
+    unknown: bool,
+}
+
 /// The tabs of a `match`, a `handle` or an `events` in tabs (notation 5.2), in the row under its header, from `x` at
 /// `y`, in the width `room` less the room of the `+` ([`plus_room`]): a tab per arm when they hold; else a selector,
 /// `‹ State.Init ▾ 1/5 ›`, its steps to the arm before and after, its title a list of the arms, each part shown with the
 /// arm it stands for. The title of an arm that
 /// waits on a notifier is in the colour of channels, shown or not (5.3).
-fn tab_row(captions: &[(&str, bool)], (x, y): (i64, i64), room: i64, stroke: Token, fill: Token) -> Vec<TabShapes> {
+fn tab_row(captions: &[Caption<'_>], (x, y): (i64, i64), room: i64, stroke: Token, fill: Token) -> Vec<TabShapes> {
     let room = room - plus_room();
     let height = style::tab_height();
     let middle = y + height / 2;
@@ -1154,20 +1162,18 @@ fn tab_row(captions: &[(&str, bool)], (x, y): (i64, i64), room: i64, stroke: Tok
             Shape::Poly { points, closed: false, paint: Paint::stroke(stroke, outline) },
         ]
     };
-    let row: i64 = captions.iter().map(|(caption, _)| tab_width(caption) + style::tab_gap()).sum::<i64>() - style::tab_gap();
+    let row: i64 = captions.iter().map(|caption| tab_width(caption.text) + style::tab_gap()).sum::<i64>() - style::tab_gap();
     let ink = |channel: bool, otherwise: Token| if channel { "wire.channel" } else { otherwise };
     let mut tabs = Vec::new();
     if row <= room {
         let mut tab_x = x;
-        for (rank, &(caption, channel)) in captions.iter().enumerate() {
+        for (rank, &Caption { text: caption, channel, unknown }) in captions.iter().enumerate() {
             let text = Text::new(caption, crate::size::any_text(), crate::size::medium());
             let width = tab_width(caption);
             let mut shown = open(tab_x, width);
-            shown.push(text.shown_from(tab_x + style::padding(), middle, ink(channel, "node.title"), shape::Detail::Title));
-            let other = vec![
-                rect(tab_x, width, Paint::stroke("frame.divider", style::outline())),
-                text.shown_from(tab_x + style::padding(), middle, ink(channel, "ink.muted"), shape::Detail::Title),
-            ];
+            shown.extend(title_of(&text, tab_x + style::padding(), middle, unknown, ink(channel, "node.title")));
+            let mut other = vec![rect(tab_x, width, Paint::stroke("frame.divider", style::outline()))];
+            other.extend(title_of(&text, tab_x + style::padding(), middle, unknown, ink(channel, "ink.muted")));
             let caption = labcraft_types::cut_text(caption).into_owned();
             tabs.push(TabShapes { at: (tab_x, y, width, height), shown, other, arm: rank, when: None, kind: TabKind::Tab, caption, channel });
             tab_x += width + style::tab_gap();
@@ -1180,18 +1186,16 @@ fn tab_row(captions: &[(&str, bool)], (x, y): (i64, i64), room: i64, stroke: Tok
     let name_width = (room - 2 * (step + style::tab_gap())).max(step);
     let next_x = name_x + name_width + style::tab_gap();
     let glyph = |text: &str, at: i64| Text::new(text, 1, crate::size::medium()).centred(at + step / 2, middle, "node.title");
-    for (rank, &(caption, channel)) in captions.iter().enumerate() {
+    for (rank, &Caption { text: caption, channel, unknown }) in captions.iter().enumerate() {
         // `▾ 2/9` after the title, which is cut to what is left.
         let count_text = format!(" \u{25BE} {}/{count}", rank + 1);
         let tail = Text::new(&count_text, crate::size::any_text(), crate::size::medium());
         let cell = labcraft_types::text::width(1, crate::size::medium()).unwrap_or(1).max(1);
         let cells = u64::try_from((name_width - 2 * style::padding() - tail.width).max(0) / cell).unwrap_or(0);
         let title = Text::new(caption, cells, crate::size::medium());
-        let shown = vec![
-            rect(name_x, name_width, Paint::both("tab.fill", stroke, style::outline())),
-            title.shown_from(name_x + style::padding(), middle, ink(channel, "node.title"), shape::Detail::Title),
-            tail.shown_from(name_x + style::padding() + title.width, middle, "ink.muted", shape::Detail::Title),
-        ];
+        let mut shown = vec![rect(name_x, name_width, Paint::both("tab.fill", stroke, style::outline()))];
+        shown.extend(title_of(&title, name_x + style::padding(), middle, unknown, ink(channel, "node.title")));
+        shown.push(tail.shown_from(name_x + style::padding() + title.width, middle, "ink.muted", shape::Detail::Title));
         let caption = labcraft_types::cut_text(caption).into_owned();
         tabs.push(TabShapes {
             at: (name_x, y, name_width, height),
@@ -1206,8 +1210,7 @@ fn tab_row(captions: &[(&str, bool)], (x, y): (i64, i64), room: i64, stroke: Tok
         // Its steps: to the arm before and after, round.
         for (target, at, text) in [((rank + count - 1) % count, x, "\u{2039}"), ((rank + 1) % count, next_x, "\u{203A}")] {
             let shapes = vec![rect(at, step, Paint::stroke("frame.divider", style::outline())), glyph(text, at)];
-            let (caption, channel) =
-                captions.get(target).map(|&(caption, channel)| (labcraft_types::cut_text(caption).into_owned(), channel)).unwrap_or_default();
+            let (caption, channel) = captions.get(target).map(|of| (labcraft_types::cut_text(of.text).into_owned(), of.channel)).unwrap_or_default();
             tabs.push(TabShapes {
                 at: (at, y, step, height),
                 shown: shapes.clone(),
@@ -1221,6 +1224,11 @@ fn tab_row(captions: &[(&str, bool)], (x, y): (i64, i64), room: i64, stroke: Tok
         }
     }
     tabs
+}
+
+/// The title of an arm from `x`, in `ink`, or as a name that `check` does not know (notation 3.4).
+fn title_of(title: &Text, x: i64, middle: i64, unknown: bool, ink: Token) -> Vec<Shape> {
+    if unknown { size::unknown_name(title, x, middle, shape::Detail::Title) } else { vec![title.shown_from(x, middle, ink, shape::Detail::Title)] }
 }
 
 /// The width of the tab of an arm.
@@ -1316,7 +1324,7 @@ fn head_shapes(head: &Head, (x, y, width, height): (i64, i64, i64, i64), depth: 
             closed: false,
             paint: Paint::stroke("frame.divider", style::outline()),
         });
-        let captions: Vec<(&str, bool)> = head.tabs.iter().map(|tab| (tab.as_str(), head.channel)).collect();
+        let captions: Vec<Caption<'_>> = head.tabs.iter().map(|tab| Caption { text: tab, channel: head.channel, unknown: false }).collect();
         let tabs = tab_row(&captions, (x + style::label_start(), top), width - 2 * style::label_start(), stroke, frame_fill(depth));
         shapes.extend(tabs.into_iter().flat_map(|tab| match (tab.when, tab.arm) {
             (None | Some(0), 0) => tab.shown,
@@ -1585,8 +1593,11 @@ fn name_on_ground(label: &place::TerminalLabel, at: &place::LabelAt, y: i64, (fr
     if let Shape::Text { ground, .. } = &mut name {
         *ground = Some(Ground { token: fill, x: from, y: y - height / 2, width: (to - from).max(0), height });
     }
-    let unit = label.unit.as_ref().map(|unit| unit.shown_from(at.unit, y, "ink.muted", shape::Detail::Name));
-    std::iter::once(name).chain(unit)
+    let unit = label.unit.as_ref().map(|unit| match label.unknown_unit {
+        true => size::unknown_name(unit, at.unit, y, shape::Detail::Name),
+        false => vec![unit.shown_from(at.unit, y, "ink.muted", shape::Detail::Name)],
+    });
+    std::iter::once(name).chain(unit.into_iter().flatten())
 }
 
 /// The size of a block and where its inputs and outputs are.
@@ -1666,8 +1677,9 @@ fn structure_shapes(
                 paint: Paint::stroke("frame.divider", style::outline()),
             };
             let tabs = if in_tabs {
-                let captions: Vec<(&str, bool)> =
-                    node.bodies.iter().filter_map(|&index| graph.bodies.get(index)).map(|body| (body.caption.as_str(), body.channel)).collect();
+                let bodies = node.bodies.iter().filter_map(|&index| graph.bodies.get(index));
+                let captions: Vec<Caption<'_>> =
+                    bodies.map(|body| Caption { text: &body.caption, channel: body.channel, unknown: body.unknown }).collect();
                 // At the bottom of their row: a gap under the band, of `tabs.row` less `tabs.height`, none when a tab is
                 // higher than its row (each value is set alone, notation 10).
                 let gap = (style::tab_row() - style::tab_height()).max(0);
@@ -1690,12 +1702,8 @@ fn structure_shapes(
                     }
                     above = Some(frame.y + frame.height);
                     let caption = Text::new(&body.caption, crate::size::any_text(), crate::size::medium());
-                    arm_shapes.push(caption.shown_from(
-                        frame.x + style::label_start(),
-                        frame.y + frame.header / 2,
-                        if body.channel { "wire.channel" } else { "ink.muted" },
-                        shape::Detail::Title,
-                    ));
+                    let ink = if body.channel { "wire.channel" } else { "ink.muted" };
+                    arm_shapes.extend(title_of(&caption, frame.x + style::label_start(), frame.y + frame.header / 2, body.unknown, ink));
                 }
                 arms.push((body.pattern.clone(), arm_shapes));
             }
@@ -2054,7 +2062,7 @@ fn wire_groups(
                     placed.insert((body, wire), area);
                 }
             }
-            pills.entry(wire).or_default().extend(size::wire_pill(&text, start, middle, pill.conversion.is_some()));
+            pills.entry(wire).or_default().extend(size::wire_pill(&text, start, middle, pill.conversion.is_some(), pill.unknown));
         }
     }
     // Where a wire ends at a point with the pill of another one, or with several, the first in the text nearest the point, it stops at the

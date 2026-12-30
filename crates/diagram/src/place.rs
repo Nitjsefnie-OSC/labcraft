@@ -38,6 +38,8 @@ pub struct TerminalLabel {
     pub start: i64,
     pub name: Text,
     pub unit: Option<Text>,
+    /// Whether that unit is not in the table (notation 3.4).
+    pub unknown_unit: bool,
     pub constant: Option<Box<ConstantBox>>,
 }
 
@@ -54,8 +56,9 @@ impl TerminalLabel {
     pub fn of(found: &FrameTerminal) -> TerminalLabel {
         let terminal = &found.terminal;
         let start = name_start(found.within, found.edge, terminal.family);
-        let label = TerminalLabel::new(start, &terminal.name, terminal.unit.as_deref(), None);
-        TerminalLabel { constant: ConstantBox::at(terminal).map(Box::new), ..label }
+        let unknown = terminal.seldom().unknown_unit.as_deref();
+        let label = TerminalLabel::new(start, &terminal.name, unknown.or(terminal.unit.as_deref()), None);
+        TerminalLabel { unknown_unit: unknown.is_some(), constant: ConstantBox::at(terminal).map(Box::new), ..label }
     }
 
     pub fn new(start: i64, name: &str, unit: Option<&str>, constant: Option<(&Constant, Family)>) -> TerminalLabel {
@@ -63,6 +66,7 @@ impl TerminalLabel {
             start,
             name: Text::new(name, crate::size::any_text(), crate::size::medium()),
             unit: unit.map(|unit| Text::new(&format!("[{unit}]"), crate::size::any_text(), crate::size::small())),
+            unknown_unit: false,
             constant: constant.map(|(constant, family)| Box::new(ConstantBox::of(constant, family))),
         }
     }
@@ -1001,10 +1005,10 @@ fn own_pills(structure: &crate::graph::Structure, found: &Node<'_>) -> i64 {
 }
 
 /// The constant that the input `index` of a structure shows on a pill left of its header: the duration of the `timeout`
-/// of an `events` (notation 5.3), and a hole (2.5), what a `match` or a `handle` looks at included; another constant
+/// of an `events` (notation 5.3), a hole (2.5) and a name not known (3.4), what a `match` or a `handle` looks at included; another constant
 /// selector is in the title alone.
 fn header_constant(structure: &crate::graph::Structure, index: usize, input: &Terminal) -> Option<OutsideConstant> {
-    let shows = index < structure.header_inputs() && (structure.kind == StructureKind::Events || input.is_hole());
+    let shows = index < structure.header_inputs() && (structure.kind == StructureKind::Events || input.is_hole() || input.is_unknown());
     if shows { OutsideConstant::of(input) } else { None }
 }
 

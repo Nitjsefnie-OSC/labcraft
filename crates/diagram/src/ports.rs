@@ -742,7 +742,7 @@ fn next_constant<'g>(graph: &'g Graph<'_>, from: graph::End) -> Option<(usize, &
 /// them, which has nothing to change yet.
 fn opening(terminal: &graph::Terminal, family: graph::Family) -> crate::Opening {
     match (&terminal.constant, family) {
-        (Some(constant), _) if !constant.is_hole() => constant.form.opening(),
+        (Some(constant), _) if !constant.is_hole() && !constant.is_unknown() => constant.form.opening(),
         (_, graph::Family { base: graph::Base::Enum | graph::Base::Error | graph::Base::Function | graph::Base::Bool, dimensions: 0 }) => {
             crate::Opening::List
         }
