@@ -379,7 +379,8 @@ fn slide(ui: &mut egui::Ui, slider: &Slider, beside: &[Entry]) -> Option<(String
         });
         let drawn = drawn.inner;
         let height = |value: f32| drawn.rect.bottom() - end - DOUBLING * (value / slider.least).log2();
-        if drawn.is_pointer_button_down_on() && (height(value) - height(slider.stop)).abs() < STOP {
+        // `egui::Slider` also takes the position of the pointer on the frame of its release.
+        if drawn.interact_pointer_pos().is_some() && (height(value) - height(slider.stop)).abs() < STOP {
             value = slider.stop;
         }
         ui.ctx().accesskit_node_builder(drawn.id, |node| {

@@ -90,6 +90,14 @@ fn a_drag_of_the_slider_zooms_at_once_and_leaves_the_menu_open() {
         }
         pointer(&mut harness, at(half), Some(false));
         steps(&mut harness, 3);
+        // Let go near the mark, it stays there.
+        for y in [whole + 3.0, whole - 3.0] {
+            pointer(&mut harness, at(half), Some(true));
+            pointer(&mut harness, at(y), None);
+            pointer(&mut harness, at(y), Some(false));
+            steps(&mut harness, 3);
+            assert_eq!(viewport(&harness, "main").0, 1.0, "let go {} points from the mark", y - whole);
+        }
 
         slider(&harness).focus();
         steps(&mut harness, 2);
