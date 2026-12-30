@@ -669,6 +669,10 @@ impl Around<'_> {
             }
             detach = lifting::detached(self.drawing, at).map(|intent| Item::intent(Entry::DetachConstant, intent));
         }
+        // What an `after:` names that `check` does not know (notation 3.4): no wire to select.
+        if port.order && port.constant.is_some() {
+            removes.push(Item::intent(Entry::RemoveConstant, Intent::ClearConstant { to: port.name.clone(), arm: None }).keyed(Keyed::Own));
+        }
         // No wire goes to the template of a `string.format`, nor to an element.
         let of_a_notch = self.notch_of_a_value(at);
         if (!port.name.is_empty() && port.never.is_empty()) || of_a_notch {

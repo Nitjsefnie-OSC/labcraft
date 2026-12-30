@@ -83,6 +83,8 @@ pub struct Seldom {
     /// The name of the element of the caller that the argument of an element parameter names (spec 10.1): a tag a little
     /// before the input, wired to it (notation 3.1). No wire of a value reaches it.
     pub element: Option<String>,
+    /// Whether that name is no element of the caller (`LC2010`), and its tag shows it so (notation 3.4).
+    pub unknown_element: bool,
     /// The default of a parameter that no argument wires, as the text writes it, for its tooltip (notation 3.2).
     pub default: Option<String>,
     /// The type of the value of an output as a trace writes it, when `check` converts it into what the line binds
@@ -302,6 +304,7 @@ impl Terminal {
             literal: None,
             pills: Vec::new(),
             element: None,
+            unknown_element: false,
             default: None,
             traced: None,
             typed: false,
@@ -355,6 +358,7 @@ impl Terminal {
                 constant.form = Form::Unknown;
             }
         }
+        self.name.clone_from(&name);
         self.seldom_mut().not_an_input = Some(name);
     }
 
@@ -1200,6 +1204,7 @@ impl<'a> Builder<'a> {
             pattern: String::new(),
             traced: String::new(),
             channel: false,
+            unknown: false,
             arm: None,
             nodes: vec![0],
             owner: None,
@@ -2102,12 +2107,12 @@ impl<'a> Builder<'a> {
                 // A primitive whose glyph does not read (a unit that is not written) has the ordinary block.
                 let block = if signature.glyph.is_some() && glyph.is_none() { None } else { signature.block.clone() };
                 // The library that the text names, when nothing says what the call is.
-                let written = || match callee {
+                let library = || match callee {
                     Meaning::None => qualified.rsplit_once('.').map(|(library, _)| library.to_owned()),
                     _ => None,
                 };
                 Kind::Call {
-                    library: signature.band.clone().or_else(written),
+                    library: signature.band.clone().or_else(library),
                     qualified,
                     short,
                     glyph,
@@ -2394,6 +2399,17 @@ impl<'a> Builder<'a> {
         let mut unwired = callee.wires.iter().copied().peekable();
         // The place of each value in its variadic parameter.
         let mut places: HashMap<usize, usize> = HashMap::new();
+        // The place of each argument among those without a name, by which a command names it.
+        let mut place = 0;
+        let ranks: Vec<usize> = call
+            .args
+            .iter()
+            .map(|arg| {
+                let rank = place;
+                place += usize::from(matches!(arg, Arg::Value { name: None, .. }));
+                rank
+            })
+            .collect();
         let calls = self.resolved().call(call.id).map_or(Meaning::None, |resolved| resolved.callee);
         let unknown_name = |index: usize| {
             let Some(Arg::Value { name: Some(name), .. }) = call.args.get(index) else { return None };
@@ -2447,8 +2463,12 @@ impl<'a> Builder<'a> {
         let Some(position) = callee.template else {
             // What `core.call` passes, an argument too many, of an unknown name or of an unknown callee, in its order.
             for (index, name, operand) in free {
-                let name = name.map_or_else(|| index.to_string(), |name| self.text(name));
+                let name = name.map_or_else(|| ranks.get(index).copied().unwrap_or(index).to_string(), |name| self.text(name));
                 let mut input = self.not_named(name, operand);
+                if calls == Meaning::None {
+                    // Nothing says what it takes: a wire goes where the text has one already.
+                    input.expects = Expects::Any;
+                }
                 input.is_no_input(unknown_name(index));
                 inputs.push(input);
             }
@@ -2534,9 +2554,13 @@ impl<'a> Builder<'a> {
     /// has its diagnostic, and is drawn as it is written.
     fn element_argument(&self, input: &mut Terminal, operand: &Operand) {
         if let Operand::Path(path) = operand
-            && matches!(self.resolved().of(path.id), Meaning::Element(_))
+            && let meaning @ (Meaning::Element(_) | Meaning::None) = self.resolved().of(path.id)
         {
-            input.seldom_mut().element = Some(cut_text(&path_text(path, self.names)).into_owned());
+            input.constant = None;
+            input.set_literal(None);
+            let seldom = input.seldom_mut();
+            seldom.element = Some(cut_text(&path_text(path, self.names)).into_owned());
+            seldom.unknown_element = meaning == Meaning::None;
         }
         input.expects = Expects::Never(ELEMENT);
     }

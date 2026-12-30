@@ -227,6 +227,8 @@ pub struct Sized {
     pub outputs: Vec<(i64, i64)>,
     /// The centre of the `after:` terminal, when the node has one.
     pub order: Option<(i64, i64)>,
+    /// The box of what that `after:` names and `check` does not know (notation 3.4).
+    pub waits_on: Option<Area>,
     /// Where it would stand on a call that has none (notation 2.7, "The first `after:` of a node"): the editor shows it on
     /// hover and while a wire is drawn.
     pub latent_order: Option<(i64, i64)>,
@@ -296,6 +298,7 @@ impl Sized {
             inputs: Vec::new(),
             outputs: Vec::new(),
             order: None,
+            waits_on: None,
             latent_order: None,
             label_end: None,
             label: None,
@@ -918,7 +921,7 @@ fn stack_pills(
             // The distance from the edge to the near side of the pill.
             let mut near = match (own, outside) {
                 (Some((.., far)), _) => far + style::grid() / 2,
-                (None, Outside::Tag(_)) => 2 * style::grid(),
+                (None, Outside::Tag(..)) => 2 * style::grid(),
                 (None, _) => first,
             };
             for &(left_end, right_end, far) in &placed {
@@ -932,7 +935,7 @@ fn stack_pills(
             shapes.extend(outside.lead(family, (x, at(near)), |short| (x, at(short))));
             match (outside, constants.get_mut(input)) {
                 (Outside::Wire(_), _) => stands.push((x - start, middle)),
-                (Outside::Constant(_) | Outside::Tag(_), Some(slot)) => *slot = Some((start, middle - height / 2, width_of, height)),
+                (Outside::Constant(_) | Outside::Tag(..), Some(slot)) => *slot = Some((start, middle - height / 2, width_of, height)),
                 _ => {}
             }
             reach = reach.max(near + height);
@@ -1029,8 +1032,8 @@ enum Outside {
     /// The pill of its wire (a field, a conversion), which the wire draws.
     Wire(Text),
     /// The tag of the element that the argument of an element parameter names, which the block draws with its wire
-    /// (notation 3.1, spec 10.1).
-    Tag(Text),
+    /// (notation 3.1, spec 10.1), and whether the panel has none of that name (3.4).
+    Tag(Text, bool),
 }
 
 impl Outside {
@@ -1039,7 +1042,9 @@ impl Outside {
     fn of(terminal: &Terminal) -> Vec<Outside> {
         let nearest = match (ConstantBox::at(terminal), &terminal.seldom().element) {
             (Some(constant), _) => Some(Outside::Constant(constant)),
-            (None, element) => element.as_ref().map(|element| Outside::Tag(Text::new(element, label_line(), medium()))),
+            (None, element) => {
+                element.as_ref().map(|element| Outside::Tag(Text::new(element, label_line(), medium()), terminal.seldom().unknown_element))
+            }
         };
         let pills = terminal.seldom().pills.iter().map(|pill| Outside::Wire(Text::new(pill, label_line(), medium())));
         nearest.into_iter().chain(pills).collect()
@@ -1049,7 +1054,7 @@ impl Outside {
         match self {
             Outside::Constant(constant) => constant.width,
             Outside::Wire(text) => pill_width(text),
-            Outside::Tag(text) => tag_width(text),
+            Outside::Tag(text, _) => tag_width(text),
         }
     }
 
@@ -1061,21 +1066,21 @@ impl Outside {
     fn height(&self) -> i64 {
         match self {
             Outside::Constant(constant) => constant.height,
-            Outside::Wire(_) | Outside::Tag(_) => style::pill_height(),
+            Outside::Wire(_) | Outside::Tag(..) => style::pill_height(),
         }
     }
 
     /// How far from the edge of its terminal it stands on the left or the right side: 8, and a tag a little further, wired
     /// to it (notation 3.1, 3.2).
     fn gap(&self) -> i64 {
-        if matches!(self, Outside::Tag(_)) { 2 * style::grid() } else { style::grid() }
+        if matches!(self, Outside::Tag(..)) { 2 * style::grid() } else { style::grid() }
     }
 
     /// What a block draws of it, from `x`: a constant, or a tag; the pill of a wire is the wire's.
     fn shapes(&self, family: Family, x: i64, middle: i64) -> Vec<Shape> {
         match self {
             Outside::Constant(constant) => constant.shapes(x, middle),
-            Outside::Tag(text) => tag(text, family, x, middle),
+            Outside::Tag(text, unknown) => tag(text, family, x, middle, *unknown),
             Outside::Wire(_) => Vec::new(),
         }
     }
@@ -1085,7 +1090,7 @@ impl Outside {
     fn lead(&self, family: Family, from: (i64, i64), to: impl Fn(i64) -> (i64, i64)) -> Option<Shape> {
         match self {
             Outside::Constant(constant) => Some(constant.lead(from, to(constant::lead_end(family)))),
-            Outside::Tag(_) => Some(tag_lead(family, from, to(style::terminal() / 2))),
+            Outside::Tag(..) => Some(tag_lead(family, from, to(style::terminal() / 2))),
             Outside::Wire(_) => None,
         }
     }
@@ -1108,18 +1113,24 @@ const TAG_MARK: i64 = 800;
 
 /// The tag of an element passed to a subfunction (notation 3.1, spec 10.1): a box with straight sides, never the round pill
 /// of a value, its outline in the colour of the family of the type of the element, the mark of an element, then its name.
-pub fn tag(text: &Text, family: Family, x: i64, middle: i64) -> Vec<Shape> {
+/// `unknown`: the panel has no element of that name (3.4).
+pub fn tag(text: &Text, family: Family, x: i64, middle: i64, unknown: bool) -> Vec<Shape> {
+    let (paint, ink) = if unknown {
+        (Paint::both("pill.fill", HOLE_TOKEN, style::outline()).dashed(), HOLE_TOKEN)
+    } else {
+        (Paint::both("pill.fill", wire_token(family), style::outline()), "pill.text")
+    };
     let mut shapes = vec![Shape::Rect {
         x,
         y: middle - style::pill_height() / 2,
         width: tag_width(text),
         height: style::pill_height(),
         radius: style::radius(),
-        paint: Paint::both("pill.fill", wire_token(family), style::outline()),
+        paint,
     }];
     let mark_x = x + style::padding() + TAG_MARK / 2;
     shapes.extend(element_mark(family, mark_x, middle, TAG_MARK));
-    shapes.push(text.at(mark_x + TAG_MARK / 2 + style::padding(), middle, "pill.text"));
+    shapes.push(text.at(mark_x + TAG_MARK / 2 + style::padding(), middle, ink));
     shapes
 }
 
@@ -1277,6 +1288,7 @@ impl Sizer {
         sized.shapes.extend(boxed.shapes(end - boxed.width, middle));
         let points = vec![(end, middle), (x, middle), (x, y - style::terminal() / 2)];
         sized.shapes.push(Shape::Poly { points, closed: false, paint: Paint::stroke(HOLE_TOKEN, style::width_data()) });
+        sized.waits_on = Some(boxed.area(end - boxed.width, middle));
         sized.above = sized.above.max(base + style::grid() + boxed.height);
         sized.left = sized.left.max(boxed.width - end);
     }
@@ -1357,7 +1369,7 @@ impl Sizer {
                 shapes.extend(outside.lead(family, (end, y), |short| (x - short, y)));
                 match (outside, reaches.get_mut(input), constants.get_mut(input)) {
                     (Outside::Wire(_), Some(pills), _) => pills.push((x - start, 0)),
-                    (Outside::Constant(_) | Outside::Tag(_), _, Some(slot)) => *slot = Some((start, y - half, width, 2 * half)),
+                    (Outside::Constant(_) | Outside::Tag(..), _, Some(slot)) => *slot = Some((start, y - half, width, 2 * half)),
                     _ => {}
                 }
             }
@@ -1657,7 +1669,7 @@ impl Sizer {
                 match (outside, reaches.get_mut(input), constants.get_mut(input)) {
                     // The pill of its wire, on its last horizontal, which the wire draws.
                     (Outside::Wire(_), Some(pills), _) => pills.push((x - start, 0)),
-                    (Outside::Constant(_) | Outside::Tag(_), _, Some(slot)) => *slot = Some((start, y - half_of, width_of, 2 * half_of)),
+                    (Outside::Constant(_) | Outside::Tag(..), _, Some(slot)) => *slot = Some((start, y - half_of, width_of, 2 * half_of)),
                     _ => {}
                 }
             }

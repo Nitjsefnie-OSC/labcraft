@@ -611,6 +611,7 @@ fn shapes(
                 outputs: sized.outputs.iter().map(moved).collect(),
                 order: sized.order.as_ref().map(moved),
                 latent_order: sized.latent_order.as_ref().map(moved),
+                waits_on: sized.waits_on.map(|(x, y, width, height)| (at.x + x, at.y + y, width, height)),
                 constants: sized.inputs.iter().enumerate().map(constant).collect(),
             })
         })

@@ -23,6 +23,8 @@ pub(crate) struct NodeTerminals {
     pub order: Option<(i64, i64)>,
     /// Where it would stand on a call that has none (notation 2.7).
     pub latent_order: Option<(i64, i64)>,
+    /// The box of what its `after:` names and `check` does not know (notation 3.4).
+    pub waits_on: Option<Area>,
     /// The box of the constant of each input, by input.
     pub constants: Vec<Option<Area>>,
 }
@@ -367,12 +369,12 @@ pub(crate) fn build(context: &Context<'_, '_>, drawing: &mut Drawing) {
                 meets: false,
                 bound: None,
                 literal: String::new(),
-                constant: None,
+                constant: at.waits_on,
                 tag: None,
                 in_box: None,
                 opening: crate::Opening::Field,
                 enlarges: false,
-                holds: Holds::Nothing,
+                holds: node.unknown_after.clone().filter(|_| !is_latent).map_or(Holds::Nothing, Holds::Constant),
                 value: String::new(),
                 in_parts: Vec::new(),
                 group: None,
