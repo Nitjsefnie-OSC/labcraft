@@ -516,6 +516,40 @@ fn a_carry_inlined_leaves_one_entry_for_a_wire_with_two_names() {
     keeps(&hidden, &to_s, "structure.inline_carry", params.clone(), &["wire h -> s via (8, 8)", "wire n -> s.1 via (16, 16)"]);
 }
 
+/// #1364: a carry that gives itself back (`next f = f`) has a wire round the loop, whose route goes with it. That of the initial value stays, once,
+/// by whichever entry gave it, as long as the value enters the loop: for what read the carry, or by a notch that `layout` places (spec 11).
+#[test]
+fn a_carry_inlined_that_gives_itself_back_takes_that_route_with_it() {
+    let read = "        s = core.neg(f)\n";
+    let notch = "input b.n at 80";
+    let round = "wire f -> b via (92, 40) (92, 48)";
+    let first = "wire n -> b.f via (16, 16) (24, 16)";
+    let cases: [(&str, &[&str], &[&str]); 8] = [
+        // The value enters the loop no more.
+        ("", &[round, first], &[]),
+        ("", &[notch, round, first], &["input #loop_node.n at 80", "wire n -> #loop_node.n via (16, 16) (24, 16)"]),
+        ("", &[notch, round], &["input #loop_node.n at 80"]),
+        // The notch has a route already, by the second name of its value.
+        ("", &[notch, "wire h -> b.n via (40, 20)", first], &["input #loop_node.n at 80", "wire h -> #loop_node.n via (40, 20)"]),
+        (read, &[round, first], &["wire n -> #loop_node.n via (16, 16) (24, 16)"]),
+        (read, &[round], &[]),
+        // The only wire of its value to the loop needs no input, and another name of the value names it too.
+        (read, &["wire n -> b via (16, 16)"], &["wire n -> #loop_node via (16, 16)"]),
+        (read, &["wire h -> b.f via (16, 16)"], &["wire h -> #loop_node.h via (16, 16)"]),
+    ];
+    let on_layout = |program: &str| -> Vec<String> {
+        let codes = check(program).into_iter().filter_map(|said| said.split(':').next().map(str::to_owned));
+        codes.filter(|code| code.starts_with("LC50")).collect()
+    };
+    for (body, before, after) in cases {
+        let program = format!(
+            "labcraft 1\n\nuse core\n\nfn h(n: i32) -> (y: i32) {{\n    h = n\n    b = loop carry f = n {{\n{body}        next f = f\n        until true\n    }}\n    y = n\n}}\n"
+        );
+        let now = keeps(&program, before, "structure.inline_carry", json!({ "structure": "b", "carry": "f" }), after);
+        assert_eq!(on_layout(&now), on_layout(&with(&program, before)), "{now}");
+    }
+}
+
 /// After the code review of #808: a carry that the body did not read leaves no notch, and the route of its initial value
 /// goes; an open wire of the output goes with it; a node that binds `next` among its outputs, whose line takes the name
 /// of the carry as its first output, keeps its place under that name (spec 11).
