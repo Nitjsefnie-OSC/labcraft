@@ -1390,6 +1390,11 @@ blocks (3.2) and the bubbles that make no room (6.1) serve it, and a long sequen
 CI reports, for each example, its size and the zoom at which it fits whole in a canvas of
 1340 × 560 units, as it reports the figure of stability (2.1); the size is a figure, never a threshold.
 
+In the IDE, a function opens readable: whole, at 100 % at most, when the whole of it holds at `zoom.names` (section 10) or more;
+otherwise at 100 %, from its left edge, where its inputs are, centred in height on them as far as the drawing goes. It takes that
+view again when its canvas changes to a split or to another window, until `Fit`, which shows the whole function, however small.
+The web viewer opens on the whole.
+
 | Zoom | Shown |
 |---|---|
 | ≥ 75% | everything |

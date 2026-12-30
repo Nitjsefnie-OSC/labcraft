@@ -2466,7 +2466,7 @@ fn find_entry<'a>(harness: &'a Harness<'_, State>, text: &'a str) -> Option<egui
     })
 }
 
-/// Ctrl+1 and the menu of the zoom of the status bar (ide.md 2, #476): `Fit`, `100 %`, 50 % and 200 %, each around the
+/// Ctrl+1 and the menu of the zoom of the status bar (ide.md 2, #476): six zooms and `Fit`, each around the
 /// centre of the view. Worked out by hand: a zoom `z` with the point `o` at the top-left of a canvas of size `s` has at
 /// its centre the point `o + s / 2z`, which the new zoom keeps there. Nothing goes to the session.
 #[test]
@@ -2497,15 +2497,16 @@ fn ctrl_1_and_the_menu_of_the_zoom_keep_the_centre_of_the_view() {
     };
     harness.get_by_label(&segment(&harness)).click();
     steps(&mut harness, 3);
-    for entry in ["Fit", "100 %", "50 %", "200 %"] {
+    for entry in ["400 %", "200 %", "100 %", "50 %", "25 %", "10 %", "Fit"] {
         menu_entry(&harness, entry);
     }
-    shot(&mut harness, "zoom-menu");
     harness.key_press(Key::Escape);
     steps(&mut harness, 3);
     zoom(&mut harness, Some("200 %"), 2.0);
     zoom(&mut harness, None, 1.0);
-    zoom(&mut harness, Some("50 %"), 0.5);
+    for (entry, wanted) in [("50 %", 0.5), ("25 %", 0.25), ("10 %", 0.1), ("400 %", 4.0)] {
+        zoom(&mut harness, Some(entry), wanted);
+    }
     zoom(&mut harness, Some("100 %"), 1.0);
     zoom(&mut harness, Some("200 %"), 2.0);
     // `Fit`, from 200 %, gives back the zoom of the first frame.
@@ -6246,3 +6247,5 @@ mod view_menus;
 mod where_constants_go;
 #[path = "window/wires.rs"]
 mod wires;
+#[path = "window/zoom.rs"]
+mod zoom;

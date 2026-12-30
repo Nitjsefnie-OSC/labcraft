@@ -85,9 +85,11 @@ In the drawing, `▤` is the icon of `Project`, `▦` of `Palette`, `⌕` of `Se
   while a run of this window, on the simulated clock, reaches none; when the operator window closes, `No simulation`
   comes back on the simulated clock (#605); a click shows the `Run` panel, brought forward if another tab hides it. It
   says nothing until the simulation files of the project are known, and `Simulation file gone` when the file chosen is gone; color by type
-  (notation 4.3); the zoom, which a click opens on its menu: `Fit` (Ctrl+0), then `100 %` (Ctrl+1), 50 % and 200 %,
-  each around the centre of the view (notation 7), on the canvas of the window that has focus. Like Ctrl+wheel, they
-  move the view only: no command of the program, no step of undo.
+  (notation 4.3); the zoom, which a click opens on its menu: 400 %, 200 %, `100 %` (Ctrl+1), 50 %, 25 % and
+  10 %, each beside its mark on a vertical slider at the left, then `Fit` (Ctrl+0). The slider goes from 5 % at the bottom to 400 %
+  at the top, each doubling the same length; a drag zooms at once, as Up and Down do when it has the keyboard, and leaves the
+  menu open, which a click on an entry closes. A drag sticks to 100 % close to its mark, and to no other. Each zooms around the centre of the view (notation 7), on the canvas of the
+  window that has focus. Like Ctrl+wheel, they move the view only: no command of the program, no step of undo.
   The middle takes the room that the two sides leave, in the centre of the bar where it can: a text too long for it is
   cut, on one line, and its hover gives the whole of it; a refusal with no room for its text keeps its orange mark.
   `Save` (Ctrl+S, Cmd+S on macOS, and the command palette) writes no file and makes no step of undo: the middle of the
@@ -503,7 +505,7 @@ group when a command moves it. "To the right" and "the next tab" follow this ord
 
 **A project opened again** has what it had open when it was last shown: its tabs, in their order, each with its view and
 its split, the tab shown, its detached windows, each with its palette and its inspector (section 9), and, for each canvas, the zoom that was chosen for it, by the
-wheel with Ctrl, a pinch, a menu, a key or `view.zoom`: a canvas that fits its drawing keeps none, and fits it again at
+wheel with Ctrl, a pinch, a menu, a key or `view.zoom`: a canvas that nobody zoomed keeps none, and opens as a function does (notation 7) at
 the size it then has. It is a setting of the user, `view.restore_tabs` ([commands.md](commands.md) 9.7), on by default.
 The desktop app keeps them with the settings of the user, as they change, for each of the recent projects (section 10):
 nothing is written in the project. A preview is not kept: when it was the tab shown, the one after it is shown, else the
@@ -705,11 +707,11 @@ closing the lid or choosing `Sleep` still puts the computer to sleep, as can GNO
 included, and nothing of it is written in the file; it is the command `ide.real_time`, and `Run > Real time` in the
 menu. The window's own: `run.start` keeps `deterministic` as its default, for agents, the command line and the corpora,
 which stay reproducible; the operator window runs in real time whatever it says (section 9).
-Then the actions on the function shown: `Fit`, then detaching (section 9); between them, in every view, an icon opens
+Then the actions on the function shown: `Fit` and `100 %` (`Actual size`), then detaching (section 9); between them, in every view, an icon opens
 the operator window (section 9). It is greyed for a function of a shipped library, at which no run starts, and for one without a panel. To arrange has no button: Shift+Alt+F, the menu `Edit` and the context menus
 of the canvas do it. In a detached window, the toggles of its own palette and inspector follow (section 9); the window of
 the project has them on its bars of icons (section 2). After a run that wrote no trace, the `Run` panel says so, and says that a trace still shown, with
-the values on the wires, is of an earlier run. The zoom stays in the status bar. On the web, where running a program is
+the values on the wires, is of an earlier run. The other zooms are in the status bar. On the web, where running a program is
 planned (#599), `Run` is greyed and says why. A toolbar with no room for all its buttons is cut at the edge of the tab,
 and the view under it is as wide as the tab (#1300).
 

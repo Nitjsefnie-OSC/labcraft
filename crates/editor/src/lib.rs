@@ -1230,7 +1230,7 @@ impl Canvas {
     }
 
     /// What of the zoom a project keeps (ide.md 3), once the canvas is painted: the zoom that was chosen, by a gesture or by
-    /// [`Canvas::zoom_to`], or none when the canvas fits the drawing. None at all while it was not painted yet, or a fit or a
+    /// [`Canvas::zoom_to`], or none when it is that of a fit or of the opening. None at all while it was not painted yet, or a fit or a
     /// zoom asked waits for the next frame.
     pub fn zoom_to_keep(&self) -> Option<Option<f32>> {
         (self.viewport.fitted && self.viewport.asked.is_none()).then_some(self.viewport.chosen.then_some(self.viewport.zoom))
@@ -1254,6 +1254,19 @@ impl Canvas {
 
     /// The whole drawing in `size`, at 100 % at most (notation 7), at the next frame.
     pub fn fit(&mut self) {
+        self.viewport.opening = false;
+        self.fit_again();
+    }
+
+    /// The view of a function that opens, at the next frame (notation 7): the whole drawing as [`Canvas::fit`] shows it, or, where
+    /// that is under `zoom.names`, 100 % from its left edge, centred in height on the inputs of the function as far as it goes.
+    pub fn open(&mut self) {
+        self.viewport.opening = true;
+        self.fit_again();
+    }
+
+    /// The last of [`Canvas::fit`] and [`Canvas::open`] again, for a canvas of another size.
+    pub fn fit_again(&mut self) {
         self.viewport.fitted = false;
         self.viewport.asked = None;
     }

@@ -1531,7 +1531,7 @@ impl Canvas {
     pub fn show(&mut self, ui: &mut egui::Ui, theme: Theme, shown: &Shown) -> CanvasResponse;  // hover, a tab, an iteration
     pub fn set_values(&mut self, overlay: Option<Arc<Overlay>>, run: Option<(Arc<Trace>, Choice)>);
     pub fn set_reduced_motion(&mut self, reduced: bool);
-    pub fn set_viewport(&mut self, zoom: f32, origin: Vec2); pub fn fit(&mut self);
+    pub fn set_viewport(&mut self, zoom: f32, origin: Vec2); pub fn fit(&mut self); pub fn open(&mut self);
 }
 ```
 
@@ -1546,8 +1546,8 @@ trace that `set_values` gives with the overlay, worked out once per wire, in its
 the host's (12.6), the hover the canvas's own. No gesture folds a structure: `view.set_state` does; "Unfold" and
 "Fold", in the menu of a construction of constants (notation 3.1), come back as `CanvasResponse::unfold`. The
 middle button pans, the wheel scrolls, the wheel with Ctrl or a pinch zooms around the pointer, between 5 % and
-400 %; the first drawing is fitted, at 100 % at most (notation 7), or takes the zoom that the project kept for it (ide.md
-3), one that was chosen and not that of a fit, and a new one keeps the viewport. Scroll bars show where the
+400 %; the first drawing is fitted, at 100 % at most, in the IDE opened readable (`Canvas::open`, notation 7), or takes the zoom that the
+project kept for it (ide.md 3), one that was chosen and not that of a fit, and a new one keeps the viewport. Scroll bars show where the
 view is and move it (notation 2.6, `editor::scroll`, #383). A gesture that holds the pointer near an edge scrolls
 the view before the frame reads that gesture (notation 2.6, `editor::edge_scroll`, #941). Tested without a
 window (`editor` tests, and every function of the repository painted in both themes, unfolded and in tabs, each arm

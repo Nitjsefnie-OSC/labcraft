@@ -46,7 +46,7 @@ use kit_shell::key::Hover;
 use kit_shell::kinds::{self, Kinds};
 use kit_shell::palette::{self, Chosen, Palette};
 use kit_shell::start::{self, Example, Recent};
-use kit_shell::status::{Entry, Middle, Segment};
+use kit_shell::status::{Entry, Middle, Segment, Slider};
 use kit_shell::top_bar::{self, Answer, Bar, Tool};
 use labcraft_editor::{Canvas, Helped, Intent, Selection, Shown, Step, Theme};
 use labcraft_engine::bug_report::Machine;
@@ -442,14 +442,14 @@ struct Drawn {
     canvas: Canvas,
     /// The gestures on what the pointer was over in the last frame, for the status bar of the window that shows it (ide.md 2).
     gestures: Option<String>,
-    /// The canvas was fitted when its first drawing came, before its values: fit it again with their banner.
+    /// The canvas took its first view when its first drawing came, before its values: it takes it again with their banner.
     fit_values: bool,
     drawing_generation: Option<u64>,
     overlay_generation: Option<u64>,
     /// The zoom last given to the session for its window.
     zoom_given: Option<f32>,
-    /// Whether its tab showed two views side by side, and in a detached window, at the frame before: the canvas is fitted
-    /// again when either changes, since another width or another window is another view of the diagram.
+    /// Whether its tab showed two views side by side, and in a detached window, at the frame before: the canvas is fitted, or
+    /// opened, again when either changes, since another width or another window is another view of the diagram.
     split_seen: Option<(bool, bool)>,
 }
 
@@ -3541,7 +3541,7 @@ impl Ide {
                 {
                     let before = drawn.canvas.drawing().cloned();
                     let first = before.is_none();
-                    // The glide when the file of the function changed; the first drawing of a tab is fitted.
+                    // The glide when the file of the function changed; the first drawing of a tab opens readable (notation 7).
                     drawn.canvas.set_drawing(drawing.clone(), shown.glide && !first);
                     let library = structures::library_of(&file_of(view, function).unwrap_or_default());
                     let held = drawn.canvas.structure_held();
@@ -3549,11 +3549,13 @@ impl Ide {
                         drawn.canvas.hold_again(new);
                     }
                     if first {
-                        drawn.canvas.fit();
                         // The zoom that the project had it at, else room for the values of a run once they come.
-                        match self.reopening.zoom(function) {
-                            Some(zoom) => drawn.canvas.zoom_to(zoom),
-                            None => drawn.fit_values = true,
+                        if let Some(zoom) = self.reopening.zoom(function) {
+                            drawn.canvas.fit();
+                            drawn.canvas.zoom_to(zoom);
+                        } else {
+                            drawn.canvas.open();
+                            drawn.fit_values = true;
                         }
                     }
                     // A step of an agent: what it touched, highlighted for a moment (ide.md 8).
@@ -3580,7 +3582,7 @@ impl Ide {
                 drawn.overlay_generation = Some(shown.overlay_generation);
                 drawn.canvas.set_values(shown.overlay.clone(), shown.run.clone());
                 if std::mem::take(&mut drawn.fit_values) && shown.overlay.as_ref().is_some_and(|overlay| overlay.top > 0) {
-                    drawn.canvas.fit();
+                    drawn.canvas.fit_again();
                 }
             }
         }
@@ -3845,17 +3847,31 @@ impl Ide {
         Some(Segment::new(format!("Line {line}, column {column}")).hover("Where the cursor is in the text"))
     }
 
-    /// The zoom of the canvas of a window. A click opens the zooms (#476): `Fit`, `100 %`, then 50 % and 200 %.
+    /// The zoom of the canvas of a window. A click opens the zooms (#476): a slider beside six of them, then `Fit`.
     fn zoom_segment(&self, shown: &WindowShown) -> Option<Segment> {
         let (zoom, _) = self.viewport(shown.function.as_deref()?)?;
         let key = |id: &str| keys::key_of(&self.keymap, &CommandRef::new(id));
+        let at = |text: &str, zoom: f32| Entry::new(text, None, keys::ZOOM, json!({ "zoom": zoom })).at(zoom);
         let menu = vec![
+            at("400 %", 4.0),
+            at("200 %", 2.0),
+            Entry::new("100 %", key(keys::ZOOM_ACTUAL), keys::ZOOM_ACTUAL, Value::Null).at(1.0),
+            at("50 %", 0.5),
+            at("25 %", 0.25),
+            at("10 %", 0.1),
             Entry::new(table::name(keys::FIT), key(keys::FIT), keys::FIT, Value::Null),
-            Entry::new("100 %", key(keys::ZOOM_ACTUAL), keys::ZOOM_ACTUAL, Value::Null),
-            Entry::new("50 %", None, keys::ZOOM, json!({ "zoom": 0.5 })),
-            Entry::new("200 %", None, keys::ZOOM, json!({ "zoom": 2.0 })),
         ];
-        Some(Segment::new(format!("{:.0} %", zoom * 100.0)).hover("The zoom: click for Fit, 100 %, 50 % and 200 %").menu(menu))
+        let slider = Slider {
+            name: "Zoom".to_owned(),
+            value: zoom,
+            least: labcraft_editor::MIN_ZOOM,
+            most: labcraft_editor::MAX_ZOOM,
+            stop: 1.0,
+            command: keys::ZOOM.to_owned(),
+            param: "zoom".to_owned(),
+        };
+        let hover = "The zoom: click for a slider from 5 % to 400 %, and Fit";
+        Some(Segment::new(format!("{:.0} %", zoom * 100.0)).hover(hover).menu(menu).slider(slider))
     }
 
     /// The middle of the status bar of a window that shows `function`: that of the detached `tab`, or that of the project.
@@ -7852,11 +7868,14 @@ impl Content<'_> {
                 asked = Some(panels::Asked::Window(keys::REAL_TIME));
             }
             ui.separator();
-            // The actions on the diagram (the zoom is in the status bar): Fit, then the window; arrange and the tools
-            // of editing come with their steps.
-            if icon::button(ui, Icon::Fit, live && zoom.is_some(), hover_of(keys::FIT, key(keys::FIT).as_deref())).clicked() {
+            // The actions on the diagram (the other zooms are in the status bar): Fit and 100 %, then the window; arrange and the
+            // tools of editing come with their steps.
+            let drawn = live && zoom.is_some();
+            let fit = icon::button(ui, Icon::Fit, drawn, hover_of(keys::FIT, key(keys::FIT).as_deref())).clicked();
+            let actual = icon::text_button(ui, "100 %", drawn, hover_of(keys::ZOOM_ACTUAL, key(keys::ZOOM_ACTUAL).as_deref())).clicked();
+            if fit || actual {
                 self.ide.focus = detached.then(|| Opened::Function(function.to_owned()));
-                asked = Some(panels::Asked::Window(keys::FIT));
+                asked = Some(panels::Asked::Window(if fit { keys::FIT } else { keys::ZOOM_ACTUAL }));
             }
             // In every view: it is of the function, as `View > Operator window` is.
             let name = table::name("view.operator_window");
@@ -8137,7 +8156,7 @@ impl Content<'_> {
         if let Some(drawn) = self.ide.drawn.get_mut(function) {
             let placed = (tab.split.is_some(), detached);
             if drawn.split_seen.is_some_and(|seen| seen != placed) {
-                drawn.canvas.fit();
+                drawn.canvas.fit_again();
             }
             drawn.split_seen = Some(placed);
         }

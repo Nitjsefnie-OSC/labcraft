@@ -567,6 +567,64 @@ fn the_first_frame_fits_the_drawing_at_100_percent_at_most() {
     assert!((origin + (Vec2::new(1340.0, 560.0) / zoom - size) / 2.0).length() < 0.01, "{origin:?}");
 }
 
+/// Notation 7: the view of a function that opens. Where the whole holds at 75 % or more, that of a fit; else 100 % from its left
+/// edge, the middle of its inputs in the middle of the canvas as far as the drawing goes. The same again after a change of
+/// size, until a fit is asked.
+#[test]
+fn a_large_function_opens_at_100_percent_on_its_inputs() {
+    let ctx = context();
+    let canvas_size = Vec2::new(1340.0, 560.0);
+    let rows = |rows: usize, calls: usize| {
+        let list = |name: &str| (0..rows).map(|row| format!("{name}{row}: f64")).collect::<Vec<_>>().join(", ");
+        let mut text = format!("labcraft 1\n\nuse core\n\nfn main({}) -> ({}) {{\n", list("x"), list("y"));
+        for row in 0..rows {
+            for call in 0..calls {
+                let from = if call == 0 { format!("x{row}") } else { format!("r{row}s{}", call - 1) };
+                text.push_str(&format!("    r{row}s{call} = core.neg({from})\n"));
+            }
+            text.push_str(&format!("    y{row} = core.neg(r{row}s{})\n", calls - 1));
+        }
+        drawing(&(text + "}\n"), &ViewState::default())
+    };
+    let mut seen = [0, 0, 0];
+    for (count, calls) in [(1, 2), (1, 12), (1, 120), (4, 2), (8, 4), (8, 120), (30, 20)] {
+        let drawn = rows(count, calls);
+        let size = Vec2::new(drawn.width as f32, drawn.height as f32) / 100.0;
+        let whole = (canvas_size.x / size.x).min(canvas_size.y / size.y).min(1.0);
+        let mut fitted = Canvas::new();
+        fitted.set_drawing(drawn.clone(), false);
+        frame(&ctx, &mut fitted, &Shown::default(), input(0.0));
+        assert!((fitted.viewport().0 - whole).abs() < 0.001);
+        let mut canvas = Canvas::new();
+        canvas.set_drawing(drawn.clone(), false);
+        canvas.open();
+        frame(&ctx, &mut canvas, &Shown::default(), input(0.0));
+        let (zoom, origin) = canvas.viewport();
+        if whole >= 0.75 {
+            seen[0] += 1;
+            assert_eq!(canvas.viewport(), fitted.viewport(), "{count} by {calls}");
+        } else {
+            let heights: Vec<i64> =
+                (0..count).map(|row| drawn.ports.iter().find(|port| port.placed.is_none() && port.caption == format!("x{row}")).unwrap().y).collect();
+            let middle = (heights.iter().min().unwrap() + heights.iter().max().unwrap()) as f32 / 200.0;
+            let tall = size.y > canvas_size.y;
+            seen[if tall { 2 } else { 1 }] += 1;
+            let top = if tall { (middle - 280.0).max(0.0).min(size.y - 560.0) } else { (size.y - 560.0) / 2.0 };
+            assert_eq!((zoom, origin.x), (1.0, ((size.x - 1340.0) / 2.0).min(0.0)), "{count} by {calls}");
+            assert!((origin.y - top).abs() < 0.01, "{count} by {calls}: {origin:?}, not {top}");
+        }
+        assert_eq!(canvas.zoom_to_keep(), Some(None), "nobody chose it");
+        canvas.fit_again();
+        frame(&ctx, &mut canvas, &Shown::default(), input(0.1));
+        assert_eq!(canvas.viewport(), (zoom, origin));
+        canvas.fit();
+        canvas.fit_again();
+        frame(&ctx, &mut canvas, &Shown::default(), input(0.2));
+        assert_eq!(canvas.viewport(), fitted.viewport());
+    }
+    assert!(seen.iter().all(|&seen| seen > 0), "each of the three ways to open is met: {seen:?}");
+}
+
 /// A selection given back comes into view when nothing of it is seen, a wire alone too; else the view stays.
 #[test]
 fn the_selection_comes_into_view_only_when_nothing_of_it_is_seen() {

@@ -493,7 +493,7 @@ Shift+[ and Shift+] were set aside for upstream and downstream: on an AZERTY key
 In a browser, some of these keys (Ctrl+Shift+P in Firefox, Alt+Left and
 Alt+Right for Back and Forward, Ctrl+P to print, Ctrl+Tab between the tabs of the browser, Ctrl+D for a bookmark,
 Ctrl+1 for the first tab, Ctrl+S to save the page, Alt and a letter) belong to the browser, and the field of the top
-bar is there for the palette, the arrows of the top bar for Back and Forward ([ide.md](ide.md) 3), the menu of the zoom for 100 %, `Download` for a copy of the
+bar is there for the palette, the arrows of the top bar for Back and Forward ([ide.md](ide.md) 3), the toolbar and the menu of the zoom for 100 %, `Download` for a copy of the
 project.
 
 **A field in place** writes on Enter, and on a click elsewhere: what was typed is never lost; Escape writes nothing.

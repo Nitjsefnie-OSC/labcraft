@@ -1218,7 +1218,9 @@ fn a_structure_chosen_in_front_of_a_question_is_not_placed_behind_it() {
 fn a_dialog_stays_in_a_window_as_narrow_as_a_column() {
     use labcraft_engine::consent::{Asked, Reaches};
     let inside = |harness: &Harness<'_, State>, label: &str| {
-        let rect = harness.query_by_label(label).unwrap_or_else(|| panic!("no {label}")).rect();
+        // The lowest: a button of the toolbar can have the name of a row of the palette.
+        let found = harness.query_all_by_label(label).map(|node| node.rect());
+        let rect = found.max_by(|a, b| a.top().total_cmp(&b.top())).unwrap_or_else(|| panic!("no {label}"));
         assert!(rect.left() >= 0.0 && rect.right() <= harness.ctx.content_rect().right(), "{label}: {rect:?}");
     };
     for width in [280.0, 340.0] {
