@@ -1146,7 +1146,10 @@ labcraft [--lib-path DIR]... [--theme light|dark] [--style FILE] [FOLDER | FILE]
   shows the file and comes to the front (the system may only make it flash in the task bar), and the process ends: one
   project per window, which keeps its own `--lib-path`, theme and `--style`. It asks through the control channel of the window (mcp.md 1), proving that it holds the token
   of the window, as `labcraft-cli mcp` does; it is no agent, and the switch of AI does not refuse it. A window whose
-  channel does not answer is not asked: the process opens the project in a window of its own. Another file is a wrong
+  channel does not answer is not asked: the process opens the project in a window of its own. Several files of a project
+  opened together (Enter in the Explorer) start one process each: the first opens the project, and the others wait for
+  its window, then hand it their files, one after the other (#344). When that window does not open the project, or is
+  closed first, the next process opens it; one that is still opening after 30 s *(proposed)* is not waited for any longer. Another file is a wrong
   usage (exit 2).
 
 - It opens `FOLDER` as a project in the window of [ide.md](ide.md), as `diagram` reads it (section 7.1): the

@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, OnceLock};
-use std::time::{Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use craft_dialogs::{Answer, Dialogs, FileDialog};
 use craft_settings::{LoadReport, Location, MergeRule, OpenOptions, Settings, SettingsStore};
@@ -42,6 +42,7 @@ use labcraft_diagram::style;
 use labcraft_editor::Canvas;
 use labcraft_engine::settings as keyed;
 use labcraft_engine::view::export::Export;
+use labcraft_engine::workspace::Held;
 use labcraft_ide::catalog::{FOLDERS, Folder};
 use labcraft_ide::{Host, Ide, Lasting, LeftOpen, Notice, Outward, Reply, StartList};
 use serde::{Deserialize, Serialize};
@@ -56,6 +57,10 @@ const PANICKED: u8 = 101;
 /// The panic that stopped the program (#701): the first of the main thread, where the window turns. Those of the other
 /// threads, which the session and the agents catch, never reach it.
 static WINDOW_PANIC: OnceLock<String> = OnceLock::new();
+
+/// How long `labcraft FILE` waits for a window that is opening its project *(proposed)* (cli.md 8), and how often it looks.
+const OPENING_WAIT: Duration = Duration::from_secs(30);
+const OPENING_LOOK: Duration = Duration::from_millis(50);
 
 /// At most this many recent projects on the start page *(proposed)* (ide.md 10).
 const MAX_RECENT: usize = 12;
@@ -407,10 +412,12 @@ fn open() -> ExitCode {
             Err(message) => return wrong_usage(&message),
         }
     }
-    if let (Some(folder), Some(file)) = (&options.folder, &options.file)
-        && shown_by_its_window(folder, file)
-    {
-        return ExitCode::SUCCESS;
+    let mut turn = None;
+    if let (Some(folder), Some(file)) = (&options.folder, &options.file) {
+        turn = wait_for_turn(folder);
+        if shown_by_its_window(folder, file) {
+            return ExitCode::SUCCESS;
+        }
     }
     // Who draws the frame (ide.md 2, "the top bar is the title bar"): the app's bar where the desktop allows it, as VS
     // Code does; `LABCRAFT_TITLEBAR=system` (or `app`) overrides it.
@@ -449,7 +456,7 @@ fn open() -> ExitCode {
                 // The links the window opens (a release page, the issue of a panel to come) go to the browser of the system.
                 .open_links(craft_platform::open::open_external);
             craft_ui_shell::shell::embed::install(&creation.egui_ctx, install, &fonts())?;
-            Ok(Box::new(App::new(&creation.egui_ctx, options)))
+            Ok(Box::new(App::new(&creation.egui_ctx, options, turn)))
         }),
     );
     match started {
@@ -559,6 +566,27 @@ fn shown_by_its_window(folder: &Path, file: &str) -> bool {
     labcraft_cli::attach::find(&root).is_some_and(|entry| labcraft_cli::attach::show(&entry, file).is_ok())
 }
 
+/// The turn of this process to open the project at `folder` (cli.md 8), none while another process holds it. An error,
+/// with no channel or no lock there: the project opens without it.
+fn turn_of(folder: &Path) -> Result<Option<Held>, String> {
+    let root = std::fs::canonicalize(folder).map_err(|error| error.to_string())?;
+    let channel = labcraft_cli::attach::folder().ok_or("there is no channel")?;
+    labcraft_cli::attach::turn(&channel, &root)
+}
+
+/// As [`turn_of`], once a window that is opening the project is there, or did not open it. None after [`OPENING_WAIT`].
+fn wait_for_turn(folder: &Path) -> Option<Held> {
+    let mut waited = Duration::ZERO;
+    loop {
+        let Ok(turn) = turn_of(folder) else { return None };
+        if turn.is_some() || waited >= OPENING_WAIT {
+            return turn;
+        }
+        std::thread::sleep(OPENING_LOOK);
+        waited = waited.saturating_add(OPENING_LOOK);
+    }
+}
+
 /// What a dialog was asked for.
 enum Ask {
     Open,
@@ -581,6 +609,8 @@ struct Pending {
     said: Option<String>,
     /// What the project had open when it was last shown.
     left: Option<LeftOpen>,
+    /// Held until the channel is open, so that `labcraft FILE` finds it (cli.md 8).
+    turn: Option<Held>,
 }
 
 /// A copy of the examples, there now.
@@ -636,6 +666,8 @@ struct App {
     timing: Option<Timing>,
     /// The files that `labcraft FILE` asked to show, taken from the channel, shown by the next `ui` (cli.md 8).
     shows: Vec<String>,
+    /// The turn to open the project of the command line, until it is being opened.
+    turn: Option<Held>,
     /// The checks for a newer version (ide.md 2).
     updates: Checker,
     /// `Send` of a report, on its way (ide.md 2).
@@ -649,7 +681,7 @@ struct App {
 }
 
 impl App {
-    fn new(ctx: &egui::Context, options: Options) -> App {
+    fn new(ctx: &egui::Context, options: Options, turn: Option<Held>) -> App {
         let (mut prefs, report) = SettingsStore::<Prefs>::open(Location::Auto);
         let (mut keys, problem) = labcraft_cli::user_settings::read();
         let mut taken = prefs.get().clone();
@@ -689,6 +721,7 @@ impl App {
             connecting: None,
             timing: std::env::var_os(frames::VARIABLE).is_some().then(Timing::new),
             shows: Vec::new(),
+            turn,
             updates: Checker::of_the_process(),
             sender: Sender::of_the_process(),
             installer: None,
@@ -774,10 +807,11 @@ impl App {
             gesture_wait: labcraft_engine::gesture::WAIT,
         };
         let wake = ctx.clone();
+        let turn = self.turn.take().or_else(|| turn_of(folder).ok().flatten());
         match Handle::spawn(opening, Box::new(move || wake.request_repaint())) {
             Ok((handle, reply)) => {
                 self.start.problem = None;
-                self.opening = Some(Pending { folder: folder.to_path_buf(), file, handle, reply, said, left });
+                self.opening = Some(Pending { folder: folder.to_path_buf(), file, handle, reply, said, left, turn });
             }
             Err(error) => self.not_opened(folder, &error.to_string()),
         }
@@ -834,7 +868,7 @@ impl App {
                     "{} — LabCraft",
                     pending.folder.file_name().map_or(folder.clone(), |name| name.to_string_lossy().into_owned())
                 )));
-                self.open_channel(ctx, &pending.folder, &pending.handle);
+                self.open_channel(ctx, &pending.folder, &pending.handle, pending.turn);
                 let examples = examples::is_copy(&pending.folder);
                 self.ide.set_examples(examples);
                 // A copy of the examples opened in a window of its own says where it is too: the user looks there. Before the file,
@@ -885,8 +919,9 @@ impl App {
     }
 
     /// Opens the channel of the agents of the project at `folder` (ide.md 8), off the thread of the window: it waits for
-    /// the session, and on Windows for `icacls`. What fails is said, and the window works without it.
-    fn open_channel(&mut self, ctx: &egui::Context, folder: &Path, handle: &Handle) {
+    /// the session, and on Windows for `icacls`. What fails is said, and the window works without it. `turn` is let go
+    /// then: the channel is there, or will not be.
+    fn open_channel(&mut self, ctx: &egui::Context, folder: &Path, handle: &Handle, turn: Option<Held>) {
         let root = std::fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
         let sender = handle.sender();
         let wake = ctx.clone();
@@ -901,6 +936,7 @@ impl App {
                 Some(served) => Channel::open(&root, sender, served, agents),
                 None => Err("the session did not answer".to_owned()),
             };
+            drop(turn);
             let _ = opened.send(channel);
             wake.request_repaint();
         });
