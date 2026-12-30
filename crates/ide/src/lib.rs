@@ -6894,7 +6894,7 @@ fn canvas_band(
     let band = egui::Rect::from_min_size(canvas.min, egui::vec2(canvas.width(), band_height(canvas.width())));
     let one_row = band.height() <= BAND;
     // The canvas under it can be live: what is done on the band is not done on it.
-    ui.interact(band, ui.id().with("canvas band"), egui::Sense::click_and_drag());
+    ui.interact(band, ui.scope_id().with("canvas band"), egui::Sense::click_and_drag());
     let colour = ui.visuals().error_fg_color;
     let painter = ui.painter_at(band);
     painter.rect_filled(band, 0.0, theme.color("canvas.fill"));

@@ -1391,6 +1391,9 @@ gives (scenario 6). It reads `check::Checked` and never resolves again: names, c
 and the type of each wire are in `Resolved` (section 5). It does not build on `ir`: a function with a type error is
 still drawn, with its marks (cli.md 7.1), and `ir` lowers only a run that `check` accepts. A node is named as `check`
 names its terminals (cli.md 4.3); the trace names it by its first output (commands.md 8), which `expected` follows.
+So is a function with a name that `check` does not know: `Resolved` gives it `Meaning::None`, `Code::keeps_from_drawing` lets
+its codes through, and the graph says where the name stands (`Form::Unknown` of a constant, `Node::unknown`,
+`Node::unknown_after`, `Pill::unknown`), which `size` draws dashed (notation 3.4).
 
 ```rust
 pub struct ViewState { standard_everywhere: bool,   // the preference of the IDE (notation 3)

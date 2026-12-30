@@ -7,7 +7,8 @@ use crate::shape::Area;
 use crate::size::HOLE_TOKEN;
 use crate::{Detail, extent};
 
-type Files = &'static [(&'static str, &'static str)];
+/// The codes; the files before the edit, if there is one, and after it; the names not known; the wires that go with them.
+type Row<'a> = (&'a [&'a str], Vec<(&'a str, &'a str)>, Vec<(&'a str, &'a str)>, &'a [&'a str], &'a [&'a str]);
 
 /// Higher than any pill, lower than any block, in hundredths.
 const PILL: i64 = 2000;
@@ -74,9 +75,8 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
         "labcraft 1\n\nuse queue\n\nfn main() -> (err: error) {\n    q, e1 = queue.new<Sample>(8)\n    err = queue.close(q, err: e1)\n}\n";
     const BUILT: &str = "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    s = Step { low: x, high: 2.0, middle: 1.0 }\n    y = s.low\n}\n";
     let step = ("Step.lct", STEP);
-    // The codes; the files before the edit, if there is one, and after it; the names not known; the wires that go with them.
     #[rustfmt::skip]
-    let rows: Vec<(&[&str], Vec<(&str, &str)>, Vec<(&str, &str)>, &[&str], &[&str])> = vec![
+    let rows: Vec<Row<'_>> = vec![
         (&["LC2010"], vec![("main.lcf", GET)], vec![("main.lcf", GET_LEFT)], &["halt"], &[]),
         (&["LC2010"], vec![("main.lcf", GET)], vec![("main.lcf", GET_WHOLE)], &["halt"], &[]),
         (&["LC2006"], vec![("main.lcf", FIELD), step], vec![("main.lcf", FIELD), ("Step.lct", "labcraft 1\n\ntype Step = struct { high: f64 }\n")], &[".low"], &[]),

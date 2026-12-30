@@ -879,10 +879,11 @@ labcraft-cli diagram --svg --out diagrams --trace .labcraft/runs/check_voltage.t
      (7.2), a construction as its block (notation 3.1), and the rest of the view state at its default (notation 2.1);
    - at 100%, at which everything is shown (notation 7).
 
-   A function is **drawable** when its file parses, its names resolve and it has no cycle (scenario 6,
-   point 3): in codes, when its file has no error of the families `LC00`, `LC01`, `LC10` and `LC20`, and no
-   `LC4001`. A name that `check` does not report, because its cause has a diagnostic of its own in another file
-   (a file of the library that does not read), does not keep a function from being drawn. A type error or another
+   A function is **drawable** when its file parses, no two of its names conflict and it has no cycle (scenario 6,
+   point 3): in codes, when its file has no error of the families `LC00`, `LC01` and `LC10`, no error from `LC2012` to
+   `LC2025`, and no `LC4001`. A name that is not known (`LC2001` to `LC2011`) is drawn as the text writes it (notation
+   3.4), and so is one that `check` does not report, because its cause has a diagnostic of its own in another file (a
+   file of the library that does not read). A type error or another
    error of `check` is drawn with the marks of the notation (7.2). A
    function that is not drawable, or that is too large to draw (`LC7002`), gets an SVG that shows its
    diagnostics in place of the drawing (7.2), so that the SVG of a function never shows a drawing that
@@ -979,7 +980,7 @@ does not exist or cannot be read, is data: `LC7004` for each function, `LC7101` 
   is written as its code, `⟨U+0000⟩`, as the notation shows a bidirectional control (notation 2.3);
   `<`, `>`, `&` and quotes are escaped as XML escapes them.
 - **A function that is not drawn** shows its frame with its name, and its diagnostics, one per line, as
-  the first line of section 4.1 writes them (`check_voltage.lcf:4:9: error[LC2001]: …`), each cut at
+  the first line of section 4.1 writes them (`check_voltage.lcf:4:9: error[LC2012]: …`), each cut at
   200 code points, at most 32, then how many are left out. The place is in `ink.muted`, the
   severity and the code of an error in `mark.invalid` and those of a warning in `node.title`, the message in
   `node.title` (notation 8).
@@ -1070,8 +1071,8 @@ The human-readable form gives the diagnostics as section 4.1 does, then one line
 point order of their names, then the summary:
 
 ```text
-broken.lcf:4:9: error[LC2001]: unknown value `x`
-  in function `broken`, node `y`: y = core.add(x, 1)
+broken.lcf:7:5: error[LC2012]: `y` is defined twice in this body
+  in function `broken`, node `y`: y = a
 drawn check_voltage: diagrams/check_voltage.svg, 12 nodes
 not drawn broken: diagrams/broken.svg, its diagnostics
 diagram: 2 functions, 1 drawn, 1 not drawn: 1 error, 0 warnings
@@ -1092,7 +1093,7 @@ reading cut it, and the files that have changed since the run (`changed since th
   "status": "error",
   "summary": { "functions": 2, "drawn": 1, "not_drawn": 1 },
   "diagrams": [
-    { "function": "broken", "file": "broken.lcf", "svg": "diagrams/broken.svg", "drawn": false, "nodes": 3, "codes": ["LC2001"] },
+    { "function": "broken", "file": "broken.lcf", "svg": "diagrams/broken.svg", "drawn": false, "nodes": 3, "codes": ["LC2012"] },
     { "function": "check_voltage", "file": "check_voltage.lcf", "svg": "diagrams/check_voltage.svg", "drawn": true, "nodes": 12 }
   ],
   "check": {
