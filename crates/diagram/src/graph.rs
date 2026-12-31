@@ -1047,9 +1047,8 @@ pub struct Builder<'a> {
     /// the target that a line binds.
     conversions: HashMap<Id, (TyId, TyId)>,
     /// The inputs and the outputs of the function whose types spell their units otherwise than their names (spec 3.3), by where the signature
-    /// writes them; and those outputs by their names, as a trace knows them.
+    /// writes them.
     own_values: HashMap<Id, OwnValue<'a>>,
-    own_outputs: HashMap<Name, Spelled<'a>>,
     /// Which types hold a resource, found once for the drawing.
     holds: Holds,
     /// The names of the elements of the panel and of the element parameters, read when an argument names a field of one.
@@ -1065,7 +1064,7 @@ impl<'a> Builder<'a> {
         let own = declared.map_or("", |library| library.name.as_str());
         let own_id = declared.map(|library| library.id);
         let conversions = file.resolved.coercions().iter().map(|coercion| (coercion.at, (coercion.from, coercion.to))).collect();
-        let (mut own_values, mut own_outputs) = (HashMap::new(), HashMap::new());
+        let mut own_values = HashMap::new();
         if let Some((function, of)) = function_of(file).and_then(|function| Some((function, declared?.functions.get(&function.name)?))) {
             for (at, (param, ty)) in function.signature.params.iter().zip(&of.params).enumerate() {
                 if let Some(spelling) = of.param_spelling(at) {
@@ -1075,7 +1074,6 @@ impl<'a> Builder<'a> {
             for (at, (output, ty)) in function.signature.outputs.iter().zip(&of.outputs).enumerate() {
                 if let Some(spelling) = of.output_spelling(at) {
                     own_values.insert(output.id, OwnValue { name: output.name, spelled: (ty.ty, &**spelling) });
-                    own_outputs.insert(output.name, (ty.ty, &**spelling));
                 }
             }
         }
@@ -1090,7 +1088,6 @@ impl<'a> Builder<'a> {
             callees: HashMap::new(),
             conversions,
             own_values,
-            own_outputs,
             holds: Holds::default(),
             elements: OnceCell::new(),
             room: u64::MAX,
@@ -2138,10 +2135,8 @@ impl<'a> Builder<'a> {
         let mut terminal = self.terminal(name.to_owned(), ty, None, ignored);
         self.spell(&mut terminal, spelled);
         let (Some(id), Some(own)) = (id, self.own_id) else { return terminal };
-        let bound = match targets.get(index) {
-            Some(Target::Name(_, bound) | Target::Next(_, bound)) => self.own_outputs.get(bound).copied(),
-            _ => None,
-        };
+        // A name of a body is no output of the function, though one can have its name.
+        let bound = targets.get(index).and_then(|target| self.own_output(target));
         if let Some(&(from, _)) = self.conversions.get(&id) {
             terminal.seldom_mut().traced = Some(self.types().display(from, own, self.names));
         } else if of_type(bound, ty) != of_type(spelled, ty) {

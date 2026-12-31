@@ -98,6 +98,17 @@ fn the_values_of_a_trace_are_read_in_the_units_that_it_writes() {
     }
 }
 
+/// A name of a body inside is another value than the output of its name: the trace writes its unit by its name.
+#[test]
+fn a_name_inside_a_loop_is_read_by_the_name_of_its_unit() {
+    let main = "labcraft 1\n\nuse core\n\nfn main(vs: [f64[mV/V]]) -> (y: f64[mV/V]) {\n    _, y = for v in vs, carry acc = 0.0 mm/m {\n        y = core.add(v, acc)\n        next acc = y\n        last y\n    }\n}\n";
+    let drawing = drawing_with(&[("main.lcf", main)]);
+    let wires = drawing.trace.nodes.iter().flat_map(|node| &node.wires).filter(|wire| wire.name == "y");
+    let mut types: Vec<&str> = wires.map(|wire| wire.ty.as_str()).collect();
+    types.sort_unstable();
+    assert_eq!(types, ["f64[mV/V]", "f64[mm/m]"]);
+}
+
 /// Each unit that a terminal of the function shows reads back to the unit that its type writes, in a signature of every product, quotient and
 /// power of these units.
 #[test]

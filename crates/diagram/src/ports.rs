@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use labcraft_check::primitives::PrimitiveTy;
-use labcraft_types::{Fit, FitKey, Ty, TyId, TypeTable, Unit};
+use labcraft_types::{Fit, FitKey, Ty, TyId, TypeTable, Unit, with_named_units};
 
 use crate::crossing::{self, Crossing};
 use crate::graph::{self, Edge, Graph, Kind, StructureKind};
@@ -1364,8 +1364,11 @@ pub fn refusal_of(drawing: &Drawing, (ty, family): (Option<usize>, &str), target
     let arrayed = |inner: &str| format!("{}{inner}{}", "[".repeat(collects), "]".repeat(collects));
     let wrong = match (ty, expected) {
         _ if target.order => None,
-        // In an array, a wire keeps its type (spec 6.2): an `[i32]` is no `[f64]`.
-        (Some(_), Some(expected)) if collects > 0 => (arrayed(&found) != text(Some(expected))).then(|| text(Some(expected))),
+        // In an array, a wire keeps its type (spec 6.2): an `[i32]` is no `[f64]`. One type, however the two spell its units (spec 3.3).
+        (Some(_), Some(expected)) if collects > 0 => {
+            let expected = text(Some(expected));
+            (with_named_units(&arrayed(&found)) != with_named_units(&expected)).then_some(expected)
+        }
         (Some(found), Some(expected)) => {
             let fits = match (drawing.type_keys.get(found), drawing.type_keys.get(expected)) {
                 // Two inputs of one type variable meet (spec 3.4).

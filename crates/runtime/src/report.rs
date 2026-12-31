@@ -26,6 +26,7 @@ use crate::native::{ConsoleLines, HandleInfo, LogEntry};
 use crate::run::{
     AbortBy, Applied, LoopAt, MadeAt, Native, PanelRead, Points, Progress, QueuesRead, Resource, RunEnd, SetBy, Spent, Status, WaitFor,
 };
+use crate::text::Units;
 use crate::trace::status_text;
 use crate::value::{Handle, Value};
 
@@ -381,8 +382,8 @@ pub fn panel_answer(program: &Program, names: &Interner, run: &str, read: &Panel
                 if let (Some(format), Some(value), Some(top), Some(declared), false) = (format, changed.value.as_ref(), top, declared, spent) {
                     let env = Env { program, names };
                     let ty = declared.ty.unwrap_or(TyId::ERROR);
-                    let unit = shown_port(top, declared).and_then(|port| port.spelling.as_ref()?.unit());
-                    if let Some(text) = crate::text::formatted(env, top.library, value, ty, unit, format, left) {
+                    let units = shown_port(top, declared).map_or(Units::Named, Units::of_port);
+                    if let Some(text) = crate::text::formatted(env, top.library, value, ty, units, format, left) {
                         let _ = write!(out, "\"text\":{},", quoted(&text));
                     }
                 }
@@ -440,8 +441,8 @@ pub fn panel_start(program: &Program, names: &Interner, limit: usize) -> Vec<Sta
         if writer.finish().cut {
             continue;
         }
-        let unit = shown_port(top, element).and_then(|port| port.spelling.as_ref()?.unit());
-        let text = element.format.as_deref().and_then(|format| crate::text::formatted(env, top.library, &value, ty, unit, format, limit));
+        let units = shown_port(top, element).map_or(Units::Named, Units::of_port);
+        let text = element.format.as_deref().and_then(|format| crate::text::formatted(env, top.library, &value, ty, units, format, limit));
         // A `chart` shows its history, which holds its starting value alone until the run sets it (spec 10).
         let value = if element.history.is_some() { format!("[{out}]") } else { out };
         starting.push(Starting { element: names.resolve(element.name).to_owned(), value, text });

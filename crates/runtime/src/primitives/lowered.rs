@@ -14,7 +14,7 @@ use labcraft_types::{Interner, Limits};
 use super::tests::FakeHost;
 use super::{Call, Outcome, outputs_on_error, run};
 use crate::convert::{Env, constant, read};
-use crate::text::{Text, Writer};
+use crate::text::{Text, Units, Writer};
 use crate::value::Value;
 
 struct Nothing;
@@ -97,7 +97,7 @@ fn run_body(program: &Program, names: &Interner, args: Vec<Value>) -> Vec<Value>
 fn text(program: &Program, names: &Interner, value: &Value, index: usize) -> String {
     let function = &program.functions[0];
     let mut out = Text::new(1 << 20);
-    let writer = Writer { env: Env { program, names }, viewer: function.library, cut: false, unit: None };
+    let writer = Writer { env: Env { program, names }, viewer: function.library, cut: false, units: Units::Named };
     writer.write(&mut out, value, function.outputs[index].ty, None).unwrap();
     out.finish()
 }

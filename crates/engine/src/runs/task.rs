@@ -659,7 +659,7 @@ pub(crate) fn execute(
     if want_texts && let Some(top) = program.functions.first() {
         let mut left = TEXTS_MAX;
         for (value, port) in end.outputs.iter().zip(&top.outputs) {
-            let text = (left > 0).then(|| labcraft_runtime::constant_text(env, top.library, value, port.ty, TEXT_MAX.min(left))).flatten();
+            let text = (left > 0).then(|| labcraft_runtime::constant_text(env, top.library, value, port, TEXT_MAX.min(left))).flatten();
             left = left.saturating_sub(text.as_ref().map_or(0, String::len));
             texts.push(text);
         }

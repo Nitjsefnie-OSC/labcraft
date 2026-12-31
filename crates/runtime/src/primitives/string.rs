@@ -8,7 +8,7 @@ use labcraft_ir::Static;
 
 use super::{Call, Host, Outcome, input, input_type, room_for, variadic, wrong};
 use crate::fault::Fault;
-use crate::text::{Text, Writer, quoted};
+use crate::text::{Text, Units, Writer, quoted};
 use crate::value::{VALUE_COST, Value};
 
 /// How much of a text a message quotes: the answer of an instrument can be long.
@@ -55,7 +55,7 @@ pub fn format(call: &mut Call<'_>, host: &mut dyn Host) -> Result<Outcome, Fault
     let names: HashMap<&str, usize> = fields.iter().enumerate().map(|(index, name)| (name.as_str(), index)).collect();
     let room = usize::try_from(host.room().saturating_sub(VALUE_COST)).unwrap_or(usize::MAX);
     let mut out = Text::new(room);
-    let writer = Writer { env: call.env, viewer: call.viewer, cut: false, unit: None };
+    let writer = Writer { env: call.env, viewer: call.viewer, cut: false, units: Units::Named };
     for piece in &pieces {
         match piece {
             Piece::Text(text) => out.push(text)?,

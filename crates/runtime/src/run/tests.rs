@@ -360,7 +360,7 @@ impl Ran {
             env: crate::convert::Env { program: &self.program, names: &self.names },
             viewer: function.library,
             cut: false,
-            unit: None,
+            units: crate::text::Units::Named,
         };
         writer.write(&mut out, &self.end.outputs[index], function.outputs[index].ty, None).unwrap();
         out.finish()

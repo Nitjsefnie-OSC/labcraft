@@ -124,6 +124,18 @@ fn each_element_has_its_type_and_says_what_names_it() {
     );
 }
 
+/// Of an input and an output of one name, a control shows the input and an indicator the output (spec 10), each with the unit as its own type
+/// writes it (spec 3.3).
+#[test]
+fn an_element_of_two_terminals_has_the_unit_of_the_one_it_shows() {
+    for (direction, unit) in [("control", "mV/V"), ("indicator", "V/kV")] {
+        let elements =
+            panel_of(&format!("labcraft 1\n\nfn f(x: f64[mV/V]) -> (x: f64[V/kV]) {{\n    x = x\n}}\n\npanel {{\n    {direction} x: numeric\n}}\n"));
+        let found: Vec<(Option<&str>, Option<&str>)> = elements.iter().map(|element| (element.unit.as_deref(), element.ty.as_deref())).collect();
+        assert_eq!(found, [(Some(unit), Some(format!("f64[{unit}]").as_str()))], "{direction}");
+    }
+}
+
 /// The unit a `numeric` shows, which a number typed alone takes (ide.md 3, #610), worked out by hand from spec 10 and 5.4: the
 /// unit its `format:` names (a fill and a width around it, a complex number, an integer shown at another scale, alike), else
 /// that of its type, with or without a default (`v` has none, `s` has its type from its `default:`); a `duration` in seconds;

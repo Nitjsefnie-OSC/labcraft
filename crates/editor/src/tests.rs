@@ -2635,7 +2635,13 @@ fn a_pill_double_clicked_edits_its_own_input() {
 /// An output that takes the type of the value takes its last one, also where its type spells the unit otherwise (spec 3.3): `mV/V` is `mm/m`.
 #[test]
 fn a_value_out_of_a_loop_has_one_type_however_its_unit_is_spelled() {
-    for (wanted, passage) in [("f64[mV/V]", "last"), ("[f64[mV/V]]", "collect"), ("f64[mm/m]", "last")] {
+    for (wanted, passage, refused) in [
+        ("f64[mV/V]", "last", false),
+        ("[f64[mV/V]]", "collect", false),
+        ("f64[mm/m]", "last", false),
+        ("[f64[mm/m]]", "collect", false),
+        ("[f64[mV]]", "collect", true),
+    ] {
         let text = format!(
             "labcraft 1\n\nuse core\n\nfn main(xs: [f64[mm/m]]) -> (out: {wanted}) {{\n    _ = for x in xs {{\n        e = core.neg(x)\n    }}\n    out = ?\n}}\n"
         );
@@ -2645,6 +2651,38 @@ fn a_value_out_of_a_loop_has_one_type_however_its_unit_is_spelled() {
         let verdicts = labcraft_diagram::wiring(&shown, from);
         let Some(Some(labcraft_diagram::Verdict::Takes { exits, .. })) = verdicts.get(at) else { panic!("{wanted}: {:?}", verdicts.get(at)) };
         assert_eq!(wiring::passages(&shown, &shown.ports[from], &shown.ports[at], exits, false), vec![passage], "{wanted}");
+        // The drop itself, whose array holds what the loop collects.
+        let refusal = labcraft_diagram::passage_refusal(&shown, &shown.ports[from], &shown.ports[at], usize::from(passage == "collect"));
+        assert_eq!(refusal.is_some(), refused, "{wanted}: {refusal:?}");
+    }
+}
+
+/// Quick insertion offers a node for the type of the wire, however that and the signature of the node spell the unit (spec 3.3): `V*A` is `W`.
+#[test]
+fn quick_insertion_compares_types_however_their_units_are_spelled() {
+    for (shape, text, fits) in [
+        ("[f64[W]]", "[f64[V*A]]", true),
+        ("[f64[V*A]]", "[f64[W]]", true),
+        ("[f64[V*A]]", "[f64[V*A]]", true),
+        ("[f64[W]]", "[f64[V]]", false),
+        ("fn(T) -> (f64[V*A])", "fn(bool) -> (f64[W])", true),
+        ("fn(T) -> (f64[W])", "fn(bool) -> (f64[V*A])", true),
+        ("fn(T) -> (f64[W])", "fn(bool) -> (f64[V])", false),
+    ] {
+        let variables: &[&str] = if shape.contains("(T)") { &["T"] } else { &[] };
+        let slot = |name: &str| serde_json::json!({ "name": name, "type": shape, "fit": { "shape": shape, "variables": variables } });
+        let typed = serde_json::json!({ "inputs": [slot("a")], "outputs": [slot("b")] });
+        let listed = insertion::Listed {
+            name: "f".to_owned(),
+            kind: "function".to_owned(),
+            typed: serde_json::from_value(typed).unwrap(),
+            ..Default::default()
+        };
+        let catalog = insertion::Catalog::new(&[listed]);
+        for from_output in [true, false] {
+            let wanted = insertion::Wanted { from_output, key: None, text: text.to_owned(), family: String::new() };
+            assert_eq!(catalog.fits(catalog.entry("f").unwrap(), &wanted), fits.then_some(0), "{shape}, {text}, {from_output}");
+        }
     }
 }
 

@@ -517,7 +517,7 @@ mod tests {
     #[test]
     fn every_constant_of_the_repository_is_a_value_and_every_primitive_has_a_body() {
         use labcraft_ir::{ConstId, ConstValue, NodeKind, Region};
-        use labcraft_runtime::{Env, Text, Writer, constant};
+        use labcraft_runtime::{Env, Text, Units, Writer, constant};
         on_the_stack_of_a_host(|| {
             let bodies: BTreeSet<(&str, &str)> = labcraft_runtime::primitives::bodies().map(|(library, name)| (library.as_str(), name)).collect();
             let (mut constants, mut primitives) = (0, 0);
@@ -547,7 +547,7 @@ mod tests {
                         );
                         if textual {
                             let mut text = Text::new(1 << 20);
-                            Writer { env, viewer, cut: false, unit: None }
+                            Writer { env, viewer, cut: false, units: Units::Named }
                                 .write(&mut text, &value, found.ty, None)
                                 .unwrap_or_else(|fault| panic!("{root}{}: the text of constant {id}: {fault}", file.shown));
                         }

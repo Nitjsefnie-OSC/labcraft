@@ -1067,6 +1067,33 @@ fn a_value_in_a_unit_without_a_name_is_given_back_as_returned() {
     assert_eq!(run(&first), first);
 }
 
+/// The report for a person writes the units as the types of the outputs do, inside an array, a struct and an enum too; `made` has the unit
+/// that no type writes otherwise.
+#[test]
+fn the_text_of_a_run_writes_the_units_of_its_outputs_as_their_types_do() {
+    let scratch = Scratch::new("text-units");
+    fs::write(scratch.0.join("Cell.lct"), "labcraft 1\n\ntype Cell = struct {\n    ratio: f64[mV/V],\n    slope: f64[mm/m],\n}\n").unwrap();
+    fs::write(scratch.0.join("Seen.lct"), "labcraft 1\n\ntype Seen = enum {\n    Slope(f64[mm/m]),\n    Ratio(i32, f64[mV/V]),\n}\n").unwrap();
+    fs::write(
+        scratch.0.join("gauge.lcf"),
+        "labcraft 1\n\nfn gauge(bridge: f64[mV/V], energy: f64[kW*h]) -> (bridge_out: f64[mV/V], energy_out: f64[kW*h], all: [f64[mV/V]], cell: Cell, seen: Seen, made: f64[mm/m]) {\n    \
+         bridge_out = bridge\n    energy_out = energy\n    all = [bridge, bridge]\n    cell = Cell { ratio: bridge, slope: bridge }\n    seen = Seen.Ratio(1, bridge)\n    made = bridge\n}\n",
+    )
+    .unwrap();
+    let output = cli_in(&scratch.0, &["run", "--no-trace", "--arg", "bridge=2 mV/V", "--arg", "energy=3 kW*h", ".", "gauge"]);
+    let text = String::from_utf8(output.stdout).unwrap();
+    for line in [
+        "bridge_out = 2.0 mV/V",
+        "energy_out = 3.0 kW*h",
+        "all        = [2.0 mV/V, 2.0 mV/V]",
+        "cell       = Cell { ratio: 2.0 mV/V, slope: 2.0 mm/m }",
+        "seen       = Seen.Ratio(1, 2.0 mV/V)",
+        "made       = 2.0 mm/m",
+    ] {
+        assert!(text.lines().any(|found| found.trim() == line), "{line}: {text}");
+    }
+}
+
 /// An argument that does not convert is told in the unit that the type of its input writes, in an array too.
 #[test]
 fn an_argument_in_another_unit_is_told_in_the_unit_of_its_type() {

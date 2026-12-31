@@ -114,6 +114,27 @@ fn the_inputs_and_the_outputs_show_their_units_as_their_type_writes_them() {
     }
 }
 
+/// A name of a body inside that is also the name of an output is another value, with the unit by its name (spec 3.3); the frame then binds
+/// that name with two types, so each event says its own (commands.md 8).
+#[test]
+fn a_name_inside_a_loop_is_not_the_output_of_its_name() {
+    let text = "labcraft 1\n\nuse core\n\nfn f(vs: [f64[mV/V]]) -> (y: f64[mV/V]) {\n    _, y = for v in vs, carry acc = 0.0 mm/m {\n        y = core.add(v, acc)\n        next acc = y\n        last y\n    }\n}\n";
+    let mut names = Interner::new();
+    let (checked, program) = checked(&[("f.lcf", text)], &mut names);
+    let vs = Value::Array(std::sync::Arc::new(crate::value::Items::new(vec![Value::F64(1.0), Value::F64(2.0)])));
+    let (_, trace) = traced(&checked, &program, &names, vec![vs]);
+    for (shown, times) in [
+        (r#""y":"1.0 mm/m""#, 1),
+        (r#""y":"3.0 mm/m""#, 1),
+        (r#""y":"3.0 mV/V""#, 1),
+        (r#""y":"1.0 mV/V""#, 0),
+        (r#""y":"f64[mm/m]""#, 2),
+        (r#""y":"f64[mV/V]""#, 1),
+    ] {
+        assert_eq!(trace.matches(shown).count(), times, "{shown} in {trace}");
+    }
+}
+
 #[test]
 fn a_report_writes_each_value_against_its_type() {
     let files = [

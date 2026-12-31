@@ -116,7 +116,7 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
     let library = checked.libraries.get(file.library as usize);
     let viewer = library.map(|library| library.id);
     let declared = function.and_then(|function| library?.functions.get(&function.name));
-    let spelled = spelled(function, declared);
+    let (of_inputs, of_outputs) = (input_spellings(function, declared), output_spellings(function, declared));
     let mut texts: HashMap<TyId, Option<Arc<str>>> = HashMap::new();
     section
         .items
@@ -127,7 +127,10 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
             let control = item.direction == PanelDirection::Control;
             let ty = file.resolved.ty(item.id);
             // The element of an input or an output shows its units as the signature writes them (spec 3.3).
-            let spelling = spelled.get(&item.name).filter(|(of, _)| *of == ty).map(|(_, spelling)| *spelling);
+            // Of an input and an output of one name, an indicator shows the output (spec 10).
+            let of_output = outputs.contains(&item.name) && (!control || !inputs.contains(&item.name));
+            let spelled = if of_output { of_outputs.get(&item.name) } else { of_inputs.get(&item.name) };
+            let spelling = spelled.filter(|(of, _)| *of == ty).map(|(_, spelling)| *spelling);
             let write = |spelling: Option<&Spelling>| {
                 let viewer = viewer.filter(|_| !checked.types.has_error(ty))?;
                 Some(checked.types.display_as(ty, spelling, viewer, names).into())
@@ -168,16 +171,19 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
         .collect()
 }
 
-/// The inputs and the outputs whose type spells its units otherwise than their names, by name; an input before an output of its name.
-fn spelled<'a>(function: Option<&Function>, declared: Option<&'a DeclaredFunction>) -> HashMap<Name, (TyId, &'a Spelling)> {
+/// How the types of some of the inputs or the outputs spell their units, where that is not by their names; by name.
+type Spellings<'a> = HashMap<Name, (TyId, &'a Spelling)>;
+
+fn input_spellings<'a>(function: Option<&Function>, declared: Option<&'a DeclaredFunction>) -> Spellings<'a> {
     let (Some(function), Some(declared)) = (function, declared) else { return HashMap::new() };
     let inputs = function.signature.params.iter().zip(&declared.params).enumerate();
-    let inputs = inputs.filter_map(|(at, (param, of))| Some((param.name, (of.ty, &**declared.param_spelling(at)?))));
+    inputs.filter_map(|(at, (param, of))| Some((param.name, (of.ty, &**declared.param_spelling(at)?)))).collect()
+}
+
+fn output_spellings<'a>(function: Option<&Function>, declared: Option<&'a DeclaredFunction>) -> Spellings<'a> {
+    let (Some(function), Some(declared)) = (function, declared) else { return HashMap::new() };
     let outputs = function.signature.outputs.iter().zip(&declared.outputs).enumerate();
-    let outputs = outputs.filter_map(|(at, (output, of))| Some((output.name, (of.ty, &**declared.output_spelling(at)?))));
-    let mut found: HashMap<Name, (TyId, &Spelling)> = outputs.collect();
-    found.extend(inputs);
-    found
+    outputs.filter_map(|(at, (output, of))| Some((output.name, (of.ty, &**declared.output_spelling(at)?)))).collect()
 }
 
 /// The sources of the arms of every `events` of the function, by their names (spec 6.5): an element before a value (R-23).

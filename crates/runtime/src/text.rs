@@ -9,10 +9,10 @@
 //! a width to each text. The form is that of C++20, with the two differences of 5.4.
 
 use labcraft_check::{Align, FieldFormat};
-use labcraft_ir::{apply_scale, scale_between};
+use labcraft_ir::{Port, apply_scale, scale_between};
 use labcraft_trace::number::{complex_text, duration_text, f32_text, f64_text, timestamp_text};
 pub use labcraft_trace::text::{hex, quoted};
-use labcraft_types::{LibraryId, Ty, TyId, Unit};
+use labcraft_types::{LibraryId, Spelling, Ty, TyId, Unit, Variant};
 
 use crate::convert::Env;
 use crate::fault::Fault;
@@ -42,6 +42,53 @@ impl Text {
     }
 }
 
+/// How a value shows its units (spec 3.3, "Name of the result").
+#[derive(Clone, Copy)]
+pub enum Units<'a> {
+    /// By the name of each: no type of the file writes them.
+    Named,
+    /// That of an input or an output: as its type writes them, where that says more than their names.
+    Written(Option<&'a Spelling>),
+}
+
+impl<'a> Units<'a> {
+    pub fn of_port(port: &'a Port) -> Self {
+        Units::Written(port.spelling.as_deref())
+    }
+
+    /// Those of a value of type `ty`: a type of its own writes its units in its declaration.
+    pub(crate) fn of(self, env: Env<'a>, ty: TyId) -> Self {
+        match (self, env.program.types.get(ty)) {
+            (Units::Written(_), Ty::Named { .. }) => Units::Written(env.program.spellings.get(&ty).map(|spelling| &**spelling)),
+            _ => self,
+        }
+    }
+
+    /// Those of a part, by its place in the type ([`Spelling`]).
+    pub(crate) fn part(self, place: usize) -> Self {
+        match self {
+            Units::Named => Units::Named,
+            Units::Written(spelling) => Units::Written(spelling.and_then(|spelling| spelling.part(place))),
+        }
+    }
+
+    /// Where the values of a variant begin among those of all the variants of its type, which are its parts.
+    pub(crate) fn before(self, variants: &[Variant], index: u32) -> usize {
+        match self {
+            Units::Written(Some(_)) => variants.iter().take(index as usize).map(|variant| variant.values.len()).sum(),
+            _ => 0,
+        }
+    }
+
+    pub(crate) fn text(self, unit: &Unit) -> Option<String> {
+        match self {
+            Units::Written(Some(spelling)) => spelling.unit().map(str::to_owned),
+            _ => None,
+        }
+        .or_else(|| unit.text())
+    }
+}
+
 /// What writes a value: its types, and the library it is seen from, which names its types (`Verdict`, `scpi.Reading`).
 #[derive(Clone, Copy)]
 pub struct Writer<'a> {
@@ -51,9 +98,8 @@ pub struct Writer<'a> {
     /// a string of more than 1,000 code points and `bytes` of more than 1,000 bytes their start, each followed by how
     /// much there is. For the human form of `labcraft-cli run` (cli.md 6.7); `string.format` writes everything.
     pub cut: bool,
-    /// How the type of a number spells its unit, for the text of the `numeric` of an input or an output (spec 3.3); `string.format` writes the
-    /// name of the unit.
-    pub unit: Option<&'a str>,
+    /// How it shows its units: `string.format` by their names.
+    pub units: Units<'a>,
 }
 
 /// An array longer than this is cut, to [`HEAD`] elements (commands.md 5).
@@ -65,21 +111,22 @@ const CUT_TEXT: usize = 1000;
 /// The text of the value of a panel element with its `format:` (spec 10), as `string.format` writes a field with that format
 /// (5.4), within `limit` bytes; `None` for a format that cannot write it, which `check` warns of (`LC5021`): the element is
 /// drawn as if it were not written.
-pub fn formatted(env: Env<'_>, viewer: LibraryId, value: &Value, ty: TyId, unit: Option<&str>, format: &str, limit: usize) -> Option<String> {
+pub fn formatted(env: Env<'_>, viewer: LibraryId, value: &Value, ty: TyId, units: Units<'_>, format: &str, limit: usize) -> Option<String> {
     let template = format!("{{v:{format}}}");
     let pieces = labcraft_check::template_pieces(&template)?;
     let [labcraft_check::Piece::Field { format, .. }] = pieces.as_slice() else { return None };
     let mut out = Text::new(limit);
-    Writer { env, viewer, cut: false, unit }.write(&mut out, value, ty, Some(format)).ok()?;
+    Writer { env, viewer, cut: false, units }.write(&mut out, value, ty, Some(format)).ok()?;
     Some(out.finish())
 }
 
-/// The text of a value as the language writes a constant (a `string` between quotes), cut as a report cuts it, within
-/// `limit` bytes, past which it ends with `…`; `None` for a value that has no text, which holds a session or a function.
-pub fn constant_text(env: Env<'_>, viewer: LibraryId, value: &Value, ty: TyId, limit: usize) -> Option<String> {
-    let writer = Writer { env, viewer, cut: true, unit: None };
+/// The text of the value of an input or an output as the language writes a constant (a `string` between quotes), its units as its type
+/// writes them (spec 3.3), cut as a report cuts it, within `limit` bytes, past which it ends with `…`; `None` for a value that has no
+/// text, which holds a session or a function.
+pub fn constant_text(env: Env<'_>, viewer: LibraryId, value: &Value, port: &Port, limit: usize) -> Option<String> {
+    let writer = Writer { env, viewer, cut: true, units: Units::of_port(port) };
     let mut out = Text::new(limit);
-    match writer.value(&mut out, value, ty, None, false) {
+    match writer.value(&mut out, value, port.ty, None, false) {
         Ok(()) => Some(out.finish()),
         Err(fault) if fault.code == crate::fault::FaultCode::Memory => {
             let mut text = out.finish();
@@ -96,7 +143,16 @@ impl Writer<'_> {
         self.value(out, value, ty, format, true)
     }
 
+    /// What writes a part of the value, by its place in the type.
+    fn part(&self, place: usize) -> Self {
+        Writer { units: self.units.part(place), ..*self }
+    }
+
     fn value(&self, out: &mut Text, value: &Value, ty: TyId, format: Option<&FieldFormat<'_>>, top: bool) -> Result<(), Fault> {
+        Writer { units: self.units.of(self.env, ty), ..*self }.value_of(out, value, ty, format, top)
+    }
+
+    fn value_of(&self, out: &mut Text, value: &Value, ty: TyId, format: Option<&FieldFormat<'_>>, top: bool) -> Result<(), Fault> {
         let wrong = || Fault::bug("a value that does not hold its type, written as text");
         let defined = self.env.ty(ty);
         match (value, defined) {
@@ -108,14 +164,14 @@ impl Writer<'_> {
                     if index > 0 {
                         out.push(", ")?;
                     }
-                    self.value(out, item, *element, format, false)?;
+                    self.part(0).value(out, item, *element, format, false)?;
                 }
                 if shown < all.len() {
                     out.push(&format!(", … {} elements in all", all.len()))?;
                 }
                 out.push("]")
             }
-            (Value::Grid(grid), Ty::Array { element, .. }) => self.grid_level(out, grid.items(), grid.shape(), *element, format),
+            (Value::Grid(grid), Ty::Array { element, .. }) => self.part(0).grid_level(out, grid.items(), grid.shape(), *element, format),
             (Value::Struct(fields), Ty::Struct(declared)) => {
                 if let Some(name) = self.type_name(ty) {
                     out.push(&name)?;
@@ -128,7 +184,7 @@ impl Writer<'_> {
                     }
                     out.push(self.env.names.resolve(*name))?;
                     out.push(": ")?;
-                    self.value(out, field, *field_ty, format, false)?;
+                    self.part(index).value(out, field, *field_ty, format, false)?;
                 }
                 out.push(" }")
             }
@@ -147,7 +203,7 @@ impl Writer<'_> {
                             if index > 0 {
                                 out.push(", ")?;
                             }
-                            self.value(out, item, *element, format, false)?;
+                            self.part(0).value(out, item, *element, format, false)?;
                         }
                         out.push("]")?;
                     }
@@ -163,12 +219,13 @@ impl Writer<'_> {
                 }
                 out.push(self.env.names.resolve(declared.name))?;
                 if !variant.values.is_empty() {
+                    let before = self.units.before(variants, variant.index);
                     out.push("(")?;
                     for (index, (value, value_ty)) in variant.values.iter().zip(&declared.values).enumerate() {
                         if index > 0 {
                             out.push(", ")?;
                         }
-                        self.value(out, value, *value_ty, format, false)?;
+                        self.part(before.saturating_add(index)).value(out, value, *value_ty, format, false)?;
                     }
                     out.push(")")?;
                 }
@@ -230,8 +287,8 @@ impl Writer<'_> {
             }
             Value::Bytes(bytes) => (hex(bytes), false),
             Value::Duration(ns) => match format {
-                Some(format) if format.needs_number() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, None, format)?, true),
-                Some(format) if format.unit.is_some() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, None, format)?, true),
+                Some(format) if format.needs_number() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, Units::Named, format)?, true),
+                Some(format) if format.unit.is_some() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, Units::Named, format)?, true),
                 _ => (duration_text(*ns), true),
             },
             Value::Timestamp(ns) => (timestamp_text(*ns), false),
@@ -245,8 +302,8 @@ impl Writer<'_> {
             number_value => {
                 let held = Number::of(number_value).ok_or_else(|| Fault::bug("a number of no kind"))?;
                 match format {
-                    Some(format) => (number(&held, unit, self.unit, format)?, true),
-                    None => (plain(&held, unit), true),
+                    Some(format) => (number(&held, unit, self.units, format)?, true),
+                    None => (with_unit(plain(&held), &self.units.text(&unit).unwrap_or_default()), true),
                 }
             }
         };
@@ -307,18 +364,17 @@ fn with_unit(mut text: String, unit: &str) -> String {
     text
 }
 
-/// With no format: as a report writes it.
-fn plain(number: &Number, unit: Unit) -> String {
-    let body = match number {
+/// With no format: as a report writes it, before its unit.
+fn plain(number: &Number) -> String {
+    match number {
         Number::Integer(x) => x.to_string(),
         Number::Real(x, single) => real_text(*x, *single),
         Number::Complex(re, im, single) => complex_text(&real_text(*re, *single), *im, |im| real_text(im, *single)),
-    };
-    with_unit(body, &unit.text().unwrap_or_default())
+    }
 }
 
 /// A number with a format: its unit first, then its letter, its decimals and its sign.
-fn number(number: &Number, unit: Unit, spelled: Option<&str>, format: &FieldFormat<'_>) -> Result<String, Fault> {
+fn number(number: &Number, unit: Unit, units: Units<'_>, format: &FieldFormat<'_>) -> Result<String, Fault> {
     // In the unit of the field: converted as a wire is (3.3), in `f64`, an `f32` rounded once.
     let (number, shown_unit) = match format.unit {
         Some((to, written)) => {
@@ -330,7 +386,7 @@ fn number(number: &Number, unit: Unit, spelled: Option<&str>, format: &FieldForm
             };
             (converted, written.to_owned())
         }
-        None => (clone_number(number), spelled.map(str::to_owned).or_else(|| unit.text()).unwrap_or_default()),
+        None => (clone_number(number), units.text(&unit).unwrap_or_default()),
     };
     let body = match &number {
         Number::Complex(re, im, single) => {

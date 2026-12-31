@@ -7,10 +7,11 @@
 use labcraft_ir::{ConstValue, Element, Function, Port, PortOf};
 use labcraft_trace::value::OTHERS_MAX;
 use labcraft_trace::{ErrorValue, Origin as TraceOrigin, Place as TracePlace, ValueWriter, WriteValue};
-use labcraft_types::{LibraryId, Spelling, Ty, TyId, Unit};
+use labcraft_types::{LibraryId, Ty, TyId};
 
 use crate::convert::Env;
 use crate::native::HandleInfo;
+use crate::text::Units;
 use crate::value::{ErrorData, Handle, Place, Value};
 
 /// What a library says of a handle at the time a value is written: the report and the trace show whether it is open.
@@ -34,32 +35,6 @@ pub struct Json<'a> {
     pub env: Env<'a>,
     pub viewer: LibraryId,
     pub handles: &'a dyn Describe,
-}
-
-/// How a value shows its units (spec 3.3, "Name of the result").
-#[derive(Clone, Copy)]
-enum Units<'a> {
-    /// By the name of each: no type of the file writes them.
-    Named,
-    /// That of an input or an output: as its type writes them, where that says more than their names.
-    Written(Option<&'a Spelling>),
-}
-
-impl Units<'_> {
-    fn part(self, place: usize) -> Self {
-        match self {
-            Units::Named => Units::Named,
-            Units::Written(spelling) => Units::Written(spelling.and_then(|spelling| spelling.part(place))),
-        }
-    }
-
-    fn text(self, unit: &Unit) -> Option<String> {
-        match self {
-            Units::Written(Some(spelling)) => spelling.unit().map(str::to_owned),
-            _ => None,
-        }
-        .or_else(|| unit.text())
-    }
 }
 
 /// A value with its type, which [`ValueWriter`] can write.
@@ -92,7 +67,7 @@ impl<'a> Json<'a> {
 
     /// The value of an input or an output, with its units as its type writes them (spec 3.3).
     pub fn of_port(self, value: &'a Value, port: &'a Port) -> Typed<'a> {
-        Typed { json: self, value, ty: port.ty, units: Units::Written(port.spelling.as_deref()) }
+        Typed { json: self, value, ty: port.ty, units: Units::of_port(port) }
     }
 
     /// The value of an element of the panel of `function`: that of an input or an output is shown as it is.
@@ -114,12 +89,7 @@ impl<'a> Json<'a> {
     }
 
     fn value_in(&self, writer: &mut ValueWriter<'_>, value: &Value, ty: TyId, units: Units<'_>) {
-        let program = self.env.program;
-        // A type of its own writes its units in its declaration.
-        let units = match (units, program.types.get(ty)) {
-            (Units::Written(_), Ty::Named { .. }) => Units::Written(program.spellings.get(&ty).map(|spelling| &**spelling)),
-            _ => units,
-        };
+        let units = units.of(self.env, ty);
         match (value, self.env.ty(ty)) {
             (Value::Array(items), Ty::Array { element, .. }) => {
                 let count = writer.begin_array(items.len());
@@ -185,12 +155,8 @@ impl<'a> Json<'a> {
                     writer.null();
                     return;
                 };
-                // Where its values begin among those of all the variants.
-                let before = match units {
-                    Units::Written(Some(_)) => variants.iter().take(variant.index as usize).map(|variant| variant.values.len()).sum(),
-                    _ => 0_usize,
-                };
-                let name = program.types.variant_text(ty, declared.name, self.viewer, self.env.names);
+                let before = units.before(variants, variant.index);
+                let name = self.env.program.types.variant_text(ty, declared.name, self.viewer, self.env.names);
                 if variant.values.is_empty() {
                     writer.variant(&name);
                     return;

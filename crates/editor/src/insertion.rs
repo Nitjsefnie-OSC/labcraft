@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use labcraft_diagram::{Drawing, StructureKind};
 use labcraft_types::listing::{Slot as ListedSlot, SlotFit, Typed, VariantSlots, has_shape};
 use labcraft_types::panel::{Kind, Shows};
-use labcraft_types::{Bound, Fit, FitKey, MAX_NESTING, NumberKind, Ty, Unit, parse_unit};
+use labcraft_types::{Bound, Fit, FitKey, MAX_NESTING, NumberKind, Ty, Unit, parse_unit, with_named_units};
 
 use crate::Source;
 
@@ -221,8 +221,10 @@ impl Catalog {
         let aliases = catalog.aliases.clone();
         for entry in &mut catalog.entries {
             for slot in entry.inputs.iter_mut().chain(entry.outputs.iter_mut()) {
-                if let SlotTy::Named(text) = &slot.ty {
-                    slot.ty = SlotTy::Named(follow(&aliases, text));
+                match &mut slot.ty {
+                    SlotTy::Named(text) => *text = with_named_units(&follow(&aliases, text)),
+                    SlotTy::Generic { shape, .. } => *shape = with_named_units(shape),
+                    _ => {}
                 }
             }
         }
@@ -245,6 +247,12 @@ impl Catalog {
         let taken = Wanted { from_output: true, ..wanted.clone() };
         let given = Wanted { from_output: false, ..wanted.clone() };
         entry.kind != EntryKind::Constant && self.fits(entry, &taken).is_some() && self.fits(entry, &given).is_some()
+    }
+
+    /// The text by which two types are compared: an alias followed to what it names, and each unit under its own name, however the type of
+    /// an input or an output spells it (spec 3.3).
+    fn known(&self, text: &str) -> String {
+        with_named_units(&follow(&self.aliases, text))
     }
 
     /// Whether an input of this type takes the value.
@@ -272,8 +280,8 @@ impl Catalog {
                 // A type that the check does not know takes anything, as the canvas judges it.
                 _ => wanted.text.is_empty(),
             },
-            SlotTy::Named(text) => wanted.text.is_empty() || follow(&self.aliases, &wanted.text) == *text,
-            SlotTy::Generic { shape, variables } => wanted.text.is_empty() || has_shape(&follow(&self.aliases, &wanted.text), shape, variables),
+            SlotTy::Named(text) => wanted.text.is_empty() || self.known(&wanted.text) == *text,
+            SlotTy::Generic { shape, variables } => wanted.text.is_empty() || has_shape(&self.known(&wanted.text), shape, variables),
         }
     }
 
@@ -292,8 +300,8 @@ impl Catalog {
                 Some(expected) => matches!(found.fit(&expected), Fit::Same | Fit::Coerce),
                 None => wanted.family.is_empty() || family_of(found).is_none_or(|family| wanted.family.starts_with(family)),
             },
-            SlotTy::Named(text) => wanted.text.is_empty() || follow(&self.aliases, &wanted.text) == *text,
-            SlotTy::Generic { shape, variables } => wanted.text.is_empty() || has_shape(&follow(&self.aliases, &wanted.text), shape, variables),
+            SlotTy::Named(text) => wanted.text.is_empty() || self.known(&wanted.text) == *text,
+            SlotTy::Generic { shape, variables } => wanted.text.is_empty() || has_shape(&self.known(&wanted.text), shape, variables),
         }
     }
 
