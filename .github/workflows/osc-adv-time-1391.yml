@@ -1,0 +1,106 @@
+# OSC: the time of a run without --timings by the code of main and by the head, and with --timings by the head, on one runner.
+name: OSC time of 1391
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: '40-character commit SHA of the branch'
+        required: true
+        type: string
+      base_ref:
+        description: '40-character commit SHA of main'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  time:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      with:
+        ref: ${{ inputs.target_ref }}
+        fetch-depth: 0
+        persist-credentials: false
+    - name: Provenance
+      shell: bash
+      run: |
+        printf 'checked-out SHA: %s\n' "$(git rev-parse HEAD)"
+    - name: Build the two
+      shell: bash
+      run: |
+        set -euo pipefail
+        rustup toolchain install --no-self-update
+        build() { cargo build --release --locked -p labcraft-cli; cp target/release/labcraft-cli "$RUNNER_TEMP/$1"; }
+        build after
+        git checkout -q '${{ inputs.base_ref }}'
+        build before
+    - name: Time
+      shell: bash
+      run: |
+        set -uo pipefail
+        mkdir -p "$RUNNER_TEMP/p"
+        cat > "$RUNNER_TEMP/p/flat.lcf" <<'L'
+        labcraft 1
+
+        use core
+
+        fn flat(n: u64) -> (y: f64) {
+            y = for i in 0..n, carry a = 0.0 {
+                b = core.add(a, 1.0)
+                c = core.mul(b, 0.5)
+                d = core.sub(c, 0.25)
+                e = core.max(d, a)
+                next a = e
+            }
+        }
+        L
+        cat > "$RUNNER_TEMP/p/calls.lcf" <<'L'
+        labcraft 1
+
+        fn calls(n: u64) -> (y: f64) {
+            y = for i in 0..n, carry a = 0.0 {
+                b = step(a)
+                next a = b
+            }
+        }
+        L
+        cat > "$RUNNER_TEMP/p/step.lcf" <<'L'
+        labcraft 1
+
+        use core
+
+        fn step(x: f64) -> (y: f64) {
+            s = core.add(x, 1.0)
+            y = core.mul(s, 0.5)
+        }
+        L
+        sed -i 's/^        //' "$RUNNER_TEMP"/p/*.lcf
+        cat > "$RUNNER_TEMP/time.py" <<'PY'
+        import os, resource, statistics, subprocess, sys
+        temp = os.environ["RUNNER_TEMP"]
+        def once(binary, function, n, *more):
+            before = resource.getrusage(resource.RUSAGE_CHILDREN)
+            done = subprocess.run([f"{temp}/{binary}", "run", "--no-trace", "--max-nodes", "50000000", "--arg", f"n={n}", *more, f"{temp}/p", function], capture_output=True, text=True)
+            after = resource.getrusage(resource.RUSAGE_CHILDREN)
+            if done.returncode:
+                sys.exit(f"{binary} {function} {more}: exit {done.returncode}\n{done.stdout[-1500:]}\n{done.stderr[-1500:]}")
+            return after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime, done.stdout
+        for function, n in (("flat", 1_000_000), ("calls", 700_000)):
+            kinds = {"before": ("before",), "after": ("after",), "after, --timings": ("after", "--timings")}
+            took = {kind: [] for kind in kinds}
+            for turn in range(9):
+                order = list(kinds) if turn % 2 else list(kinds)[::-1]
+                for kind in order:
+                    binary, *more = kinds[kind]
+                    used, text = once(binary, function, n, *more)
+                    took[kind].append(used)
+            for kind, values in took.items():
+                print(f"TIME {function} n={n} {kind}: median {statistics.median(values):.3f} s, least {min(values):.3f} s, most {max(values):.3f} s CPU, 9 runs", flush=True)
+            print(text)
+        PY
+        python3 "$RUNNER_TEMP/time.py"
