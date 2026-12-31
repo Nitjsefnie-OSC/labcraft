@@ -119,6 +119,27 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
     }
 }
 
+/// An input whose unit is not known (`LC2008`), without a default and with one: the unit stays in its pill beside the name, inside, and
+/// what stands outside (notation 2) is a grey `?`, since nothing is wrong there, and the default, which is not known either, 19 from
+/// the edge. The squares are full.
+#[test]
+fn an_unknown_unit_of_an_input_is_inside_and_its_default_outside() {
+    let text = "labcraft 1\n\nuse core\n\nfn main(v: f64[Vx], low: f64[Vx] = 2 Vx) -> (y: bool) {\n    y = core.ge(v, low)\n}\n";
+    let drawing = drawing_that_says(&[("main.lcf", text)], &["LC2008"]);
+    assert_eq!(unknown(&drawing), ["2 Vx", "[Vx]", "[Vx]"]);
+    let left = drawing.bodies[0].frame.0;
+    let edge = drawing.groups.iter().find(|group| group.terminals.is_some()).unwrap();
+    let ends: Vec<i64> = edge.shapes.iter().filter_map(dashed).filter(|pill| pill.0 < left).map(|(x, _, width, _)| x + width).collect();
+    assert_eq!(ends, [left - 1900]);
+    let marks = edge.shapes.iter().filter(|shape| said(shape).is_some_and(|text| text == "?")).filter_map(|shape| match shape {
+        Shape::Text { runs, .. } => runs.first().map(|run| run.token),
+        _ => None,
+    });
+    assert_eq!(marks.collect::<Vec<_>>(), ["ink.muted"]);
+    let full = |shape: &&Shape| matches!(shape, Shape::Rect { x, width: 1200, paint, .. } if *x == left - 600 && paint.fill.is_some() && paint.stroke.is_none());
+    assert_eq!(edge.shapes.iter().filter(full).count(), 2);
+}
+
 fn meet(a: Area, b: Area) -> bool {
     a.0 < b.0 + b.2 && b.0 < a.0 + a.2 && a.1 < b.1 + b.3 && b.1 < a.1 + a.3
 }
