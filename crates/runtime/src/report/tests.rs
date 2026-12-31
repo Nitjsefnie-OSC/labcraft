@@ -296,6 +296,49 @@ fn the_error_of_a_report_is_that_of_err() {
     }
 }
 
+/// commands.md 7: `timings` gives the functions and the nodes with their times, in the order of the run's, and counts those past 1,000. The
+/// line and the columns are counted by hand in the source, the times are given here.
+#[test]
+fn the_times_of_a_run_are_given_with_their_nodes_within_their_bound() {
+    let source = "labcraft 1\n\nuse core\n\nfn f(x: f64) -> (y: f64) {\n    y = core.add(x, 1.0)\n}\n";
+    let mut names = Interner::new();
+    let (checked, program) = checked(&[("f.lcf", source)], &mut names);
+    let given = |timings| Run {
+        program: &program,
+        names: &names,
+        files: &checked.files,
+        natives: &[],
+        inputs: vec![Value::F64(1.0)],
+        settings: Settings { timings, ..Settings::default() },
+        context: Context::default(),
+    };
+    let without = report_of(&run(given(false), &mut Still, &mut Unobserved), &checked, &program, &names);
+    assert!(!without.contains("timings"), "{without}");
+    let mut end = run(given(true), &mut Still, &mut Unobserved);
+    let times = end.timings.as_mut().unwrap();
+    times.functions[0].spent = crate::run::Spent { total: 2_500_000, own: 1_500_000, waited: 7 };
+    times.nodes[0].spent = times.functions[0].spent;
+    let node = times.nodes[0].clone();
+    let json: serde_json::Value = serde_json::from_str(&report_of(&end, &checked, &program, &names)).unwrap();
+    assert_eq!(
+        json["timings"],
+        serde_json::json!({
+            "nodes_run": 1,
+            "own_ms": 1.5,
+            "functions": [{ "function": "f", "calls": 1, "total_ms": 2.5, "own_ms": 1.5 }],
+            "nodes": [{
+                "function": "f", "node": "y", "file": "f.lcf",
+                "span": { "start": { "line": 6, "column": 5 }, "end": { "line": 6, "column": 25 } },
+                "runs": 1, "total_ms": 2.5, "own_ms": 1.5
+            }]
+        })
+    );
+    end.timings.as_mut().unwrap().nodes = vec![node; super::TIMINGS_MAX + 2];
+    let json: serde_json::Value = serde_json::from_str(&report_of(&end, &checked, &program, &names)).unwrap();
+    assert_eq!(json["timings"]["nodes"].as_array().unwrap().len(), super::TIMINGS_MAX);
+    assert_eq!((&json["timings"]["nodes_more"], json["timings"].get("functions_more")), (&2.into(), None));
+}
+
 /// commands.md 7: `lost_errors` gives the node that lost an error, where it is, how many times and the error, as section 5 writes one. What the
 /// report has no room for is counted. Lines and columns counted by hand in the source.
 #[test]

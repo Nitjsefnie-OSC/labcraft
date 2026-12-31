@@ -580,7 +580,8 @@ labcraft-cli run [--json] [--deny-warnings] [--lib-path DIR]... [--sim FILE]
                  [--args FILE] [--arg NAME=VALUE]... [--set ELEMENT=VALUE@TIME]... [--replay TRACE]
                  [--real-time] [--schedule-seed N] [--timeout DURATION]
                  [--max-iterations N] [--max-nodes N] [--max-call-depth N] [--max-memory BYTES]
-                 [--max-made BYTES] [--max-real-time DURATION] [--trace FILE | --no-trace] [options] FOLDER FUNCTION
+                 [--max-made BYTES] [--max-real-time DURATION] [--trace FILE | --no-trace]
+                 [--timings] [options] FOLDER FUNCTION
 ```
 
 `FOLDER` is the root of the project, as for `check`, and `FUNCTION` is named from it: `check_voltage`,
@@ -644,6 +645,7 @@ function, at its declaration, for an `extern` one.
 | `--max-real-time DURATION` | Deterministic mode only: the real time the run may take, less the time a run of an agent waits for the question of the window ([io.md](io.md) 4), default 10 min, since `--timeout` there counts simulated time, which a long computation does not advance. Reached: fault `LC8006`, at the node that was running. The only limit whose outcome depends on the speed of the machine, and the fault says so. With `--real-time`, `--timeout` counts real time already |
 | `--trace FILE` | Writes the trace to `FILE` instead of `.labcraft/runs/` (commands.md, section 8). A `FILE` that ends in `.lcf`, `.lct`, `.toml` or `.json`, in any case (`main.LCF`), or that exists and does not start with the first line of a trace, is wrong usage, so that a typo cannot replace a program or a file of arguments |
 | `--no-trace` | Writes no trace |
+| `--timings` | Measures where the real time of the run went, by function and by node, and gives it after the report (section 6.7) and in its field `timings` ([commands.md](commands.md), section 7). A run works on one node at a time, on its own thread, so each moment of that thread goes to one node. Without it, nothing is measured |
 
 The `N` of the `--max-` options is an integer from 1 to 2^63−1, and `none` removes the default of
 `--max-iterations` and `--max-nodes`; `--schedule-seed` has its own range, above.
@@ -866,6 +868,30 @@ resources: 0 opened, 0 open
 A node that lost the same error several times, in a loop, has one line with the count (`lost 100 errors`), and an error made at
 another node says where it came from, as the error of a run does. A node with no name is said by the function that it calls
 (`` `file.read_text` lost an error ``).
+
+With `--timings`, where the real time of the run went comes last, whatever the status, up to the end of the run:
+
+```text
+timings: 1832 ms real, 124613 nodes run
+  function    calls      total        own
+  fit.line      200  1702.4 ms  1688.1 ms
+  sweep           1  1798.6 ms    96.2 ms
+  fit.weight  40000    14.3 ms    14.3 ms
+  node                               runs      total        own
+  fit.lcf:12:5  s in fit.line       40000  1391.0 ms  1391.0 ms
+  fit.lcf:9:5   sorted in fit.line    200   240.6 ms   240.6 ms
+  main.lcf:7:5  @3 in sweep             1  1789.7 ms    38.5 ms
+  and 31 other nodes: 128.5 ms own
+```
+
+`own` is the work on the node itself, without the nodes inside it (a loop, an arm) and without the function it calls; that of a function
+is that of its nodes. Nodes that run side by side each have only their own part, so the `own` times never add up to more than the run.
+`total` is `own`, and that of all it holds or calls, what calls itself counted once. In real time a column `waited` follows: from when a
+node starts to wait (`time.wait`, an instrument, a queue, a lock) until it goes on. It is in neither of the two others, and since waits
+overlap it can add up to more than the run; that of a function is that of its nodes. In deterministic mode a `time.wait` takes no real time,
+and a file is read on the thread of the run, so that it is `own`. Both lists have the largest `own` first, at most 10 functions and 20
+nodes *(proposed)*, then one line for the others. A node skipped on an error (spec 7.2) is not in `runs`.
+
 While a run goes on, a terminal on stderr shows the clock and where each loop is, once a second; never
 with `--json` or when stderr is not a terminal.
 

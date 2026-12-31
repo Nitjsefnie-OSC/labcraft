@@ -23,7 +23,9 @@ use labcraft_types::{Interner, Name, TyId};
 use crate::convert::Env;
 use crate::json::{Describe, Json, write_callers};
 use crate::native::{ConsoleLines, HandleInfo, LogEntry};
-use crate::run::{AbortBy, Applied, LoopAt, MadeAt, Native, PanelRead, Points, Progress, QueuesRead, Resource, RunEnd, SetBy, Status, WaitFor};
+use crate::run::{
+    AbortBy, Applied, LoopAt, MadeAt, Native, PanelRead, Points, Progress, QueuesRead, Resource, RunEnd, SetBy, Spent, Status, WaitFor,
+};
 use crate::trace::status_text;
 use crate::value::{Handle, Value};
 
@@ -49,6 +51,9 @@ pub const CALLERS_MAX: usize = 256 << 10;
 pub const RESULT_MAX: usize = 4 << 20;
 /// The loops of a fault or of an abort shown in a report *(proposed)*: past them, `loops_more`.
 pub const LOOPS_MAX: usize = 1000;
+
+/// The functions, and the nodes, whose times a report shows *(proposed)*: past them, `functions_more` and `nodes_more`.
+pub const TIMINGS_MAX: usize = 1000;
 
 /// What a value takes at least in the report: the mark of a cut, and the brackets of a cut array.
 const VALUE_MIN: usize = CUT.len() + 2;
@@ -230,6 +235,7 @@ pub fn report(end: &RunEnd, of: &ReportOf<'_>) -> String {
         }
     }
     truncated |= lost_errors(&mut out, end, of, json, &mut left);
+    truncated |= timings(&mut out, end, of, &mut left);
     // The diagnostics give way after the values, before the commands of the instruments and the logs.
     let (check, cut_check) = of.check.within(least_check.len() + left);
     left = left.saturating_sub(check.len().saturating_sub(least_check.len()));
@@ -676,6 +682,51 @@ fn lost_errors(out: &mut String, end: &RunEnd, of: &ReportOf<'_>, json: Json<'_>
     }
     *left = left.saturating_sub(out.len() - start);
     left_out > 0
+}
+
+/// `,"timings":{…}` (cli.md 6.2): how many nodes ran, their time in all, then the time of each function and of each node, the largest
+/// `own` first, at most [`TIMINGS_MAX`] of each and within `left` bytes; whether some were left out for want of room. Absent without
+/// `--timings`.
+fn timings(out: &mut String, end: &RunEnd, of: &ReportOf<'_>, left: &mut usize) -> bool {
+    // `,"timings":{"nodes_run":N,"own_ms":N,"functions":[` … `],"nodes":[` … `],"functions_more":N,"nodes_more":N}`.
+    const FRAME: usize = 256;
+    let Some(times) = &end.timings else { return false };
+    if *left < FRAME {
+        return true;
+    }
+    let room = *left - FRAME;
+    let start = out.len();
+    let spent = |entry: &mut String, spent: &Spent| {
+        let ms = |ns: u64| millis_text(ns);
+        let _ = write!(entry, ",\"total_ms\":{},\"own_ms\":{}", ms(spent.total), ms(spent.own));
+        if of.real_time {
+            let _ = write!(entry, ",\"waited_ms\":{}", ms(spent.waited));
+        }
+        entry.push('}');
+    };
+    let own = times.functions.iter().fold(0, |total: u64, function| total.saturating_add(function.spent.own));
+    let _ = write!(out, ",\"timings\":{{\"nodes_run\":{},\"own_ms\":{},\"functions\":[", end.nodes, millis_text(own));
+    let bounds = (start, room, 0);
+    let functions_more = bounded(out, &times.functions, 0, TIMINGS_MAX, bounds, |entry, at| {
+        let function = of.program.functions.get(at.function.0 as usize).map_or("", |function| &*function.shown);
+        let _ = write!(entry, "{{\"function\":{},\"calls\":{}", quoted(&cut(function)), at.calls);
+        spent(entry, &at.spent);
+    });
+    out.push_str(",\"nodes\":[");
+    let nodes_more = bounded(out, &times.nodes, 0, TIMINGS_MAX, bounds, |entry, at| {
+        entry.push('{');
+        place_fields(entry, of, at.function, Some(at.node), Some(at.origin));
+        let _ = write!(entry, ",\"runs\":{}", at.runs);
+        spent(entry, &at.spent);
+    });
+    for (name, more) in [("functions_more", functions_more), ("nodes_more", nodes_more)] {
+        if more > 0 {
+            let _ = write!(out, ",\"{name}\":{more}");
+        }
+    }
+    out.push('}');
+    *left = left.saturating_sub(out.len() - start);
+    functions_more > 0 || nodes_more > 0
 }
 
 /// `,"waits":[…]` (spec 8.3): on a deadlock (`LC8010`) or an abort, each task that waited, in the global order, with what it

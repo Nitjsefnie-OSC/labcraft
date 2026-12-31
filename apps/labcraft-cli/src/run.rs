@@ -55,6 +55,7 @@ fn params_of(options: &RunOptions) -> Json {
     let mut params = json!({
         "function": options.function,
         "deny_warnings": options.deny_warnings,
+        "timings": options.timings,
         "trace": if options.trace == TraceTo::None { "none" } else { "file" },
         "mode": if options.real_time { "real_time" } else { "deterministic" },
         "wait": EVERY,
@@ -478,7 +479,80 @@ pub fn human(report: &Json, texts: &[Option<String>]) -> String {
         let truncated = if trace["truncated"].as_bool() == Some(true) { ", truncated" } else { "" };
         push_line(&mut out, &format!("trace: {file}, {}{truncated}", counted(events, "event", "events")));
     }
+    timings_text(&mut out, report);
     out
+}
+
+/// The functions and the nodes that the text of `--timings` shows *(proposed, cli.md 6.7)*; one line for the others.
+const FUNCTIONS_SHOWN: usize = 10;
+const NODES_SHOWN: usize = 20;
+
+/// Where the real time of the run went (`--timings`): the functions, then the nodes, the largest `own` first.
+fn timings_text(out: &mut String, report: &Json) {
+    let timings = &report["timings"];
+    if !timings.is_object() {
+        return;
+    }
+    let real = report["clock"]["real_ms"].as_u64().unwrap_or(0);
+    push_line(out, &format!("timings: {real} ms real, {} run", counted(timings["nodes_run"].as_u64().unwrap_or(0), "node", "nodes")));
+    let of = |list: &str| timings[list].as_array().map(Vec::as_slice).unwrap_or_default();
+    let own = timings["own_ms"].as_f64().unwrap_or(0.0);
+    let text = |value: &Json| value.as_str().unwrap_or_default().to_owned();
+    let functions = of("functions").iter().map(|at| (vec![text(&at["function"])], at["calls"].as_u64(), at)).collect();
+    let more = timings["functions_more"].as_u64().unwrap_or(0);
+    times_text(out, (&["function"], "calls"), functions, (FUNCTIONS_SHOWN, more, own), ("function", "functions"));
+    let nodes = of("nodes")
+        .iter()
+        .map(|at| (vec![place(&at["file"], &at["span"]), format!("{} in {}", text(&at["node"]), text(&at["function"]))], at["runs"].as_u64(), at))
+        .collect();
+    let more = timings["nodes_more"].as_u64().unwrap_or(0);
+    times_text(out, (&["node", ""], "runs"), nodes, (NODES_SHOWN, more, own), ("node", "nodes"));
+}
+
+/// A table of times: its names in columns, a count, then the times, `max` rows at most and one line for the others, `more` of them left
+/// out of the report. `own` is the time of them all.
+fn times_text(
+    out: &mut String,
+    (names, count): (&[&str], &str),
+    rows: Vec<(Vec<String>, Option<u64>, &Json)>,
+    (max, more, own): (usize, u64, f64),
+    (one, many): (&str, &str),
+) {
+    if rows.is_empty() {
+        return;
+    }
+    let shown = rows.get(..max).unwrap_or(&rows);
+    let others = more.saturating_add((rows.len() - shown.len()) as u64);
+    let waited = shown.iter().any(|(_, _, at)| at["waited_ms"].is_number());
+    let times: &[(&str, &str)] =
+        if waited { &[("total", "total_ms"), ("own", "own_ms"), ("waited", "waited_ms")] } else { &[("total", "total_ms"), ("own", "own_ms")] };
+    let mut cells = vec![
+        names
+            .iter()
+            .map(|name| (*name).to_owned())
+            .chain([count.to_owned()])
+            .chain(times.iter().map(|(name, _)| (*name).to_owned()))
+            .collect::<Vec<_>>(),
+    ];
+    let mut left = own;
+    for (columns, count, at) in shown {
+        left -= at["own_ms"].as_f64().unwrap_or(0.0);
+        let times = times.iter().map(|(_, key)| format!("{:.1} ms", at[*key].as_f64().unwrap_or(0.0)));
+        cells.push(columns.iter().cloned().chain([count.unwrap_or(0).to_string()]).chain(times).collect());
+    }
+    let widths: Vec<usize> = (0..names.len() + 1 + times.len())
+        .map(|column| cells.iter().filter_map(|row| row.get(column)).map(|cell| cell.chars().count()).max().unwrap_or(0))
+        .collect();
+    for row in &cells {
+        let mut line = String::from(" ");
+        for (at, (cell, width)) in row.iter().zip(&widths).enumerate() {
+            let _ = if at < names.len() { write!(line, " {cell:<width$} ") } else { write!(line, " {cell:>width$} ") };
+        }
+        push_line(out, line.trim_end());
+    }
+    if others > 0 {
+        push_line(out, &format!("  and {}: {:.1} ms own", counted(others, &format!("other {one}"), &format!("other {many}")), left.max(0.0)));
+    }
 }
 
 /// Each error that the run lost (spec 7.5): the node that lost it, or what it calls when it has no name, as a warning of `check` is
@@ -555,6 +629,64 @@ fn loops_text(out: &mut String, loops: &Json) {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
+    use super::timings_text;
+
+    /// The lines of the example of cli.md 6.7, with 22 nodes in the report and 12 left out of it. In real time the column `waited` follows.
+    #[test]
+    fn the_times_read_as_cli_6_7_says() {
+        let node = |file: &str, line: u64, node: &str, function: &str, runs: u64, total: f64, own: f64| json!({ "function": function, "node": node, "file": file, "span": { "start": { "line": line, "column": 5 } }, "runs": runs, "total_ms": total, "own_ms": own });
+        let mut nodes = vec![
+            node("fit.lcf", 12, "s", "fit.line", 40000, 1391.0, 1391.0),
+            node("fit.lcf", 9, "sorted", "fit.line", 200, 240.6, 240.6),
+            node("main.lcf", 7, "@3", "sweep", 1, 1789.7, 38.5),
+        ];
+        nodes.extend((0..19).map(|_| node("main.lcf", 8, "z", "sweep", 1, 1.0, 1.0)));
+        let mut report = json!({
+            "clock": { "simulated_ms": 0.0, "real_ms": 1832 },
+            "timings": {
+                "nodes_run": 124613, "own_ms": 1798.6, "nodes_more": 12,
+                "functions": [
+                    { "function": "fit.line", "calls": 200, "total_ms": 1702.4, "own_ms": 1688.1 },
+                    { "function": "sweep", "calls": 1, "total_ms": 1798.6, "own_ms": 96.2 },
+                    { "function": "fit.weight", "calls": 40000, "total_ms": 14.3, "own_ms": 14.3 }
+                ],
+                "nodes": nodes
+            }
+        });
+        let mut out = String::new();
+        timings_text(&mut out, &report);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines[..9],
+            [
+                "timings: 1832 ms real, 124613 nodes run",
+                "  function    calls      total        own",
+                "  fit.line      200  1702.4 ms  1688.1 ms",
+                "  sweep           1  1798.6 ms    96.2 ms",
+                "  fit.weight  40000    14.3 ms    14.3 ms",
+                "  node                               runs      total        own",
+                "  fit.lcf:12:5  s in fit.line       40000  1391.0 ms  1391.0 ms",
+                "  fit.lcf:9:5   sorted in fit.line    200   240.6 ms   240.6 ms",
+                "  main.lcf:7:5  @3 in sweep             1  1789.7 ms    38.5 ms",
+            ]
+        );
+        assert_eq!(lines.len(), 5 + 1 + 20 + 1);
+        // 1798.6 - (1391.0 + 240.6 + 38.5 + 17 x 1.0) = 111.5, of the 2 left in the report and the 12 out of it.
+        assert_eq!(lines.last(), Some(&"  and 14 other nodes: 111.5 ms own"));
+        report["timings"] = json!({ "nodes_run": 1, "own_ms": 0.0, "functions": [{ "function": "f", "calls": 1, "total_ms": 0.0, "own_ms": 0.0, "waited_ms": 100.0 }], "nodes": [] });
+        out.clear();
+        timings_text(&mut out, &report);
+        assert_eq!(
+            out,
+            "timings: 1832 ms real, 1 node run\n  function  calls   total     own    waited\n  f             1  0.0 ms  0.0 ms  100.0 ms\n"
+        );
+        out.clear();
+        timings_text(&mut out, &json!({ "clock": { "real_ms": 1 } }));
+        assert_eq!(out, "");
+    }
+
     /// io.md 5 and cli.md 4.1, by hand: a tab stays a tab; a `\r` (U+000D) and an escape (U+001B) show as Rust writes their
     /// escapes, `\u{d}` and `\u{1b}`.
     #[test]

@@ -81,6 +81,7 @@ options of run:
                          no limit by default
   --max-real-time DURATION
                          the real time a deterministic run may take, default 10 min
+  --timings              after the report, the real time that each function and each node took
   --trace FILE           write the trace to FILE instead of .labcraft/runs/
   --no-trace             write no trace
   exit codes: 0 ok, 1 error or refused, 2 wrong usage, 3 aborted (Ctrl-C, --timeout), 4 fault

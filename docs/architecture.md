@@ -690,6 +690,10 @@ In `runtime::run`, for deterministic mode and real time. Every point of spec 8 (
 - **Time.** A task that takes time sleeps until a time on the clock of the run, in a heap of wake-ups. When no task is
   ready, the clock jumps to the next wake-up in deterministic mode, or the scheduler waits until then in real time. At
   one time, the settings of `--set` apply first, then the timeout, then the tasks (cli.md 6.2).
+- **The times of `--timings`** (`run/timings.rs`, cli.md 6.7): the real clock is read before a node runs or goes on, after it, and after each
+  region that ends with it, whose time is that of what holds the region. An instance keeps what is around its nodes, each call, structure and
+  function once, and each time read is added to all of them, so that recursion counts once and a run that ends early needs nothing more. A run
+  that does not ask for it makes none of this and reads no clock for it.
 - **Real time** is the same scheduler on the real clock, which the `Control` gives (`real_ns`): it is read
   between two nodes, never back and never past the end of the clock, and what is due by then (the settings, the
   timeout, the sleepers whose time has come, the native calls whose work has ended, the settings of `run.set_element`)
