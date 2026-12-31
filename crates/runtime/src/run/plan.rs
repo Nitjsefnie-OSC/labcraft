@@ -22,6 +22,8 @@ pub(crate) struct Plan {
     pub(crate) dependents: Vec<Vec<u32>>,
     /// The nodes that wait for none, in order.
     pub(crate) starts: Vec<u32>,
+    /// Where the times of its nodes start among those of the run (`run::timings`), in a run that measures them.
+    pub(crate) timed: usize,
 }
 
 impl Plan {
@@ -42,6 +44,7 @@ impl Plan {
             missing: vec![0; region.nodes.len()],
             dependents: vec![Vec::new(); region.nodes.len()],
             starts: Vec::new(),
+            timed: 0,
         };
         let mut before = Vec::new();
         for (index, node) in region.nodes.iter().enumerate() {

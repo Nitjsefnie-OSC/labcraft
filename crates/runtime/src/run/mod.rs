@@ -33,11 +33,13 @@ mod position;
 mod store;
 #[cfg(test)]
 mod tests;
+mod timings;
 
 pub use depths::{QueueStore, QueuesRead};
 pub use lost::{LOST_MAX, Lost, LostAt};
 pub use memory::NODE_COST;
 pub use store::{Changed, PanelRead, PanelStore, Points};
+pub use timings::{FunctionTime, NodeTime, Spent, Timings};
 
 /// The end of the clock of a run, 2^62 ns, about 146 years *(proposed, cli.md 6.2)*: past it, `LC8007`.
 pub const CLOCK_END: i64 = 1 << 62;
@@ -79,6 +81,8 @@ pub struct Settings {
     pub store: Option<PanelStore>,
     /// Where the run says how many values its queues hold, for whoever watches it while it goes (architecture 14.2).
     pub queues: Option<QueueStore>,
+    /// `--timings`: the real time that each function and each node took (cli.md 6.2).
+    pub timings: bool,
 }
 
 /// What a run in real time is given (spec 8, cli.md 6.2): the pool for the work that blocks, what wakes its scheduler, and the
@@ -162,6 +166,7 @@ impl Default for Settings {
             real_time: None,
             store: None,
             queues: None,
+            timings: false,
         }
     }
 }
@@ -498,6 +503,8 @@ pub struct RunEnd {
     pub lost: Lost,
     /// Nodes run, skipped ones included.
     pub nodes: u64,
+    /// With [`Settings::timings`].
+    pub timings: Option<Timings>,
     /// The logical size still counted when the run ended: 0 for every end, since what the run held is given back.
     pub held: u64,
 }

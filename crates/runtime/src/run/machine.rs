@@ -19,6 +19,7 @@ use super::lost::Losses;
 use super::memory::{Memory, NODE_COST};
 use super::plan::Plan;
 use super::position::{Pos, child, compare, root};
+use super::timings::{Around, At, Timer, inside};
 use super::{
     AbortAt, AbortBy, Applied, CLOCK_END, Control, FaultAt, Live, LoopAt, Observer, Outputs, PanelSetting, PanelStore, Progress, RealTime, Resource,
     Run, RunEnd, SetBy, Settings, Status, WaitAt,
@@ -199,6 +200,8 @@ pub(super) struct Instance<'p> {
     pub(super) iter: Rc<[u64]>,
     pub(super) loops: Option<Rc<LoopLink>>,
     pub(super) parent: Parent,
+    /// In a run that measures its times.
+    around: Option<Rc<[Around]>>,
     cost: u64,
     /// The first arguments are not counted: the elements of the arrays of the `in` clauses of a `for`, which count in them.
     free: usize,
@@ -251,6 +254,16 @@ pub(super) enum State<'p> {
     For(ForState<'p>),
     /// A call of `queue` or `notifier` that waits on its table (spec 8.3).
     Channel(Box<channels::ChannelWait<'p>>),
+}
+
+impl State<'_> {
+    /// Whether the node waits, rather than for the nodes that it holds or the function that it calls.
+    fn waits(&self) -> bool {
+        match self {
+            State::Wait | State::Native(_) | State::Locking(_) | State::Channel(_) => true,
+            State::Call { .. } | State::Arm | State::Loop(_) | State::For(_) => false,
+        }
+    }
 }
 
 pub(super) struct NativeCall<'p> {
@@ -474,6 +487,8 @@ pub(super) struct Machine<'p, 'o> {
     pub(super) err_name: Option<Name>,
     /// A library that panicked as its run started.
     broken: Option<String>,
+    /// The times of its functions and its nodes, for a run that measures them.
+    timer: Option<Box<Timer>>,
 }
 
 impl ForState<'_> {
@@ -524,6 +539,7 @@ impl<'p, 'o> Machine<'p, 'o> {
             Some(seed) => ReadyQueue::Drawn(Vec::new(), SplitMix64(seed)),
             None => ReadyQueue::Ordered(BinaryHeap::new()),
         };
+        let timer = settings.timings.then(|| Box::new(Timer::new(program)));
         Machine {
             program,
             names,
@@ -585,6 +601,7 @@ impl<'p, 'o> Machine<'p, 'o> {
             inputs,
             err_name: names.find("err"),
             broken,
+            timer,
         }
     }
 
@@ -599,10 +616,11 @@ impl<'p, 'o> Machine<'p, 'o> {
         if let Err(fault) = result {
             self.ending = Some(Ending::Faulted(*fault));
         }
+        let timings = self.timer.take().map(|timer| timer.end(self.real_ns_run()));
         if !matches!(self.ending, Some(Ending::Finished(_))) {
             self.wind_down();
         }
-        self.end()
+        RunEnd { timings, ..self.end() }
     }
 
     fn start_top(&mut self) -> Result<(), Halt> {
@@ -667,7 +685,7 @@ impl<'p, 'o> Machine<'p, 'o> {
             }
             if let Some(ticket) = self.ready.pop() {
                 self.check_real_time(&ticket)?;
-                self.run_ticket(ticket)?;
+                self.run_timed(ticket)?;
                 self.drain()?;
                 continue;
             }
@@ -847,6 +865,83 @@ impl<'p, 'o> Machine<'p, 'o> {
         })
     }
 
+    /// [`Self::run_ticket`], whose time goes to its node in a run that measures it.
+    fn run_timed(&mut self, ticket: Ticket) -> Result<(), Halt> {
+        if self.timer.is_none() {
+            return self.run_ticket(ticket);
+        }
+        let resumed = match ticket.what {
+            Ready::Start { .. } => None,
+            Ready::Resume(task) => Some(task),
+        };
+        let at = match ticket.what {
+            Ready::Start { instance, node } => self.timed(instance, node),
+            Ready::Resume(task) => self.task(task).and_then(|task| self.timed(task.instance, task.node)),
+        };
+        let now = self.real_ns_run();
+        if let Some(timer) = &mut self.timer {
+            timer.since = now;
+            if let Some(task) = resumed {
+                timer.goes_on(task, now);
+            }
+        }
+        let result = self.run_ticket(ticket);
+        self.worked(at.as_ref());
+        // In deterministic mode the waits are on the simulated clock, and take no real time.
+        let made = self.timer.as_mut().and_then(|timer| timer.made.take());
+        if self.real_time.is_some()
+            && let Some(task) = made.or(resumed)
+            && self.task(task).is_some_and(|task| task.state.waits())
+            && let Some((place, _)) = at
+            && let Some(timer) = &mut self.timer
+        {
+            timer.waits(task, place, timer.since);
+        }
+        result
+    }
+
+    /// A node of an instance, for its time: none in a run that does not measure it.
+    fn timed(&self, instance: InstanceId, node: u32) -> Option<At> {
+        let found = self.instance(instance)?;
+        Some((found.plan.timed.saturating_add(node as usize), Rc::clone(found.around.as_ref()?)))
+    }
+
+    /// The thread worked until now, on `at` when it is a node.
+    fn worked(&mut self, at: Option<&At>) {
+        if self.timer.is_none() {
+            return;
+        }
+        let now = self.real_ns_run();
+        if let Some(timer) = &mut self.timer {
+            if let Some(at) = at {
+                timer.worked(at, now);
+            }
+            timer.since = now;
+        }
+    }
+
+    pub(super) fn count_run(&mut self, instance: InstanceId, node: u32) {
+        if self.timer.is_some()
+            && let Some((place, _)) = self.timed(instance, node)
+            && let Some(timer) = &mut self.timer
+        {
+            timer.ran(place);
+        }
+    }
+
+    /// What is around the nodes of an instance that `parent` starts.
+    fn around(&self, parent: Parent) -> Option<Rc<[Around]>> {
+        self.timer.as_ref()?;
+        let Parent::Task(task) = parent else { return Some(Rc::from([Around::Function(FunctionId(0))])) };
+        let task = self.task(task)?;
+        let (place, around) = self.timed(task.instance, task.node)?;
+        let called = match task.state {
+            State::Call { frame } => self.frame(frame).map(|frame| Around::Function(frame.function)),
+            _ => None,
+        };
+        Some(inside(&around, std::iter::once(Around::Node(place)).chain(called)))
+    }
+
     fn run_ticket(&mut self, ticket: Ticket) -> Result<(), Halt> {
         match ticket.what {
             Ready::Start { instance, node } => super::nodes::start(self, instance, node, ticket.pos),
@@ -882,7 +977,14 @@ impl<'p, 'o> Machine<'p, 'o> {
             if self.ending.is_some() {
                 return Ok(());
             }
-            super::nodes::complete(self, instance)?;
+            let parent = self.instance(instance).filter(|found| found.around.is_some()).map(|found| found.parent);
+            let at = match parent {
+                Some(Parent::Task(task)) => self.task(task).and_then(|task| self.timed(task.instance, task.node)),
+                _ => None,
+            };
+            let result = super::nodes::complete(self, instance);
+            self.worked(at.as_ref());
+            result?;
         }
         Ok(())
     }
@@ -1120,6 +1222,7 @@ impl<'p, 'o> Machine<'p, 'o> {
             events,
             lost,
             nodes: self.nodes_run,
+            timings: None,
             held: self.memory.held(),
         }
     }
@@ -1220,12 +1323,17 @@ impl<'p, 'o> Machine<'p, 'o> {
 
     // Instances ----------------------------------------------------------------------------------------------------------
 
-    fn plan(&mut self, region: &'p Region) -> Result<Rc<Plan>, Fault> {
+    fn plan(&mut self, region: &'p Region, frame: FrameId) -> Result<Rc<Plan>, Fault> {
         let key: *const Region = region;
         if let Some(plan) = self.plans.get(&key) {
             return Ok(Rc::clone(plan));
         }
-        let plan = Rc::new(Plan::new(region)?);
+        let mut plan = Plan::new(region)?;
+        let function = self.frame(frame).map(|frame| frame.function);
+        if let (Some(timer), Some(function)) = (&mut self.timer, function) {
+            plan.timed = timer.places(function, &region.nodes);
+        }
+        let plan = Rc::new(plan);
         self.plans.insert(key, Rc::clone(&plan));
         Ok(plan)
     }
@@ -1262,7 +1370,7 @@ impl<'p, 'o> Machine<'p, 'o> {
         if args.len() != region.args.len() {
             return Err(Fault::bug("a region started with the wrong number of arguments"));
         }
-        let plan = self.plan(region)?;
+        let plan = self.plan(region, frame)?;
         let cost = NODE_COST.saturating_mul(u64::try_from(region.nodes.len()).unwrap_or(u64::MAX).saturating_add(1));
         if !self.memory.charge(cost) {
             return Err(memory_fault("a region that starts", cost));
@@ -1295,6 +1403,7 @@ impl<'p, 'o> Machine<'p, 'o> {
             pos,
             iter,
             loops,
+            around: self.around(parent),
             parent,
             cost,
             free,
@@ -1408,6 +1517,9 @@ impl<'p, 'o> Machine<'p, 'o> {
             let message = format!("the nodes of the run have made {made} bytes of values, past its limit of {limit} (--max-made)");
             return Err(self.halt(instance, node, Fault::new(FaultCode::Made, message)));
         }
+        if skipped && let Some(timer) = &mut self.timer {
+            timer.skipped(plan.timed.saturating_add(node as usize));
+        }
         self.observer.ran(self.now, frame_number, the_node, &iter, Outputs { values: &outputs, skipped }, &Described(&self.natives));
         if let Some(notifier) = sent {
             let from = self.observer.last();
@@ -1501,7 +1613,8 @@ impl<'p, 'o> Machine<'p, 'o> {
     // Tasks --------------------------------------------------------------------------------------------------------------
 
     pub(super) fn new_task(&mut self, task: Task<'p>) -> TaskId {
-        match self.free_tasks.pop() {
+        let waits = task.state.waits();
+        let id = match self.free_tasks.pop() {
             Some(id) => {
                 if let Some(slot) = self.tasks.get_mut(id) {
                     *slot = Some(task);
@@ -1512,7 +1625,11 @@ impl<'p, 'o> Machine<'p, 'o> {
                 self.tasks.push(Some(task));
                 self.tasks.len() - 1
             }
+        };
+        if waits && let Some(timer) = &mut self.timer {
+            timer.made = Some(id);
         }
+        id
     }
 
     pub(super) fn task(&self, id: TaskId) -> Option<&Task<'p>> {
@@ -1868,6 +1985,9 @@ impl<'p, 'o> Machine<'p, 'o> {
             seen: HashMap::new(),
         };
         self.next_frame += 1;
+        if let Some(timer) = &mut self.timer {
+            timer.called(function);
+        }
         let id = match self.free_frames.pop() {
             Some(id) => {
                 if let Some(slot) = self.frames.get_mut(id) {

@@ -542,6 +542,7 @@ fn catalog() -> Vec<Command> {
                     ),
                     ("max_real_time", string("Deterministic mode: the real time the run may take; default `10 min`.")),
                     ("deny_warnings", boolean("Warnings of the folder refuse the run.", false)),
+                    ("timings", boolean("Measures the real time of each function and of each node, given in `timings` of the report.", false)),
                     (
                         "trace",
                         one_of(

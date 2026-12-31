@@ -453,6 +453,7 @@ pub struct RunOptions {
     pub max_made: Option<Limit>,
     pub max_call_depth: Option<u64>,
     pub max_memory: Option<u64>,
+    pub timings: bool,
     pub trace: TraceTo,
 }
 
@@ -579,6 +580,7 @@ pub fn parse_run(args: &[OsString]) -> Result<RunOptions, String> {
         max_made: None,
         max_call_depth: None,
         max_memory: None,
+        timings: false,
         trace: TraceTo::Folder,
     };
     let (mut real_time, mut trace_file, mut no_trace) = (false, None, false);
@@ -586,6 +588,7 @@ pub fn parse_run(args: &[OsString]) -> Result<RunOptions, String> {
         match option {
             "--deny-warnings" => options.deny_warnings = true,
             "--real-time" => real_time = true,
+            "--timings" => options.timings = true,
             "--no-trace" => no_trace = true,
             "--lib-path" => options.lib_paths.push(PathBuf::from(rest.next().ok_or("--lib-path needs a folder")?)),
             "--sim" => options.sim = Some(PathBuf::from(rest.next().ok_or("--sim needs a file")?)),
@@ -861,6 +864,7 @@ mod tests {
             "1 min",
             "--schedule-seed",
             "18446744073709551615",
+            "--timings",
             "--no-trace",
             "--deny-warnings",
             "--lib-path",
@@ -873,6 +877,7 @@ mod tests {
         assert_eq!(options.set, [("note".to_owned(), "a@b".to_owned(), "500ms".to_owned())]);
         assert_eq!((options.sim, options.args_file), (Some(PathBuf::from("b.toml")), Some(PathBuf::from("a.json"))));
         assert_eq!(options.replay, Some(PathBuf::from("r.trace.jsonl")));
+        assert!(options.timings);
         assert_eq!((options.timeout.as_deref(), options.max_real_time.as_deref()), (Some("30s"), Some("1 min")));
         assert_eq!((options.max_iterations, options.max_nodes), (Some(Limit::None), Some(Limit::Count(5))));
         assert_eq!((options.max_call_depth, options.max_memory, options.schedule_seed), (Some(4096), Some(1 << 20), Some(u64::MAX)));

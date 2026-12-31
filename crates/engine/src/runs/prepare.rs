@@ -295,7 +295,7 @@ pub(crate) fn given(params: &Params, max_nesting: u32, max_file_size: u64) -> Re
         }
         Some(_) => return Err(invalid("schedule_seed", "a seed is an integer, or a string of digits beyond 2^53-1")),
     };
-    let mut settings = Settings { schedule_seed, ..Settings::default() };
+    let mut settings = Settings { schedule_seed, timings: params.bool("timings"), ..Settings::default() };
     // In real time a loop runs as long as the program says, unless the run is given a limit (spec 8.2).
     if real_time {
         settings.max_iterations = None;
