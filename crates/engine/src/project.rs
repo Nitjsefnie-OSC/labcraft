@@ -14,6 +14,9 @@ use crate::walk;
 /// At most this many files listed *(proposed)*, programs and simulation files together.
 pub const MAX_FILES: usize = 1000;
 
+/// The file of a new project and its text, in canonical form: `New project` (ide.md 10) and `labcraft-cli new` (cli.md 11).
+pub const NEW_MAIN: (&str, &str) = ("main.lcf", "labcraft 1\n\nfn main() -> () {}\n");
+
 /// `project.describe`.
 pub fn describe(session: &mut Session) -> Result<Value, CommandError> {
     let pending = session.first_check_pending();

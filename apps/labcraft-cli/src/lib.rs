@@ -23,6 +23,7 @@ pub mod exec;
 pub mod fmt;
 pub mod machine;
 pub mod mcp;
+pub mod new;
 pub mod output;
 pub mod run;
 pub mod setup;

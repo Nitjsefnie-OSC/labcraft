@@ -41,6 +41,8 @@ fn help_after_any_command_prints_the_usage_and_exits_0() {
         &["mcp", "setup", "--nonsense", "--help"],
         &["exec", "--help"],
         &["exec", "node.add", "--help"],
+        &["new", "--help"],
+        &["new", "--nonsense", "somewhere", "--help"],
     ];
     for args in cases {
         let output = cli(args);
@@ -82,6 +84,10 @@ fn wrong_usage_is_exit_2_with_nothing_on_stdout() {
         &["mcp", "setup", "--client"],
         &["mcp", "setup", "here"],
         &["mcp", "setup", "--json"],
+        &["new"],
+        &["new", "--json"],
+        &["new", ""],
+        &["new", "Cargo.toml"],
     ];
     for args in cases {
         let output = cli(args);

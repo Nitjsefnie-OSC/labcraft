@@ -50,9 +50,6 @@ const PREFS_KEY: &str = "labcraft.ide.prefs";
 const VIEWER_THEME_KEY: &str = "labcraft.viewer.theme";
 const VIEWER_STANDARD_KEY: &str = "labcraft.viewer.standard";
 
-/// The first function of a new project (ide.md 10), as the desktop writes it.
-const NEW_MAIN: (&str, &str) = ("main.lcf", "labcraft 1\n\nfn main() -> () {}\n");
-
 /// Where the page leads when it cannot start.
 const REPOSITORY: &str = "https://github.com/corail-labs/labcraft";
 
@@ -332,7 +329,7 @@ impl Page {
                 if self.may_replace() {
                     // A name given (the form of the palette) is the name of the project; its last part, for a path.
                     let name = name.as_deref().and_then(|name| name.rsplit(['/', '\\']).find(|part| !part.is_empty())).unwrap_or("new project");
-                    let (path, text) = NEW_MAIN;
+                    let (path, text) = labcraft_engine::NEW_MAIN;
                     let folder = Folder {
                         name: name.to_owned(),
                         files: vec![File { path: path.to_owned(), bytes: text.as_bytes().to_vec() }],

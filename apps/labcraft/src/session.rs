@@ -29,9 +29,6 @@ pub const SETTLE: Duration = Duration::from_millis(50);
 /// How often the trace of the function shown is looked at, for a new run (decisions of the owner, 2026-11-13).
 pub const TRACE_POLL: Duration = Duration::from_secs(1);
 
-/// The first function of a new project (ide.md 10; commands.md 6.7, `project.new`), the file in canonical form.
-pub const NEW_MAIN: (&str, &str) = ("main.lcf", "labcraft 1\n\nfn main() -> () {}\n");
-
 /// What the session of a project holds on its thread.
 pub struct Session {
     engine: labcraft_engine::Session,
@@ -553,7 +550,7 @@ fn run_call(session: &mut Session, call: Call) {
 /// Writes `main.lcf` in the folder of a new project that another window will open, by `file.write` as the window does.
 pub fn write_first_function(folder: &Path, lib_paths: Vec<PathBuf>) -> Result<(), CommandError> {
     let mut session = Session::new(folder, lib_paths, &serde_json::Map::new(), None)?;
-    let (path, text) = NEW_MAIN;
+    let (path, text) = labcraft_engine::NEW_MAIN;
     session.execute("file.write", &json!({ "path": path, "text": text, "check": false })).map(|_| ())
 }
 

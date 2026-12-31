@@ -231,6 +231,22 @@ pub fn parse_exec(args: &[OsString]) -> Result<ExecOptions, String> {
     Ok(ExecOptions { id, params, session })
 }
 
+/// `labcraft-cli new [--json] FOLDER` (cli.md 11).
+#[derive(Debug, PartialEq, Eq)]
+pub struct NewOptions {
+    pub json: bool,
+    pub folder: PathBuf,
+}
+
+pub fn parse_new(args: &[OsString]) -> Result<NewOptions, String> {
+    let common = parse_common(args, |_, _| Ok(false))?;
+    let mut folders = common.paths.into_iter();
+    let (Some(folder), None) = (folders.next(), folders.next()) else {
+        return Err("`new` takes one folder".to_owned());
+    };
+    Ok(NewOptions { json: common.json, folder })
+}
+
 pub fn parse_fmt(args: &[OsString]) -> Result<FmtOptions, String> {
     let mut check = false;
     let common = parse_common(args, |option, _| {

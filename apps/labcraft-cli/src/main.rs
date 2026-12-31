@@ -11,7 +11,7 @@
 )]
 #![forbid(unsafe_code)]
 
-use labcraft_cli::{args, check, diagram, exec, fmt, mcp, run, setup, walk};
+use labcraft_cli::{args, check, diagram, exec, fmt, mcp, new, run, setup, walk};
 
 use std::ffi::OsString;
 use std::io::Write;
@@ -37,6 +37,8 @@ commands:
                                               this computer, changing nothing else in their files
   exec [options] ID [PARAMS]                  run one command of LabCraft, its parameters as one JSON
                                               object, and print what it returns as JSON
+  new [--json] FOLDER                         make a project in FOLDER: a `main.lcf` with an empty function
+                                              `main`, never over a program that is there
   version                                     print the version
   --help                                      print this text
 
@@ -160,6 +162,11 @@ fn main() -> ExitCode {
         (Some("exec"), _) if args::asks_for_help(rest) => stdout(USAGE),
         (Some("exec"), _) => match args::parse_exec(rest) {
             Ok(options) => run_exec(&options),
+            Err(message) => usage_error(&message),
+        },
+        (Some("new"), _) if args::asks_for_help(rest) => stdout(USAGE),
+        (Some("new"), _) => match args::parse_new(rest).and_then(|options| new::refuse_a_wrong_folder(&options).map(|()| options)) {
+            Ok(options) => new::run(&options),
             Err(message) => usage_error(&message),
         },
         _ => usage_error("unknown command"),

@@ -19,6 +19,7 @@ labcraft-cli diagram --svg --out DIR [--json] [diagram options] [options] FOLDER
 labcraft-cli mcp  [--project DIR] [--lib-path DIR]... [--allow-hardware ENDPOINT]... [--allow-path DIR]... [options]
 labcraft-cli mcp setup [--dry-run] [--client NAME]...
 labcraft-cli exec [--project DIR] [--lib-path DIR]... [options] ID [PARAMS]
+labcraft-cli new  [--json] FOLDER
 labcraft-cli version
 labcraft-cli --help
 ```
@@ -32,7 +33,7 @@ labcraft-cli --help
 `mcp` ([mcp.md](mcp.md)) takes no `--json`, since stdout is MCP's, and ends with 0 when stdin closes.
 `run` adds 3 (`aborted`) and 4 (`fault`), and uses 1 for the statuses `error` (spec 8.2) and `refused`
 ([commands.md](commands.md), section 7). `diagram` uses 1 when a function is not drawn, and not for the errors that
-it marks on a drawing (section 7.1). A missing
+it marks on a drawing (section 7.1). `new` uses 1 when it makes no project (section 11). A missing
 path is exit 1 with a diagnostic, not exit 2: a path is data, and a bad one does not hide the
 diagnostics of the others.
 
@@ -1265,7 +1266,47 @@ previous program path on an update and the `.bak` copy kept when a file existed)
 not be set up; 2 for wrong usage (an unknown client or option), with the reason and the usage on stderr, nothing
 written.
 
-## 11. Left for later
+## 11. `new`, a new project
+
+```text
+labcraft-cli new [--json] FOLDER
+```
+
+Makes a project in `FOLDER`, as `New project` does in the IDE ([ide.md](ide.md), section 10): the folder, when it is
+not there, and in it `main.lcf`, with an empty function `main`. Nothing else is written. For `labcraft-cli new gauge`:
+
+```text
+created gauge/main.lcf
+
+Check it: labcraft-cli check gauge
+Open it:  labcraft gauge
+```
+
+**A folder that exists** can hold other files, such as the `README.md` of a new repository: `main.lcf` goes beside
+them. When it holds a `.lcf` or a `.lct` directly, it is a project or a library already, and nothing is written; its
+sub-folders are not looked at. The error is on stdout, with exit code 1:
+
+```text
+error[path.exists]: gauge holds main.lcf already: nothing was written
+```
+
+A folder or a file that the system does not let it make is `path.invalid`, in the same form.
+
+With `--json`, for the two cases above:
+
+```json
+{ "schema": "labcraft-new/1", "status": "ok", "file": "gauge/main.lcf" }
+```
+
+```json
+{ "schema": "labcraft-new/1", "status": "error", "error": { "code": "path.exists", "message": "gauge holds main.lcf already: nothing was written", "parameter": "folder" } }
+```
+
+**Exit codes:** 0; 1 for the errors above; 2 for wrong usage, with the reason and the usage on stderr, nothing
+written: no folder, two of them, an unknown option, a path that is a file, and a folder that is no project
+([mcp.md](mcp.md), section 1): the home folder, a folder above it or the root of a drive.
+
+## 12. Left for later
 
 Each of these can be added without breaking anything: applying fixes
 (`check --fix`), reading from stdin, a `--diff` for `fmt`, per-project configuration of severities,

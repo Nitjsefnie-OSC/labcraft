@@ -55,6 +55,7 @@ pub use edits::{new_type_refused, places, revision};
 pub use error::CommandError;
 pub use gesture::Gesture;
 pub use history::Author;
+pub use project::NEW_MAIN;
 pub use runs::{Clock, JsonProblem, Patient, Runs, Still, Waiter, read_json, run_to_end};
 pub use session::{Config, Session};
 pub use shipped::{Shipped, ShippedFile, ShippedLibrary};
