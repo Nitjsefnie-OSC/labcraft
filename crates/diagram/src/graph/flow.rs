@@ -218,6 +218,7 @@ impl<'a> Builder<'a> {
             channel: false,
             unknown: false,
             arm: None,
+            yields: (0, 0),
             nodes: Vec::new(),
             owner: None,
             key: String::new(),
@@ -373,6 +374,7 @@ impl<'a> Builder<'a> {
     /// what it yields on the right.
     pub(super) fn structure_frame(&self, statement: &Statement, arm: Option<usize>, body: &Body, key: String) -> BodyOf {
         let StatementKind::Binding { targets, value } = &statement.kind else { return self.function_frame(String::new(), &Signature::default()) };
+        let yields = arm.and_then(|arm| value.arms().get(arm)).and_then(|arm| self.file.source_map.span(arm.yields.id));
         let mut frame = BodyOf {
             caption: String::new(),
             pattern: String::new(),
@@ -380,6 +382,7 @@ impl<'a> Builder<'a> {
             channel: false,
             unknown: false,
             arm,
+            yields: yields.map_or((0, 0), |span| (span.start.line, span.end.line)),
             nodes: Vec::new(),
             owner: None,
             key,

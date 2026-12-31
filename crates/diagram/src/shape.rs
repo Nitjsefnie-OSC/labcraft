@@ -549,6 +549,9 @@ pub struct ArmOf {
     pub arm: usize,
     /// The arm in tabs that holds its structure, by its index in [`Drawing::arms`].
     pub within: Option<usize>,
+    /// The first and the last line of the file of its `yield`; 0 without one.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub yields: (u32, u32),
 }
 
 /// The tab of an arm in the header of its structure: where a click chooses it, and how it is drawn, shown or not.
@@ -1532,6 +1535,9 @@ pub struct Mark {
     /// The nodes that it outlines, by their index in [`Drawing::placed`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub nodes: Vec<usize>,
+    /// The arm in tabs whose `yield` is at fault, by its index in [`Drawing::arms`]: the mark is on its structure, outside of it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub yields: Option<usize>,
 }
 
 /// A body drawn: the height of its main error chain, whether its file places a node of it, and its frame (`x`, `y`,

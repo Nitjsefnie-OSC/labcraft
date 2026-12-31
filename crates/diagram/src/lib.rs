@@ -502,7 +502,7 @@ fn shapes(
         let around = inside.get(found.body).copied().flatten();
         let held = if titles.tabs.contains(&owner) {
             let arm = rank.get(index).copied().unwrap_or(0);
-            drawing.arms.push(ArmOf { structure: found.stable.clone(), arm, within: around });
+            drawing.arms.push(ArmOf { structure: found.stable.clone(), arm, within: around, yields: body.yields });
             Some(drawing.arms.len() - 1)
         } else {
             around

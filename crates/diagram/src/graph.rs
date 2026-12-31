@@ -706,6 +706,8 @@ pub struct BodyOf {
     pub traced: String,
     /// The number of its arm, from 0.
     pub arm: Option<usize>,
+    /// The first and the last line of the file of the `yield` of its arm; 0 without one.
+    pub yields: (u32, u32),
     /// An arm of an `events` that waits on a notifier (spec 6.5): its title in the colour of channels (notation 5.3).
     pub channel: bool,
     /// An arm whose patterns name a variant or a source that `check` does not know.
@@ -1229,6 +1231,7 @@ impl<'a> Builder<'a> {
             channel: false,
             unknown: false,
             arm: None,
+            yields: (0, 0),
             nodes: vec![0],
             owner: None,
             key: String::new(),

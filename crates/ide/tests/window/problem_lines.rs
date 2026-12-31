@@ -338,6 +338,51 @@ fn pick(n: i64, x: f64) -> (y: f64) {
     }
 }
 
+/// #1421: a `yield` is no node: its problem selects the structure and shows the arm, in a structure inside an arm too.
+#[test]
+fn a_problem_on_a_yield_shows_its_arm() {
+    let pick = "labcraft 1
+
+fn pick(n: i64, x: f64) -> (y: f64) {
+    y = match n {
+        0 => yield x
+        _ => {
+            z = match n {
+                1 => yield x
+                _ => yield nowhere
+            }
+            yield \"text\"
+        }
+    }
+}
+";
+    let mut harness = harness(fake_with(&[("/p/pick.lcf", pick)]));
+    steps(&mut harness, 4);
+    click_line(&mut harness, OF_BROKEN);
+    show(&mut harness, "pick");
+    run_in_palette(&mut harness, "view.set_state {\"function\": \"pick\", \"state\": {\"tabs\": true}}");
+    // The arms shown that are not the first, by their structure.
+    let shown = |harness: &Harness<'_, State>| {
+        let session = harness.state().host.session.borrow();
+        let main = &session.view().main;
+        let of = |placed: &labcraft_diagram::Placed| main.arms.get(&placed.key).filter(|arm| **arm > 0).map(|arm| (placed.name.clone(), *arm));
+        main.drawing.iter().flat_map(|drawing| drawing.placed.iter().filter_map(of)).collect::<Vec<_>>()
+    };
+    let (y, z) = (("y".to_owned(), 1), ("z".to_owned(), 1));
+    for (line, node, arms) in [(11, "y", vec![y.clone()]), (9, "z", vec![y, z])] {
+        let problem = problem_on(&harness, line);
+        click_problem(&mut harness, &problem);
+        assert_eq!((selection(&harness).nodes, shown(&harness)), (vec![node.to_owned()], arms), "line {line}");
+    }
+}
+
+/// The start of the line of `Problems` for the error on `line`.
+fn problem_on(harness: &Harness<'_, State>, line: u32) -> String {
+    let labels = harness.query_all_by_role(Role::TreeItem).filter_map(|node| node.accesskit_node().label());
+    let mut found = labels.filter(|label| label.starts_with("error") && label.contains(&format!(":{line}:")));
+    found.next().unwrap_or_else(|| panic!("no error on line {line}"))
+}
+
 fn set_view(harness: &mut Harness<'_, State>, view: &str) {
     run_in_palette(harness, &format!("view.set_view {{\"function\": \"holes\", \"view\": \"{view}\"}}"));
     steps(harness, 4);

@@ -863,10 +863,11 @@ impl Search {
                 if !drawn {
                     return None;
                 }
-                let Some(name) = canvas.drawing().and_then(|drawing| name_of(node, *line, &drawing.placed)) else {
+                let Some((name, arm)) = canvas.drawing().and_then(|drawing| problem_at(node, *line, drawing)) else {
                     self.coming = None;
                     return None;
                 };
+                coming.arm = arm;
                 let nodes = vec![name.clone()];
                 coming.wanted = Wanted::Selected((Part::Node, name));
                 return Some(Asked::Select(function.to_owned(), labcraft_editor::Selection { nodes, ..Default::default() }));
@@ -911,6 +912,17 @@ pub(crate) fn line(ui: &mut egui::Ui, id: Id, text: &mut String, hint: &str, tak
         output.state.store(ui.ctx(), id);
     }
     output.response.response
+}
+
+/// What a problem on `line` that names `node` selects, by its name for `view.select`; for one on a `yield`, which is no node, its
+/// structure with the rank of its arm, when its arms are in tabs.
+fn problem_at(node: &Node, line: u32, drawing: &labcraft_diagram::Drawing) -> Option<(String, Option<usize>)> {
+    let arm = drawing.arm_of_yield(line).and_then(|arm| drawing.arms.get(arm));
+    let of_arm = arm.and_then(|arm| {
+        let structure = drawing.placed.iter().find(|placed| placed.key == arm.structure && !placed.name.is_empty())?;
+        Some((structure.name.clone(), Some(arm.arm)))
+    });
+    of_arm.or_else(|| Some((name_of(node, line, &drawing.placed)?, None)))
 }
 
 /// The name by which `view.select` takes the node that a problem on `line` names: the drawing calls a node by its line when it has no

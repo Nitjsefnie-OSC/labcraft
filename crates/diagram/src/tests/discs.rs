@@ -108,3 +108,53 @@ fn an_exported_drawing_has_its_discs() {
     assert_eq!(count(&marked(&arms(3, &[0, 2]), false)), 2, "unfolded, the nodes");
     assert_eq!(count(&marked(&arms(3, &[]), true)), 0);
 }
+
+/// A function whose `y` is `value`, on lines indented by 4.
+fn giving(value: &str) -> String {
+    format!("labcraft 1\n\nuse core\n\nfn main(k: notifier<bool>, x: f64, up: bool, n: i32, err: error) -> (y: f64) {{\n    y = {value}\n}}\n")
+}
+
+/// The rank of an arm, after that of the arm that holds its structure.
+type Rank = (Option<usize>, usize);
+
+/// The arms at fault.
+fn at_fault(drawing: &crate::Drawing, waiting: Option<usize>) -> Vec<Rank> {
+    let arms = drawing.arms.iter().zip(drawing.arms_at_fault(waiting)).filter(|(_, at_fault)| *at_fault);
+    let mut found: Vec<_> = arms.map(|(arm, _)| (arm.within.map(|around| drawing.arms[around].arm), arm.arm)).collect();
+    found.sort_unstable();
+    found
+}
+
+/// #1421: a `yield` is no node, so its error names the structure: the tab of its arm has a disc beside that of the structure, in the arm
+/// shown (the first) or not, at any depth.
+#[test]
+fn an_error_on_a_yield_marks_its_arm() {
+    let nested = "match up {\n        true => yield x\n        false => {\n            z = match n {\n                0 => yield nowhere\n                _ => yield x\n            }\n            yield z\n        }\n    }";
+    let cases: [(&str, &str, &[Rank]); 7] = [
+        ("match up {\n        true => yield x\n        false => yield \"text\"\n    }", "y", &[(None, 1)]),
+        ("match up {\n        true => yield nowhere\n        false => yield x\n    }", "y", &[(None, 0)]),
+        (
+            "match up {\n        true => {\n            a = core.neg(x)\n            yield nowhere\n        }\n        false => yield x\n    }",
+            "y",
+            &[(None, 0)],
+        ),
+        ("handle err {\n        ok => yield x\n        _ => yield nowhere\n    }", "y", &[(None, 1)]),
+        ("events {\n        k => yield nowhere\n        timeout 1 s => yield x\n    }", "y", &[(None, 0)]),
+        (nested, "z", &[(None, 1), (Some(1), 0)]),
+        ("match up {\n        true => yield x\n        false => yield 1.0\n    }", "", &[]),
+    ];
+    for (value, structure, arms) in cases {
+        let text = giving(value);
+        let tabs = marked(&text, true);
+        assert_eq!(at_fault(&tabs, None), arms, "{text}");
+        assert_eq!(on_tabs(&tabs, None).0.len(), arms.len(), "{text}");
+        let nodes: Vec<&str> = on_nodes(&tabs).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(nodes, if structure.is_empty() { vec![] } else { vec![structure] }, "{text}");
+        // Just added, the structure waits, and its tabs with it.
+        if let Some(&added) = tabs.marks.first().and_then(|mark| mark.nodes.first()) {
+            assert_eq!(tabs.discs(Some(added)), [], "{text}");
+        }
+        let unfolded = marked(&text, false);
+        assert_eq!((on_tabs(&unfolded, None).0, on_nodes(&unfolded).len()), (vec![], nodes.len()), "{text}");
+    }
+}

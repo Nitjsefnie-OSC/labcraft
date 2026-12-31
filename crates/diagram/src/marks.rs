@@ -48,7 +48,7 @@ pub fn undrawn(function: &str, diagnostics: &[Diagnostic], total: u64) -> Drawin
         width: x + width + style::margin(),
         height: y + height + style::margin(),
         loose,
-        marks: lines.into_iter().map(|(code, shape)| Mark { code, shapes: vec![shape], within: None, nodes: Vec::new() }).collect(),
+        marks: lines.into_iter().map(|(code, shape)| Mark { code, shapes: vec![shape], within: None, nodes: Vec::new(), yields: None }).collect(),
         undrawn: true,
         style: style::current(),
         ..Drawing::default()
@@ -160,7 +160,9 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
             found.add(within, shapes.iter().cloned());
         }
         let code = diagnostic.code().as_str();
-        marks.extend(found.0.into_iter().map(|(within, shapes, nodes)| Mark { code: code.to_owned(), shapes, within, nodes }));
+        // A `yield` is no node: its error names the structure.
+        let yields = diagnostic.span.and_then(|span| drawing.arm_of_yield(span.start.line));
+        marks.extend(found.0.into_iter().map(|(within, shapes, nodes)| Mark { code: code.to_owned(), shapes, within, nodes, yields }));
     }
     drawing.marks.extend(marks);
 }
@@ -298,16 +300,22 @@ impl Disc {
 }
 
 impl Drawing {
+    /// The arm in tabs whose `yield` is on `line` of the file, by its index in [`Drawing::arms`].
+    pub fn arm_of_yield(&self, line: u32) -> Option<usize> {
+        self.arms.iter().position(|arm| line > 0 && (arm.yields.0..=arm.yields.1).contains(&line))
+    }
+
     /// For each of [`Drawing::arms`], whether it holds an error, at any depth. Those of the node `waiting` do not count.
     pub fn arms_at_fault(&self, waiting: Option<usize>) -> Vec<bool> {
         let mut found = vec![false; self.arms.len()];
         for mark in self.marks.iter().filter(|mark| !waits(mark, waiting)) {
-            let mut around = mark.within;
-            while let Some(arm) = around
-                && let Some(slot) = found.get_mut(arm).filter(|slot| !**slot)
-            {
-                *slot = true;
-                around = self.arms.get(arm).and_then(|arm| arm.within);
+            for mut around in [mark.within, mark.yields] {
+                while let Some(arm) = around
+                    && let Some(slot) = found.get_mut(arm).filter(|slot| !**slot)
+                {
+                    *slot = true;
+                    around = self.arms.get(arm).and_then(|arm| arm.within);
+                }
             }
         }
         found
