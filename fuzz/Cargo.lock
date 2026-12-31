@@ -308,6 +308,7 @@ name = "labcraft-serial"
 version = "0.10.0-dev"
 dependencies = [
  "labcraft-runtime",
+ "labcraft-trace",
  "labcraft-types",
  "serial2",
  "toml",
