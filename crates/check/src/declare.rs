@@ -169,6 +169,8 @@ pub struct DeclaredFunction {
     pub element_parameter: Option<Related>,
     /// How the type of each parameter, then that of each output, spells its units, where that says more than the units (3.3).
     pub spellings: Vec<Option<Arc<Spelling>>>,
+    /// How the array that its variadic parameter is in its own body spells them.
+    pub variadic_spelling: Option<Arc<Spelling>>,
 }
 
 impl DeclaredFunction {
@@ -1364,6 +1366,10 @@ impl<'a> Pass<'a> {
             file: scope.file.shown.clone(),
             span: scope.model.source_map.span(param.id),
         });
+        let written = signature.params.iter().map(|param| &param.ty).chain(signature.outputs.iter().map(|output| &output.ty));
+        let spellings: Vec<_> = written.map(|ty| self.spelling_of(ty, &scope)).collect();
+        let variadic = signature.params.iter().position(|param| param.variadic);
+        let variadic_spelling = Spelling::of_parts([variadic.and_then(|param| spellings.get(param).cloned().flatten())]);
         DeclaredFunction {
             params,
             outputs,
@@ -1376,13 +1382,8 @@ impl<'a> Pass<'a> {
             outline: None,
             defaults,
             element_parameter,
-            spellings: signature
-                .params
-                .iter()
-                .map(|param| &param.ty)
-                .chain(signature.outputs.iter().map(|output| &output.ty))
-                .map(|ty| self.spelling_of(ty, &scope))
-                .collect(),
+            spellings,
+            variadic_spelling,
         }
     }
 

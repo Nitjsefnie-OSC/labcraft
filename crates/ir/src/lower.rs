@@ -351,9 +351,7 @@ impl<'c> Lowering<'c> {
                 Some(written) => Some(self.written_constant(file, written, ty, &Literals::new())?),
                 None => None,
             };
-            let spelling = declared.param_spelling(place).cloned();
-            // The array that it takes, of what its type writes.
-            let spelling = if param.variadic { Spelling::of_parts([spelling]) } else { spelling };
+            let spelling = if param.variadic { declared.variadic_spelling.clone() } else { declared.param_spelling(place).cloned() };
             inputs.push(Port { name: param.name, ty, spelling, default, variadic: param.variadic, origin: param.id });
         }
         let mut outputs = Vec::with_capacity(signature.outputs.len());

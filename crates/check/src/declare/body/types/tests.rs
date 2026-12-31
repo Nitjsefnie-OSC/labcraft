@@ -1233,6 +1233,7 @@ mod arrays;
 mod constructions;
 mod fields;
 mod panel;
+mod units;
 
 /// `bytes` (appendix A.2): its inputs take what their types take, and an integer wire up to `u32` goes into the `i64` of a
 /// `from_…` (3.4).

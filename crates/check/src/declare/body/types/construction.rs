@@ -9,7 +9,7 @@ use labcraft_types::{Code, Name, Ty, TyId, cut_text};
 
 use super::super::super::DeclaredFunction;
 use super::super::{WAVEFORM_FIELDS, definition_of};
-use super::{Details, Fit, Typer, Within};
+use super::{Details, Fit, Typed, Typer, Within};
 use crate::resolved::{Meaning, ResolvedCall, Terminal};
 
 /// The fields that a diagnostic names when they are missing.
@@ -35,17 +35,17 @@ impl<'a> Typer<'_, '_, '_, 'a> {
     }
 
     /// A field or a value against what the type says of it.
-    pub(super) fn check_piece(&mut self, operand: &'a Operand, expected: TyId, piece: &str) {
-        let found = self.value_of(operand, Some(expected));
+    pub(super) fn check_piece(&mut self, operand: &'a Operand, expected: Typed<'_>, piece: &str) {
+        let found = self.value_of(operand, Some(expected.ty));
         self.judge_piece(operand, found, expected, piece);
     }
 
-    pub(super) fn judge_piece(&mut self, operand: &'a Operand, found: TyId, expected: TyId, piece: &str) {
-        match self.fit_of(operand, found, expected) {
+    pub(super) fn judge_piece(&mut self, operand: &'a Operand, found: TyId, expected: Typed<'_>, piece: &str) {
+        match self.fit_of(operand, found, expected.ty) {
             Fit::Same => {}
-            Fit::Coerce => self.coerce(operand.id(), found, expected),
+            Fit::Coerce => self.coerce(operand.id(), self.typed(operand, found), expected),
             Fit::Narrow | Fit::No => {
-                let (expected_text, found_text) = (self.show(expected), self.show(found));
+                let (expected_text, found_text) = (self.show(expected), self.show(self.typed(operand, found)));
                 let message = format!("`{}` has the type `{expected_text}`, and this is `{found_text}`", cut_text(piece));
                 let fixes = self.conversion_fixes(operand, found, expected);
                 let wires = vec![self.wire_of(operand, self.piece_terminal(piece))];
@@ -90,7 +90,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             given += 1;
             let expected = self.variant_values(definition, variant).and_then(|values| values.get(*position as usize)).copied();
             match expected {
-                Some(expected) => self.check_piece(value, expected, &position.to_string()),
+                Some(expected) => self.check_piece(value, expected.into(), &position.to_string()),
                 None => self.unjudged(value),
             }
         }
@@ -175,7 +175,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             }
             given.insert(field.name, field.id);
             match self.field_type(definition, field.name) {
-                Some(expected) => self.check_piece(&field.value, expected, self.pass.names.resolve(field.name)),
+                Some(expected) => self.check_piece(&field.value, expected.into(), self.pass.names.resolve(field.name)),
                 // Pass 3 said that it has no such field.
                 None => {
                     self.unjudged(&field.value);
@@ -236,11 +236,11 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             match place {
                 0 => {
                     let expected = self.plain(Ty::Timestamp);
-                    self.check_piece(&field.value, expected, text);
+                    self.check_piece(&field.value, expected.into(), text);
                 }
                 1 => {
                     let expected = self.plain(Ty::Duration);
-                    self.check_piece(&field.value, expected, text);
+                    self.check_piece(&field.value, expected.into(), text);
                 }
                 _ => element = self.samples(&field.value, fixed, samples_type),
             }
@@ -265,11 +265,11 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             return None;
         }
         if let (Some(element), Some(expected)) = (fixed, expected) {
-            self.judge_piece(value, found, expected, "samples");
+            self.judge_piece(value, found, expected.into(), "samples");
             return Some(element);
         }
         let Some(element) = self.element_of(found) else {
-            let found_text = self.show(found);
+            let found_text = self.show(self.typed(value, found));
             let message = format!("`samples` is an array of numbers, and this is `{found_text}`");
             self.say(self.construction_code(), message, value.id(), Details { found: Some(found_text), ..Details::default() });
             return None;
@@ -278,7 +278,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             return None;
         }
         if self.number_of(element).is_none() {
-            let found_text = self.show(found);
+            let found_text = self.show(self.typed(value, found));
             let message = format!("a `waveform` holds numbers (3.2), and these `samples` are `{found_text}`");
             self.say(self.unknown_type_code(), message, value.id(), Details { found: Some(found_text), ..Details::default() });
             return None;
@@ -288,10 +288,10 @@ impl<'a> Typer<'_, '_, '_, 'a> {
 
     /// Each default against the type of its parameter (R-21). A variadic parameter has no default, which has its diagnostic.
     pub(super) fn defaults(&mut self, signature: &'a Signature, declared: &DeclaredFunction) {
-        for (param, declared) in signature.params.iter().zip(&declared.params) {
-            let Some(default) = param.default.as_ref().filter(|_| !declared.variadic) else { continue };
+        for (place, (param, declaration)) in signature.params.iter().zip(&declared.params).enumerate() {
+            let Some(default) = param.default.as_ref().filter(|_| !declaration.variadic) else { continue };
             self.within = Within::Default(param.name);
-            let expected = declared.ty;
+            let expected = Typed { ty: declaration.ty, spelling: declared.param_spelling(place).map(|spelling| &**spelling) };
             match default {
                 Constant::Operand(operand) => self.check_piece(operand, expected, self.pass.names.resolve(param.name)),
                 Constant::Call(call) => {
@@ -301,7 +301,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
                     self.judge_built(call.id, ty, expected, param.name);
                 }
                 Constant::Struct(literal) => {
-                    let found = self.construction(literal, Some(expected));
+                    let found = self.construction(literal, Some(expected.ty));
                     self.judge_built(literal.id, found, expected, param.name);
                 }
             }
@@ -310,8 +310,8 @@ impl<'a> Typer<'_, '_, '_, 'a> {
     }
 
     /// What a default builds, against the type of its parameter. A declared type converts to nothing, and a `waveform` neither.
-    fn judge_built(&mut self, id: Id, found: TyId, expected: TyId, param: Name) {
-        if self.pass.table.matches(found, expected) {
+    fn judge_built(&mut self, id: Id, found: TyId, expected: Typed<'_>, param: Name) {
+        if self.pass.table.matches(found, expected.ty) {
             return;
         }
         let (expected_text, found_text) = (self.show(expected), self.show(found));

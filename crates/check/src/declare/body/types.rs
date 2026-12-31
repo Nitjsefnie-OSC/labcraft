@@ -17,8 +17,8 @@ use labcraft_graph::{
     Signature, Statement, StatementKind, Target as Line, UnitExpr, UnitTerm,
 };
 use labcraft_types::{
-    Bound as TypeBound, Code, Diagnostic, Edit, Fit, Fix, FnParam, Interner, LibraryId, MAX_TEXT, Name, Node, NumberKind, Related, Ty, TyId, Unit,
-    Wire, cut_text, parse_unit,
+    Bound as TypeBound, Code, Diagnostic, Edit, Fit, Fix, FnParam, Interner, LibraryId, MAX_TEXT, Name, Node, NumberKind, Related, Spelling, Ty,
+    TyId, Unit, Wire, cut_text, parse_unit,
 };
 
 use super::super::{DeclaredFunction, Pass, Scope, add_use, path_text, unit_of};
@@ -346,9 +346,24 @@ enum Origin<'a> {
     Node { statement: &'a Statement, label: Label },
 }
 
+/// A type as a message shows it: the one of an input or an output of a function keeps the spelling of its units (3.3).
+#[derive(Clone, Copy)]
+struct Typed<'s> {
+    ty: TyId,
+    spelling: Option<&'s Spelling>,
+}
+
+impl From<TyId> for Typed<'_> {
+    fn from(ty: TyId) -> Self {
+        Typed { ty, spelling: None }
+    }
+}
+
 /// A value that a node gives.
 struct Out<'a> {
     ty: TyId,
+    /// How the function called spells the units of this output.
+    spelling: Option<Arc<Spelling>>,
     label: Label,
     /// `x = operand` gives what the operand is: a new name for a wire makes no node (5.1).
     operand: Option<&'a Operand>,
@@ -406,7 +421,7 @@ struct Variable<'a> {
     /// A type argument or an array decides it, and the others convert to it.
     fixed: bool,
     /// What decided it first, for the wires of a diagnostic.
-    first: Option<(&'a Operand, &'static str)>,
+    first: Option<PrimitiveArgument<'a>>,
     /// Something about it has a diagnostic.
     failed: bool,
 }
@@ -424,6 +439,9 @@ struct Typer<'p, 'c, 'w, 'a> {
     function: Option<&'a Function>,
     within: Within,
     origins: HashMap<Id, Origin<'a>>,
+    /// How each input and output of the function spells its units, where that says more than the units, and so each panel element that
+    /// has the name of one (3.3).
+    spellings: HashMap<Id, &'w Spelling>,
     /// The named constants of this function, followed through other names (5.1).
     constants: HashMap<Id, NamedConstant<'a>>,
     /// What a constant makes for what is expected, once for each: `a2 = [a1, a1]` would double the work at each line.
@@ -510,6 +528,7 @@ pub(super) fn type_function<'a>(
         function,
         within: Within::Diagram,
         origins: HashMap::new(),
+        spellings: HashMap::new(),
         constants: HashMap::new(),
         constant_types: HashMap::new(),
         constant_budget: CONSTANT_BUDGET,
@@ -628,8 +647,20 @@ fn unit_text(unit: &Unit) -> String {
     if *unit == Unit::ONE { "[1]".to_owned() } else { format!("[{unit}]") }
 }
 
+/// The text of the unit of a number, as its type writes it where one does (3.3).
+fn unit_as_written(unit: &Unit, spelling: Option<&Spelling>) -> String {
+    spelling.and_then(Spelling::unit).map_or_else(|| unit.to_string(), str::to_owned)
+}
+
 impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
-    fn signature(&mut self, signature: &'a Signature, declared: &DeclaredFunction) {
+    fn signature(&mut self, signature: &'a Signature, declared: &'w DeclaredFunction) {
+        let params = signature.params.iter().map(|param| (param.id, param.variadic));
+        let values = params.chain(signature.outputs.iter().map(|output| (output.id, false)));
+        let written = values.zip(&declared.spellings).filter_map(|((id, variadic), spelling)| {
+            let spelling = if variadic { &declared.variadic_spelling } else { spelling };
+            Some((id, spelling.as_deref()?))
+        });
+        self.spellings = written.collect();
         for (param, declared) in signature.params.iter().zip(&declared.params) {
             let ty = if declared.variadic { self.array_of(declared.ty, param.id) } else { declared.ty };
             self.resolved.set_type(param.id, ty);
@@ -689,8 +720,38 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
 
     // Reporting.
 
-    fn show(&self, ty: TyId) -> String {
-        self.pass.table.display(ty, self.viewer, self.pass.names)
+    fn show<'s>(&self, ty: impl Into<Typed<'s>>) -> String {
+        let Typed { ty, spelling } = ty.into();
+        self.pass.table.display_as(ty, spelling, self.viewer, self.pass.names)
+    }
+
+    /// The type of this operand: the name of an input or an output, and no more than its name, has the spelling of that one. The text
+    /// follows the name that is shown, and not where the value came from (3.3).
+    fn typed(&self, operand: &Operand, ty: TyId) -> Typed<'w> {
+        let spelling = match operand {
+            Operand::Path(path) if path.rest.is_empty() => match self.resolved.of(path.id) {
+                Meaning::Value(value) => self.spellings.get(&value).copied(),
+                _ => None,
+            },
+            _ => None,
+        };
+        Typed { ty, spelling }
+    }
+
+    /// What a variable of a primitive is, as what decided it first spells it: a number that met another keeps the unit of the first.
+    fn typed_variable(&self, variable: &Variable<'a>, ty: TyId) -> Typed<'w> {
+        let spelling = variable.first.and_then(|(operand, param)| {
+            let ty = self.resolved.ty(operand.id());
+            let whole = self.typed(operand, ty).spelling?;
+            match (param.ty, self.pass.table.get(ty)) {
+                (PrimitiveTy::Var(_), _) => Some(whole),
+                // The type of its rows is an array too, of the same elements.
+                (PrimitiveTy::ArrayOf(_), Ty::Array { dimensions: 2.., .. }) => Some(whole),
+                (PrimitiveTy::Rows(_), _) => whole.part(0)?.part(0),
+                _ => whole.part(0),
+            }
+        });
+        Typed { ty, spelling }
     }
 
     fn text(&self, name: Name) -> &'a str {
@@ -1041,8 +1102,9 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     }
 
     /// A conversion on a wire, kept for lowering. One whose ratio of scales no `f64` holds has its `LC3016` (3.3).
-    fn coerce(&mut self, at: Id, from: TyId, to: TyId) {
-        if let (Some(from_unit), Some(to_unit)) = (self.scale_unit(from), self.scale_unit(to))
+    fn coerce<'s>(&mut self, at: Id, from: impl Into<Typed<'s>>, to: impl Into<Typed<'s>>) {
+        let (from, to) = (from.into(), to.into());
+        if let (Some(from_unit), Some(to_unit)) = (self.scale_unit(from.ty), self.scale_unit(to.ty))
             && !from_unit.scales_to(&to_unit)
         {
             let (to_text, from_text) = (self.show(to), self.show(from));
@@ -1050,7 +1112,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             self.say(Code::Lc3016, message, at, Details { expected: Some(to_text), found: Some(from_text), ..Details::default() });
             return;
         }
-        self.resolved.add_coercion(at, from, to);
+        self.resolved.add_coercion(at, from.ty, to.ty);
     }
 
     /// What it is as a number, for a variable bound by `Number` (3.5): a `duration` counts as an `f64[s]`.
@@ -1218,11 +1280,11 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     fn path_type(&mut self, path: &'a Path, hint: Option<TyId>) -> TyId {
         match self.resolved.of(path.id) {
             Meaning::Value(value) => {
-                let mut ty = self.resolved.ty(value);
+                let mut known = Typed { ty: self.resolved.ty(value), spelling: self.spellings.get(&value).copied() };
                 for field in &path.rest {
-                    ty = self.field_of(ty, *field, path);
+                    known = self.field_of(known, *field, path).into();
                 }
-                ty
+                known.ty
             }
             Meaning::Variant { ty, variant } => {
                 self.judge_bare_variant(path, ty, variant);
@@ -1243,7 +1305,8 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         map.get(&field).copied()
     }
 
-    fn field_of(&mut self, ty: TyId, field: Name, path: &Path) -> TyId {
+    fn field_of(&mut self, of: Typed<'_>, field: Name, path: &Path) -> TyId {
+        let ty = of.ty;
         if ty == TyId::ERROR {
             return ty;
         }
@@ -1266,12 +1329,12 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 if let Some(found) = self.field_type(definition, field) {
                     return found;
                 }
-                let message = format!("unknown field `{}`: `{}` has no such field", self.text(field), self.show(ty));
+                let message = format!("unknown field `{}`: `{}` has no such field", self.text(field), self.show(of));
                 self.say(Code::Lc2006, message, path.id, Details::default());
                 TyId::ERROR
             }
             _ => {
-                let message = format!("unknown field `{}`: a value of type `{}` has no fields", self.text(field), self.show(ty));
+                let message = format!("unknown field `{}`: a value of type `{}` has no fields", self.text(field), self.show(of));
                 self.say(Code::Lc2006, message, path.id, Details::default());
                 TyId::ERROR
             }
@@ -1456,6 +1519,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         }
         let ranks: Vec<u8> = values.iter().map(|value| self.rank(value)).collect();
         let mut agree = true;
+        let mut spelling = None;
         for wanted in 0..=2 {
             for (value, _) in values.iter().zip(&ranks).filter(|(_, rank)| **rank == wanted) {
                 // One failure settles a try.
@@ -1464,8 +1528,11 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 }
                 let found = self.value_of(value, decided);
                 match decided {
-                    None => decided = Some(found),
-                    Some(expected) => agree &= self.judge_element(value, found, expected),
+                    None => {
+                        decided = Some(found);
+                        spelling = self.typed(value, found).spelling;
+                    }
+                    Some(ty) => agree &= self.judge_element(value, found, Typed { ty, spelling }),
                 }
             }
         }
@@ -1478,17 +1545,17 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     }
 
     /// Whether this element has the type of the array.
-    fn judge_element(&mut self, value: &Operand, found: TyId, expected: TyId) -> bool {
-        match self.fit_of(value, found, expected) {
+    fn judge_element(&mut self, value: &Operand, found: TyId, expected: Typed<'_>) -> bool {
+        match self.fit_of(value, found, expected.ty) {
             Fit::Same => true,
             Fit::Coerce => {
                 if self.trying.is_none() {
-                    self.coerce(value.id(), found, expected);
+                    self.coerce(value.id(), self.typed(value, found), expected);
                 }
                 true
             }
             Fit::Narrow | Fit::No => {
-                let (expected_text, found_text) = (self.show(expected), self.show(found));
+                let (expected_text, found_text) = (self.show(expected), self.show(self.typed(value, found)));
                 let message = format!("the elements of an array have one type, `{expected_text}`, and this one is `{found_text}`");
                 let details = Details { expected: Some(expected_text), found: Some(found_text), ..Details::default() };
                 let code = if self.within == Within::Diagram { Code::Lc3001 } else { self.construction_code() };
@@ -1541,29 +1608,29 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     // Wires.
 
     /// An argument against what its parameter expects.
-    fn check_input(&mut self, operand: &'a Operand, expected: TyId, param: &str) {
-        let found = self.value_of(operand, Some(expected));
+    fn check_input(&mut self, operand: &'a Operand, expected: Typed<'_>, param: &str) {
+        let found = self.value_of(operand, Some(expected.ty));
         self.judge_input(operand, found, expected, param);
     }
 
-    fn judge_input(&mut self, operand: &'a Operand, found: TyId, expected: TyId, param: &str) {
-        let fit = self.fit_of(operand, found, expected);
+    fn judge_input(&mut self, operand: &'a Operand, found: TyId, expected: Typed<'_>, param: &str) {
+        let fit = self.fit_of(operand, found, expected.ty);
         match fit {
             Fit::Same => {}
-            Fit::Coerce => self.coerce(operand.id(), found, expected),
+            Fit::Coerce => self.coerce(operand.id(), self.typed(operand, found), expected),
             Fit::Narrow | Fit::No => {
-                let references = self.is_function(found) && self.is_function(expected);
+                let references = self.is_function(found) && self.is_function(expected.ty);
                 let code = match fit {
                     Fit::Narrow => Code::Lc3004,
                     _ if references => Code::Lc3008,
                     _ => Code::Lc3001,
                 };
-                let (expected_text, found_text) = (self.show(expected), self.show(found));
+                let (expected_text, found_text) = (self.show(expected), self.show(self.typed(operand, found)));
                 let message = match code {
                     Code::Lc3004 => format!("`{found_text}` does not convert to `{expected_text}` without a node: nothing is lost silently (3.4)"),
                     Code::Lc3008 => format!("this function does not match the type expected, `{expected_text}`: a reference matches exactly (4)"),
                     _ => {
-                        let note = self.unequal_rows_note(Some(operand), expected);
+                        let note = self.unequal_rows_note(Some(operand), expected.ty);
                         format!("the input `{}` expects `{expected_text}`, and this is `{found_text}`{note}", cut_text(param))
                     }
                 };
@@ -1580,15 +1647,21 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
 
     /// What a value bound to an output or a carry has to fit.
     fn judge_bound(&mut self, id: Id, bound: Bound, statement: &'a Statement, out: &Out<'a>, expected: TyId) {
-        let fit = match out.operand {
-            Some(operand) => self.fit_of(operand, out.ty, expected),
-            None => self.fit(out.ty, expected),
+        let (fit, found) = match out.operand {
+            Some(operand) => (self.fit_of(operand, out.ty, expected), self.typed(operand, out.ty)),
+            None => (self.fit(out.ty, expected), Typed { ty: out.ty, spelling: out.spelling.as_deref() }),
         };
+        // A carry has a name of its own.
+        let spelling = match (bound, self.resolved.of(id)) {
+            (Bound::Output(_), Meaning::Value(output)) => self.spellings.get(&output).copied(),
+            _ => None,
+        };
+        let wanted = Typed { ty: expected, spelling };
         match fit {
             Fit::Same => {}
-            Fit::Coerce => self.coerce(id, out.ty, expected),
+            Fit::Coerce => self.coerce(id, found, wanted),
             Fit::Narrow | Fit::No => {
-                let (expected_text, found_text) = (self.show(expected), self.show(out.ty));
+                let (expected_text, found_text) = (self.show(wanted), self.show(found));
                 let (code, to, value, message) = match bound {
                     Bound::Output(name) => {
                         let text = self.text(name);
@@ -1610,7 +1683,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                     Some(operand) => self.wire_of(operand, to),
                     None => Wire { value, from: Some(self.origin_text(Origin::Node { statement, label: out.label })), to: Some(to) },
                 };
-                let fixes = self.bound_fixes(bound, out, expected);
+                let fixes = self.bound_fixes(bound, out, found, wanted);
                 self.say(
                     code,
                     message,
@@ -1621,8 +1694,8 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         }
     }
 
-    fn bound_fixes(&mut self, bound: Bound, out: &Out<'a>, expected: TyId) -> Vec<Fix> {
-        if let Some(fix) = self.rows_fix(out.operand, out.ty, expected) {
+    fn bound_fixes(&mut self, bound: Bound, out: &Out<'a>, found: Typed<'_>, expected: Typed<'_>) -> Vec<Fix> {
+        if let Some(fix) = self.rows_fix(out.operand, out.ty, expected.ty) {
             return vec![fix];
         }
         if let Bound::Carry(name) = bound {
@@ -1630,7 +1703,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             if self.pass.names_private(out.ty, self.scope.library) {
                 return Vec::new();
             }
-            let found = self.show(out.ty);
+            let found = self.show(found);
             return vec![Fix {
                 title: format!("Write the type on the line of the carry: `carry {}: {found} = …`", cut_text(self.text(name))),
                 edits: Vec::new(),
@@ -1639,20 +1712,20 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         match out.operand {
             Some(operand) => self.conversion_fixes(operand, out.ty, expected),
             None => self
-                .conversion_name(out.ty, expected)
+                .conversion_name(found, expected)
                 .map_or_else(Vec::new, |(name, _)| vec![Fix { title: format!("Convert with `{name}`"), edits: Vec::new() }]),
         }
     }
 
     /// The function that makes a number of this type into that one, with the unit that it takes.
-    fn conversion_name(&self, found: TyId, expected: TyId) -> Option<(&'static str, Option<Unit>)> {
-        let ((from_kind, from_unit), (to_kind, to_unit)) = (self.number_of(found)?, self.number_of(expected)?);
+    fn conversion_name(&self, found: Typed<'_>, expected: Typed<'_>) -> Option<(&'static str, Option<String>)> {
+        let ((from_kind, from_unit), (to_kind, to_unit)) = (self.number_of(found.ty)?, self.number_of(expected.ty)?);
         let reaches_f64 = from_kind == NumberKind::F64 || from_kind.widens_to(NumberKind::F64);
         if !from_unit.same_dimension(&to_unit) {
             // Both give an `f64`.
             return match (from_unit == Unit::ONE, to_unit == Unit::ONE, to_kind == NumberKind::F64) {
-                (true, false, true) if reaches_f64 => Some(("core.with_unit", Some(to_unit))),
-                (false, true, true) => Some(("core.unitless", Some(from_unit))),
+                (true, false, true) if reaches_f64 => Some(("core.with_unit", Some(unit_as_written(&to_unit, expected.spelling)))),
+                (false, true, true) => Some(("core.unitless", Some(unit_as_written(&from_unit, found.spelling)))),
                 _ => None,
             };
         }
@@ -1684,8 +1757,8 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     }
 
     /// `0` where a voltage is expected becomes `0 V`, and a wire gets a conversion on a line of its own (`docs/cli.md`, 4.2).
-    fn conversion_fixes(&mut self, operand: &'a Operand, found: TyId, expected: TyId) -> Vec<Fix> {
-        if let Some(fix) = self.rows_fix(Some(operand), found, expected) {
+    fn conversion_fixes(&mut self, operand: &'a Operand, found: TyId, expected: Typed<'_>) -> Vec<Fix> {
+        if let Some(fix) = self.rows_fix(Some(operand), found, expected.ty) {
             return vec![fix];
         }
         // The fix of a named constant goes on its line, where the number is written.
@@ -1696,12 +1769,13 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         };
         // A literal with a unit takes the type expected, except a decimal for an integer (3.4).
         let is_integer = matches!(literal, Operand::Number(_, Numeral { kind: NumeralKind::Int(_), .. }, _));
-        if let (Some(text), Some((kind, unit)), Some((_, found_unit))) = (&bare_literal, self.number_of(expected), self.number_of(found))
+        if let (Some(text), Some((kind, unit)), Some((_, found_unit))) = (&bare_literal, self.number_of(expected.ty), self.number_of(found))
             && (kind.is_inexact() || is_integer)
             && found_unit == Unit::ONE
             && unit != Unit::ONE
         {
-            if parse_unit(&unit.to_string(), UNIT_NESTING).is_err() {
+            let unit = unit_as_written(&unit, expected.spelling);
+            if parse_unit(&unit, UNIT_NESTING).is_err() {
                 return vec![Fix { title: "Write the unit of this number (3.4)".to_owned(), edits: Vec::new() }];
             }
             let written = format!("{text} {unit}");
@@ -1713,17 +1787,16 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         if matches!(self.within, Within::Default(_) | Within::Panel(_)) {
             return Vec::new();
         }
-        let Some((name, unit)) = self.conversion_name(found, expected) else { return Vec::new() };
+        let Some((name, unit)) = self.conversion_name(self.typed(operand, found), expected) else { return Vec::new() };
         let title = format!("Convert with `{name}`");
         let argument = match operand {
             Operand::Path(path) => Some(path_text(path, self.pass.names)),
             _ => bare_literal,
         };
-        let unit_argument = unit.map(|unit| unit.to_string());
-        let readable = unit_argument.as_deref().is_none_or(|unit| parse_unit(unit, UNIT_NESTING).is_ok());
+        let readable = unit.as_deref().is_none_or(|unit| parse_unit(unit, UNIT_NESTING).is_ok());
         // An edit is never cut, so a text too long to copy for each diagnostic leaves the title alone.
         let edits = match (argument.filter(|argument| argument.len() <= MAX_TEXT), self.statement, readable) {
-            (Some(argument), Some(statement), true) => self.conversion_edits(operand, statement, name, &argument, unit_argument.as_deref()),
+            (Some(argument), Some(statement), true) => self.conversion_edits(operand, statement, name, &argument, unit.as_deref()),
             _ => Vec::new(),
         };
         vec![Fix { title, edits }]
@@ -1802,12 +1875,12 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             Rhs::Struct(literal) => {
                 let hint = self.target_hint(targets.first());
                 let ty = self.construction(literal, hint);
-                self.assign(statement, targets, vec![Out { ty, label: Label::Position(0), operand: None }]);
+                self.assign(statement, targets, vec![Out { ty, spelling: None, label: Label::Position(0), operand: None }]);
             }
             Rhs::Operand(operand) => {
                 let hint = self.target_hint(targets.first());
                 let ty = self.value_of(operand, hint);
-                self.assign(statement, targets, vec![Out { ty, label: Label::Position(0), operand: Some(operand) }]);
+                self.assign(statement, targets, vec![Out { ty, spelling: None, label: Label::Position(0), operand: Some(operand) }]);
                 self.name_constant(statement, targets, operand, ty);
             }
             Rhs::Match(_) | Rhs::Handle(_) | Rhs::Events(_) | Rhs::For(_) | Rhs::Loop(_) => {}
@@ -1862,7 +1935,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         let found = self.value_of(value, None);
         let expected = self.plain(Ty::Bool);
         if self.fit(found, expected) != Fit::Same {
-            let found_text = self.show(found);
+            let found_text = self.show(self.typed(value, found));
             let message = format!("`until` takes a `bool`, and this is `{found_text}`");
             let wires = vec![self.wire_of(value, "until".to_owned())];
             let details = Details { wires, expected: Some("bool".to_owned()), found: Some(found_text), ..Details::default() };
@@ -1902,7 +1975,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         if accepted {
             return found;
         }
-        let found_text = self.show(found);
+        let found_text = self.show(self.typed(operand, found));
         let expected = if is_handle { "error" } else { "bool, an integer, string or an enumeration" };
         let message = format!("a {} takes {expected}, and this is `{found_text}`", if is_handle { "`handle`" } else { "`match`" });
         self.say(Code::Lc3013, message, operand.id(), Details { expected: Some(expected.to_owned()), found: Some(found_text), ..Details::default() });
@@ -2027,7 +2100,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 }
                 Pattern::Timeout { duration, .. } => {
                     let expected = self.plain(Ty::Duration);
-                    self.check_input(duration, expected, "timeout");
+                    self.check_input(duration, expected.into(), "timeout");
                 }
                 _ => {}
             }
@@ -2045,7 +2118,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         if let Ty::Notifier(element) = self.pass.table.get(definition) {
             return *element;
         }
-        let found_text = self.show(found);
+        let found_text = self.show(Typed { ty: found, spelling: self.spellings.get(&defined).copied() });
         let text = cut_text(self.text(source.first)).into_owned();
         let message = format!("`{text}` is `{found_text}`: the source of an arm is a panel element or a `notifier<T>` (6.5, R-23)");
         let details = Details { expected: Some("notifier<T>".to_owned()), found: Some(found_text), ..Details::default() };
@@ -2087,7 +2160,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             let (ty, decider) = self.decide_position(arms, position, hint);
             // A number that decides goes to the target as it would on a line of its own.
             let operand = decider.filter(|value| self.is_bare_number(value) && hint.is_some_and(|hint| self.is_scaled(hint)));
-            outs.push(Out { ty, label: Label::Position(u32::try_from(position).unwrap_or(u32::MAX)), operand });
+            outs.push(Out { ty, spelling: None, label: Label::Position(u32::try_from(position).unwrap_or(u32::MAX)), operand });
         }
         self.assign(statement, targets, outs);
     }
@@ -2108,7 +2181,9 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 let found = self.value_of(value, around);
                 match decided {
                     None => decided = Some((found, arm.yields.id, value)),
-                    Some((expected, by, _)) => agree &= self.judge_arm(value, arm.yields.id, position, found, expected, by),
+                    Some((expected, by, decider)) => {
+                        agree &= self.judge_arm(value, arm.yields.id, position, found, self.typed(decider, expected), by);
+                    }
                 }
             }
         }
@@ -2116,15 +2191,15 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     }
 
     /// Whether this arm gives what the arm that decides gives.
-    fn judge_arm(&mut self, value: &Operand, yields: Id, position: usize, found: TyId, expected: TyId, by: Id) -> bool {
-        match self.fit_of(value, found, expected) {
+    fn judge_arm(&mut self, value: &Operand, yields: Id, position: usize, found: TyId, expected: Typed<'_>, by: Id) -> bool {
+        match self.fit_of(value, found, expected.ty) {
             Fit::Same => true,
             Fit::Coerce => {
-                self.coerce(value.id(), found, expected);
+                self.coerce(value.id(), self.typed(value, found), expected);
                 true
             }
             Fit::Narrow | Fit::No => {
-                let (expected_text, found_text) = (self.show(expected), self.show(found));
+                let (expected_text, found_text) = (self.show(expected), self.show(self.typed(value, found)));
                 let message = format!("this arm gives `{found_text}`, and the arm that decides gives `{expected_text}` (R-7)");
                 let wires = vec![self.wire_of(value, format!("yield.{position}"))];
                 let related = vec![self.here(format!("this arm decides the type: `{expected_text}`"), by)];
@@ -2164,11 +2239,11 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     fn judge_initial(&mut self, value: &'a Operand, name: Name, found: TyId, written: TyId) {
         match self.fit_of(value, found, written) {
             Fit::Same => {}
-            Fit::Coerce => self.coerce(value.id(), found, written),
+            Fit::Coerce => self.coerce(value.id(), self.typed(value, found), written),
             Fit::Narrow | Fit::No => {
-                let (expected, found_text) = (self.show(written), self.show(found));
+                let (expected, found_text) = (self.show(written), self.show(self.typed(value, found)));
                 let message = format!("the carry `{}` has the type `{expected}`, and its initial value is `{found_text}`", cut_text(self.text(name)));
-                let fixes = self.conversion_fixes(value, found, written);
+                let fixes = self.conversion_fixes(value, found, written.into());
                 let wires = vec![self.wire_of(value, format!("next.{}", cut_text(self.text(name))))];
                 self.say(
                     Code::Lc3007,
@@ -2188,7 +2263,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         match self.element_of(found) {
             Some(element) => element,
             None => {
-                let found_text = self.show(found);
+                let found_text = self.show(self.typed(source, found));
                 let message = format!("this clause goes over an array or a range, and this is `{found_text}`");
                 self.say(Code::Lc3020, message, source.id(), Details { found: Some(found_text), ..Details::default() });
                 TyId::ERROR
@@ -2208,7 +2283,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             match self.number_of(ty).filter(|(kind, unit)| kind.is_integer() && *unit == Unit::ONE) {
                 Some((kind, _)) => kinds.push(kind),
                 None => {
-                    let found = self.show(ty);
+                    let found = self.show(self.typed(operand, ty));
                     let message = format!("the bounds of a range are integers without a unit, and this is `{found}`");
                     self.say(Code::Lc3020, message, operand.id(), Details { found: Some(found), ..Details::default() });
                     return TyId::ERROR;
@@ -2235,6 +2310,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             if let ClauseKind::Carry(carry) = &clause.kind {
                 outs.push(Out {
                     ty: self.resolved.ty(carry.id),
+                    spelling: None,
                     label: Label::Position(u32::try_from(outs.len()).unwrap_or(u32::MAX)),
                     operand: None,
                 });
@@ -2247,7 +2323,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                     Gather::Collect => self.array_of(element, line.id),
                     Gather::Last => element,
                 };
-                outs.push(Out { ty, label: Label::Position(u32::try_from(outs.len()).unwrap_or(u32::MAX)), operand: None });
+                outs.push(Out { ty, spelling: None, label: Label::Position(u32::try_from(outs.len()).unwrap_or(u32::MAX)), operand: None });
             }
         }
         self.assign(statement, targets, outs);
@@ -2268,7 +2344,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             }
             Meaning::Variant { ty, variant } => {
                 self.variant_construction(call, &bound, ty, variant);
-                vec![Out { ty, label: Label::Position(0), operand: None }]
+                vec![Out { ty, spelling: None, label: Label::Position(0), operand: None }]
             }
             _ => Vec::new(),
         }
@@ -2284,13 +2360,14 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             if let (Arg::Value { value, .. }, Terminal::Param(position)) = (arg, terminal)
                 && let Some(param) = function.params.get(*position as usize)
             {
+                let expected = Typed { ty: param.ty, spelling: function.param_spelling(*position as usize).map(|spelling| &**spelling) };
                 if param.element {
                     // An `extern` one has its `LC5023` where it is declared.
                     if !function.external {
-                        self.element_argument(value, param.ty, param.name);
+                        self.element_argument(value, expected, param.name);
                     }
                 } else {
-                    self.check_input(value, param.ty, self.pass.names.resolve(param.name));
+                    self.check_input(value, expected, self.pass.names.resolve(param.name));
                 }
             }
         }
@@ -2309,7 +2386,15 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         if targets != function.outputs.len() {
             return Vec::new();
         }
-        function.outputs.iter().map(|output| Out { ty: output.ty, label: Label::Named(output.name), operand: None }).collect()
+        let outputs = function.outputs.iter().enumerate();
+        outputs
+            .map(|(position, output)| Out {
+                ty: output.ty,
+                spelling: function.output_spelling(position).cloned(),
+                label: Label::Named(output.name),
+                operand: None,
+            })
+            .collect()
     }
 
     fn call_primitive(&mut self, call: &'a Call, bound: &ResolvedCall, primitive: &'static Primitive, wanted: Option<usize>) -> Vec<Out<'a>> {
@@ -2322,7 +2407,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         if primitive.library == PrimitiveLibrary::String && primitive.name == "format" {
             self.format_node(call, bound);
             let ty = self.plain(Ty::String);
-            return vec![Out { ty, label: Label::Text("text"), operand: None }];
+            return vec![Out { ty, spelling: None, label: Label::Text("text"), operand: None }];
         }
         let mut wired: Vec<(u32, PrimitiveArgument<'a>)> = call
             .args
@@ -2369,7 +2454,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         let results: Vec<TyId> =
             primitive.results.iter().map(|result| self.result_of(*result, call, bound, primitive, &arguments, &variables, kelvin)).collect();
         let labels = primitive.outputs.unwrap_or(&[]);
-        results.into_iter().zip(labels).map(|(ty, label)| Out { ty, label: Label::Text(label), operand: None }).collect()
+        results.into_iter().zip(labels).map(|(ty, label)| Out { ty, spelling: None, label: Label::Text(label), operand: None }).collect()
     }
 
     /// A generic node of constants has no wire to take its type from: it takes it from what its line binds, when that has a type,
@@ -2528,7 +2613,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     }
 
     fn not_a_number(&mut self, operand: &'a Operand, param: &str, found: TyId, what: &str) {
-        let found_text = self.show(found);
+        let found_text = self.show(self.typed(operand, found));
         let message = format!("the input `{}` takes {what}, and this is `{found_text}`", cut_text(param));
         let wires = vec![self.wire_of(operand, self.input_terminal(param))];
         let details = Details { wires, expected: Some(what.to_owned()), found: Some(found_text), ..Details::default() };
@@ -2594,6 +2679,17 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         }
     }
 
+    /// An array, a queue or a notifier against what its variable is already.
+    fn judge_array(&mut self, operand: &'a Operand, param: &PrimitiveParam, found: TyId, known: TyId, variable: &Variable<'a>) {
+        let mut spelling = self.typed_variable(variable, known).spelling.map(|element| Arc::new(element.clone()));
+        let levels = if matches!(param.ty, PrimitiveTy::Rows(_)) { 2 } else { 1 };
+        for _ in 0..levels {
+            spelling = Spelling::of_parts([spelling]);
+        }
+        let expected = self.array_for(param.ty, known);
+        self.judge_input(operand, found, Typed { ty: expected, spelling: spelling.as_deref() }, param.name);
+    }
+
     /// An array decides its variable, and what is in an array has no conversion.
     fn bind_arrays(&mut self, primitive: &'static Primitive, arguments: &[PrimitiveArgument<'a>], variables: &mut [Variable<'a>; 2]) {
         // A wire before a constant, wherever they are: only a constant takes a type (3.4).
@@ -2633,14 +2729,13 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 } else if let Some(known) = variable.ty {
                     let value = if primitive.variables.numbers() { self.as_number(element).unwrap_or(element) } else { element };
                     if !self.pass.table.matches(known, value) {
-                        let expected = self.array_for(param.ty, known);
-                        self.judge_input(operand, found, expected, param.name);
+                        self.judge_array(operand, param, found, known, &variable);
                         slot.failed = true;
                     }
                 } else {
                     slot.ty = Some(if primitive.variables.numbers() { self.as_number(element).unwrap_or(element) } else { element });
                     slot.fixed = true;
-                    slot.first = Some((*operand, param.name));
+                    slot.first = Some((*operand, *param));
                 }
             } else {
                 self.not_a_number(operand, param.name, found, array_form(param.ty));
@@ -2691,12 +2786,12 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 match variable.ty {
                     None => {
                         variable.ty = Some(value);
-                        variable.first = Some((*operand, param.name));
+                        variable.first = Some((*operand, *param));
                         conversions.push((operand.id(), found, index));
                     }
                     // What is fixed says its conversion at once.
                     Some(known) if variable.fixed => {
-                        self.judge_input(operand, value, known, param.name);
+                        self.judge_input(operand, value, self.typed_variable(&variable, known), param.name);
                         let is_scale = |ty| self.number_of(ty).is_some_and(|(_, unit)| unit.is_temperature_scale());
                         kelvin |= is_sub && is_scale(value) && is_scale(known);
                     }
@@ -2719,14 +2814,14 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             match self.fit(value, known) {
                 Fit::Same | Fit::Coerce => {}
                 Fit::Narrow | Fit::No => {
-                    self.judge_input(operand, value, known, param);
+                    self.judge_input(operand, value, self.typed_variable(variable, known), param);
                     variable.failed = true;
                 }
             }
             return;
         };
         if self.fit_of(operand, value, known) == Fit::No && first_unit.same_dimension(&unit) {
-            self.judge_input(operand, value, known, param);
+            self.judge_input(operand, value, self.typed_variable(variable, known), param);
             variable.failed = true;
             return;
         }
@@ -2737,7 +2832,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         }
         let met = first_kind.meeting_scaled(kind, first_unit == unit);
         let Some(met) = met else {
-            self.judge_input(operand, value, known, param);
+            self.judge_input(operand, value, self.typed_variable(variable, known), param);
             variable.failed = true;
             return;
         };
@@ -2747,11 +2842,12 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
 
     /// `LC3002`, on the second of the two wires, with both.
     fn report_dimensions(&mut self, operand: &'a Operand, param: &str, value: TyId, known: TyId, variable: &Variable<'a>) {
-        let (expected, found) = (self.show(known), self.show(value));
+        let known = self.typed_variable(variable, known);
+        let (expected, found) = (self.show(known), self.show(self.typed(operand, value)));
         let message = format!("`{expected}` and `{found}` have different dimensions");
         let mut wires = Vec::with_capacity(2);
         if let Some((first, first_param)) = variable.first {
-            wires.push(self.wire_of(first, self.input_terminal(first_param)));
+            wires.push(self.wire_of(first, self.input_terminal(first_param.name)));
         }
         wires.push(self.wire_of(operand, self.input_terminal(param)));
         let fixes = self.conversion_fixes(operand, value, known);
@@ -2761,7 +2857,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     fn check_concrete(&mut self, arguments: &[PrimitiveArgument<'a>]) {
         for (operand, param) in arguments {
             if let Some(expected) = self.concrete(param.ty) {
-                self.check_input(operand, expected, param.name);
+                self.check_input(operand, expected.into(), param.name);
             }
         }
     }
@@ -2810,13 +2906,13 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                         }
                         Some(element) => {
                             variable.ty = Some(element);
-                            variable.first = Some((*operand, param.name));
+                            variable.first = Some((*operand, *param));
                         }
                     },
                     Some(known) => {
                         let expected = self.array_for(param.ty, known);
                         if !self.pass.table.matches(found, expected) {
-                            self.judge_input(operand, found, expected, param.name);
+                            self.judge_array(operand, param, found, known, &variable);
                             variable.failed = true;
                         }
                     }
@@ -2828,18 +2924,18 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                 match variable.ty {
                     None => {
                         variable.ty = Some(found);
-                        variable.first = Some((*operand, param.name));
+                        variable.first = Some((*operand, *param));
                     }
                     Some(known) => match self.fit_of(operand, found, known) {
                         Fit::Same => {}
-                        Fit::Coerce => self.coerce(operand.id(), found, known),
+                        Fit::Coerce => self.coerce(operand.id(), self.typed(operand, found), self.typed_variable(&variable, known)),
                         Fit::Narrow | Fit::No => {
                             match (self.number_of(found), self.number_of(known)) {
                                 // What is fixed is an input like another (`docs/cli.md`, 4.2).
                                 (Some((_, a)), Some((_, b))) if !variable.fixed && !a.same_dimension(&b) => {
                                     self.report_dimensions(operand, param.name, found, known, &variable);
                                 }
-                                _ => self.judge_input(operand, found, known, param.name),
+                                _ => self.judge_input(operand, found, self.typed_variable(&variable, known), param.name),
                             }
                             variable.failed = true;
                         }
@@ -2858,17 +2954,21 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             return;
         }
         let Some(variable) = variables.first().filter(|variable| !variable.failed) else { return };
-        let Some((_, expected)) = variable.ty.and_then(|ty| self.number_of(ty)) else { return };
+        let Some((ty, (_, expected))) = variable.ty.and_then(|ty| Some((ty, self.number_of(ty)?))) else { return };
+        let own_text = match self.typed_variable(variable, ty).spelling.and_then(Spelling::unit) {
+            Some(text) => format!("[{text}]"),
+            None => unit_text(&expected),
+        };
         let Some((id, unit)) = self.unit_argument(call, bound, primitive) else { return };
         if unit.same_dimension(&expected) {
             if !expected.scales_to(&unit) {
-                let (from, to) = (unit_text(&expected), unit_text(&unit));
+                let (from, to) = (own_text, unit_text(&unit));
                 let message = format!("a value in `{from}` does not convert to `{to}`: the ratio of their scales goes beyond 1e300 (3.3)");
                 self.say(Code::Lc3016, message, id, Details { found: Some(to), ..Details::default() });
             }
             return;
         }
-        let (expected_text, found_text) = (unit_text(&expected), unit_text(&unit));
+        let (expected_text, found_text) = (own_text, unit_text(&unit));
         let message =
             format!("`core.unitless` needs a unit of the dimension of its value, such as `{expected_text}`, and this is `{found_text}` (3.3)");
         let wires = vec![Wire { value: None, from: None, to: Some(self.input_terminal("unit")) }];
@@ -3092,9 +3192,10 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             }
             let param = self.reference_param(ty, position);
             let Some((param_name, expected)) = param else { continue };
+            let spelling = self.typed(reference, ty).spelling.and_then(|spelling| spelling.part(position as usize));
             let label: Cow<'_, str> =
                 param_name.map_or_else(|| Cow::Owned(position.to_string()), |name| Cow::Borrowed(self.pass.names.resolve(name)));
-            self.check_input(value, expected, &label);
+            self.check_input(value, Typed { ty: expected, spelling }, &label);
         }
         if !mistaken && let Some(missing) = (0..u32::try_from(count).unwrap_or(u32::MAX)).find(|position| !wired.contains(position)) {
             let name = self.reference_param(ty, missing).and_then(|(name, _)| name);
@@ -3139,7 +3240,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
                     Ty::Function { outputs, .. } => outputs.get(position).copied().unwrap_or(TyId::ERROR),
                     _ => TyId::ERROR,
                 };
-                Out { ty, label: Label::Position(u32::try_from(position).unwrap_or(u32::MAX)), operand: None }
+                Out { ty, spelling: None, label: Label::Position(u32::try_from(position).unwrap_or(u32::MAX)), operand: None }
             })
             .collect()
     }

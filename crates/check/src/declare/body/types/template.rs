@@ -13,7 +13,7 @@ use labcraft_types::{Code, Fix, Name, Ty, TyId, Unit, UnitError, cut_text, norma
 
 use super::super::definition_of;
 use super::coverage::read_escapes;
-use super::{Details, Typer, UNIT_NESTING};
+use super::{Details, Typed, Typer, UNIT_NESTING};
 use crate::resolved::{ResolvedCall, Terminal};
 
 const MAX_WIDTH: u32 = 1_000;
@@ -568,10 +568,10 @@ impl<'a> Typer<'_, '_, '_, 'a> {
 
     /// What the `format:` of a panel element cannot show of its type (spec 10, 5.4), as the end of a message; nothing for a format that
     /// does not read, which pass 6 says.
-    pub(super) fn format_refused(&mut self, text: &str, ty: TyId) -> Option<String> {
+    pub(super) fn format_refused(&mut self, text: &str, of: Typed<'_>) -> Option<String> {
         let format = read_format(text, 1, &mut |_| {}).ok()?;
-        let refusal = self.refusal(format.needs_an_integer(), format.needs_a_number(), format.unit.map(|(unit, _)| unit), ty)?;
-        let found = self.show(ty);
+        let refusal = self.refusal(format.needs_an_integer(), format.needs_a_number(), format.unit.map(|(unit, _)| unit), of.ty)?;
+        let found = self.show(of);
         Some(match (refusal, format.unit) {
             (Refusal::NoText, _) => format!("`{found}` has no text to show"),
             (Refusal::NotAnInteger, _) => format!("its letter shows an integer without a unit, and the element is `{found}`"),
@@ -591,7 +591,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             return;
         }
         // The text of a type can be long, and is made only for what is wrong, and only once.
-        let found = self.show(ty);
+        let found = self.show(self.typed(operand, ty));
         let cut = cut_text(name);
         let (code, message) = match (refusal, shown.refused, field.unit) {
             (Refusal::NoText, Some(refused), _) => {

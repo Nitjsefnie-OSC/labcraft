@@ -13,7 +13,7 @@ use labcraft_types::{Code, Edit, Fix, Interner, Name, TyId, Unit, Wire, cut_text
 
 use super::super::super::path_text;
 use super::super::definition_of;
-use super::{Details, Label, Out, Typer, Within, read_escapes};
+use super::{Details, Label, Out, Typed, Typer, Within, read_escapes};
 use crate::primitives::PrimitiveLibrary;
 use crate::resolved::{Meaning, Resolved, Terminal};
 
@@ -116,14 +116,14 @@ fn default_of<'a>(item: &'a PanelItem, names: &Interner) -> Option<&'a Operand> 
     })
 }
 
-impl<'a> Typer<'_, '_, '_, 'a> {
+impl<'w, 'a> Typer<'_, '_, 'w, 'a> {
     /// What the name, the kind or the `default:` of each element gives, before the diagram is walked. `read` and `written` say which
     /// elements have a `ui.get` and a `ui.set`.
     pub(super) fn open_panel(&mut self, signature: &'a Signature, read: &HashSet<Id>, passed: &[Passed]) {
         let Some(panel) = &self.scope.model.file.panel else { return };
-        let mut inputs: HashMap<Name, TyId> = HashMap::with_capacity(signature.params.len());
+        let mut inputs: HashMap<Name, Id> = HashMap::with_capacity(signature.params.len());
         for param in signature.params.iter().filter(|param| !param.element) {
-            inputs.entry(param.name).or_insert_with(|| self.resolved.ty(param.id));
+            inputs.entry(param.name).or_insert(param.id);
         }
         // Rule 4: the first element parameter that an element is passed to, in the order of the text.
         let mut given: HashMap<Id, TyId> = HashMap::new();
@@ -134,9 +134,9 @@ impl<'a> Typer<'_, '_, '_, 'a> {
                 given.insert(passing.element, ty);
             }
         }
-        let mut outputs: HashMap<Name, TyId> = HashMap::with_capacity(signature.outputs.len());
+        let mut outputs: HashMap<Name, Id> = HashMap::with_capacity(signature.outputs.len());
         for output in &signature.outputs {
-            outputs.entry(output.name).or_insert_with(|| self.resolved.ty(output.id));
+            outputs.entry(output.name).or_insert(output.id);
         }
         let twice = names_given_twice(&panel.items);
         let mut seen = HashSet::with_capacity(panel.items.len());
@@ -163,7 +163,11 @@ impl<'a> Typer<'_, '_, '_, 'a> {
                 PanelDirection::Indicator => (&outputs, &inputs),
             };
             let mut gave_default = None;
-            let ty = if let Some(ty) = first.get(&item.name).or_else(|| second.get(&item.name)).copied() {
+            let ty = if let Some(named) = first.get(&item.name).or_else(|| second.get(&item.name)).copied() {
+                if let Some(spelling) = self.spellings.get(&named).copied() {
+                    self.spellings.insert(item.id, spelling);
+                }
+                let ty = self.resolved.ty(named);
                 // Its `default:` has its `LC5012`.
                 self.judge_kind_of_name(item, kind, ty);
                 Some(ty)
@@ -249,7 +253,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
                         if ty == TyId::ERROR {
                             self.value_of(constant.value, None);
                         } else {
-                            self.check_input(constant.value, ty, "value");
+                            self.check_input(constant.value, ty.into(), "value");
                         }
                     }
                     ty
@@ -285,7 +289,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             if !self.kind_accepts(kind, ty) {
                 continue;
             }
-            if let Some(why) = self.format_refused(&read_escapes(text), ty) {
+            if let Some(why) = self.format_refused(&read_escapes(text), self.typed_element(item.id, ty)) {
                 self.resolved.refuse_format(item.id);
                 let message = format!("`format:` cannot show this element: {why}, so it is drawn as if it were not written (10, 5.4)");
                 self.say(Code::Lc5021, message, id, Details::default());
@@ -362,7 +366,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
         if self.kind_accepts(kind, ty) {
             return;
         }
-        let (name, shown, shows) = (cut_text(self.text(item.name)).into_owned(), self.show(ty), kind.shows_text);
+        let (name, shown, shows) = (cut_text(self.text(item.name)).into_owned(), self.show(self.typed_element(item.id, ty)), kind.shows_text);
         let kind_text = self.text(item.kind);
         let message = format!("`{name}` has the type `{shown}` from the signature, and a `{kind_text}` shows {shows}");
         self.say(Code::Lc5011, message, item.id, Details { found: Some(shown), ..Details::default() });
@@ -386,7 +390,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
         let found = self.value_of(default, Some(ty));
         // What is wrong with it has been said.
         if self.errors() == before {
-            self.judge_piece(default, found, ty, self.pass.names.resolve(name));
+            self.judge_piece(default, found, ty.into(), self.pass.names.resolve(name));
         }
         self.within = around;
     }
@@ -395,7 +399,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
     fn refuse(&mut self, item: &'a PanelItem, kind: Option<&'static Kind>, value: &Writer<'a>) {
         let Some(kind) = kind else { return };
         self.at_node(value.statement);
-        let (name, found, shows) = (cut_text(self.text(item.name)).into_owned(), self.show(value.found), kind.shows_text);
+        let (name, found, shows) = (cut_text(self.text(item.name)).into_owned(), self.show(self.typed(value.value, value.found)), kind.shows_text);
         let message = format!("`{name}` is a `{}`, which shows {shows}, and this is `{found}`", self.text(item.kind));
         let wires = vec![self.wire_of(value.value, self.input_terminal("value"))];
         self.say(Code::Lc3001, message, value.value.id(), Details { wires, found: Some(found), ..Details::default() });
@@ -464,7 +468,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
 
     /// The argument of an element parameter (10.1): the name of an element, not a value, a field or a literal (`LC5023`), nor a name
     /// that is no element (`LC2010`), each with its wire to the input (`docs/cli.md`).
-    pub(super) fn element_argument(&mut self, value: &'a Operand, expected: TyId, parameter: Name) {
+    pub(super) fn element_argument(&mut self, value: &'a Operand, expected: Typed<'_>, parameter: Name) {
         let why = "an element parameter takes the name of an element of this panel, or of an element parameter of this function (10.1)";
         let (code, message) = match value {
             Operand::Path(path) => {
@@ -498,16 +502,16 @@ impl<'a> Typer<'_, '_, '_, 'a> {
 
     /// The element passed, which pass 3 resolved: it has exactly the type of the parameter, units included, since the two functions
     /// read and write one value (`LC5024`, 10.1). A kind that does not show that type is the same mistake.
-    fn judge_element_argument(&mut self, path: &Path, element: Id, expected: TyId, parameter: Name) {
+    fn judge_element_argument(&mut self, path: &Path, element: Id, expected: Typed<'_>, parameter: Name) {
         let found = self.resolved.ty(element);
         // What is unknown has its diagnostic.
-        if self.pass.table.has_error(expected) || self.pass.table.has_error(found) {
+        if self.pass.table.has_error(expected.ty) || self.pass.table.has_error(found) {
             return;
         }
         let to = |typer: &Self| vec![Wire { value: None, from: None, to: Some(typer.input_terminal(typer.text(parameter))) }];
         let (name, parameter) = (cut_text(self.text(path.first)).into_owned(), cut_text(self.text(parameter)).into_owned());
-        if !self.pass.table.matches(found, expected) {
-            let (expected, found) = (self.show(expected), self.show(found));
+        if !self.pass.table.matches(found, expected.ty) {
+            let (expected, found) = (self.show(expected), self.show(self.typed_element(element, found)));
             let message = format!(
                 "`{name}` is `{found}`, and the parameter `{parameter}` is `element {expected}`: an element passed down has exactly the type of the parameter, units included (10.1)"
             );
@@ -517,12 +521,18 @@ impl<'a> Typer<'_, '_, '_, 'a> {
         }
         let Some(item) = self.elements.get(&element).map(|element| element.item) else { return };
         let Some(kind) = panel::kind(self.text(item.kind)) else { return };
-        if !self.kind_accepts(kind, expected) {
+        if !self.kind_accepts(kind, expected.ty) {
             let (expected, shows, kind) = (self.show(expected), kind.shows_text, self.text(item.kind));
             let message = format!("`{name}` is a `{kind}`, which shows {shows}, and the parameter `{parameter}` is `element {expected}` (10, 10.1)");
             let wires = to(self);
             self.say(Code::Lc5024, message, path.id, Details { wires, expected: Some(expected), ..Details::default() });
         }
+    }
+
+    /// The type of an element as a message shows it: one that has the name of an input or an output, or an element parameter, spells its
+    /// units as the signature does (3.3).
+    fn typed_element(&self, element: Id, ty: TyId) -> Typed<'w> {
+        Typed { ty, spelling: self.spellings.get(&element).copied() }
     }
 
     /// The type of an element of the panel or of an element parameter, as the value of an event gives it (6.5): unknown for an element whose
@@ -554,13 +564,13 @@ impl<'a> Typer<'_, '_, '_, 'a> {
                 None => TyId::ERROR,
             },
         };
-        vec![Out { ty, label: Label::Text("value"), operand: None }]
+        vec![Out { ty, spelling: None, label: Label::Text("value"), operand: None }]
     }
 
     fn at_known_element(&mut self, call: &Call, node: &UiNode<'a>, ty: TyId, written: Option<TyId>) -> TyId {
         // What a call writes has to be the type of the element, which it does not give (appendix A). Which of the two was meant is not said.
         if let Some(written) = written.filter(|written| !self.pass.table.matches(*written, ty)) {
-            let (expected, found) = (self.show(ty), self.show(written));
+            let (expected, found) = (self.show(self.typed_element(node.element, ty)), self.show(written));
             let message = format!("this element has the type `{expected}`, and the call says `{found}`");
             self.say(Code::Lc3001, message, call.id, Details { expected: Some(expected), found: Some(found), ..Details::default() });
             if let Some(value) = node.value {
@@ -574,7 +584,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
             // Writing the unit answers this too.
             return TyId::ERROR;
         }
-        self.judge_input(value, found, ty, "value");
+        self.judge_input(value, found, self.typed_element(node.element, ty), "value");
         ty
     }
 
@@ -604,7 +614,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
         let is_wire = written.is_some() || self.holds_wire(value);
         let found = if let Some(written) = written {
             let before = self.errors();
-            self.check_input(value, written, "value");
+            self.check_input(value, written.into(), "value");
             // What is wrong with it has been said, and its kind has nothing to add.
             if self.errors() == before { written } else { TyId::ERROR }
         } else if is_wire {
