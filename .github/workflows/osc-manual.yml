@@ -107,6 +107,8 @@ jobs:
         save-if: ${{ github.ref == 'refs/heads/main' }}
     - name: Tests of the hooks
       run: cargo xtask hooks
+    - name: Tests of the relay
+      run: node --test relay/test/worker.test.mjs
     - name: Formatting, repository checks and clippy
       run: cargo xtask lint
   test:
