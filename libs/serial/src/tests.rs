@@ -449,6 +449,126 @@ fn a_device_that_hangs_at_hang_ms() {
     assert_eq!(driver.now, 120 * MS);
 }
 
+/// A board that is unplugged 2 s after the start of the run, and answers `A` with `a` after 20 ms.
+const UNPLUGGED: &str = "[[serial.device]]\nendpoint = \"serial:COM3\"\nlatency_ms = 20\nfaults = { unplug_ms = 2000 }\n\
+                         [[serial.device.reply]]\nrequest = \"A\"\nresponse = \"a\"\n";
+
+#[test]
+fn a_program_closes_an_unplugged_port_and_opens_it_again() {
+    // Issue #1390, the whole path of a program for a real bench, in deterministic mode, the same in each run. By hand: the
+    // read gets its answer at 20 ms; at 2 s the next call gets `io.closed`; `close` succeeds; another `open` is
+    // `serial.port_not_found`, code 0, at once, not after its timeout of 100 ms, and not `serial.port_busy`.
+    for _ in 0..2 {
+        let mut driver = Driver::simulated(UNPLUGGED);
+        let port = driver.open("COM3").unwrap();
+        driver.write(port, b"A").unwrap();
+        assert_eq!(driver.read(port, 1), Ok(b"a".to_vec()));
+        assert_eq!(driver.now, 20 * MS);
+        driver.now = 2 * S;
+        let since = "serial:COM3: the simulated device is unplugged since 2 s (`unplug_ms`)".to_owned();
+        assert_eq!(driver.write(port, b"A"), Err(("io.closed".to_owned(), 0, since.clone())));
+        assert_eq!(driver.close(port), Ok(()));
+        assert_eq!(driver.open("COM3"), Err(("serial.port_not_found".to_owned(), 0, since)));
+        assert_eq!(driver.now, 2 * S);
+    }
+}
+
+#[test]
+fn a_read_across_unplug_ms_fails_then() {
+    // Issue #1390, the rule of `close_ms` (libs/net, "Simulation"): a read that waits at 2 s gets `io.closed` then, or
+    // `io.timeout` when its timeout ends before: from 1.95 s with 100 ms, at 2 s; from 1.8 s, at 1.9 s.
+    let mut driver = Driver::simulated(UNPLUGGED);
+    let port = driver.open("COM3").unwrap();
+    driver.now = 1_800 * MS;
+    assert_eq!(category(driver.read(port, 1)), ("io.timeout".to_owned(), 0));
+    assert_eq!(driver.now, 1_900 * MS);
+    driver.now = 1_950 * MS;
+    assert_eq!(category(driver.read(port, 1)), ("io.closed".to_owned(), 0));
+    assert_eq!(driver.now, 2 * S);
+    // What was ready before is still read first; a response that would be ready at 2 s, 20 ms after a write at 1.98 s, is
+    // never given.
+    let mut driver = Driver::simulated(UNPLUGGED);
+    let port = driver.open("COM3").unwrap();
+    driver.write(port, b"A").unwrap();
+    driver.now = 1_980 * MS;
+    driver.write(port, b"A").unwrap();
+    driver.now = 3 * S;
+    assert_eq!(driver.read(port, 1), Ok(b"a".to_vec()));
+    assert_eq!(category(driver.read(port, 1)), ("io.closed".to_owned(), 0));
+    assert_eq!(driver.now, 3 * S);
+}
+
+#[test]
+fn the_first_call_after_unplug_ms_closes_the_port() {
+    // Issue #1390: whichever call it is, it gets `io.closed` with the reason; the port is closed then, so the next call says
+    // only that. Until a call has seen it, the port is open in the run, and another `open` is `serial.port_busy`.
+    type Call = fn(&mut Driver, Handle) -> Result<(), Failed>;
+    let calls: [Call; 3] =
+        [|driver, port| driver.write(port, b"A"), |driver, port| driver.read(port, 1).map(|_| ()), |driver, port| driver.configure(port, 9600)];
+    for call in calls {
+        let mut driver = Driver::simulated(UNPLUGGED);
+        let port = driver.open("COM3").unwrap();
+        driver.now = 2 * S;
+        assert_eq!(category(driver.open("COM3")), ("serial.port_busy".to_owned(), 0));
+        assert!(driver.run.describe(port).unwrap().open);
+        let (category, code, message) = call(&mut driver, port).unwrap_err();
+        assert_eq!((category.as_str(), code), ("io.closed", 0));
+        assert!(message.contains("unplugged since 2 s (`unplug_ms`)"), "{message}");
+        assert!(!driver.run.describe(port).unwrap().open);
+        let (category, _, message) = call(&mut driver, port).unwrap_err();
+        assert_eq!((category.as_str(), message.as_str()), ("io.closed", "serial:COM3: the port is closed"));
+        assert_eq!(driver.now, 2 * S);
+    }
+}
+
+#[test]
+fn an_unplugged_port_is_neither_listed_nor_found() {
+    // Issue #1390: `list` leaves the port out from 2 s on, and keeps the others; an open still in its `settle` at that time,
+    // from 1.5 s for 1 s, gives the port at 2.5 s, and the next call on it gets `io.closed`.
+    let file = format!("{UNPLUGGED}[[serial.device]]\nendpoint = \"serial:COM4\"\n");
+    let mut driver = Driver::simulated(&file);
+    driver.now = 2 * S - 1;
+    assert_eq!(driver.list(), Ok(vec!["COM3".to_owned(), "COM4".to_owned()]));
+    driver.now = 2 * S;
+    assert_eq!(driver.list(), Ok(vec!["COM4".to_owned()]));
+    let mut driver = Driver::simulated(&file);
+    driver.now = 1_500 * MS;
+    let port = driver.open_with("COM3", Opened { settle: S, ..DEFAULTS }).unwrap();
+    assert_eq!(driver.now, 2_500 * MS);
+    assert_eq!(category(driver.write(port, b"A")), ("io.closed".to_owned(), 0));
+}
+
+#[test]
+fn hang_ms_and_unplug_ms_act_each_at_its_time() {
+    // Issue #1390. `hang_ms = 1000`, `unplug_ms = 2000`: a write at 1 s succeeds and is not answered, so its read is
+    // `io.timeout` at 1.1 s; from 2 s, `io.closed`. The other way round, `io.closed` from 1 s, and nothing more at 2 s.
+    let faults = |hang: i64, unplug: i64| UNPLUGGED.replace("unplug_ms = 2000", &format!("hang_ms = {hang}, unplug_ms = {unplug}"));
+    let mut driver = Driver::simulated(&faults(1000, 2000));
+    let port = driver.open("COM3").unwrap();
+    driver.now = S;
+    driver.write(port, b"A").unwrap();
+    assert_eq!(category(driver.read(port, 1)), ("io.timeout".to_owned(), 0));
+    assert_eq!(driver.now, 1_100 * MS);
+    driver.now = 2 * S;
+    assert_eq!(category(driver.read(port, 1)), ("io.closed".to_owned(), 0));
+    let mut driver = Driver::simulated(&faults(2000, 1000));
+    let port = driver.open("COM3").unwrap();
+    driver.now = S;
+    assert_eq!(category(driver.write(port, b"A")), ("io.closed".to_owned(), 0));
+    driver.now = 2 * S;
+    assert_eq!(category(driver.open("COM3")), ("serial.port_not_found".to_owned(), 0));
+}
+
+#[test]
+fn a_description_gives_both_faults() {
+    // io.md 6: each fault in milliseconds, or null when the file does not have it.
+    let described = |text: &str| format!("{:?}", Serial.describe(&judged(text).unwrap().unwrap()).unwrap());
+    let unplugged = described(UNPLUGGED);
+    assert!(unplugged.contains("(\"hang_ms\", Null), (\"unplug_ms\", Number(2000.0))"), "{unplugged}");
+    let none = described(ARDUINO);
+    assert!(none.contains("(\"hang_ms\", Null), (\"unplug_ms\", Null)"), "{none}");
+}
+
 #[test]
 fn the_arguments_of_open_are_judged() {
     // README, `open`: `baud` above 0 and `data_bits` 5 to 8, else `io.invalid_argument`, code 0, at once; a name that is no
@@ -592,12 +712,17 @@ fn each_problem_of_a_file_has_its_code_at_its_key() {
     assert_eq!(codes(&device("stop_bits = \"2\"")), [("serial:S002", 3, 13)]);
     assert_eq!(codes(&device("flow = \"rts/cts\"")), [("serial:S005", 3, 8)]);
     assert_eq!(codes(&device("flow = \"software\"")), []);
-    // Decision 36 of the owner: `hang_ms` is the only fault; `refused` and `close_ms` are `net`'s.
+    // `hang_ms` and `unplug_ms` are the faults, with the same bounds; `refused` and `close_ms` are `net`'s (decision 36 of the
+    // owner).
     assert_eq!(codes(&device("faults = { refused = true }")), [("serial:S001", 3, 12)]);
     assert_eq!(codes(&device("faults = { close_ms = 5 }")), [("serial:S001", 3, 12)]);
     let nearest = judged(&device("faults = { hang_m = 5 }")).err().unwrap();
     assert_eq!((nearest[0].code, nearest[0].fix.as_deref()), ("serial:S001", Some("hang_ms")));
     assert_eq!(codes(&device("faults = { hang_ms = -1 }")), [("serial:S005", 3, 22)]);
+    assert_eq!(codes(&device("faults = { unplug_ms = -1 }")), [("serial:S005", 3, 24)]);
+    assert_eq!(codes(&device("faults = { unplug_ms = 86400001 }")), [("serial:S005", 3, 24)]);
+    assert_eq!(codes(&device("faults = { unplug_ms = \"2 s\" }")), [("serial:S002", 3, 24)]);
+    assert_eq!(codes(&device("faults = { hang_ms = 0, unplug_ms = 86400000 }")), []);
     assert_eq!(codes(&device("latency_ms = 86400001")), [("serial:S005", 3, 14)]);
     assert_eq!(codes("[[serial.device]]\nlatency_ms = 1\n"), [("serial:S003", 1, 1)], "no endpoint");
     assert_eq!(codes("[[serial.device]]\nendpoint = \"tcp:h:1\"\n"), [("serial:S003", 2, 12)]);

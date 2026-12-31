@@ -289,7 +289,7 @@ impl SerialRun {
         };
         let done = call.done.take();
         let step = match &mut call.body {
-            Body::List(phase) => self.list(phase, done),
+            Body::List(phase) => self.list(phase, done, cx),
             Body::Open(open) => self.open(open, done, cx),
             Body::Close(close) => self.close(close),
             Body::Configure(configure) => self.configure(configure, done, cx),
@@ -302,9 +302,10 @@ impl SerialRun {
     }
 
     /// `list` (decisions of the owner, 2026-11-20): on a host without serial ports `io.unsupported`, with `--sim` too; with
-    /// `--sim`, the devices of its section, never the system nor an `ASRL` instrument of `visa`; else the ports of the system, with no consent.
+    /// `--sim`, the devices of its section that are not unplugged, never the system nor an `ASRL` instrument
+    /// of `visa`; else the ports of the system, with no consent.
     #[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "the system lists its ports outside WASM only"))]
-    fn list(&mut self, phase: &mut ListPhase, done: Option<Box<dyn Any + Send>>) -> Step {
+    fn list(&mut self, phase: &mut ListPhase, done: Option<Box<dyn Any + Send>>, cx: CallContext) -> Step {
         if cfg!(target_arch = "wasm32") {
             return Step::Done(io::unsupported("this host has no serial ports"));
         }
@@ -314,8 +315,9 @@ impl SerialRun {
             let mut ports: Vec<String> = self
                 .devices
                 .iter()
-                .flat_map(|devices| devices.endpoints())
-                .filter_map(|endpoint| endpoint.endpoint.strip_prefix("serial:").map(str::to_owned))
+                .flat_map(|devices| &devices.devices)
+                .filter(|device| !device.exchanges.closed(cx.now))
+                .filter_map(|device| device.exchanges.endpoint.strip_prefix("serial:").map(str::to_owned))
                 .collect();
             ports.sort_unstable();
             return Step::Done(listed(ports));
@@ -351,7 +353,11 @@ impl SerialRun {
                 let device = self.devices.as_ref().and_then(|devices| devices.find(&endpoint.text));
                 match open_real(self.mode, &self.context, device.is_some(), &endpoint.reach()) {
                     Open::Simulated => match device {
+                        // Unplugged: not found at once, as a real port that is gone.
                         Some(spec) => {
+                            if let Some(failure) = spec.unplugged(PORT_NOT_FOUND, &endpoint.shown(), cx.now) {
+                                return Step::Done(failure.outcome());
+                            }
                             let handle = self.open_simulated(&endpoint, call.timeout, settings, spec, cx.now);
                             self.settle(call, handle, cx.now)
                         }
@@ -504,6 +510,10 @@ impl SerialRun {
         };
         match &mut port.backend {
             Backend::Simulated(device) => {
+                if let Some(failure) = device.spec.unplugged(CLOSED, &port.label, cx.now) {
+                    self.shut(call.handle);
+                    return Step::Done(failure.outcome());
+                }
                 device.deaf = judge(&mut self.log, &port.endpoint, cx.now, &device.spec, &settings);
                 Step::Done(opened(call.handle))
             }
@@ -582,6 +592,12 @@ impl SerialRun {
             Next::Sleep(ns) => Step::Sleep(ns.max(0)),
             Next::Wrote => Step::Done(finished(&mut self.log, names, call.handle, op, cx.now, None)),
             Next::Read(taken) => Step::Done(finished(&mut self.log, names, call.handle, op, cx.now, Some(taken))),
+            // An unplugged device closes its port, as a real one gone does.
+            Next::Failed(failure) if failure.category == CLOSED => {
+                let failure = device.spec.unplugged(CLOSED, names.label, cx.now).unwrap_or(failure);
+                self.shut(call.handle);
+                Step::Done(failure.outcome())
+            }
             Next::Failed(failure) => Step::Done(failure.outcome()),
         }
     }

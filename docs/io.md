@@ -74,8 +74,10 @@ consent covers it:
   that it does not describe is not found, as a `SIM::` name is: a typo in the file never sends a command to a real
   supply. A bench where some devices are simulated and others real is left for later (section 11). `resource_not_found` is the category
   of the library (`visa.resource_not_found`, `net.host_not_found`, `serial.port_not_found`), after the timeout of the
-  open, as for `visa` today. `visa` follows this table by `visa.resolve`: under `--sim` every name goes to its
-  simulated instruments, and without it a real name to `net` or `serial` (libs/visa, "Where a name goes").
+  open, as for `visa` today. A port of `serial` that the file describes and that its `unplug_ms` has unplugged (section
+  6) is another case: `serial.port_not_found` at once, as a real port that is gone, with a message that says it. `visa`
+  follows this table by `visa.resolve`: under `--sim` every name goes to its simulated instruments, and without it a
+  real name to `net` or `serial` (libs/visa, "Where a name goes").
 - **Real hardware needs real time**: in deterministic mode the clock of the run is
   simulated, and a real device does not wait for it. The open of a real resource in deterministic mode gives
   `io.needs_real_time`, at once, whose message says to run with `--real-time` (`mode: "real_time"` in `run.start`, the
@@ -256,7 +258,7 @@ response_hex = "0001 0000 0007 01 03 04 00e6 0019"
 | `latency_ms` | The time between the end of a request and its response, on the clock of the run | 0 |
 | `reply` | An array of exchanges: a `request` and its `response` | none |
 | `unknown` | The response to a request that matches no exchange, as text, or `unknown_hex` | none: no response |
-| `faults` | `hang_ms`: from that time on, the device takes no request and gives no response. `refused = true` (`net`, TCP): every connect gives `net.connection_refused`. `close_ms` (`net`, TCP): the device closes the connection at that time | none |
+| `faults` | `hang_ms`: from that time on, the device takes no request and gives no response. `refused = true` (`net`, TCP): every connect gives `net.connection_refused`. `close_ms` (`net`, TCP): the device closes the connection at that time. `unplug_ms` (`serial`): the board is unplugged at that time: `io.closed` for the calls on its port, then `serial.port_not_found` at once for an `open` | none |
 | `baud`, `data_bits`, `parity`, `stop_bits`, `flow` | (`serial`) The settings the device expects; an open or a `configure` with other settings gets no response from it, and the report of the run says so | any |
 
 - **A request and a response** are text (`request`, `response`: the UTF-8 bytes of a TOML string, its escapes read,
@@ -286,7 +288,7 @@ response_hex = "0001 0000 0007 01 03 04 00e6 0019"
   the timeout of the open, as for an endpoint the file does not describe (section 3), with a message that says to open it
   with `visa.open`.
 - `serial.list` under `--sim` gives the ports of the devices of `serial` in the file, by their name; not those of the
-  `ASRL` instruments of `visa`, which `serial.open` does not find.
+  `ASRL` instruments of `visa`, which `serial.open` does not find, nor those unplugged by then (`unplug_ms`).
 
 ## 7. Running real calls
 

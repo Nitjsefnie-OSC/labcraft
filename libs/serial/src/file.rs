@@ -1,13 +1,14 @@
 //! The `serial` section of a simulation file, judged before the run (`docs/io.md`, section 6; `libs/serial/README.md`,
 //! "Simulation"): each problem is a diagnostic with its code, at its key or its value, and every problem of the file is
 //! said, not the first only. The keys that every stream has are read by `runtime::stream`, with the codes of `serial`;
-//! the settings a device expects and its one fault, `hang_ms` (decision of the owner, 2026-11-20), are read here.
+//! the settings a device expects and its fault `unplug_ms` are read here.
 
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use labcraft_runtime::native::{Described, FileEndpoint, LibraryDiagnostic, Section, Setting};
-use labcraft_runtime::stream::{self, Codes, Reader, TomlValue, described_time};
+use labcraft_runtime::stream::{self, Codes, Failure, Reader, TomlValue, described_time};
+use labcraft_trace::number::duration_text;
 use toml::de::DeTable;
 
 use crate::endpoint;
@@ -33,10 +34,19 @@ pub struct Devices {
 
 #[derive(Debug)]
 pub(crate) struct DeviceSpec {
-    /// Its endpoint, its exchanges and its `hang_ms`.
+    /// Its endpoint, its exchanges and its `hang_ms` and `unplug_ms`, which ends the stream as `close_ms` of `net` does.
     pub(crate) exchanges: stream::DeviceSpec,
     /// The settings it expects.
     pub(crate) expected: Expected,
+}
+
+impl DeviceSpec {
+    /// The error of a call on the device at `now`, once it is unplugged (`unplug_ms`): its message says so, so that nobody
+    /// looks for a mistake in the name of the port.
+    pub(crate) fn unplugged(&self, category: &'static str, label: &str, now: i64) -> Option<Failure> {
+        let since = self.exchanges.close.filter(|_| self.exchanges.closed(now))?;
+        Some(Failure::new(category, format!("{label}: the simulated device is unplugged since {} (`unplug_ms`)", duration_text(since))))
+    }
 }
 
 impl Devices {
@@ -51,7 +61,7 @@ impl Devices {
     }
 
     /// What the file defines, for `simulation.describe`: each device in the order of the file, its endpoint, its latency,
-    /// its exchanges in their order, its answer to what matches nothing, its fault, and the settings it expects (`null`:
+    /// its exchanges in their order, its answer to what matches nothing, its faults, and the settings it expects (`null`:
     /// any); bytes as text when they are text, else in hexadecimal (io.md 6).
     pub fn describe(&self) -> Described {
         let devices = self
@@ -59,7 +69,11 @@ impl Devices {
             .iter()
             .map(|device| {
                 let mut fields = device.exchanges.described();
-                fields.push(("faults".to_owned(), Described::Map(vec![("hang_ms".to_owned(), described_time(device.exchanges.hang))])));
+                let faults = vec![
+                    ("hang_ms".to_owned(), described_time(device.exchanges.hang)),
+                    ("unplug_ms".to_owned(), described_time(device.exchanges.close)),
+                ];
+                fields.push(("faults".to_owned(), Described::Map(faults)));
                 let settings = NAMES
                     .into_iter()
                     .zip(device.expected.all())
@@ -82,8 +96,8 @@ impl Devices {
 
 const DEVICE_KEYS: &[&str] =
     &["endpoint", "latency_ms", "reply", "unknown", "unknown_hex", "faults", "baud", "data_bits", "parity", "stop_bits", "flow"];
-/// A serial device has one fault (decision of the owner, 2026-11-20): `refused` and `close_ms` are `net`'s.
-const FAULT_KEYS: &[&str] = &["hang_ms"];
+/// `refused` and `close_ms` are `net`'s (decision of the owner, 2026-11-20).
+const FAULT_KEYS: &[&str] = &["hang_ms", "unplug_ms"];
 
 /// Judges the `serial` section: its devices, or every problem found.
 pub(crate) fn read(section: &Section<'_>) -> Result<Devices, Vec<LibraryDiagnostic>> {
@@ -99,7 +113,9 @@ fn device(reader: &mut Reader<'_>, item: &TomlValue<'_>, seen: &mut HashSet<Stri
     let what = endpoint.as_ref().map_or_else(|| "a device".to_owned(), |(endpoint, ())| format!("`{}`", stream::shown(&endpoint.endpoint)));
     reader.keys(table, DEVICE_KEYS, &what);
     let mut spec = DeviceSpec { exchanges: stream::exchanges(reader, table, &what), expected: Expected::default() };
-    reader.faults(table, &what, FAULT_KEYS, &mut spec.exchanges);
+    if let Some((faults, label)) = reader.faults(table, &what, FAULT_KEYS, &mut spec.exchanges) {
+        spec.exchanges.close = reader.time(faults, "unplug_ms", &label);
+    }
     spec.expected = expected(reader, table, &what);
     spec.exchanges.place(endpoint?.0);
     Some(spec)

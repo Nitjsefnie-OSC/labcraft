@@ -53,10 +53,11 @@ instead of a connection.
 - **`list`** gives the ports the system has, sorted in code point order, each once: `COM3` on Windows, a path elsewhere.
   On macOS, only the `/dev/cu.*` ports, the ones to open, not their `/dev/tty.*` twins. The list may hold ports with
   nothing behind them, virtual ones among them: the system does not say which. It gives no USB information (VID, PID),
-  which `serial2` does not read (io.md 11). Listing reaches no device, and needs no consent. Without `--sim` it gives the
-  ports of the system, in deterministic mode too (decision of the owner, 2026-11-20); under `--sim`, the ports of the
-  devices of the section `serial` of the file, never the system's, nor those of `visa` instruments (io.md 6). On a host without serial ports (the browser) it gives `io.unsupported`, with
-  `--sim` too, as `open` does; so does a system that cannot list its ports, code 0.
+  which `serial2` does not read (io.md 11). Listing reaches no device, and needs no consent. Without `--sim` it gives
+  the ports of the system, in deterministic mode too (decision of the owner, 2026-11-20); under `--sim`, the ports of
+  the devices of the section `serial` of the file, but for those unplugged by then ("Simulation"), never the system's,
+  nor those of `visa` instruments (io.md 6). On a host without serial ports (the browser) it gives `io.unsupported`,
+  with `--sim` too, as `open` does; so does a system that cannot list its ports, code 0.
 - **`open`** opens the port, endpoint `serial:PORT` (io.md 2), with its settings; `data_bits` is 5 to 8, `baud` above 0,
   any rate the system takes. The port keeps `timeout` for each of its reads and writes. It fails with
   `serial.port_not_found`, `serial.port_busy` (open elsewhere, or already open in this run), `io.invalid_argument` (a
@@ -126,12 +127,25 @@ with the settings it expects if any, in the format of [io.md 6](../../docs/io.md
 | `serial:S008` | error | More than 256 devices, or 10,000 exchanges in one device *(proposed)* |
 
 `parity` is `"none"`, `"odd"` or `"even"`, `stop_bits` 1 or 2, `flow` `"none"`, `"software"`, `"hardware"` or
-`"dtr_dsr"`. A simulated device has no lines: it takes any `dtr` and `rts`, and a file does not name them. A device
-has one fault, `hang_ms` (decision of the owner, 2026-11-20): `refused` and `close_ms` are `net`'s, and `serial:S001`
-here. An open with settings the device does not expect gets no response from it, and the report says so in the field
-`settings` of its endpoint in `instruments` ([commands.md](../../docs/commands.md) 7). A device judges the settings the
-port has when each write is made: after a `configure` to those it expects, it answers the writes that follow. A
-`configure` to settings it does not expect is said in `settings` as such an open is (0.5.0).
+`"dtr_dsr"`. A simulated device has no lines: it takes any `dtr` and `rts`, and a file does not name them. An open with
+settings the device does not expect gets no response from it, and the report says so in the field `settings` of its
+endpoint in `instruments` ([commands.md](../../docs/commands.md) 7). A device judges the settings the port has when each
+write is made: after a `configure` to those it expects, it answers the writes that follow. A `configure` to settings it
+does not expect is said in `settings` as such an open is (0.5.0).
+
+The faults of a device are times on the clock of the run. `refused` and `close_ms` are `net`'s (decision of the owner,
+2026-11-20), and `serial:S001` here.
+
+- **`hang_ms`**: from that time the device takes no request and gives no response, as in
+  [libs/net](../net/README.md), "Simulation".
+- **`unplug_ms`**: at that time the board is unplugged. What was ready before is still read; a read that needs more, a
+  write and a `configure` fail with `io.closed`; a read that waits across that time fails then. A response that would be
+  ready at that time, or after, is never given. The first call that gets `io.closed` closes the port, as with a real
+  one. From `unplug_ms` on, `list` leaves the port out, and `open` gives `serial.port_not_found` **at once**, as for a
+  real port that is gone, while a port the file does not describe gives it after the timeout of the open (io.md 3). The
+  message says which it is: ``unplugged since 2 s (`unplug_ms`)``. An open that is in its `settle` at that time gives
+  the port, and the next call on it gets `io.closed`.
+- With both, each acts at its time.
 
 An endpoint is described by one library of the file: a `serial.device` and a `visa` instrument on the same port
 (`serial:COM3` and `ASRL3::INSTR`) refuse the run with `LC8112` ([io.md](../../docs/io.md) 6).

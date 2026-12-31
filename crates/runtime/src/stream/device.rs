@@ -26,7 +26,7 @@ pub struct DeviceSpec {
     pub unknown: Option<Vec<u8>>,
     /// From that time on, nanoseconds on the clock of the run, the device takes no request and gives no response.
     pub hang: Option<i64>,
-    /// When the device ends the stream (`close_ms`): what was ready is still read, and nothing more.
+    /// When the device ends the stream (`close_ms` of `net`, `unplug_ms` of `serial`): what was ready is still read, and nothing more.
     pub close: Option<i64>,
 }
 
@@ -67,8 +67,8 @@ impl DeviceSpec {
         self.sorted(at).is_some_and(|reply| reply.request.starts_with(bytes))
     }
 
-    /// Whether the device has ended the stream at `now` (`close_ms`).
-    fn closed(&self, now: i64) -> bool {
+    /// Whether the device has ended the stream at `now` (`close_ms`, `unplug_ms`).
+    pub fn closed(&self, now: i64) -> bool {
         self.close.is_some_and(|close| now >= close)
     }
 
