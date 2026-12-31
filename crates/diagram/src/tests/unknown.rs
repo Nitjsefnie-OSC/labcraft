@@ -81,6 +81,8 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
     const CHANNEL: &str =
         "labcraft 1\n\nuse queue\n\nfn main() -> (err: error) {\n    q, e1 = queue.new<Sample>(8)\n    err = queue.close(q, err: e1)\n}\n";
     const BUILT: &str = "labcraft 1\n\nfn main(x: f64) -> (y: f64) {\n    s = Step { low: x, high: 2.0, middle: 1.0 }\n    y = s.low\n}\n";
+    const TYPES: &str =
+        "labcraft 1\n\nfn main(c: Gone, a: f64[Vx], d: [Gone]) -> (w: Gone, b: f64[Vx], e: [Gone]) {\n    w = c\n    b = a\n    e = d\n}\n";
     let step = ("Step.lct", STEP);
     #[rustfmt::skip]
     let rows: Vec<Row<'_>> = vec![
@@ -98,6 +100,7 @@ fn an_unknown_name_is_drawn_as_written_and_nothing_else_is_lost() {
         (&["LC2001", "LC2011"], vec![], vec![("main.lcf", LABEL)], &["#shut, e9"], &[]),
         (&["LC2008"], vec![], vec![("main.lcf", UNIT)], &["2 Vx", "[Vx]", "\u{2192}Qx"], &[]),
         (&["LC2008"], vec![], vec![("main.lcf", UNIT_WHOLE)], &["[Qx]"], &[]),
+        (&["LC2003", "LC2008"], vec![], vec![("main.lcf", TYPES)], &["Gone", "Gone", "[Gone]", "[Gone]", "[Vx]", "[Vx]"], &[]),
         (&["LC5023"], vec![], vec![("main.lcf", ELEMENT_FIELD), ("wait_for.lcf", WAIT_FOR)], &[], &[]),
         (&["LC2010"], vec![], vec![("main.lcf", ELEMENT_GONE), ("wait_for.lcf", WAIT_FOR)], &["limit"], &[]),
         (&["LC2003"], vec![], vec![("main.lcf", CHANNEL)], &["Sample"], &[]),
@@ -153,7 +156,7 @@ fn the_pill_of_an_unknown_name_covers_no_other_name_and_no_wire() {
 use core
 use time
 
-fn main(v: f64[V], w: f64[Vx], mode: Mode = Mode.Quick, r: Range) -> (a: f64[V], b: bool, err: error) {
+fn main(v: f64[V], w: f64[Vx], mode: Mode = Mode.Quick, r: Range, g: [Gone]) -> (a: f64[V], b: bool, k: [Gone], err: error) {
     #open: e1 = time.wait(1 s, after: (e0, #shut, e8))
     total = for i in 0..count, x in readings, carry sum = start {
         next sum = core.add(sum, r.offset)
@@ -168,6 +171,7 @@ fn main(v: f64[V], w: f64[Vx], mode: Mode = Mode.Quick, r: Range) -> (a: f64[V],
     h = core.ge(r.offset, total)
     a = core.select(h, m, 2 Vx)
     b = pressed
+    k = g
     err = time.wait(delay, err: e1)
 }
 ";

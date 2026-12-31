@@ -38,9 +38,14 @@ pub struct TerminalLabel {
     pub start: i64,
     pub name: Text,
     pub unit: Option<Text>,
-    /// Whether that unit is not in the table (notation 3.4).
-    pub unknown_unit: bool,
+    /// Whether that is what its type has that is not known, a unit or the type itself (notation 3.4).
+    pub unknown_type: bool,
     pub constant: Option<Box<ConstantBox>>,
+}
+
+/// What stands after the name of a terminal of a frame: its unit, in brackets, or what is not known of its type.
+fn unit_text(text: &str) -> Text {
+    Text::new(text, crate::size::any_text(), crate::size::small())
 }
 
 /// Where the parts of a label start, each right of the one before.
@@ -56,25 +61,25 @@ impl TerminalLabel {
     pub fn of(found: &FrameTerminal) -> TerminalLabel {
         let terminal = &found.terminal;
         let start = name_start(found.within, found.edge, terminal.family);
-        let unknown = terminal.seldom().unknown_unit.as_deref();
-        let label = TerminalLabel::new(start, &terminal.name, unknown.or(terminal.unit.as_deref()), None);
+        let unknown = terminal.seldom().unknown_type.as_deref().map(unit_text);
+        let label = TerminalLabel::new(start, &terminal.name, terminal.unit.as_deref(), None);
         let constant = ConstantBox::at(terminal).filter(|_| found.edge != Edge::Input).map(Box::new);
-        TerminalLabel { unknown_unit: unknown.is_some(), constant, ..label }
+        TerminalLabel { unknown_type: unknown.is_some(), unit: unknown.or(label.unit), constant, ..label }
     }
 
     pub fn new(start: i64, name: &str, unit: Option<&str>, constant: Option<(&Constant, Family)>) -> TerminalLabel {
         TerminalLabel {
             start,
             name: Text::new(name, crate::size::any_text(), crate::size::medium()),
-            unit: unit.map(|unit| Text::new(&format!("[{unit}]"), crate::size::any_text(), crate::size::small())),
-            unknown_unit: false,
+            unit: unit.map(|unit| unit_text(&format!("[{unit}]"))),
+            unknown_type: false,
             constant: constant.map(|(constant, family)| Box::new(ConstantBox::of(constant, family))),
         }
     }
 
-    /// How far the box of a unit that is not known goes past it on each side, off the name and off what comes after.
+    /// How far the box of what is not known goes past it on each side, off the name and off what comes after.
     fn around_unit(&self) -> i64 {
-        if self.unknown_unit { crate::size::AROUND_A_NAME } else { 0 }
+        if self.unknown_type { crate::size::AROUND_A_NAME } else { 0 }
     }
 
     /// How far it reaches from the edge of its frame.

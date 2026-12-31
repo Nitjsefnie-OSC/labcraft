@@ -3546,7 +3546,10 @@ impl Canvas {
                 _ if fields::takes_constant(drawing, port) && matches!(port.holds, labcraft_diagram::Holds::Constant(_)) => {
                     input.intents.push(Intent::Say(fields::CUT_CONSTANT.to_owned()));
                 }
-                _ => input.intents.push(Intent::Say("This terminal takes no constant".to_owned())),
+                _ => {
+                    let why = fields::no_input(drawing, port);
+                    input.intents.push(Intent::Say(why.unwrap_or_else(|| "This terminal takes no constant".to_owned())));
+                }
             }
             return true;
         }

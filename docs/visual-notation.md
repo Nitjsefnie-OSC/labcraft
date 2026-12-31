@@ -907,8 +907,9 @@ token, as a hole is ([2.5](diagram-editing.md)) but with the name in it. The nod
   line to the order terminal.
 - **The title of an arm** that names an unknown variant or source: in its tab, or over its frame. **A bound of a range**: the square
   of the range has the dashed outline.
-- **The unit of an input or an output of the function**, and that of the result of `core.with_unit` in standard view: after its
-  name (`[Vx]`).
+- **The type of an input or an output of the function**, or one that holds a name not known: after its name, as the text writes it
+  (`Gone`, `[Gone]`). **Its unit** alone, when only that is not known, and that of the result of `core.with_unit` in standard view:
+  there too (`[Vx]`).
 
 A pill of this kind covers no other name and no wire but its own. One that finds its place taken steps outward, as a
 constant does (3.2).

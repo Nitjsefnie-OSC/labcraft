@@ -320,6 +320,14 @@ pub(crate) fn gives_its_constant(drawing: &Drawing, port: &Port) -> bool {
     matches!(port.holds, Holds::Constant(_)) && (takes_constant(drawing, port) || port.is_no_input())
 }
 
+/// What Enter and a double-click say of the constant of an argument that the callee does not have (notation 3.4), which has nothing to
+/// edit; none for another terminal.
+pub(crate) fn no_input(drawing: &Drawing, port: &Port) -> Option<String> {
+    let placed = port.placed.filter(|_| port.is_no_input() && matches!(port.holds, Holds::Constant(_)))?;
+    let node = drawing.placed.get(placed)?;
+    Some(format!("`{}` has no input `{}`: Delete takes it away", node.what, port.caption))
+}
+
 /// Whether the input `port` of the structure `placed` is the initial value of a carry: its body has that carry.
 fn starts_a_carry(drawing: &Drawing, placed: usize, port: &Port) -> bool {
     carry_started(drawing, placed, port).next().is_some()
@@ -815,6 +823,12 @@ impl Canvas {
         }
         let still = frame.offsets.is_none();
         let visible = |within: Option<usize>| frame.visible(within);
+        // An argument that the callee does not have: nothing to edit, and why (notation 3.4).
+        let lost = still.then(|| constant_under(&drawing, unit, &visible)).flatten();
+        if let Some(why) = lost.and_then(|(port, _)| no_input(&drawing, drawing.ports.get(port)?)) {
+            intents.push(Intent::Say(why));
+            return true;
+        }
         let pill = still
             .then(|| box_under(&drawing, unit, &visible).or_else(|| template_under(&drawing, unit, &visible)))
             .flatten()

@@ -121,9 +121,10 @@ pub struct Seldom {
     /// The name that the text gives an input, when what the node calls or builds has none of that name (`LC2006`, `LC2009`): what
     /// stands before it says it (notation 3.4).
     pub not_an_input: Option<String>,
-    /// For a terminal of the frame of the function, or the result of `core.with_unit`, whose unit is not in the table (`LC2008`): that
-    /// unit, as the text writes it.
-    pub unknown_unit: Option<String>,
+    /// What stands in a pill after the name (notation 3.4), as the text writes it: for a terminal of the frame of the function, or the
+    /// result of `core.with_unit`, its unit in brackets when it is not in the table (`LC2008`); for a terminal of the frame, its type when
+    /// that is not known, or holds a name that is not (`LC2003`).
+    pub unknown_type: Option<String>,
 }
 
 impl labcraft_check::places::Slot for Terminal {
@@ -321,7 +322,7 @@ impl Terminal {
             enters_as: None,
             variadic: false,
             not_an_input: None,
-            unknown_unit: None,
+            unknown_type: None,
         };
         self.seldom.as_deref().unwrap_or(&NONE)
     }
@@ -1979,6 +1980,10 @@ impl<'a> Builder<'a> {
         matches!(unit_of(unit, self.names), Err(UnitError::Unknown(_)))
     }
 
+    fn unit_in_brackets(&self, unit: &UnitExpr) -> String {
+        format!("[{}]", cut_text(&labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES)))
+    }
+
     /// What the face of the node of a line shows that `check` does not know ([`Node::unknown`]).
     fn unknown_on_the_face(&self, statement: &Statement) -> Option<Unknown> {
         let call = match &statement.kind {
@@ -2109,7 +2114,7 @@ impl<'a> Builder<'a> {
         if let (Some("unit"), "with_unit", Some(unit), [result]) = (signature.glyph, short.as_str(), self.unit_operand(call), outputs.as_mut_slice())
             && self.is_unknown_unit(unit)
         {
-            result.seldom_mut().unknown_unit = Some(cut_text(&labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES)).into_owned());
+            result.seldom_mut().unknown_type = Some(self.unit_in_brackets(unit));
         }
         let written: Vec<String> =
             call.type_args.iter().map(|ty| cut_text(&labcraft_format::write_type(ty, self.names, CONSTANT_BYTES)).into_owned()).collect();

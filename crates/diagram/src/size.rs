@@ -1868,13 +1868,13 @@ impl Sizer {
         }
         let names = |terminal: &Terminal, constant: bool| -> (Text, Option<Text>, Option<ConstantBox>) {
             let name = Text::new(&terminal.name, any_text(), large());
-            let unit = terminal.seldom().unknown_unit.as_ref().or(terminal.unit.as_ref());
-            let unit = unit.map(|unit| Text::new(&format!("[{unit}]"), any_text(), medium()));
+            let unit = terminal.seldom().unknown_type.clone().or_else(|| terminal.unit.as_ref().map(|unit| format!("[{unit}]")));
+            let unit = unit.map(|unit| Text::new(&unit, any_text(), medium()));
             let boxed = if constant { terminal.constant.as_ref().map(|constant| ConstantBox::whole(constant, terminal.family)) } else { None };
             (name, unit, boxed)
         };
         // The box of a unit that is not in the table, off the name and off the edge.
-        let around = |terminal: &Terminal| if terminal.seldom().unknown_unit.is_some() { AROUND_A_NAME } else { 0 };
+        let around = |terminal: &Terminal| if terminal.seldom().unknown_type.is_some() { AROUND_A_NAME } else { 0 };
         let around_units: i64 = node.outputs.iter().map(|output| 2 * around(output)).max().unwrap_or(0);
         let side_width = |(name, unit, boxed): &(Text, Option<Text>, Option<ConstantBox>)| {
             name.width + unit.as_ref().map_or(0, |unit| style::padding() + unit.width) + boxed.as_ref().map_or(0, |boxed| style::grid() + boxed.width)

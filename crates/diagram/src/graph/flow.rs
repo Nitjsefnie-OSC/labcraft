@@ -166,9 +166,9 @@ impl<'a> Builder<'a> {
             .iter()
             .enumerate()
             .map(|(index, param)| {
-                let ty = declared.and_then(|declared| declared.params.get(index)).map_or(TyId::ERROR, |param| param.ty);
+                let ty = declared.and_then(|declared| declared.params.get(index)).map(|param| param.ty);
                 let edge = if param.element { Edge::Element } else { Edge::Input };
-                let mut terminal = self.frame_terminal(self.text(param.name), ty, edge);
+                let mut terminal = self.frame_terminal(self.text(param.name), ty.unwrap_or(TyId::ERROR), edge);
                 terminal.terminal.constant = param.default.as_ref().map(|default| {
                     Box::new(match default {
                         Constant::Operand(operand) => self.constant(operand),
@@ -196,7 +196,7 @@ impl<'a> Builder<'a> {
                 if param.variadic {
                     terminal.terminal.set_variadic();
                 }
-                self.unknown_unit(&mut terminal.terminal, &param.ty);
+                self.unknown_type(&mut terminal.terminal, &param.ty, ty);
                 terminal
             })
             .collect();
@@ -205,9 +205,9 @@ impl<'a> Builder<'a> {
             .iter()
             .enumerate()
             .map(|(index, output)| {
-                let ty = declared.and_then(|declared| declared.outputs.get(index)).map_or(TyId::ERROR, |output| output.ty);
-                let mut terminal = self.frame_terminal(self.text(output.name), ty, Edge::Output);
-                self.unknown_unit(&mut terminal.terminal, &output.ty);
+                let ty = declared.and_then(|declared| declared.outputs.get(index)).map(|output| output.ty);
+                let mut terminal = self.frame_terminal(self.text(output.name), ty.unwrap_or(TyId::ERROR), Edge::Output);
+                self.unknown_type(&mut terminal.terminal, &output.ty, ty);
                 terminal
             })
             .collect();
@@ -229,19 +229,21 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// Notes the unit of a terminal of the frame of the function that is not in the table, as its type `ty` writes it: a type that is
-    /// not known has none to show.
-    fn unknown_unit(&self, terminal: &mut Terminal, ty: &TypeExpr) {
-        let mut ty = ty;
-        while let TypeExpr::Array(array) = ty {
-            ty = &array.element;
+    /// Notes what a terminal of the frame of the function has in its type `ty` that `check` does not know, as the text writes it: the unit
+    /// alone when that is all, else the whole type. `checked`: that type for `check`, none when it holds no such function.
+    fn unknown_type(&self, terminal: &mut Terminal, ty: &TypeExpr, checked: Option<TyId>) {
+        let mut element = ty;
+        while let TypeExpr::Array(array) = element {
+            element = &array.element;
         }
-        if let TypeExpr::Named(NamedType { unit: Some(unit), .. }) = ty
-            && self.is_unknown_unit(unit)
-        {
-            let written = labcraft_format::write_unit(unit, self.names, CONSTANT_BYTES);
-            terminal.seldom_mut().unknown_unit = Some(cut_text(&written).into_owned());
-        }
+        let unknown = match element {
+            TypeExpr::Named(NamedType { unit: Some(unit), .. }) if self.is_unknown_unit(unit) => self.unit_in_brackets(unit),
+            _ if checked.is_some_and(|ty| self.types().has_error(ty)) => {
+                cut_text(&labcraft_format::write_type(ty, self.names, CONSTANT_BYTES)).into_owned()
+            }
+            _ => return,
+        };
+        terminal.seldom_mut().unknown_type = Some(unknown);
     }
 
     /// The notifier that the source of an arm of an `events` names (spec 6.5): a value; an element is not one.

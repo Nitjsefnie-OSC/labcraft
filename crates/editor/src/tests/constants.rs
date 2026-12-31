@@ -887,6 +887,33 @@ fn a_constant_inside_an_array_written_in_a_call_is_not_attached() {
     }
 }
 
+/// Notation 3.4: the constant of an argument that the callee does not have has nothing to edit. Enter on its terminal and a double-click
+/// on its pill say it, and what Delete does. The constant of a field that the type does not have is edited as another.
+#[test]
+fn what_the_callee_does_not_have_is_said_and_opens_no_field() {
+    let step = "labcraft 1\n\ntype Step = struct { low: f64 }\n";
+    for (lines, input, said) in [
+        ("y = core.mul(x, 0.5, wait: 30 s)", "y.wait", Some("`core.mul` has no input `wait`: Delete takes it away")),
+        ("s = Step { low: x, middle: 1.0 }\n    y = s.low", "s.middle", None),
+    ] {
+        let main = format!("labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64) {{\n    {lines}\n}}\n");
+        let drawn = drawing_of(&[("main.lcf", &main), ("Step.lct", step)], &ViewState::default());
+        let port = index_of(&drawn, input);
+        let pill = drawn.ports[port].constant.map(fields::units).expect("its pill").center();
+        let expected: Vec<Intent> = said.map(|said| Intent::Say(said.to_owned())).into_iter().collect();
+        let says = |intents: Vec<Intent>| intents.into_iter().filter(|intent| matches!(intent, Intent::Say(_))).collect::<Vec<_>>();
+        let (ctx, mut canvas) = canvas_of(&drawn);
+        assert_eq!(says(double_click(&ctx, &mut canvas, pill, 0.2)), expected, "{lines}");
+        assert_eq!(canvas.field_open(), said.is_none(), "{lines}");
+        let (ctx, mut canvas) = canvas_of(&drawn);
+        click(&ctx, &mut canvas, Pos2::new(1.0, 1.0), 0.1);
+        canvas.port_focus = Some(port);
+        let (_, _, intents) = frame_shown(&ctx, &mut canvas, 1.0, vec![key(egui::Key::Enter, egui::Modifiers::NONE)], &Shown::default());
+        assert_eq!(says(intents), expected, "{lines}");
+        assert_eq!(canvas.field_open(), said.is_none(), "{lines}");
+    }
+}
+
 /// A named constant too long for a field (`LITERAL_BYTES`, 4096), whose text the drawing does not give, would be cut.
 #[test]
 fn a_constant_too_long_for_a_field_is_not_attached() {

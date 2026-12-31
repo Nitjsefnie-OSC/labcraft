@@ -1609,7 +1609,7 @@ fn name_on_ground(label: &place::TerminalLabel, at: &place::LabelAt, y: i64, (fr
     if let Shape::Text { ground, .. } = &mut name {
         *ground = Some(Ground { token: fill, x: from, y: y - height / 2, width: (to - from).max(0), height });
     }
-    let unit = label.unit.as_ref().map(|unit| match label.unknown_unit {
+    let unit = label.unit.as_ref().map(|unit| match label.unknown_type {
         true => size::unknown_name(unit, at.unit, y, shape::Detail::Name),
         false => vec![unit.shown_from(at.unit, y, "ink.muted", shape::Detail::Name)],
     });

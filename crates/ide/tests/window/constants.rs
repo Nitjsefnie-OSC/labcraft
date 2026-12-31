@@ -130,6 +130,32 @@ fn an_unknown_name_and_an_argument_that_the_function_lost_are_taken_away() {
     }
 }
 
+/// The argument that the function called no longer has has nothing to edit: the status bar says it, for Enter and for a double-click, and
+/// the file stays as it is (notation 2.7, 3.4).
+#[test]
+fn an_argument_that_the_function_lost_says_that_it_has_nothing_to_edit() {
+    let half = "labcraft 1\n\nuse core\n\nfn half(x: f64) -> (y: f64) {\n    y = core.mul(x, 0.5)\n}\n";
+    let main = "labcraft 1\n\nuse core\n\nfn main(x: f64) -> (y: f64, b: f64) {\n    b = core.neg(x)\n    y = half(x, wait: 30 s)\n}\n";
+    let said = "`half` has no input `wait`: Delete takes it away";
+    for by_enter in [false, true] {
+        let mut harness = harness(fake_with(&[(path(), main), ("/p/half.lcf", half)]));
+        harness.state().host.send("view.show_function", json!({ "function": "main" })).take().unwrap().unwrap();
+        steps(&mut harness, 6);
+        let pill =
+            area(&harness, |drawing| drawing.ports.iter().find(|port| port.name == "y.wait" && port.input).and_then(|port| port.constant).unwrap());
+        if by_enter {
+            click_at(&mut harness, pill, Modifiers::NONE);
+            steps(&mut harness, 2);
+            harness.key_press(Key::Enter);
+            steps(&mut harness, 2);
+        } else {
+            double_click(&mut harness, pill);
+        }
+        assert!(messages::shown_in_bar(&harness, said).is_some(), "by Enter: {by_enter}");
+        assert_eq!(text_of(&harness, path()), main);
+    }
+}
+
 const WAIT: &str =
     "labcraft 1\n\nuse core\nuse time\n\nfn main(x: bool) -> (y: bool, b: error) {\n    b = time.wait(200 ms)\n    y = core.and(x, true)\n}\n";
 

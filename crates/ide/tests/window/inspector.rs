@@ -125,6 +125,20 @@ fn the_position_of_a_terminal_is_a_choice_and_it_is_removed_at_the_bottom() {
     assert_eq!(text_of(&harness, path()), text.replace("    gain: f64 = 2.0,\n", ""));
 }
 
+/// A type that is not known, and one with a unit that is not in the table (`LC2003`, `LC2008`), are shown as the file writes them, with
+/// their terminal selected and in the list of the terminals (#1381).
+#[test]
+fn a_type_that_is_not_known_is_shown_as_the_file_writes_it() {
+    let text = "labcraft 1\n\nfn main(c: Gone, a: f64[Vx]) -> (w: [Gone], b: f64[Vx]) {\n    w = [c]\n    b = a\n}\n";
+    let mut harness = on(text, Prefs { help_folded: true, ..Prefs::default() });
+    for (terminal, ty) in [("input c", "Gone"), ("input a", "f64[Vx]"), ("output w", "[Gone]"), ("output b", "f64[Vx]")] {
+        select(&mut harness, json!({ "terminals": [terminal] }));
+        assert!(harness.query_by_label(&format!("Type: {ty}")).is_some(), "{terminal}");
+        select(&mut harness, json!({}));
+        assert!(harness.query_by_label(&format!("{terminal}: {ty}")).is_some(), "{terminal}, in the list");
+    }
+}
+
 /// An element of the panel has the same choice: `Automatic` takes its entry away (`panel.free`), `Fixed` writes it where the
 /// element is, (0, 56) under `x` as spec 11.5 places it.
 #[test]

@@ -154,7 +154,7 @@ fn inspector_of(
             let slot = own.and_then(|own| own_terminal(own, terminal));
             let height = height_of(drawing, terminal);
             let number = inspected.entry(function.clone()).or_default().number_of(terminal);
-            // A drawing kept shows the input as it was: its type and its default are those of the file (ide.md 3).
+            // A drawing kept shows the input as it was: its default is that of the file (ide.md 3).
             let now = listed.filter(|_| shown.kept);
             let default = match (now, terminal.strip_prefix("input ")) {
                 (Some(now), Some(input)) => {
@@ -163,7 +163,8 @@ fn inspector_of(
                 _ => labcraft_editor::frame_default(drawing, terminal),
             };
             let had_default = !default.is_empty();
-            let ty = slot.filter(|_| now.is_some()).map(|slot| element_type(&slot.ty).unwrap_or(&slot.ty));
+            // Its type is always that of the file: the drawing has none for a name that is not known (notation 3.4).
+            let ty = slot.map(|slot| element_type(&slot.ty).unwrap_or(&slot.ty));
             let answers = in_turn(of_terminal(ui, page, drawing, (terminal, number, height), slot, (ty, default)));
             let (at, slot) = ((terminal, height.map(|height| height.y)), slot.map(|slot| slot.ty.as_str()));
             answers.into_iter().filter_map(|answer| terminal_asked(answer, &file, at, slot, had_default)).collect()
@@ -605,7 +606,7 @@ fn height_of(drawing: &Drawing, terminal: &str) -> Option<Height> {
 
 /// The inspector of one terminal of the frame: its name, its type and its default, as its tooltip gives them, its
 /// description, once `functions.list` gives the terminal (`slot`), and its `height` on its edge, which moves it
-/// (`terminal.move`). `written`: its type when the drawing is not the file, and its default.
+/// (`terminal.move`). `written`: its type as the file has it, none when no signature gives it, and its default.
 fn of_terminal(
     ui: &mut egui::Ui,
     page: &mut Page<'_>,
@@ -614,7 +615,7 @@ fn of_terminal(
     slot: Option<&Slot>,
     written: (Option<&str>, String),
 ) -> Vec<inspector::Answer> {
-    let (now, default) = written;
+    let (ty, default) = written;
     let (side, caption) = name.split_once(' ').unwrap_or(("", name));
     let mut fields = vec![Field::text("Name", "name", caption, "a name")];
     let element = slot.and_then(|slot| element_type(&slot.ty)).is_some();
@@ -624,7 +625,7 @@ fn of_terminal(
     }
     let hint = drawing.hints.iter().find(|hint| hint.selects.as_deref() == Some(name));
     let drawn = hint.and_then(|hint| hint.text.lines().next()?.split_once(": ")).map(|(_, written)| written);
-    fields.push(Field::opens("Type", "pick type", now.or(drawn).unwrap_or("choose")));
+    fields.push(Field::opens("Type", "pick type", ty.or(drawn).unwrap_or("choose")));
     // An input of the function: its default, which an empty field removes (spec 4); an element parameter has none (14.2).
     if side == "input" && !element {
         // A default cut by the drawing is shown, not edited: the field would write it cut.
