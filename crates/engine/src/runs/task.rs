@@ -576,7 +576,8 @@ pub(crate) fn execute(
     // What the run says before its first node, so that `run.status` always has an answer.
     steer.progress(serde_json::from_str(&running(&Progress::default(), &of)).unwrap_or(Json::Null));
     let converter = program.functions.first().map(|top| Converter {
-        types: Types { table: &program.types, definitions: &program.definitions, names: &names, viewer: top.library },
+        types: Types { table: &program.types, definitions: &program.definitions, spellings: &program.spellings, names: &names, viewer: top.library },
+        spelling: None,
         max_nesting,
     });
     let mut control = Steering { clock, start, steer, of: copy_of(&of), converter, function: &function, handed: HashMap::new() };

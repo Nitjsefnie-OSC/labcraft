@@ -5,10 +5,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use labcraft_check::{Checked, CheckedFile, read_escapes};
+use labcraft_check::{Checked, CheckedFile, DeclaredFunction, read_escapes};
 use labcraft_graph::{Arg, Function, LayoutKind, Operand, PanelDirection, PanelItem, Pattern, Point, Rhs, StatementKind};
 use labcraft_types::panel::{self, Entry, Kind, Rect, Role, Size, Widget};
-use labcraft_types::{Interner, MAX_TEXT, Name, Ty, TyId};
+use labcraft_types::{Interner, MAX_TEXT, Name, Spelling, Ty, TyId};
 use serde_json::Value;
 
 use crate::graph::{coordinate, definition, function_of};
@@ -113,7 +113,10 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
     let inputs: HashSet<Name> = function.iter().flat_map(|function| &function.signature.params).map(|param| param.name).collect();
     let outputs: HashSet<Name> = function.iter().flat_map(|function| &function.signature.outputs).map(|output| output.name).collect();
     let heard = function.map(sources).unwrap_or_default();
-    let viewer = checked.libraries.get(file.library as usize).map(|library| library.id);
+    let library = checked.libraries.get(file.library as usize);
+    let viewer = library.map(|library| library.id);
+    let declared = function.and_then(|function| library?.functions.get(&function.name));
+    let spelled = spelled(function, declared);
     let mut texts: HashMap<TyId, Option<Arc<str>>> = HashMap::new();
     section
         .items
@@ -123,12 +126,17 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
             let kind = names.resolve(item.kind).to_owned();
             let control = item.direction == PanelDirection::Control;
             let ty = file.resolved.ty(item.id);
-            let text = texts.entry(ty).or_insert_with(|| {
+            // The element of an input or an output shows its units as the signature writes them (spec 3.3).
+            let spelling = spelled.get(&item.name).filter(|(of, _)| *of == ty).map(|(_, spelling)| *spelling);
+            let write = |spelling: Option<&Spelling>| {
                 let viewer = viewer.filter(|_| !checked.types.has_error(ty))?;
-                Some(checked.types.display(ty, viewer, names).into())
-            });
-            let text = text.clone();
-            let unit = shown_unit(checked, file, item, ty, names);
+                Some(checked.types.display_as(ty, spelling, viewer, names).into())
+            };
+            let text = match spelling {
+                Some(spelling) => write(Some(spelling)),
+                None => texts.entry(ty).or_insert_with(|| write(None)).clone(),
+            };
+            let unit = shown_unit(checked, file, item, ty, spelling, names);
             let variants = if kind == "dropdown" {
                 shared.entry(ty).or_insert_with(|| variants(checked, file, ty, names).into()).clone()
             } else {
@@ -158,6 +166,18 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
             }
         })
         .collect()
+}
+
+/// The inputs and the outputs whose type spells its units otherwise than their names, by name; an input before an output of its name.
+fn spelled<'a>(function: Option<&Function>, declared: Option<&'a DeclaredFunction>) -> HashMap<Name, (TyId, &'a Spelling)> {
+    let (Some(function), Some(declared)) = (function, declared) else { return HashMap::new() };
+    let inputs = function.signature.params.iter().zip(&declared.params).enumerate();
+    let inputs = inputs.filter_map(|(at, (param, of))| Some((param.name, (of.ty, &**declared.param_spelling(at)?))));
+    let outputs = function.signature.outputs.iter().zip(&declared.outputs).enumerate();
+    let outputs = outputs.filter_map(|(at, (output, of))| Some((output.name, (of.ty, &**declared.output_spelling(at)?))));
+    let mut found: HashMap<Name, (TyId, &Spelling)> = outputs.collect();
+    found.extend(inputs);
+    found
 }
 
 /// The sources of the arms of every `events` of the function, by their names (spec 6.5): an element before a value (R-23).
@@ -210,13 +230,14 @@ pub fn own_inputs(checked: &Checked, file: usize, names: &Interner) -> Vec<Input
 }
 
 /// The unit a `numeric` shows its value in (spec 10; ide.md 3): the one its `format:` names, as `check` reads the format, else
-/// that of its type, as the runtime writes it (`Ty::unit`, `Unit::text`), a `duration` in seconds; none for a type without a
-/// unit, and for another kind.
-fn shown_unit(checked: &Checked, file: &CheckedFile, item: &PanelItem, ty: TyId, names: &Interner) -> Option<String> {
+/// that of its type, as the runtime writes it (`Ty::unit`, `Unit::text`; as the signature writes it for an input or an output), a
+/// `duration` in seconds; none for a type without a unit, and for another kind.
+fn shown_unit(checked: &Checked, file: &CheckedFile, item: &PanelItem, ty: TyId, spelling: Option<&Spelling>, names: &Interner) -> Option<String> {
     if !panel::kind(names.resolve(item.kind)).is_some_and(|kind| kind.widget == Widget::Numeric) {
         return None;
     }
     labcraft_check::format_unit_of(item, &file.resolved, names)
+        .or_else(|| spelling.and_then(Spelling::unit).map(str::to_owned))
         .or_else(|| checked.types.get(definition(&checked.types, &checked.libraries, ty)).unit()?.text())
 }
 

@@ -8,6 +8,7 @@ use std::sync::Arc;
 use crate::limits::MAX_NESTING;
 use crate::name::{Interner, Name};
 use crate::report::{MAX_TEXT, cut_text};
+use crate::spelling::Spelling;
 use crate::unit::Unit;
 
 /// `LC1006`: an array of more than 32 dimensions *(bound proposed)*.
@@ -429,8 +430,13 @@ impl TypeTable {
     /// (`visa.Session`). The cut is what bounds the work: a type shared many times is small here, and
     /// huge once written. A type unknown because of an error upstream is written `unknown`.
     pub fn display(&self, id: TyId, viewer: LibraryId, names: &Interner) -> String {
+        self.display_as(id, None, viewer, names)
+    }
+
+    /// [`Self::display`], with the units as `spelling` has them: that of an input or an output of a function, as its type writes it (spec 3.3).
+    pub fn display_as(&self, id: TyId, spelling: Option<&Spelling>, viewer: LibraryId, names: &Interner) -> String {
         let mut writer = TypeWriter { types: self, viewer, names, out: String::new() };
-        writer.ty(id);
+        writer.ty(id, spelling);
         cut_text(&writer.out).into_owned()
     }
 
@@ -558,7 +564,7 @@ impl TypeWriter<'_> {
         self.out.push_str(shown);
     }
 
-    fn list<T>(&mut self, items: &[T], mut write: impl FnMut(&mut Self, &T)) {
+    fn list<T>(&mut self, items: &[T], mut write: impl FnMut(&mut Self, usize, &T)) {
         for (index, item) in items.iter().enumerate() {
             if self.is_full() {
                 return;
@@ -566,15 +572,16 @@ impl TypeWriter<'_> {
             if index > 0 {
                 self.text(", ");
             }
-            write(self, item);
+            write(self, index, item);
         }
     }
 
-    fn ty(&mut self, id: TyId) {
+    fn ty(&mut self, id: TyId, spelling: Option<&Spelling>) {
         if self.is_full() {
             return;
         }
         let types = self.types;
+        let part = |place: usize| spelling.and_then(|spelling| spelling.part(place));
         match types.get(id) {
             Ty::Error => self.text("unknown"),
             Ty::Bool => self.text("bool"),
@@ -585,13 +592,19 @@ impl TypeWriter<'_> {
             Ty::ErrorValue => self.text("error"),
             Ty::Number { kind, unit } => {
                 self.text(kind.as_str());
-                if *unit != Unit::ONE {
-                    let _ = write!(self.out, "[{unit}]");
+                match spelling.and_then(Spelling::unit) {
+                    Some(text) => {
+                        let _ = write!(self.out, "[{text}]");
+                    }
+                    None if *unit != Unit::ONE => {
+                        let _ = write!(self.out, "[{unit}]");
+                    }
+                    None => {}
                 }
             }
             Ty::Array { element, dimensions } => {
                 self.text("[");
-                self.ty(*element);
+                self.ty(*element, part(0));
                 if *dimensions > 1 {
                     let _ = write!(self.out, "; {dimensions}");
                 }
@@ -599,40 +612,42 @@ impl TypeWriter<'_> {
             }
             Ty::Struct(fields) => {
                 self.text("struct { ");
-                self.list(fields, |writer, (name, ty)| {
+                self.list(fields, |writer, place, (name, ty)| {
                     writer.name(*name);
                     writer.text(": ");
-                    writer.ty(*ty);
+                    writer.ty(*ty, part(place));
                 });
                 self.text(" }");
             }
             Ty::Enum(variants) => {
                 self.text("enum { ");
-                self.list(variants, |writer, variant| {
+                let mut first = 0;
+                self.list(variants, |writer, _, variant| {
                     writer.name(variant.name);
                     if !variant.values.is_empty() {
                         writer.text("(");
-                        writer.list(&variant.values, |writer, ty| writer.ty(*ty));
+                        writer.list(&variant.values, |writer, place, ty| writer.ty(*ty, part(first + place)));
                         writer.text(")");
                     }
+                    first += variant.values.len();
                 });
                 self.text(" }");
             }
-            Ty::Waveform(element) => self.generic("waveform", *element),
-            Ty::Queue(element) => self.generic("queue", *element),
-            Ty::Notifier(element) => self.generic("notifier", *element),
-            Ty::Ref(element) => self.generic("ref", *element),
+            Ty::Waveform(element) => self.generic("waveform", *element, part(0)),
+            Ty::Queue(element) => self.generic("queue", *element, part(0)),
+            Ty::Notifier(element) => self.generic("notifier", *element, part(0)),
+            Ty::Ref(element) => self.generic("ref", *element, part(0)),
             Ty::Function { params, outputs } => {
                 self.text("fn(");
-                self.list(params, |writer, param| {
+                self.list(params, |writer, place, param| {
                     if let Some(name) = param.name {
                         writer.name(name);
                         writer.text(": ");
                     }
-                    writer.ty(param.ty);
+                    writer.ty(param.ty, part(place));
                 });
                 self.text(") -> (");
-                self.list(outputs, |writer, ty| writer.ty(*ty));
+                self.list(outputs, |writer, place, ty| writer.ty(*ty, part(params.len() + place)));
                 self.text(")");
             }
             Ty::Named { library, name } => {
@@ -648,10 +663,10 @@ impl TypeWriter<'_> {
         }
     }
 
-    fn generic(&mut self, name: &str, element: TyId) {
+    fn generic(&mut self, name: &str, element: TyId, spelling: Option<&Spelling>) {
         self.text(name);
         self.text("<");
-        self.ty(element);
+        self.ty(element, spelling);
         self.text(">");
     }
 }

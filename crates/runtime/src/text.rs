@@ -51,6 +51,9 @@ pub struct Writer<'a> {
     /// a string of more than 1,000 code points and `bytes` of more than 1,000 bytes their start, each followed by how
     /// much there is. For the human form of `labcraft-cli run` (cli.md 6.7); `string.format` writes everything.
     pub cut: bool,
+    /// How the type of a number spells its unit, for the text of the `numeric` of an input or an output (spec 3.3); `string.format` writes the
+    /// name of the unit.
+    pub unit: Option<&'a str>,
 }
 
 /// An array longer than this is cut, to [`HEAD`] elements (commands.md 5).
@@ -62,19 +65,19 @@ const CUT_TEXT: usize = 1000;
 /// The text of the value of a panel element with its `format:` (spec 10), as `string.format` writes a field with that format
 /// (5.4), within `limit` bytes; `None` for a format that cannot write it, which `check` warns of (`LC5021`): the element is
 /// drawn as if it were not written.
-pub fn formatted(env: Env<'_>, viewer: LibraryId, value: &Value, ty: TyId, format: &str, limit: usize) -> Option<String> {
+pub fn formatted(env: Env<'_>, viewer: LibraryId, value: &Value, ty: TyId, unit: Option<&str>, format: &str, limit: usize) -> Option<String> {
     let template = format!("{{v:{format}}}");
     let pieces = labcraft_check::template_pieces(&template)?;
     let [labcraft_check::Piece::Field { format, .. }] = pieces.as_slice() else { return None };
     let mut out = Text::new(limit);
-    Writer { env, viewer, cut: false }.write(&mut out, value, ty, Some(format)).ok()?;
+    Writer { env, viewer, cut: false, unit }.write(&mut out, value, ty, Some(format)).ok()?;
     Some(out.finish())
 }
 
 /// The text of a value as the language writes a constant (a `string` between quotes), cut as a report cuts it, within
 /// `limit` bytes, past which it ends with `…`; `None` for a value that has no text, which holds a session or a function.
 pub fn constant_text(env: Env<'_>, viewer: LibraryId, value: &Value, ty: TyId, limit: usize) -> Option<String> {
-    let writer = Writer { env, viewer, cut: true };
+    let writer = Writer { env, viewer, cut: true, unit: None };
     let mut out = Text::new(limit);
     match writer.value(&mut out, value, ty, None, false) {
         Ok(()) => Some(out.finish()),
@@ -227,8 +230,8 @@ impl Writer<'_> {
             }
             Value::Bytes(bytes) => (hex(bytes), false),
             Value::Duration(ns) => match format {
-                Some(format) if format.needs_number() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, format)?, true),
-                Some(format) if format.unit.is_some() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, format)?, true),
+                Some(format) if format.needs_number() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, None, format)?, true),
+                Some(format) if format.unit.is_some() => (number(&Number::Real(*ns as f64 / 1e9, false), Unit::SECOND, None, format)?, true),
                 _ => (duration_text(*ns), true),
             },
             Value::Timestamp(ns) => (timestamp_text(*ns), false),
@@ -242,7 +245,7 @@ impl Writer<'_> {
             number_value => {
                 let held = Number::of(number_value).ok_or_else(|| Fault::bug("a number of no kind"))?;
                 match format {
-                    Some(format) => (number(&held, unit, format)?, true),
+                    Some(format) => (number(&held, unit, self.unit, format)?, true),
                     None => (plain(&held, unit), true),
                 }
             }
@@ -315,7 +318,7 @@ fn plain(number: &Number, unit: Unit) -> String {
 }
 
 /// A number with a format: its unit first, then its letter, its decimals and its sign.
-fn number(number: &Number, unit: Unit, format: &FieldFormat<'_>) -> Result<String, Fault> {
+fn number(number: &Number, unit: Unit, spelled: Option<&str>, format: &FieldFormat<'_>) -> Result<String, Fault> {
     // In the unit of the field: converted as a wire is (3.3), in `f64`, an `f32` rounded once.
     let (number, shown_unit) = match format.unit {
         Some((to, written)) => {
@@ -327,7 +330,7 @@ fn number(number: &Number, unit: Unit, format: &FieldFormat<'_>) -> Result<Strin
             };
             (converted, written.to_owned())
         }
-        None => (clone_number(number), unit.text().unwrap_or_default()),
+        None => (clone_number(number), spelled.map(str::to_owned).or_else(|| unit.text()).unwrap_or_default()),
     };
     let body = match &number {
         Number::Complex(re, im, single) => {

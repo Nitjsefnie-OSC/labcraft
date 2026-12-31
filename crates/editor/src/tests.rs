@@ -2632,6 +2632,22 @@ fn a_pill_double_clicked_edits_its_own_input() {
     assert_eq!(fields::unquoted("\"{v} V\""), "{v} V");
 }
 
+/// An output that takes the type of the value takes its last one, also where its type spells the unit otherwise (spec 3.3): `mV/V` is `mm/m`.
+#[test]
+fn a_value_out_of_a_loop_has_one_type_however_its_unit_is_spelled() {
+    for (wanted, passage) in [("f64[mV/V]", "last"), ("[f64[mV/V]]", "collect"), ("f64[mm/m]", "last")] {
+        let text = format!(
+            "labcraft 1\n\nuse core\n\nfn main(xs: [f64[mm/m]]) -> (out: {wanted}) {{\n    _ = for x in xs {{\n        e = core.neg(x)\n    }}\n    out = ?\n}}\n"
+        );
+        let shown = self::drawing(&text, &ViewState::default());
+        let from = shown.ports.iter().position(|port| !port.input && port.name == "e").unwrap();
+        let at = shown.ports.iter().position(|port| port.input && port.name == "output out").unwrap();
+        let verdicts = labcraft_diagram::wiring(&shown, from);
+        let Some(Some(labcraft_diagram::Verdict::Takes { exits, .. })) = verdicts.get(at) else { panic!("{wanted}: {:?}", verdicts.get(at)) };
+        assert_eq!(wiring::passages(&shown, &shown.ports[from], &shown.ports[at], exits, false), vec![passage], "{wanted}");
+    }
+}
+
 /// Copy counts from the top-left corner of the nodes selected, as their `node … at` entries write it (spec 11), so that
 /// Duplicate falls 16 to the right and 16 below; a paste without the pointer on the canvas falls in the view, on the grid
 /// of 8 (notation 2.6; decision of the owner, 2026-11-17).

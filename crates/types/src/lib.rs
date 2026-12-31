@@ -20,6 +20,7 @@ mod name;
 pub mod panel;
 pub mod printed;
 mod report;
+mod spelling;
 pub mod text;
 mod ty;
 mod unit;
@@ -34,6 +35,7 @@ pub use report::{
     CheckCounts, CheckDocument, CheckSummary, Diagnostic, Edit, FileCounts, FileEntry, FileResult, Fix, FmtDocument, FmtSummary, MAX_LIST, MAX_TEXT,
     Node, Position, Related, Report, Span, Status, Wire, cut_text, is_cut,
 };
+pub use spelling::{Spelling, named_unit, with_named_units};
 pub use ty::{Bound, Fit, FitKey, FnParam, LibraryId, MAX_ARRAY_DIMENSIONS, NumberKind, Ty, TyId, TypeOutOfBounds, TypeTable, Variant};
 pub use unit::{AmbiguousUnit, Unit, UnitError, parse_unit, typed_quantity, unit_names};
 pub use wire_name::WireName;

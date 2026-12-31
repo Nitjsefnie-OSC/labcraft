@@ -1204,7 +1204,9 @@ pub(crate) fn passages(drawing: &Drawing, source: &Port, input: &Port, exits: &[
     if exits.is_empty() {
         return Vec::new();
     }
-    let (found, wanted) = (type_text(drawing, source), type_text(drawing, input));
+    // One type, however the two spell its units (spec 3.3).
+    let named = |port: &Port| labcraft_types::with_named_units(type_text(drawing, port));
+    let (found, wanted) = (named(source), named(input));
     let count = exits.len();
     let chosen: Vec<&'static str> = if !found.is_empty() && wanted == found {
         vec!["last"; count]
@@ -1213,7 +1215,7 @@ pub(crate) fn passages(drawing: &Drawing, source: &Port, input: &Port, exits: &[
     } else {
         exits.iter().map(|at| if drawing.bodies.get(*at).is_some_and(|found| found.each) { "collect" } else { "last" }).collect()
     };
-    taken_out(drawing, found, chosen, exits, alt)
+    taken_out(drawing, &found, chosen, exits, alt)
 }
 
 /// How each of the loops `exits` takes out a value that leaves them when nodes move (notation 2.4): what reads the value took its type, that of the

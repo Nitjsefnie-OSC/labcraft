@@ -34,6 +34,7 @@ impl World {
                 constants: Vec::new(),
                 types,
                 definitions: HashMap::new(),
+                spellings: HashMap::new(),
                 resources: Default::default(),
             },
             names,

@@ -169,6 +169,7 @@ impl<'a> Builder<'a> {
                 let ty = declared.and_then(|declared| declared.params.get(index)).map(|param| param.ty);
                 let edge = if param.element { Edge::Element } else { Edge::Input };
                 let mut terminal = self.frame_terminal(self.text(param.name), ty.unwrap_or(TyId::ERROR), edge);
+                self.spell(&mut terminal.terminal, declared.and_then(|declared| Some((ty?, &**declared.param_spelling(index)?))));
                 terminal.terminal.constant = param.default.as_ref().map(|default| {
                     Box::new(match default {
                         Constant::Operand(operand) => self.constant(operand),
@@ -207,6 +208,7 @@ impl<'a> Builder<'a> {
             .map(|(index, output)| {
                 let ty = declared.and_then(|declared| declared.outputs.get(index)).map(|output| output.ty);
                 let mut terminal = self.frame_terminal(self.text(output.name), ty.unwrap_or(TyId::ERROR), Edge::Output);
+                self.spell(&mut terminal.terminal, declared.and_then(|declared| Some((ty?, &**declared.output_spelling(index)?))));
                 self.unknown_type(&mut terminal.terminal, &output.ty, ty);
                 terminal
             })
@@ -350,7 +352,7 @@ impl<'a> Builder<'a> {
         let outputs = shown_targets(value, targets)
             .iter()
             .enumerate()
-            .map(|(index, target)| self.output_of(targets, index, &self.target_text(target)))
+            .map(|(index, target)| self.output_of(targets, index, &self.target_text(target), self.own_output(target)))
             .collect();
         let own_inputs = inputs.len();
         let structure = Structure {
@@ -435,6 +437,7 @@ impl<'a> Builder<'a> {
                             };
                             let name = targets.get(carries + collects).map_or_else(|| missing.to_owned(), |target| self.target_text(target));
                             let mut terminal = self.filled_by(name, operand, edge);
+                            self.spell(&mut terminal.terminal, targets.get(carries + collects).and_then(|target| self.own_output(target)));
                             terminal.line = self.file.source_map.span(line.id).map_or(0, |span| span.start.line);
                             frame.right.push(terminal);
                             collects += 1;
@@ -502,7 +505,7 @@ impl<'a> Builder<'a> {
                     }
                 }
                 for (index, target) in shown_targets(value, targets).iter().enumerate() {
-                    let mut terminal = self.output_of(targets, index, &self.target_text(target));
+                    let mut terminal = self.output_of(targets, index, &self.target_text(target), self.own_output(target));
                     terminal.ignored = false;
                     if let Some(operand) = arm_of.yields.values.get(index) {
                         terminal.set_in_parts(self.values_in(operand));
@@ -689,7 +692,8 @@ impl<'a> Builder<'a> {
                                     let undrawn = graph.undrawn_names.get_mut(&body_index);
                                     if let Some(shown) = undrawn.and_then(|names| names.get_mut(self.names.resolve(*bound))) {
                                         // What a notch of this name shows, as `source` makes it.
-                                        let notch = self.frame_terminal(name.clone(), def.3, Edge::Notch).terminal;
+                                        let mut notch = self.frame_terminal(name.clone(), def.3, Edge::Notch).terminal;
+                                        self.spell(&mut notch, self.own_value(flow, *id, &name));
                                         *shown = (notch.name, notch.unit);
                                     }
                                     flow.define(*id, *bound, def);
@@ -1027,6 +1031,11 @@ impl<'a> Builder<'a> {
         self.enter(graph, flow, body, def, Last::Body, counts, max_terminals)
     }
 
+    /// How the signature spells the units of the value `def`, when it is an input or an output of the function and `shown` is its name.
+    fn own_value(&self, flow: &Flow, def: Id, shown: &str) -> Option<super::Spelled<'a>> {
+        self.own_values.get(&flow.root(def)).filter(|own| self.text(own.name) == shown).map(|own| own.spelled)
+    }
+
     /// Where the wire of the value `def` starts in `body`, as [`Builder::source`] says, `last` telling how far it goes.
     #[allow(clippy::too_many_arguments)]
     fn enter(
@@ -1086,6 +1095,7 @@ impl<'a> Builder<'a> {
                         return Err(TooLarge(*counts));
                     }
                     let mut terminal = self.terminal(value.clone(), ty, None, false);
+                    self.spell(&mut terminal, self.own_value(flow, def, &value));
                     if let Some(&(bound, _)) = flow.read_by_line.get(&def) {
                         terminal.seldom_mut().enters_as = Some(self.names.resolve(bound).to_owned());
                     }
@@ -1114,6 +1124,7 @@ impl<'a> Builder<'a> {
                         return Err(TooLarge(*counts));
                     }
                     let mut terminal = self.frame_terminal(value.clone(), ty, Edge::Notch);
+                    self.spell(&mut terminal.terminal, self.own_value(flow, def, &value));
                     terminal.shows = Some(flow.read_by_line.get(&def).map_or((defined, end), |&(_, read)| read));
                     let Some(frame) = graph.bodies.get_mut(inner) else { return Ok(None) };
                     frame.left.push(terminal);

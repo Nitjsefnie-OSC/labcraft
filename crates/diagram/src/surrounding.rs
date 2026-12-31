@@ -3,6 +3,7 @@
 //! tabs. The canvas previews it, and `structure.surround` is given it; the command judges it again on the drawing of what
 //! it writes, with the room of [`short_of`], and grows it where that drawing needs more.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use labcraft_format::fresh;
@@ -331,15 +332,15 @@ impl Crossing {
         // What the terminal of a value shows: its name, or for a second name (`k = x`) what its line reads; and its unit.
         let label = |edge: Edge, ((source, name), dimensions): ((Source, &str), u8)| {
             let (shown, unit) = match source {
-                Source::Port(port) => (name, drawing.ports.get(port).and_then(|port| port.unit.as_deref())),
+                Source::Port(port) => (name, drawing.ports.get(port).and_then(|port| unit_of_name(drawing, port, name))),
                 Source::Line(line) => match drawing.bodies.get(line).and_then(|found| found.undrawn_names.get(name)) {
-                    Some((shown, unit)) if !shown.is_empty() => (shown.as_str(), unit.as_deref()),
+                    Some((shown, unit)) if !shown.is_empty() => (shown.as_str(), unit.as_deref().map(Cow::Borrowed)),
                     _ => (name, None),
                 },
                 Source::Node(_) => (name, None),
             };
             let start = name_start(within, edge, of_dimensions(dimensions));
-            (TerminalLabel::new(start, shown, unit, None).reach(), dimensions)
+            (TerminalLabel::new(start, shown, unit.as_deref(), None).reach(), dimensions)
         };
         Crossing {
             by_header: entering.keys().any(|&(_, name)| head.reads(name)),
@@ -385,6 +386,23 @@ impl Crossing {
         };
         i64::try_from(count).unwrap_or(0)
     }
+}
+
+/// The unit that the terminal of the value `name` shows where it crosses the edge of a structure: that of the port it leaves, but for an output
+/// of a node, which can show what the signature of a call writes. The text follows the name (spec 3.3): that of an output of the function as
+/// the function writes it, that of any other by the name of the unit.
+fn unit_of_name<'d>(drawing: &'d Drawing, port: &'d Port, name: &str) -> Option<Cow<'d, str>> {
+    let unit = port.unit.as_deref()?;
+    if port.frame {
+        return Some(Cow::Borrowed(unit));
+    }
+    let key = |port: &Port| port.ty.and_then(|ty| drawing.type_keys.get(ty));
+    let is_own = |other: &&Port| other.frame && other.input && other.placed.is_none() && other.caption == name && key(other) == key(port);
+    let own = Some(port.body).filter(|&body| body == 0).and_then(|_| drawing.ports.iter().find(is_own));
+    Some(match own.and_then(|own| own.unit.as_deref()) {
+        Some(own) => Cow::Borrowed(own),
+        None => labcraft_types::named_unit(unit).map_or(Cow::Borrowed(unit), Cow::Owned),
+    })
 }
 
 /// The widest that the channel of these wires is, each on a vertical of its own.

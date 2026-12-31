@@ -8,7 +8,7 @@ use std::sync::Arc;
 use labcraft_check::primitives::{ParamKind, primitive};
 use labcraft_check::{Checked, CheckedFile, DeclaredFunction, Meaning, PrimitiveLibrary, read_escapes, unit_of};
 use labcraft_graph::{Arg, Constant as Written, Decl, Id, Operand, Signature};
-use labcraft_types::{Interner, LibraryId, Name, NumberKind, Ty, TyId, TypeTable, Unit};
+use labcraft_types::{Interner, LibraryId, Name, NumberKind, Spelling, Ty, TyId, TypeTable, Unit};
 
 use crate::constant::literal_number;
 use crate::{
@@ -107,8 +107,14 @@ pub fn lower_panel(checked: &Checked, start: usize, names: &mut Interner) -> Res
         constants: lowering.constants,
         types: lowering.types,
         definitions,
+        spellings: spellings(checked),
         resources: lowering.resources,
     })
+}
+
+/// How the types declared in the libraries spell the units of what they hold.
+fn spellings(checked: &Checked) -> HashMap<TyId, Arc<Spelling>> {
+    checked.libraries.iter().flat_map(|library| &library.spellings).map(|(ty, spelling)| (*ty, Arc::clone(spelling))).collect()
 }
 
 /// What each type declared in the libraries stands for.
@@ -157,7 +163,15 @@ pub(crate) fn lower_within(
         functions.push(lowering.function(id)?);
     }
     let definitions = definitions(&mut lowering, checked);
-    Ok(Program { version: VERSION, functions, constants: lowering.constants, types: lowering.types, definitions, resources: lowering.resources })
+    Ok(Program {
+        version: VERSION,
+        functions,
+        constants: lowering.constants,
+        types: lowering.types,
+        definitions,
+        spellings: spellings(checked),
+        resources: lowering.resources,
+    })
 }
 
 /// A constant as a key, so that each one is stored once: a float by its bits.
@@ -327,22 +341,26 @@ impl<'c> Lowering<'c> {
         let Some(signature) = Self::signature_of(file) else { return Err(self.bug(file, "a function is declared by a type file")) };
         let Some(declared) = self.declared(library, name) else { return Err(self.bug(file, "a function that its library does not declare")) };
         let mut inputs = Vec::with_capacity(signature.params.len());
-        for (param, declared) in signature.params.iter().zip(&declared.params) {
+        for (place, (param, of)) in signature.params.iter().zip(&declared.params).enumerate() {
             // An element of the caller, which carries no value (10.1).
             if param.element {
                 continue;
             }
-            let ty = Some(file.resolved.ty(param.id)).filter(|ty| *ty != TyId::ERROR).unwrap_or(declared.ty);
+            let ty = Some(file.resolved.ty(param.id)).filter(|ty| *ty != TyId::ERROR).unwrap_or(of.ty);
             let default = match &param.default {
                 Some(written) => Some(self.written_constant(file, written, ty, &Literals::new())?),
                 None => None,
             };
-            inputs.push(Port { name: param.name, ty, default, variadic: param.variadic, origin: param.id });
+            let spelling = declared.param_spelling(place).cloned();
+            // The array that it takes, of what its type writes.
+            let spelling = if param.variadic { Spelling::of_parts([spelling]) } else { spelling };
+            inputs.push(Port { name: param.name, ty, spelling, default, variadic: param.variadic, origin: param.id });
         }
         let mut outputs = Vec::with_capacity(signature.outputs.len());
-        for (output, declared) in signature.outputs.iter().zip(&declared.outputs) {
-            let default = Some(self.default_of(declared.ty, file)?);
-            outputs.push(Port { name: output.name, ty: declared.ty, default, variadic: false, origin: output.id });
+        for (place, (output, of)) in signature.outputs.iter().zip(&declared.outputs).enumerate() {
+            let default = Some(self.default_of(of.ty, file)?);
+            let spelling = declared.output_spelling(place).cloned();
+            outputs.push(Port { name: output.name, ty: of.ty, spelling, default, variadic: false, origin: output.id });
         }
         let values = signature.params.iter().filter(|param| !param.element).count();
         if inputs.len() != values || outputs.len() != signature.outputs.len() {

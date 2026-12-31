@@ -161,7 +161,8 @@ fn retype(drawing: &Drawing, placed: usize, found: &Port) -> Option<Retype> {
         Holds::Wire if !initial.value.contains('.') => {
             let outer = drawing.placed.get(placed)?.body;
             let source = drawing.ports.iter().find(|port| !port.input && port.body == outer && port.name == initial.value);
-            source.and_then(type_of)
+            // An input can spell the units of the type that the carry writes otherwise (spec 3.3).
+            source.and_then(type_of).map(|ty| labcraft_types::with_named_units(&ty))
         }
         _ => initial.literal_type.clone(),
     };

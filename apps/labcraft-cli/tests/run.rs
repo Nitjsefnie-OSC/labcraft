@@ -1045,7 +1045,7 @@ fn an_input_of_type_visa_session_takes_no_argument() {
 }
 
 /// A value that a run returns is given to the next one as it is written (commands.md 5), whatever its unit: none of these has a
-/// name in the table of spec 3.3. By hand, V is m^2*kg/s^3/A, and the thousandth of `mV/s` goes on the kg.
+/// name in the table of spec 3.3, so each is written as its type writes it.
 #[test]
 fn a_value_in_a_unit_without_a_name_is_given_back_as_returned() {
     let scratch = Scratch::new("units");
@@ -1063,6 +1063,24 @@ fn a_value_in_a_unit_without_a_name_is_given_back_as_returned() {
         names.iter().map(|name| ((*name).to_owned(), output(&report, &format!("{name}2")))).collect::<serde_json::Map<_, _>>().into()
     };
     let first = run(&json!({ "speed": "5 km/h", "rate": "5 mV/s", "area": "5 mm^2", "ratio": "5 mV/V" }));
-    assert_eq!(first, json!({ "speed": "5.0 km/h", "rate": "5.0 m^2*g/s^4/A", "area": "5.0 mm^2", "ratio": "5.0 mm/m" }));
+    assert_eq!(first, json!({ "speed": "5.0 km/h", "rate": "5.0 mV/s", "area": "5.0 mm^2", "ratio": "5.0 mV/V" }));
     assert_eq!(run(&first), first);
+}
+
+/// An argument that does not convert is told in the unit that the type of its input writes, in an array too.
+#[test]
+fn an_argument_in_another_unit_is_told_in_the_unit_of_its_type() {
+    let scratch = Scratch::new("told-units");
+    let of = |ty: &str| format!("labcraft 1\n\nfn same(ratio: {ty}) -> (ratio2: {ty}) {{\n    ratio2 = ratio\n}}\n");
+    for (ty, json, told) in [
+        ("f64[mV/V]", json!("3 V"), "`3 V` is not in a unit of f64[mV/V]"),
+        ("f64[kW*h]", json!("3"), "`3` has no unit, for f64[kW*h]"),
+        ("[f64[mV/V]]", json!(["1 mV/V", "3 V"]), "`3 V` is not in a unit of f64[mV/V]"),
+    ] {
+        fs::write(scratch.0.join("same.lcf"), of(ty)).unwrap();
+        fs::write(scratch.0.join("args.json"), json!({ "ratio": json }).to_string()).unwrap();
+        let report = report_of(&cli_in(&scratch.0, &["run", "--json", "--no-trace", "--args", "args.json", ".", "same"]));
+        let message = report["check"]["diagnostics"][0]["message"].as_str().unwrap_or_default();
+        assert!(message.contains(told), "{ty}: {report}");
+    }
 }

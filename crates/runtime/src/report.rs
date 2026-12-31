@@ -14,14 +14,14 @@ use std::sync::Arc;
 
 use labcraft_check::CheckedFile;
 use labcraft_graph::Id;
-use labcraft_ir::{Body, FunctionId, Program};
+use labcraft_ir::{Body, Element, FunctionId, Port, Program};
 use labcraft_trace::number::millis_text;
 use labcraft_trace::value::{CUT, TEXT_MAX, VALUE_BUDGET, quoted};
 use labcraft_trace::{ValueWriter, WriteValue};
 use labcraft_types::{Interner, Name, TyId};
 
 use crate::convert::Env;
-use crate::json::{Describe, Json, write_callers};
+use crate::json::{Describe, Json, shown_port, write_callers};
 use crate::native::{ConsoleLines, HandleInfo, LogEntry};
 use crate::run::{
     AbortBy, Applied, LoopAt, MadeAt, Native, PanelRead, Points, Progress, QueuesRead, Resource, RunEnd, SetBy, Spent, Status, WaitFor,
@@ -162,23 +162,22 @@ pub fn report(end: &RunEnd, of: &ReportOf<'_>) -> String {
     let closing_least = least_trace.as_ref().map_or(0, |trace| trace.len() + 9) + least_check.len() + 9;
 
     // Each output and each setting of the panel, without its value: never cut, so counted before any value is written.
-    let shown_outputs: Vec<(String, TyId)> = top
+    let shown_outputs: Vec<(String, &Port)> = top
         .outputs
         .iter()
-        .map(|port| (format!("{{\"name\":{},\"type\":{},\"value\":", quoted(of.names.resolve(port.name)), quoted(&json.type_text(port.ty))), port.ty))
+        .map(|port| (format!("{{\"name\":{},\"type\":{},\"value\":", quoted(of.names.resolve(port.name)), quoted(&json.port_type_text(port))), port))
         .collect();
-    let shown_panel: Vec<(String, String, TyId)> = end
+    let shown_panel: Vec<(String, String, Option<&Element>)> = end
         .panel
         .iter()
         .map(|applied| {
             let setting = &applied.setting;
             let element = top.elements.get(setting.element.0 as usize);
             let name = element.map_or("", |element| of.names.resolve(element.name));
-            let ty = element.and_then(|element| element.ty).unwrap_or(TyId::ERROR);
             // A setting of `run.set_element` that the run never took has no time.
             let at = if setting.by == SetBy::RunSetElement && !applied.applied { "null".to_owned() } else { ms(setting.at) };
             let after = format!(",\"at_ms\":{at},\"by\":{},\"applied\":{}}}", quoted(set_by_text(setting.by)), applied.applied);
-            (format!("{{\"element\":{}, \"value\":", quoted(name)).replace(", \"value", ",\"value"), after, ty)
+            (format!("{{\"element\":{}, \"value\":", quoted(name)).replace(", \"value", ",\"value"), after, element)
         })
         .collect();
     let mut head_text = String::new();
@@ -200,13 +199,13 @@ pub fn report(end: &RunEnd, of: &ReportOf<'_>) -> String {
 
     let mut out = head_text;
     out.push_str(",\"outputs\":[");
-    for (index, ((before, ty), value)) in shown_outputs.iter().zip(&end.outputs).take(outputs_shown).enumerate() {
+    for (index, ((before, port), value)) in shown_outputs.iter().zip(&end.outputs).take(outputs_shown).enumerate() {
         if index > 0 {
             out.push(',');
         }
         out.push_str(before);
         let start = out.len();
-        truncated |= value_within(&mut out, &json.typed(value, *ty), (left + VALUE_MIN).min(VALUE_BUDGET));
+        truncated |= value_within(&mut out, &json.of_port(value, port), (left + VALUE_MIN).min(VALUE_BUDGET));
         left = left.saturating_sub((out.len() - start).saturating_sub(VALUE_MIN));
         out.push('}');
     }
@@ -218,13 +217,13 @@ pub fn report(end: &RunEnd, of: &ReportOf<'_>) -> String {
     out.push_str(&fixed);
     if !end.panel.is_empty() {
         out.push_str(",\"panel\":[");
-        for (index, ((before, after, ty), applied)) in shown_panel.iter().zip(&end.panel).take(panel_shown).enumerate() {
+        for (index, ((before, after, element), applied)) in shown_panel.iter().zip(&end.panel).take(panel_shown).enumerate() {
             if index > 0 {
                 out.push(',');
             }
             out.push_str(before);
             let start = out.len();
-            truncated |= value_within(&mut out, &json.typed(&applied.setting.value, *ty), (left + VALUE_MIN).min(VALUE_BUDGET));
+            truncated |= value_within(&mut out, &json.of_element(&applied.setting.value, top, *element), (left + VALUE_MIN).min(VALUE_BUDGET));
             left = left.saturating_sub((out.len() - start).saturating_sub(VALUE_MIN));
             out.push_str(after);
         }
@@ -299,9 +298,8 @@ pub fn panel_entry(of: &ReportOf<'_>, applied: &Applied) -> String {
     let setting = &applied.setting;
     let element = top.elements.get(setting.element.0 as usize);
     let name = element.map_or("", |element| of.names.resolve(element.name));
-    let ty = element.and_then(|element| element.ty).unwrap_or(TyId::ERROR);
     let mut out = format!("{{\"run\":{},\"element\":{},\"value\":", quoted(of.run), quoted(name));
-    value_within(&mut out, &json.typed(&setting.value, ty), VALUE_BUDGET);
+    value_within(&mut out, &json.of_element(&setting.value, top, element), VALUE_BUDGET);
     let at = if applied.applied { ms(setting.at) } else { "null".to_owned() };
     let _ = write!(out, ",\"at_ms\":{at},\"by\":{},\"applied\":{}}}", quoted(set_by_text(setting.by)), applied.applied);
     out
@@ -313,7 +311,7 @@ pub fn panel_entry(of: &ReportOf<'_>, applied: &Applied) -> String {
 /// cut to fit when it is larger than the answer can hold.
 pub fn panel_answer(program: &Program, names: &Interner, run: &str, read: &PanelRead, limit: usize) -> String {
     let top = program.functions.first();
-    let json = top.map(|top| Json { env: Env { program, names }, viewer: top.library, handles: &crate::json::NoHandles });
+    let json = top.map(|top| (Json { env: Env { program, names }, viewer: top.library, handles: &crate::json::NoHandles }, top));
     let mut out = format!("{{\"run\":{},", quoted(run));
     let head = out.len();
     out.push_str("\"elements\":[");
@@ -326,14 +324,13 @@ pub fn panel_answer(program: &Program, names: &Interner, run: &str, read: &Panel
         }
         let declared = top.and_then(|top| top.elements.get(changed.element.0 as usize));
         let name = declared.map_or("", |declared| names.resolve(declared.name));
-        let ty = declared.and_then(|declared| declared.ty).unwrap_or(TyId::ERROR);
         let _ = write!(out, "{{\"element\":{},\"frame\":{},", quoted(name), read.frame);
         // What is left for the values, the end of the element and of the answer kept.
         let room = limit.saturating_sub(out.len() + PANEL_TAIL).max(VALUE_MIN);
         let write = |out: &mut String, value: Option<&Value>, budget: usize| match (value, json) {
-            (Some(value), Some(json)) => {
+            (Some(value), Some((json, top))) => {
                 let mut writer = ValueWriter::whole(out, budget);
-                json.typed(value, ty).write_value(&mut writer);
+                json.of_element(value, top, declared).write_value(&mut writer);
                 writer.finish().spent
             }
             _ => {
@@ -381,9 +378,11 @@ pub fn panel_answer(program: &Program, names: &Interner, run: &str, read: &Panel
                 out.push(',');
                 // The text of a `numeric` with its `format:`, which the window shows as it is (commands.md 6.4).
                 let format = declared.and_then(|declared| declared.format.as_deref());
-                if let (Some(format), Some(value), Some(top), false) = (format, changed.value.as_ref(), top, spent) {
+                if let (Some(format), Some(value), Some(top), Some(declared), false) = (format, changed.value.as_ref(), top, declared, spent) {
                     let env = Env { program, names };
-                    if let Some(text) = crate::text::formatted(env, top.library, value, ty, format, left) {
+                    let ty = declared.ty.unwrap_or(TyId::ERROR);
+                    let unit = shown_port(top, declared).and_then(|port| port.spelling.as_ref()?.unit());
+                    if let Some(text) = crate::text::formatted(env, top.library, value, ty, unit, format, left) {
                         let _ = write!(out, "\"text\":{},", quoted(&text));
                     }
                 }
@@ -437,11 +436,12 @@ pub fn panel_start(program: &Program, names: &Interner, limit: usize) -> Vec<Sta
         let Ok(value) = crate::convert::constant(env, default) else { continue };
         let mut out = String::new();
         let mut writer = ValueWriter::whole(&mut out, limit);
-        json.typed(&value, ty).write_value(&mut writer);
+        json.of_element(&value, top, Some(element)).write_value(&mut writer);
         if writer.finish().cut {
             continue;
         }
-        let text = element.format.as_deref().and_then(|format| crate::text::formatted(env, top.library, &value, ty, format, limit));
+        let unit = shown_port(top, element).and_then(|port| port.spelling.as_ref()?.unit());
+        let text = element.format.as_deref().and_then(|format| crate::text::formatted(env, top.library, &value, ty, unit, format, limit));
         // A `chart` shows its history, which holds its starting value alone until the run sets it (spec 10).
         let value = if element.history.is_some() { format!("[{out}]") } else { out };
         starting.push(Starting { element: names.resolve(element.name).to_owned(), value, text });

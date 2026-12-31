@@ -11,14 +11,17 @@ use std::collections::HashMap;
 
 use labcraft_runtime::{Items, Value, VariantValue, grid};
 use labcraft_trace::number::from_base64;
-use labcraft_types::{Interner, LibraryId, NumberKind, Ty, TyId, TypeTable, Unit, parse_unit};
+use labcraft_types::{Interner, LibraryId, NumberKind, Spelling, Ty, TyId, TypeTable, Unit, parse_unit};
 use serde_json::Value as Json;
 
 /// The types a value is read against: those of a `Checked`, before the run is lowered, or of its `Program`.
+#[derive(Clone, Copy)]
 pub(crate) struct Types<'a> {
     pub table: &'a TypeTable,
     /// What a type declared in a `.lct` file stands for; `None` for an opaque type, which stays itself.
     pub definitions: &'a HashMap<TyId, Option<TyId>>,
+    /// How the types declared in a `.lct` file spell their units (spec 3.3).
+    pub spellings: &'a HashMap<TyId, Arc<Spelling>>,
     pub names: &'a Interner,
     /// The library whose types are named without it, in messages.
     pub viewer: LibraryId,
@@ -37,8 +40,11 @@ impl Types<'_> {
 }
 
 /// A value nests at most `max_nesting` levels, like a file (`--max-nesting`), whatever its type allows.
+#[derive(Clone, Copy)]
 pub(crate) struct Converter<'a> {
     pub types: Types<'a>,
+    /// How the type of the value spells its units, which its messages show (spec 3.3).
+    pub spelling: Option<&'a Spelling>,
     pub max_nesting: u32,
 }
 
@@ -68,7 +74,21 @@ fn cut(text: &str) -> String {
     if text.chars().count() <= 60 { text.to_owned() } else { format!("{}…", text.chars().take(60).collect::<String>()) }
 }
 
-impl Converter<'_> {
+impl<'a> Converter<'a> {
+    /// The converter of an input whose type spells its units so.
+    pub fn spelled(self, spelling: Option<&'a Arc<Spelling>>) -> Self {
+        Converter { spelling: spelling.map(|spelling| &**spelling), ..self }
+    }
+
+    /// That of a part of a value of type `ty`, by its place in the type: a type of its own spells its units in its declaration.
+    fn part(self, ty: TyId, place: usize) -> Self {
+        let own = match self.types.table.get(ty) {
+            Ty::Named { .. } => self.types.spellings.get(&ty).map(|spelling| &**spelling),
+            _ => self.spelling,
+        };
+        Converter { spelling: own.and_then(|own| own.part(place)), ..self }
+    }
+
     /// Whether a value of this type cannot be given by an argument: it holds an opaque type or a function reference
     /// (cli.md 6.3, `LC8107`), at any depth.
     pub fn holds_opaque(&self, ty: TyId) -> bool {
@@ -144,7 +164,7 @@ impl Converter<'_> {
     }
 
     pub fn type_text(&self, ty: TyId) -> String {
-        self.types.table.display(ty, self.types.viewer, self.types.names)
+        self.types.table.display_as(ty, self.spelling, self.types.viewer, self.types.names)
     }
 
     fn duration(&self, json: &Json) -> Result<Value, Problem> {
@@ -181,11 +201,12 @@ impl Converter<'_> {
             },
             Ty::Array { element, dimensions } => {
                 let Json::Array(items) = json else { return Err(wrong()) };
+                let inside = self.part(ty, 0);
                 if *dimensions <= 1 {
-                    let items = items.iter().map(|item| self.convert(item, *element)).collect::<Result<Vec<_>, _>>()?;
+                    let items = items.iter().map(|item| inside.convert(item, *element)).collect::<Result<Vec<_>, _>>()?;
                     return Ok(Value::Array(Arc::new(Items::new(items))));
                 }
-                let rows = items.iter().map(|row| self.rows(row, *element, usize::from(*dimensions) - 1)).collect::<Result<Vec<_>, _>>()?;
+                let rows = items.iter().map(|row| inside.rows(row, *element, usize::from(*dimensions) - 1)).collect::<Result<Vec<_>, _>>()?;
                 grid(rows, usize::from(*dimensions))
                     .ok_or_else(|| not_read(format!("the rows of {} are not all of one shape, for {}", shown(json), self.type_text(ty))))
             }
@@ -196,11 +217,11 @@ impl Converter<'_> {
                     return Err(not_read(format!("{} has no field `{unknown}`", self.type_text(ty))));
                 }
                 let mut values = Vec::with_capacity(fields.len());
-                for ((_, field_ty), name) in fields.iter().zip(&names) {
+                for (place, ((_, field_ty), name)) in fields.iter().zip(&names).enumerate() {
                     let Some(value) = given.get(*name) else {
                         return Err(not_read(format!("the field `{name}` of {} is missing", self.type_text(ty))));
                     };
-                    values.push(self.convert(value, *field_ty)?);
+                    values.push(self.part(ty, place).convert(value, *field_ty)?);
                 }
                 Ok(Value::Struct(Arc::from(values)))
             }
@@ -216,7 +237,7 @@ impl Converter<'_> {
                 };
                 let dt = self.duration(field("dt")?)?;
                 let Json::Array(samples) = field("samples")? else { return Err(not_read("the samples of a waveform are an array")) };
-                let samples = samples.iter().map(|sample| self.convert(sample, *element)).collect::<Result<Vec<_>, _>>()?;
+                let samples = samples.iter().map(|sample| self.part(ty, 0).convert(sample, *element)).collect::<Result<Vec<_>, _>>()?;
                 Ok(Value::Struct(Arc::from([t0, dt, Value::Array(Arc::new(Items::new(samples)))])))
             }
             Ty::Enum(variants) => {
@@ -244,7 +265,13 @@ impl Converter<'_> {
                 if given.len() != variant.values.len() {
                     return Err(not_read(format!("`{bare}` holds {} values, not {}", variant.values.len(), given.len())));
                 }
-                let values = given.iter().zip(&variant.values).map(|(value, ty)| self.convert(value, *ty)).collect::<Result<Vec<_>, _>>()?;
+                let before: usize = variants.iter().take(index).map(|variant| variant.values.len()).sum();
+                let values = given
+                    .iter()
+                    .zip(&variant.values)
+                    .enumerate()
+                    .map(|(place, (value, held))| self.part(ty, before.saturating_add(place)).convert(value, *held))
+                    .collect::<Result<Vec<_>, _>>()?;
                 let index = u32::try_from(index).map_err(|_| wrong())?;
                 Ok(Value::Variant(Arc::new(VariantValue { index, values: values.into_boxed_slice() })))
             }

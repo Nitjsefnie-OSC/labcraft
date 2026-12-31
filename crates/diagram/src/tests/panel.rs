@@ -95,8 +95,8 @@ fn each_element_has_the_kinds_that_show_its_type() {
 }
 
 /// The type of each element as the signature would write it, whether it shows a terminal of the function, and whether an arm
-/// of an `events` names it, at any depth, worked out by hand from spec 10, 6.5 and 3.3 (`mV/s` in its expanded form): `limit`
-/// and `y` have the types of their terminals, `peak` that of its `ui.set`, `offset` that of its `default:`, `stop` and `quit`
+/// of an `events` names it, at any depth, worked out by hand from spec 10, 6.5 and 3.3 (`mV/s` in its expanded form for `peak`): `limit`
+/// and `y` have the types of their terminals, as the signature writes them, `peak` that of its `ui.set`, `offset` that of its `default:`, `stop` and `quit`
 /// that of their kind; `loose` has none. A control with the name of an output alone shows no input.
 #[test]
 fn each_element_has_its_type_and_says_what_names_it() {
@@ -112,7 +112,7 @@ fn each_element_has_its_type_and_says_what_names_it() {
     assert_eq!(
         found,
         [
-            ("limit", Some("f64[m^2*g/s^4/A]"), true, false),
+            ("limit", Some("f64[mV/s]"), true, false),
             ("loose", None, false, false),
             ("offset", Some("f64[V]"), false, false),
             ("quit", Some("bool"), false, true),
@@ -152,8 +152,8 @@ fn a_numeric_carries_the_unit_it_shows() {
             ("plain", None),
             ("q", None),
             ("s", Some("V")),
-            // `mV/s` has no name of the table: V is m^2*kg/s^3/A (spec 3.3), and the thousandth goes on the kg.
-            ("r", Some("m^2*g/s^4/A")),
+            // `mV/s` has no name of the table: it is as the signature writes it (spec 3.3).
+            ("r", Some("mV/s")),
             ("rf", Some("V/s")),
         ]
     );

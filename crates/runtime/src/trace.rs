@@ -11,7 +11,7 @@ use std::rc::Rc;
 
 use labcraft_check::CheckedFile;
 use labcraft_graph::{Body as Source, Id, Rhs, StatementKind};
-use labcraft_ir::{Body, ElementId, EventSource, FunctionId, Node, NodeKind, Region};
+use labcraft_ir::{Body, ElementId, EventSource, FunctionId, Node, NodeKind, Port, Region};
 use labcraft_trace::{Caller as TraceCaller, Event, Header, Heard, Input, TraceWriter, WriteLimits, WriteValue};
 use labcraft_types::{Name, TyId};
 
@@ -34,6 +34,8 @@ struct Bound<'a> {
     /// The loops around each node in a loop, by its statement: the name of each, outermost first, one for each level of
     /// its `iter`, so that two nodes of one name in two loops are told apart (commands.md 8).
     loops: HashMap<Id, Rc<[&'a str]>>,
+    /// The outputs of the function whose type spells its units otherwise than their names (spec 3.3): their values and types are shown so.
+    written: HashMap<Name, &'a Port>,
 }
 
 /// An [`Observer`] that writes the trace of the run to `sink`. A sink that fails stops the trace, never the run.
@@ -120,11 +122,16 @@ impl<'a, W: io::Write> TraceObserver<'a, W> {
         let several = self.functions.get(&function).map_or(&empty, |bound| &bound.several);
         let Some(json) = json_of(self.env, function, handles) else { return };
         let names = self.env.names;
+        let written = |name: &Name, ty: TyId| self.functions.get(&function)?.written.get(name).copied().filter(|port| port.ty == ty);
         let typed: Vec<(&str, _)> = node
             .outputs
             .iter()
             .zip(outputs)
-            .filter_map(|(port, value)| port.names.first().map(|name| (names.resolve(*name), json.typed(value, port.ty))))
+            .filter_map(|(port, value)| {
+                let name = port.names.first()?;
+                let typed = written(name, port.ty).map_or_else(|| json.typed(value, port.ty), |output| json.of_port(value, output));
+                Some((names.resolve(*name), typed))
+            })
             .collect();
         let out: Vec<(&str, &dyn WriteValue)> = typed.iter().map(|(name, value)| (*name, value as &dyn WriteValue)).collect();
         let own: Vec<(String, String)> = node
@@ -169,7 +176,7 @@ impl<W: io::Write> Observer for TraceObserver<'_, W> {
             .inputs
             .iter()
             .zip(inputs)
-            .map(|(port, value)| (names.resolve(port.name), json.type_text(port.ty), Some(json.typed(value, port.ty))))
+            .map(|(port, value)| (names.resolve(port.name), json.port_type_text(port), Some(json.of_port(value, port))))
             .collect();
         let inputs: Vec<Input<'_>> =
             shown.iter().filter_map(|(name, ty, value)| value.as_ref().map(|value| Input { name, ty, value: value as &dyn WriteValue })).collect();
@@ -217,12 +224,10 @@ impl<W: io::Write> Observer for TraceObserver<'_, W> {
 
     fn set(&mut self, at: i64, frame: u64, element: ElementId, value: &Value, by: SetBy, handles: &dyn Describe) {
         let function = self.function_of(frame);
-        let Some(declared) = self.env.program.functions.get(function.0 as usize).and_then(|function| function.elements.get(element.0 as usize))
-        else {
-            return;
-        };
+        let Some(top) = self.env.program.functions.get(function.0 as usize) else { return };
+        let Some(declared) = top.elements.get(element.0 as usize) else { return };
         let Some(json) = json_of(self.env, function, handles) else { return };
-        let typed = json.typed(value, declared.ty.unwrap_or(TyId::ERROR));
+        let typed = json.of_element(value, top, Some(declared));
         let by = match by {
             SetBy::Program => "ui.set",
             SetBy::Set => "set",
@@ -280,15 +285,17 @@ fn nanos(at: i64) -> u64 {
 }
 
 fn bound_of<'b>(env: Env<'b>, files: &[CheckedFile], function: FunctionId) -> Bound<'b> {
-    let mut bound = Bound { types: Vec::new(), several: HashSet::new(), arms: HashMap::new(), loops: HashMap::new() };
+    let mut bound = Bound { types: Vec::new(), several: HashSet::new(), arms: HashMap::new(), loops: HashMap::new(), written: HashMap::new() };
     let Some(declared) = env.program.functions.get(function.0 as usize) else { return bound };
     let Body::Region(region) = &declared.body else { return bound };
     let viewer = declared.library;
+    bound.written = declared.outputs.iter().filter(|port| port.spelling.is_some()).map(|port| (port.name, port)).collect();
     let mut seen: HashMap<Name, TyId> = HashMap::new();
     let mut bind = |name: Name, ty: TyId, bound: &mut Bound| match seen.get(&name) {
         None => {
             seen.insert(name, ty);
-            bound.types.push((env.names.resolve(name).to_owned(), env.program.types.display(ty, viewer, env.names)));
+            let spelling = bound.written.get(&name).filter(|port| port.ty == ty).and_then(|port| port.spelling.as_deref());
+            bound.types.push((env.names.resolve(name).to_owned(), env.program.types.display_as(ty, spelling, viewer, env.names)));
         }
         Some(first) if *first == ty => {}
         Some(_) => {

@@ -60,12 +60,58 @@ fn report_of(end: &RunEnd, checked: &Checked, program: &Program, names: &Interne
     report(end, &of)
 }
 
+/// The run of a program with these inputs, and its trace.
+fn traced(checked: &Checked, program: &Program, names: &Interner, inputs: Vec<Value>) -> (RunEnd, String) {
+    let env = Env { program, names };
+    let header = Header { run: "r1", function: "f", mode: "deterministic", files: &[("f.lcf", "0")] };
+    let mut observer = TraceObserver::new(Vec::new(), &header, env, &checked.files, WriteLimits::default());
+    let given = Run { program, names, files: &checked.files, natives: &[], inputs, settings: Settings::default(), context: Context::default() };
+    let end = run(given, &mut Still, &mut observer);
+    let text = String::from_utf8(observer.finish(&end).sink).unwrap();
+    (end, text)
+}
+
 /// The JSON between `"outputs":` and the field after it.
 fn outputs(report: &str) -> &str {
     let (_, rest) = report.split_once("\"outputs\":").unwrap();
     let (outputs, _) = rest.split_once("],\"").unwrap();
     // The `]` that `split_once` took ends the outputs.
     rest.get(..outputs.len() + 1).unwrap()
+}
+
+/// The three lines of the program of #1216, then a unit inside a type: two spellings of one unit in a declared struct, an alias, an array.
+/// What the body makes, `made`, has a unit that no type writes.
+#[test]
+fn the_inputs_and_the_outputs_show_their_units_as_their_type_writes_them() {
+    let files = [
+        (
+            "f.lcf",
+            "labcraft 1\n\nuse core\n\nfn f(bridge: f64[mV/V], ramp: f64[mV/s], energy: f64[kW*h], cell: Cell, all: [Strain]) -> (bridge_out: f64[mV/V], ramp_out: f64[mV/s], energy_out: f64[kW*h], cell_out: Cell, all_out: [Strain], thrice: f64[mV/s]) {\n    \
+             bridge_out = bridge\n    ramp_out = ramp\n    energy_out = energy\n    cell_out = cell\n    all_out = all\n    made = core.add(ramp, ramp)\n    thrice = core.add(made, ramp)\n}\n",
+        ),
+        ("Cell.lct", "labcraft 1\n\ntype Cell = struct {\n    ratio: f64[mV/V],\n    slope: f64[mm/m],\n}\n"),
+        ("Strain.lct", "labcraft 1\n\ntype Strain = f64[mV/V]\n"),
+    ];
+    let mut names = Interner::new();
+    let (checked, program) = checked(&files, &mut names);
+    let cell = Value::Struct(std::sync::Arc::from([Value::F64(1.0), Value::F64(4.0)]));
+    let all = Value::Array(std::sync::Arc::new(crate::value::Items::new(vec![Value::F64(6.0)])));
+    let inputs = vec![Value::F64(2.0), Value::F64(5.0), Value::F64(3.0), cell, all];
+    let (end, trace) = traced(&checked, &program, &names, inputs);
+    let report = report_of(&end, &checked, &program, &names);
+    let wanted = [
+        r#"{"name":"bridge_out","type":"f64[mV/V]","value":"2.0 mV/V"}"#,
+        r#"{"name":"ramp_out","type":"f64[mV/s]","value":"5.0 mV/s"}"#,
+        r#"{"name":"energy_out","type":"f64[kW*h]","value":"3.0 kW*h"}"#,
+        r#"{"name":"cell_out","type":"Cell","value":{"ratio":"1.0 mV/V","slope":"4.0 mm/m"}}"#,
+        r#"{"name":"all_out","type":"[f64[mV/V]]","value":["6.0 mV/V"]}"#,
+        r#"{"name":"thrice","type":"f64[mV/s]","value":"15.0 mV/s"}"#,
+    ];
+    assert_eq!(outputs(&report), format!("[{}]", wanted.join(",")));
+    assert!(trace.contains(r#""made":"10.0 m^2*g/s^4/A""#), "{trace}");
+    for shown in [r#""5.0 mV/s""#, r#""f64[mV/s]""#, r#""thrice":"15.0 mV/s""#] {
+        assert!(trace.contains(shown), "{shown} in {trace}");
+    }
 }
 
 #[test]

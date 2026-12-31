@@ -1112,6 +1112,11 @@ fn the_type_of_a_carry_is_changed_from_its_terminal() {
             assert_eq!(intents, asked(no_type.clone(), now), "{clause}, {caption}");
         }
     }
+    // An input that spells the unit otherwise has the type that the carry writes (spec 3.3).
+    let spelled = "labcraft 1\n\nfn main(xs: [f64[mV/V]], k: f64[mV/V]) -> (y: f64[mV/V]) {\n    acc, y = for x in xs, carry acc: f64[mV/V] = k {\n        next acc = x\n        last acc\n    }\n}\n";
+    let (menu, chosen) = terminal_menu(&drawing(spelled, &ViewState::default()), "acc", "acc", "Type");
+    let (_, intents) = chosen.unwrap_or_else(|| panic!("no entry: {menu:?}"));
+    assert_eq!(intents, asked(NoType::Offered, "f64[mm/m]"));
     // A `collect` has no type of its own to change.
     let collect = "labcraft 1\n\nfn main(xs: [f64]) -> (y: [f64]) {\n    y = for x in xs {\n        collect x\n    }\n}\n";
     let (menu, chosen) = terminal_menu(&drawing(collect, &ViewState::default()), "y", "y", "Type");

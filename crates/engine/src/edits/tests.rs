@@ -4354,6 +4354,7 @@ fn around_b(before: &str, head: &labcraft_diagram::Head, over: &str) -> AroundB 
     memory.put("/p/make.lcf", "labcraft 1\n\nfn make(a: [f64]) -> (xs: [f64]) {\n    xs = a\n}\n");
     memory.put("/p/Limits.lct", "labcraft 1\n\ntype Limits = struct { low: f64[V] }\n");
     memory.put("/p/volts.lcf", "labcraft 1\n\nfn volts(x: f64[V]) -> (y: f64[V]) {\n    y = x\n}\n");
+    memory.put("/p/ratio.lcf", "labcraft 1\n\nfn ratio(x: f64[mV/V]) -> (y: f64[mV/V]) {\n    y = x\n}\n");
     memory.put("/p/said.lcf", "labcraft 1\n\nfn said(e: error) -> (y: f64) {\n    y = 0.0\n}\n");
     for (name, ty) in [("take1", "[f64]"), ("take2", "[f64; 2]"), ("take3", "[f64; 3]")] {
         let taken = format!("labcraft 1\n\nfn {name}(a: {ty}) -> (y: f64) {{\n    y = 0.0\n}}\n");
@@ -4390,7 +4391,7 @@ fn around_b(before: &str, head: &labcraft_diagram::Head, over: &str) -> AroundB 
 /// of `b`, 3, give where the block starts, on the grid of 8; then come its 40, the half terminal of its output, 3, and a channel
 /// of 16, on the grid again.
 /// - `x [V]` is 6.02, 4 and 16.26 wide, 26.28: 69.28, 72, then 131, 136.
-/// - `x [mm/m]`, since `mV/V` has no name and is written as the ratio of two lengths, is 6.02, 4 and 32.51 wide, 42.53: 85.53, 88,
+/// - `x [mm/m]`, since `mV/V` has no name and an element is a name of the body, which no type writes (spec 3.3), is 6.02, 4 and 32.51 wide, 42.53: 85.53, 88,
 ///   then 147, 152.
 ///
 /// The name `x` alone would give 49.02, 56, then 115, 120.
@@ -4404,7 +4405,7 @@ fn a_for_drawn_on_a_wire_around_a_node_counts_the_unit_of_its_element() {
         memory.put("/p/h.lcf", before.as_str());
         let drawing = drawn(&mut session, "h.lcf", &before);
         let xs = drawing.ports.iter().find(|port| port.frame && !port.input && port.caption == "xs").unwrap();
-        assert_eq!(drawing.types[xs.ty.unwrap()], format!("[f64[{shown}]]"));
+        assert_eq!(drawing.types[xs.ty.unwrap()], format!("[f64[{written}]]"));
         let mut head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &taken);
         head.unit = Some(shown.to_owned());
         let (after, width, least) = a_for_around_b(&before, &head, "xs");
@@ -4441,6 +4442,9 @@ fn a_for_drawn_where_a_line_names_what_crosses_it_is_written_as_previewed() {
         ("limits: Limits", "    k = limits.low\n    b = volts(k)\n", false),
         ("on: bool, ambient_level: f64", match_b, false),
         ("a: f64", "    b = g(a)\n    k = b\n    c = g(k)\n", false),
+        // The units as the types write them (spec 3.3): an input enters by its name, what the call gives leaves by the name of the line.
+        ("a: f64[mV/V]", "    k = a\n    b = ratio(k)\n", true),
+        ("a: f64[mV/V]", "    b = ratio(a)\n    c = ratio(b)\n", false),
     ];
     let head = labcraft_diagram::Head::on(labcraft_diagram::StructureKind::For, "x in xs", &[], &BTreeSet::new());
     let mut differ = Vec::new();

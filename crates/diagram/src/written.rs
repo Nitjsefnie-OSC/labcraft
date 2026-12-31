@@ -11,7 +11,7 @@ use labcraft_trace::json::{Bad, Scanner};
 use labcraft_trace::number::from_base64;
 use labcraft_trace::text::{hex, quoted};
 use labcraft_trace::value::{CUT, VALUE_DEPTH};
-use labcraft_types::{Interner, LibraryId, MAX_TEXT, NumberKind, Ty, TyId, TypeTable, Unit, error_text};
+use labcraft_types::{Interner, LibraryId, MAX_NESTING, MAX_TEXT, NumberKind, Ty, TyId, TypeTable, Unit, error_text, parse_unit};
 
 use crate::graph::{LONGEST_FIELD_PATH, MOST_DRAWN_FIELDS, definition};
 use crate::short::{head_of, is_cut_mark, whole_complex};
@@ -355,9 +355,9 @@ fn single(form: &Form, raw: &str) -> Option<String> {
         Form::Number(unit) => {
             let text = if raw.starts_with('"') { string(raw)? } else { Cow::Borrowed(raw) };
             let (digits, found) = text.split_once(' ').unwrap_or((&text, ""));
-            (found == unit && digits.parse::<f64>().is_ok()).then(|| text.into_owned())
+            (is_unit(found, unit) && digits.parse::<f64>().is_ok()).then(|| text.into_owned())
         }
-        Form::Complex(unit) => whole_complex(raw).filter(|text| text.split_once("i ").map_or("", |(_, found)| found) == unit),
+        Form::Complex(unit) => whole_complex(raw).filter(|text| is_unit(text.split_once("i ").map_or("", |(_, found)| found), unit)),
         Form::String => Some(cut_after(quoted(&string(whole)?), "code points")),
         Form::Bytes => match members(whole)?.as_slice() {
             [(key, base64)] if key == "base64" => Some(cut_after(hex(&from_base64(&string(base64)?)?), "bytes")),
@@ -372,6 +372,12 @@ fn single(form: &Form, raw: &str) -> Option<String> {
         }
         Form::Unknown | Form::Array { .. } | Form::Struct { .. } => None,
     }
+}
+
+/// Whether `found` writes the unit of the name `unit`: the trace writes that of an input or an output as its type does (spec 3.3).
+fn is_unit(found: &str, unit: &str) -> bool {
+    let read = |text: &str| parse_unit(text, MAX_NESTING).ok();
+    found == unit || (!found.is_empty() && !unit.is_empty() && read(found).is_some_and(|found| read(unit) == Some(found)))
 }
 
 fn string(raw: &str) -> Option<Cow<'_, str>> {

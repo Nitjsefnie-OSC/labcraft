@@ -8,6 +8,7 @@ use crate::written::Types;
 use std::cell::{LazyCell, OnceCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use labcraft_check::primitives::{ParamKind, PrimitiveTy, primitive};
 use labcraft_check::{
@@ -19,7 +20,7 @@ use labcraft_graph::{
     Arg, Body, Call, Decl, File, Function, Icon, Id, LayoutKind, Numeral, Operand, OrderRef, Rhs, Signature, Statement, StatementKind, StructLit,
     Target, Terminal as Reference, UnitExpr, UnitTerm, View,
 };
-use labcraft_types::{Interner, LibraryId, Name, Ty, TyId, TypeTable, UnitError, cut_text};
+use labcraft_types::{Interner, LibraryId, Name, Spelling, Ty, TyId, TypeTable, UnitError, cut_text, with_named_units};
 
 /// How many bytes of a constant are written before it is cut: far more than the 40 cells a pill shows.
 pub(crate) const CONSTANT_BYTES: usize = 1024;
@@ -87,9 +88,9 @@ pub struct Seldom {
     pub unknown_element: bool,
     /// The default of a parameter that no argument wires, as the text writes it, for its tooltip (notation 3.2).
     pub default: Option<String>,
-    /// The type of the value of an output as a trace writes it, when `check` converts it into what the line binds
-    /// (spec 3.3): the node gives the value before the conversion, as `ir` lowers it, and so does the trace
-    /// (`docs/commands.md`, 8).
+    /// The type of the value of an output as a trace writes it, when it is not what the terminal shows. When `check` converts the value into
+    /// what the line binds (spec 3.3), the node gives it before the conversion, as `ir` lowers it, and so does the trace (`docs/commands.md`,
+    /// 8). And a trace writes the units for the name that the line binds, where the terminal of a call shows those of its signature.
     pub traced: Option<String>,
     /// For the input where a carry starts: whether the text writes the type of the carry (`carry n: f64 = 1`).
     pub typed: bool,
@@ -874,6 +875,8 @@ struct Callee<'a> {
     /// node has the size of its signature at every call (notation 3.2).
     wires: Vec<usize>,
     outputs: Vec<String>,
+    /// The type of each output whose signature spells its units otherwise than their names, with that spelling; by its place.
+    spellings: Vec<Option<(TyId, Arc<Spelling>)>>,
     band: Option<String>,
     always: bool,
     glyph: Option<&'static str>,
@@ -895,7 +898,26 @@ struct Callee<'a> {
     variables: &'static [&'static str],
 }
 
+/// How a type spells its units (spec 3.3), with the type that it is of.
+type Spelled<'s> = (TyId, &'s Spelling);
+
+/// That spelling, when it is of the type `ty`.
+fn of_type(spelled: Option<Spelled<'_>>, ty: TyId) -> Option<&Spelling> {
+    spelled.filter(|(of, _)| *of == ty).map(|(_, spelling)| spelling)
+}
+
+/// An input or an output of the function drawn, whose type spells its units otherwise than their names.
+struct OwnValue<'a> {
+    name: Name,
+    spelled: Spelled<'a>,
+}
+
 impl Callee<'_> {
+    /// How the signature spells the units of an output.
+    fn output_spelled(&self, output: usize) -> Option<Spelled<'_>> {
+        self.spellings.get(output)?.as_ref().map(|(ty, spelling)| (*ty, &**spelling))
+    }
+
     /// Its variadic parameter, by its name (spec 5.4); none when it has none.
     fn variadic(&self) -> Option<PerValue> {
         self.params.iter().find(|param| param.variadic).map(|param| PerValue::Param(param.name.clone()))
@@ -1024,6 +1046,10 @@ pub struct Builder<'a> {
     /// The types of each conversion that `check` puts on a wire (spec 3.3, 3.4), before and after it, by what reads the value or by
     /// the target that a line binds.
     conversions: HashMap<Id, (TyId, TyId)>,
+    /// The inputs and the outputs of the function whose types spell their units otherwise than their names (spec 3.3), by where the signature
+    /// writes them; and those outputs by their names, as a trace knows them.
+    own_values: HashMap<Id, OwnValue<'a>>,
+    own_outputs: HashMap<Name, Spelled<'a>>,
     /// Which types hold a resource, found once for the drawing.
     holds: Holds,
     /// The names of the elements of the panel and of the element parameters, read when an argument names a field of one.
@@ -1039,6 +1065,20 @@ impl<'a> Builder<'a> {
         let own = declared.map_or("", |library| library.name.as_str());
         let own_id = declared.map(|library| library.id);
         let conversions = file.resolved.coercions().iter().map(|coercion| (coercion.at, (coercion.from, coercion.to))).collect();
+        let (mut own_values, mut own_outputs) = (HashMap::new(), HashMap::new());
+        if let Some((function, of)) = function_of(file).and_then(|function| Some((function, declared?.functions.get(&function.name)?))) {
+            for (at, (param, ty)) in function.signature.params.iter().zip(&of.params).enumerate() {
+                if let Some(spelling) = of.param_spelling(at) {
+                    own_values.insert(param.id, OwnValue { name: param.name, spelled: (ty.ty, &**spelling) });
+                }
+            }
+            for (at, (output, ty)) in function.signature.outputs.iter().zip(&of.outputs).enumerate() {
+                if let Some(spelling) = of.output_spelling(at) {
+                    own_values.insert(output.id, OwnValue { name: output.name, spelled: (ty.ty, &**spelling) });
+                    own_outputs.insert(output.name, (ty.ty, &**spelling));
+                }
+            }
+        }
         Builder {
             checked,
             file,
@@ -1049,6 +1089,8 @@ impl<'a> Builder<'a> {
             appearance: crate::Appearance::default(),
             callees: HashMap::new(),
             conversions,
+            own_values,
+            own_outputs,
             holds: Holds::default(),
             elements: OnceCell::new(),
             room: u64::MAX,
@@ -1207,7 +1249,11 @@ impl<'a> Builder<'a> {
             .outputs
             .iter()
             .enumerate()
-            .map(|(index, output)| self.terminal(output.clone(), output_types.get(index).copied().unwrap_or(TyId::ERROR), None, false))
+            .map(|(index, output)| {
+                let mut terminal = self.terminal(output.clone(), output_types.get(index).copied().unwrap_or(TyId::ERROR), None, false);
+                self.spell(&mut terminal, callee.output_spelled(index));
+                terminal
+            })
             .collect();
         let node = Node {
             kind,
@@ -1742,8 +1788,13 @@ impl<'a> Builder<'a> {
         let Some(own) = self.own_id else { return Types::default() };
         let of_nodes = graph.nodes.iter().flat_map(|node| &node.outputs);
         let of_frames = graph.bodies.iter().flat_map(|body| &body.left).map(|terminal| &terminal.terminal);
-        let wires = of_nodes.chain(of_frames).map(|terminal| (terminal.ty_text.as_str(), terminal.ty));
-        Types::of(self.types(), &self.checked.libraries, (own, self.names), wires)
+        let wires = of_nodes.clone().chain(of_frames).map(|terminal| (terminal.ty_text.as_str(), terminal.ty));
+        // The same type, its units spelled otherwise by the trace; not that of a value before its conversion.
+        let traced = of_nodes.filter_map(|terminal| {
+            let traced = terminal.seldom().traced.as_deref()?;
+            (with_named_units(traced) == with_named_units(&terminal.ty_text)).then_some((traced, terminal.ty))
+        });
+        Types::of(self.types(), &self.checked.libraries, (own, self.names), wires.chain(traced))
     }
 
     /// The pills on the wires, of what stands on each ([`Wire::way`]).
@@ -1904,7 +1955,7 @@ impl<'a> Builder<'a> {
                     folded = self.folded(lit, &stable);
                     has_a_hole = lit.fields.iter().any(|field| field.value.has_a_hole());
                     let (kind, inputs) = self.construction(lit, targets, folded == Some(true));
-                    let outputs = vec![self.output_of(targets, 0, "value")];
+                    let outputs = vec![self.output_of(targets, 0, "value", None)];
                     (kind, inputs, outputs, false, false)
                 }
                 // An array of wires is a node with an input per element, as `ir` lowers it (decision of the owner, M0v
@@ -1912,7 +1963,7 @@ impl<'a> Builder<'a> {
                 Rhs::Operand(operand @ Operand::Array(_, values)) if !self.reads(operand).is_empty() => {
                     let inputs = values.iter().enumerate().map(|(index, value)| self.input(index.to_string(), value, None)).collect();
                     let kind = Kind::Construction { ty: ARRAY.to_owned(), library: None };
-                    (kind, inputs, vec![self.output_of(targets, 0, "value")], false, false)
+                    (kind, inputs, vec![self.output_of(targets, 0, "value", None)], false, false)
                 }
                 Rhs::Operand(operand) if is_constant(operand, self.resolved()) => {
                     let name = targets.first().map_or_else(String::new, |target| self.target_text(target));
@@ -1927,7 +1978,8 @@ impl<'a> Builder<'a> {
                         reader: None,
                         open_wire: false,
                     };
-                    (kind, Vec::new(), vec![self.output_of(targets, 0, "value")], false, false)
+                    let own = targets.first().and_then(|target| self.own_output(target));
+                    (kind, Vec::new(), vec![self.output_of(targets, 0, "value", own)], false, false)
                 }
                 Rhs::Operand(_) => return None,
                 Rhs::Loop(_) | Rhs::For(_) | Rhs::Match(_) | Rhs::Handle(_) | Rhs::Events(_) => {
@@ -2060,18 +2112,40 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The output of a line that makes one value.
-    fn output_of(&self, targets: &[Target], index: usize, name: &str) -> Terminal {
+    /// How the signature spells the units of the output of the function that a target binds; none for another target.
+    fn own_output(&self, target: &Target) -> Option<Spelled<'a>> {
+        let Target::Name(id, _) = target else { return None };
+        let Meaning::Value(output) = self.resolved().of(*id) else { return None };
+        self.own_values.get(&output).map(|own| own.spelled)
+    }
+
+    /// Shows the units of a terminal as `spelled` has them, when it is of that type: the text follows the name that is shown (spec 3.3).
+    fn spell(&self, terminal: &mut Terminal, spelled: Option<Spelled<'_>>) {
+        let (Some(spelling), Some(own)) = (of_type(spelled, terminal.ty), self.own_id) else { return };
+        if let Some(unit) = spelling.unit() {
+            terminal.unit = Some(cut_text(unit).into_owned());
+        }
+        terminal.ty_text = self.types().display_as(terminal.ty, Some(spelling), own, self.names);
+    }
+
+    /// The output of a line that makes one value. `spelled`: how what the terminal names spells its units.
+    fn output_of(&self, targets: &[Target], index: usize, name: &str, spelled: Option<Spelled<'_>>) -> Terminal {
         let (ty, ignored, id) = match targets.get(index) {
             Some(Target::Name(id, _) | Target::Next(id, _)) => (self.resolved().ty(*id), false, Some(*id)),
             Some(Target::Skip(id)) => (self.resolved().ty(*id), true, Some(*id)),
             None => (TyId::ERROR, false, None),
         };
         let mut terminal = self.terminal(name.to_owned(), ty, None, ignored);
-        if let (Some(id), Some(own)) = (id, self.own_id)
-            && let Some(&(from, _)) = self.conversions.get(&id)
-        {
+        self.spell(&mut terminal, spelled);
+        let (Some(id), Some(own)) = (id, self.own_id) else { return terminal };
+        let bound = match targets.get(index) {
+            Some(Target::Name(_, bound) | Target::Next(_, bound)) => self.own_outputs.get(bound).copied(),
+            _ => None,
+        };
+        if let Some(&(from, _)) = self.conversions.get(&id) {
             terminal.seldom_mut().traced = Some(self.types().display(from, own, self.names));
+        } else if of_type(bound, ty) != of_type(spelled, ty) {
+            terminal.seldom_mut().traced = Some(self.types().display_as(ty, of_type(bound, ty), own, self.names));
         }
         terminal
     }
@@ -2115,7 +2189,7 @@ impl<'a> Builder<'a> {
             let (type_name, band) = self.type_name(ty);
             let kind = Kind::Variant { ty: type_name, variant: self.text(variant), library: band };
             let inputs = self.inputs(call, &signature, &wiring);
-            return (kind, inputs, vec![self.output_of(targets, 0, "value")], false, after);
+            return (kind, inputs, vec![self.output_of(targets, 0, "value", None)], false, after);
         }
         let inputs = self.inputs(call, &signature, &wiring);
         // Outputs: one per name of the signature, typed by what the line binds, or by what a call written alone gives.
@@ -2127,9 +2201,11 @@ impl<'a> Builder<'a> {
                 let name = signature.outputs.get(index).cloned().unwrap_or_else(|| index.to_string());
                 if targets.is_empty() {
                     let ty = alone.get(index).copied().unwrap_or(TyId::ERROR);
-                    self.terminal(name, ty, None, true)
+                    let mut terminal = self.terminal(name, ty, None, true);
+                    self.spell(&mut terminal, signature.output_spelled(index));
+                    terminal
                 } else {
-                    self.output_of(targets, index, &name)
+                    self.output_of(targets, index, &name, signature.output_spelled(index))
                 }
             })
             .collect();
@@ -2226,6 +2302,7 @@ impl<'a> Builder<'a> {
             params: Vec::new(),
             wires: Vec::new(),
             outputs: Vec::new(),
+            spellings: Vec::new(),
             band: None,
             always: false,
             glyph: None,
@@ -2254,6 +2331,7 @@ impl<'a> Builder<'a> {
                             is_wire: true,
                             element: param.element,
                             ty: Some(param.ty),
+                            spelling: function.param_spelling(position).cloned(),
                             family: None,
                             variadic: param.variadic,
                             ty_text: None,
@@ -2263,6 +2341,8 @@ impl<'a> Builder<'a> {
                         })
                         .collect();
                     found.outputs = function.outputs.iter().map(|output| self.text(output.name)).collect();
+                    let outputs = function.outputs.iter().enumerate();
+                    found.spellings = outputs.map(|(at, output)| Some((output.ty, Arc::clone(function.output_spelling(at)?)))).collect();
                 }
                 found.band = declared
                     .map(|declared| declared.name.as_str())
@@ -2349,6 +2429,7 @@ impl<'a> Builder<'a> {
                             is_wire: param.kind == ParamKind::Value,
                             element: false,
                             ty: None,
+                            spelling: None,
                             family: Some(primitive_family(param.ty)),
                             variadic: param.variadic,
                             ty_text: Some(param.ty.text(primitive.variables.names)),
@@ -2422,6 +2503,7 @@ impl<'a> Builder<'a> {
                         is_wire: true,
                         element: false,
                         ty: Some(ty),
+                        spelling: None,
                         family: None,
                         variadic: false,
                         ty_text: None,
@@ -2508,6 +2590,7 @@ impl<'a> Builder<'a> {
             if param.is_wire {
                 let ty = param.ty.or_else(|| written(param).filter(|_| self.reads(operand).is_empty()));
                 let mut input = self.input(param.name.clone(), operand, ty);
+                self.spell(&mut input, param.spelled());
                 if param.element {
                     self.element_argument(&mut input, operand);
                 }
@@ -2684,6 +2767,7 @@ impl<'a> Builder<'a> {
     /// The terminal of a parameter that no argument wires: of the type `ty`, or of the family of its table for a primitive.
     fn of_param(&self, param: &Param, ty: Option<TyId>) -> Terminal {
         let mut terminal = self.terminal(param.name.clone(), ty.unwrap_or(TyId::ERROR), None, false);
+        self.spell(&mut terminal, param.spelled());
         if let (None, Some(family)) = (ty, param.family) {
             terminal.family = family;
         }
@@ -2957,6 +3041,8 @@ struct Param {
     /// An element parameter (spec 10.1): its terminal takes the tag of an element, never a wire.
     element: bool,
     ty: Option<TyId>,
+    /// How the signature spells the units of that type, where that says more than their names (spec 3.3).
+    spelling: Option<Arc<Spelling>>,
     family: Option<Family>,
     variadic: bool,
     /// The type of a parameter of a primitive, as appendix A writes it (`duration`, `[T]`).
@@ -2967,6 +3053,12 @@ struct Param {
     /// What a parameter of a primitive takes; none for a declared parameter.
     takes: Option<Expects>,
     default: Option<String>,
+}
+
+impl Param {
+    fn spelled(&self) -> Option<Spelled<'_>> {
+        Some((self.ty?, self.spelling.as_deref()?))
+    }
 }
 
 /// What the template of a `string.format` says to a wire (spec 5.4): [`crate::Port::is_template`] knows it by this.

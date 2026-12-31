@@ -196,6 +196,12 @@ an output `power: f64[W]` bound to `core.mul(r, i)` is rejected, because R × I 
 - **Name of the result**: a table of named units (V, W, Ω, Hz…); otherwise, the expanded form: the base units, with
   the scale on a prefix, `min`, `h` or `°F` (`km/h`, `m^2*g/s^4/A` for `mV/s`, `mm/m` for `mV/V`), so that it reads back.
   Identical dimensions with different meanings (N·m and J, Hz and 1/s) are equivalent.
+  The inputs and the outputs of a function show their units as their type writes them, as the formatter writes that
+  text (`mV/V`): in the report of a run and its trace, on the panel, in a message on an argument and in the diagram. A
+  unit inside the type counts too, and a declared type shows the text of its declaration. The text follows the name that
+  is shown, not where the value came from: the result of an operation, a carry and any other name in a body keep the name
+  of the unit, and so do `string.format`, a type variable and a unit too long to show. Two spellings of a unit stay one
+  type, and each text reads back to the same unit.
 - **Logarithmic scales** (dB, dBm, dBV): outside the type system; explicit conversion nodes
   (`to_dbm`, `from_dbv`).
 - **Primitives**: built-in unit rules. **Generic user functions over units**: a type variable

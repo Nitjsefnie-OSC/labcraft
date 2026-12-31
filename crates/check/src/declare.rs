@@ -12,7 +12,7 @@ use labcraft_format::is_name;
 use labcraft_graph::{Decl, EnumType, FnType, Icon, Id, NamedType, Path, Signature, StructType, TypeDecl, TypeExpr, UnitExpr, UnitOp, UnitTerm};
 use labcraft_types::{
     Code, Diagnostic, Edit, Fix, FnParam, Interner, LibraryId, Limits, MAX_ARRAY_DIMENSIONS, MAX_NESTING, Name, Node, NumberKind, Position, Related,
-    Report, Span, Ty, TyId, TypeTable, Unit, UnitError, Variant, cut_text, normalize,
+    Report, Span, Spelling, Ty, TyId, TypeTable, Unit, UnitError, Variant, cut_text, normalize,
 };
 
 use self::body::Primitives;
@@ -76,6 +76,8 @@ pub struct DeclaredLibrary {
     pub broken: bool,
     /// What its files that did not read may declare: each the name it bears (R-22).
     pub broken_names: Broken,
+    /// How each `struct` and `enum` that it declares spells the units of what it holds, where that says more than the units (3.3).
+    pub spellings: HashMap<TyId, Arc<Spelling>>,
 }
 
 /// Where a library of another folder comes from, for a message that says which one was read.
@@ -155,6 +157,20 @@ pub struct DeclaredFunction {
     pub defaults: Vec<Option<String>>,
     /// Where its first element parameter is written (10.1): what a reference to it, which cannot be a value, shows (`LC5023`).
     pub element_parameter: Option<Related>,
+    /// How the type of each parameter, then that of each output, spells its units, where that says more than the units (3.3).
+    pub spellings: Vec<Option<Arc<Spelling>>>,
+}
+
+impl DeclaredFunction {
+    /// How the type of a parameter spells its units.
+    pub fn param_spelling(&self, param: usize) -> Option<&Arc<Spelling>> {
+        self.spellings.get(param).filter(|_| param < self.params.len())?.as_ref()
+    }
+
+    /// How the type of an output spells its units.
+    pub fn output_spelling(&self, output: usize) -> Option<&Arc<Spelling>> {
+        self.spellings.get(self.params.len().checked_add(output)?)?.as_ref()
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -319,6 +335,10 @@ struct Pass<'a> {
     in_cycles: Vec<usize>,
     /// `None` until it is resolved, or if a bug stopped it.
     resolved: Vec<Option<DeclaredType>>,
+    /// How a type spells its units (`DeclaredLibrary::spellings`): of an alias, by its index in `types`, for what names it; of a type of its
+    /// own, by its library too.
+    alias_spellings: HashMap<usize, Arc<Spelling>>,
+    own_spellings: HashMap<(usize, TyId), Arc<Spelling>>,
     current: CurrentFile,
     /// What each function file has said of `LC2005` in its signature, for its body, by the file as shown.
     said: HashMap<&'a str, HashSet<String>>,
@@ -393,6 +413,8 @@ pub(crate) fn declare(
         order: Vec::new(),
         in_cycles: Vec::new(),
         resolved: Vec::new(),
+        alias_spellings: HashMap::new(),
+        own_spellings: HashMap::new(),
         current: CurrentFile::default(),
         said: HashMap::new(),
         node: None,
@@ -1086,6 +1108,16 @@ impl<'a> Pass<'a> {
             self.begin_declaration(scope.model);
             match last_resort(|| self.declare_type(decl, scope, Some(index))) {
                 Ok(declared) => {
+                    if let Some(declared) = declared
+                        && declared.ty != TyId::ERROR
+                        && let Some(spelling) = self.spelling_of(&decl.ty, &scope)
+                    {
+                        if declared.ty == declared.definition {
+                            self.alias_spellings.insert(index, spelling);
+                        } else {
+                            self.own_spellings.insert((scope.library, declared.ty), spelling);
+                        }
+                    }
                     if let Some(slot) = self.resolved.get_mut(index) {
                         *slot = declared;
                     }
@@ -1171,6 +1203,8 @@ impl<'a> Pass<'a> {
                 self.said.insert(&file.shown, said);
             }
         }
+        let spellings =
+            self.own_spellings.iter().filter(|((of, _), _)| *of == library).map(|((_, ty), spelling)| (*ty, Arc::clone(spelling))).collect();
         let broken_names = self.broken.get(library).cloned().unwrap_or(Broken { all: true, names: HashSet::new() });
         let normalized = |list: &[String]| -> Vec<Name> { list.iter().filter_map(|text| self.names.find(text)).collect() };
         let always = normalized(&source.manifest.always);
@@ -1197,6 +1231,7 @@ impl<'a> Pass<'a> {
             atomic_refused: false,
             broken: broken_names.any(),
             broken_names,
+            spellings,
         }
     }
 
@@ -1322,6 +1357,41 @@ impl<'a> Pass<'a> {
             outline: None,
             defaults,
             element_parameter,
+            spellings: signature
+                .params
+                .iter()
+                .map(|param| &param.ty)
+                .chain(signature.outputs.iter().map(|output| &output.ty))
+                .map(|ty| self.spelling_of(ty, &scope))
+                .collect(),
+        }
+    }
+
+    /// How a type spells its units, where that says more than the units: a type declared by the user as its declaration does (3.3).
+    fn spelling_of(&self, expr: &TypeExpr, scope: &Scope<'_>) -> Option<Arc<Spelling>> {
+        // A loop, as in `expr_depth`: a chain of iterators takes several frames of the stack for each level of nesting.
+        let of_parts = |types: &mut dyn Iterator<Item = &TypeExpr>| -> Option<Arc<Spelling>> {
+            let mut parts = Vec::new();
+            for ty in types {
+                parts.push(self.spelling_of(ty, scope));
+            }
+            Spelling::of_parts(parts)
+        };
+        match expr {
+            TypeExpr::Named(NamedType { unit: Some(unit), .. }) => {
+                let text = labcraft_format::write_unit(unit, self.names, labcraft_types::MAX_TEXT);
+                Spelling::of_unit(&text, &unit_of(unit, self.names).ok()?)
+            }
+            TypeExpr::Named(named) if !named.args.is_empty() => of_parts(&mut named.args.iter()),
+            TypeExpr::Named(_) if self.alias_spellings.is_empty() => None,
+            TypeExpr::Named(named) => match self.lookup(scope, &named.path) {
+                Lookup::Declared(index) => self.alias_spellings.get(&index).cloned(),
+                _ => None,
+            },
+            TypeExpr::Array(array) => of_parts(&mut std::iter::once(&*array.element)),
+            TypeExpr::Struct(fields) => of_parts(&mut fields.fields.iter().map(|field| &field.ty)),
+            TypeExpr::Enum(variants) => of_parts(&mut variants.variants.iter().flat_map(|variant| &variant.payload)),
+            TypeExpr::Fn(function) => of_parts(&mut function.params.iter().map(|param| &param.ty).chain(&function.outputs)),
         }
     }
 

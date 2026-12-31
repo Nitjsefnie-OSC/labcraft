@@ -754,8 +754,11 @@ pub(crate) fn prepare(session: &Session, given: &Given, id: &str) -> Result<Read
     };
     let env = Env { program: &program, names: &names };
     let Some(top) = program.functions.first() else { return Err(CommandError::internal("a program lowered with no function")) };
-    let converter =
-        Converter { types: Types { table: &program.types, definitions: &program.definitions, names: &names, viewer: top.library }, max_nesting };
+    let converter = Converter {
+        types: Types { table: &program.types, definitions: &program.definitions, spellings: &program.spellings, names: &names, viewer: top.library },
+        spelling: None,
+        max_nesting,
+    };
 
     // The inputs, in the order of the signature, each problem at the name of its input; an unknown one at the first.
     let names_of: Vec<&str> = top.inputs.iter().map(|port| names.resolve(port.name)).collect();
@@ -784,7 +787,7 @@ pub(crate) fn prepare(session: &Session, given: &Given, id: &str) -> Result<Read
             Err(Problem { code: "LC8107", message: OPAQUE.to_owned() })
         } else {
             match arg {
-                Some(arg) => converter.supplied(&arg.value, port.ty),
+                Some(arg) => converter.spelled(port.spelling.as_ref()).supplied(&arg.value, port.ty),
                 None => match port.default {
                     Some(default) => constant(env, default).map_err(|fault| Problem { code: "LC8104", message: fault.message.clone() }),
                     // The file of `--args` that did not read may have given it; its problem refuses the run, so this
@@ -978,7 +981,12 @@ fn judge_signature(
         None => declaration_start(file),
     };
     let definitions = definitions_of(checked);
-    let converter = Converter { types: Types { table: &checked.types, definitions: &definitions, names, viewer: library.id }, max_nesting };
+    let spellings = checked.libraries.iter().flat_map(|library| &library.spellings).map(|(ty, spelling)| (*ty, Arc::clone(spelling))).collect();
+    let converter = Converter {
+        types: Types { table: &checked.types, definitions: &definitions, spellings: &spellings, names, viewer: library.id },
+        spelling: None,
+        max_nesting,
+    };
     // An element parameter is no input: run directly, it is an element of its own (spec 10.1).
     let inputs: Vec<&str> = declared.params.iter().filter(|param| !param.element).map(|param| names.resolve(param.name)).collect();
     let at = |arg: Option<&Arg>, fallback: Option<Span>| match arg.and_then(|arg| arg.at.as_ref()) {
@@ -1002,7 +1010,7 @@ fn judge_signature(
             Some(Problem { code: "LC8107", message: OPAQUE.to_owned() })
         } else {
             match arg {
-                Some(arg) => converter.supplied(&arg.value, param.ty).err(),
+                Some(arg) => converter.spelled(declared.param_spelling(index)).supplied(&arg.value, param.ty).err(),
                 None if !param.has_default && !arguments.file_failed => {
                     Some(Problem { code: "LC8103", message: "it has no default, and no argument gives it".to_owned() })
                 }

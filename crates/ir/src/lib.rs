@@ -21,7 +21,7 @@ use std::sync::Arc;
 use labcraft_check::PrimitiveLibrary;
 use labcraft_graph::Id;
 use labcraft_types::panel::Press;
-use labcraft_types::{LibraryId, Name, NumberKind, Ty, TyId, TypeTable, Unit};
+use labcraft_types::{LibraryId, Name, NumberKind, Spelling, Ty, TyId, TypeTable, Unit};
 
 mod constant;
 mod lower;
@@ -62,6 +62,9 @@ pub struct Program {
     pub types: TypeTable,
     /// What each type declared in a `.lct` file of the run stands for, through its aliases: `None` for an opaque type.
     pub definitions: HashMap<TyId, Option<TyId>>,
+    /// How each `struct` and `enum` declared in a `.lct` file of the run spells the units of what it holds, where that says more than the
+    /// units (spec 3.3).
+    pub spellings: HashMap<TyId, Arc<Spelling>>,
     /// The opaque types that a manifest declares as resources (spec 8.1): what [`Node::holds`] and the locks of an atomic
     /// call read.
     pub resources: HashSet<TyId>,
@@ -152,6 +155,8 @@ pub struct Port {
     pub name: Name,
     /// The type of a variadic input is the array it takes.
     pub ty: TyId,
+    /// How its type spells its units, where that says more than the units (spec 3.3).
+    pub spelling: Option<Arc<Spelling>>,
     /// An input: its default, if the signature gives one. An output: the default of its type (spec 7.2).
     pub default: Option<ConstId>,
     pub variadic: bool,

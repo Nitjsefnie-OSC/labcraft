@@ -356,8 +356,12 @@ impl Ran {
     fn value(&self, index: usize) -> String {
         let function = &self.program.functions[0];
         let mut out = crate::text::Text::new(1 << 16);
-        let writer =
-            crate::text::Writer { env: crate::convert::Env { program: &self.program, names: &self.names }, viewer: function.library, cut: false };
+        let writer = crate::text::Writer {
+            env: crate::convert::Env { program: &self.program, names: &self.names },
+            viewer: function.library,
+            cut: false,
+            unit: None,
+        };
         writer.write(&mut out, &self.end.outputs[index], function.outputs[index].ty, None).unwrap();
         out.finish()
     }
