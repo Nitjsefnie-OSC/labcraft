@@ -463,9 +463,17 @@ pub(super) struct Refusing {
     refused: AtomicUsize,
     /// Every change after that one is refused too.
     lasting: AtomicBool,
+    /// Names are compared without their case, as on Windows and macOS.
+    folds: bool,
 }
 
 impl Refusing {
+    /// The path as the disk spells it.
+    fn real(&self, path: &Path) -> PathBuf {
+        let same = |found: &PathBuf| self.folds && found.to_string_lossy().eq_ignore_ascii_case(&path.to_string_lossy());
+        self.memory.files("/").into_iter().map(|(found, _)| found).find(same).unwrap_or_else(|| path.to_path_buf())
+    }
+
     fn change(&self) -> io::Result<()> {
         let (change, refused) = (self.changes.fetch_add(1, Ordering::SeqCst) + 1, self.refused.load(Ordering::SeqCst));
         if change == refused || (self.lasting.load(Ordering::SeqCst) && change > refused) {
@@ -488,7 +496,7 @@ impl Refusing {
 
 impl Workspace for Refusing {
     fn canonicalize(&self, path: &Path) -> io::Result<PathBuf> {
-        self.memory.canonicalize(path)
+        self.memory.canonicalize(&self.real(path))
     }
     fn absolute(&self, path: &Path) -> io::Result<PathBuf> {
         self.memory.absolute(path)
@@ -497,20 +505,20 @@ impl Workspace for Refusing {
         self.memory.current()
     }
     fn metadata(&self, path: &Path) -> io::Result<Metadata> {
-        self.memory.metadata(path)
+        self.memory.metadata(&self.real(path))
     }
     fn link_metadata(&self, path: &Path) -> io::Result<Metadata> {
-        self.memory.link_metadata(path)
+        self.memory.link_metadata(&self.real(path))
     }
     fn read_dir(&self, path: &Path, each: &mut dyn FnMut(io::Result<Entry>)) -> io::Result<()> {
         self.memory.read_dir(path, each)
     }
     fn read(&self, path: &Path, max: u64) -> io::Result<Read> {
-        self.memory.read(path, max)
+        self.memory.read(&self.real(path), max)
     }
     fn write(&self, path: &Path, bytes: &[u8]) -> io::Result<()> {
         self.change()?;
-        self.memory.write(path, bytes)
+        self.memory.write(&self.real(path), bytes)
     }
     fn create_folders(&self, path: &Path) -> io::Result<()> {
         // One that is there already is no change.
@@ -525,7 +533,7 @@ impl Workspace for Refusing {
     }
     fn remove_file(&self, path: &Path) -> io::Result<()> {
         self.change()?;
-        self.memory.remove_file(path)
+        self.memory.remove_file(&self.real(path))
     }
     fn remove_folder(&self, path: &Path) -> io::Result<()> {
         self.memory.remove_folder(path)
@@ -533,9 +541,12 @@ impl Workspace for Refusing {
 }
 
 pub(super) fn refusing() -> (Session, Arc<Memory>, Arc<Refusing>) {
-    let memory = bench().1;
-    let refusing =
-        Arc::new(Refusing { memory: memory.clone(), changes: AtomicUsize::new(0), refused: AtomicUsize::new(0), lasting: AtomicBool::new(false) });
+    refusing_in(bench().1, false)
+}
+
+fn refusing_in(memory: Arc<Memory>, folds: bool) -> (Session, Arc<Memory>, Arc<Refusing>) {
+    let (changes, refused) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let refusing = Arc::new(Refusing { memory: memory.clone(), changes, refused, lasting: AtomicBool::new(false), folds });
     let ws: Arc<dyn Workspace> = refusing.clone();
     (Session::new(ws, config(Vec::new()), false).unwrap_or_else(|error| panic!("{error:?}")), memory, refusing)
 }
@@ -572,8 +583,21 @@ fn a_change_that_the_system_refuses_leaves_nothing_half_done() {
         ("library.create", json!({ "path": "bench/other" }), 2),
         // The folder, the manifest and two files.
         ("library.rename", json!({ "folder": "meas", "name": "reading" }), 4),
+        ("commands.batch", documented(&["check_charger.lcf", "meas/both.lcf", "quick_look.lcf"]), 3),
+        // The type and `check_charger`.
+        ("type.rename_member", json!({ "file": "meas/Range.lct", "member": "Low", "name": "Least" }), 2),
+        // The function and the call that names its input.
+        ("signature.rename", json!({ "file": "meas/to_volts.lcf", "terminal": "input raw", "name": "counts" }), 2),
+        ("function.extract", json!({ "file": "meas/read_volts.lcf", "nodes": ["volts"], "name": "step" }), 2),
+        // The new file, its two callers, the list `private` and the old file.
+        ("function.rename", json!({ "file": "meas/to_volts.lcf", "name": "from_counts" }), 5),
+        // The list `private` and the file.
+        ("file.delete", json!({ "path": "meas/to_volts.lcf" }), 2),
     ] {
-        let (mut session, memory, refusing) = refusing();
+        let memory = bench().1;
+        memory.put("/p/meas/labcraft.toml", format!("private = [\"to_volts\"]\n{MANIFEST}"));
+        memory.put("/p/meas/named.lcf", "labcraft 1\n\nfn named(x: f64) -> (y: f64) {\n    y = to_volts(raw: x)\n}\n");
+        let (mut session, memory, refusing) = refusing_in(memory, false);
         let before = all(&memory);
         for at in 1..=changes {
             refusing.refuse(at);
@@ -600,4 +624,50 @@ fn a_change_that_the_system_refuses_leaves_nothing_half_done() {
         assert_eq!(all(&memory), after, "{id}");
         assert_eq!(session.history.len(), 1, "{id}: nothing was taken for a write from outside");
     }
+}
+
+/// A batch that gives each of these functions a description.
+fn documented(files: &[&str]) -> Value {
+    let commands: Vec<Value> = files.iter().map(|file| json!({ "id": "function.set_doc", "params": { "file": file, "doc": "Ours" } })).collect();
+    json!({ "commands": commands })
+}
+
+/// The error names the file refused, then the one that cannot be given back; the step is none, and the next one starts from the files
+/// as they are.
+#[test]
+fn a_batch_names_what_cannot_be_given_back() {
+    let (mut session, memory, refusing) = refusing();
+    refusing.refuse(2);
+    refusing.last();
+    let error = refused(&mut session, &Author::User, "commands.batch", documented(&["check_charger.lcf", "quick_look.lcf"]));
+    assert_eq!((error.code, error.parameter.as_deref()), ("file.unwritable", Some("file")));
+    let (refused, lost) = error.message.split_once("could not be given back").unwrap_or_else(|| panic!("{}", error.message));
+    assert!(refused.contains("`quick_look.lcf`") && !refused.contains("`check_charger.lcf`") && lost == ": `check_charger.lcf`", "{}", error.message);
+    assert_eq!(text(&memory, "/p/quick_look.lcf"), QUICK);
+    ok(&mut session, "library.check", json!({}));
+    assert_eq!(session.history.len(), 0);
+}
+
+/// Where names are compared without their case, `To_volts.lcf` is the file `to_volts.lcf`: a rename of the case alone that is refused
+/// at any of its changes, its undo or its redo never loses it.
+#[test]
+fn a_rename_of_the_case_alone_that_is_refused_keeps_the_file() {
+    let (mut session, memory, refusing) = refusing_in(bench().1, true);
+    // The old file, the new one and the caller.
+    let (params, changes) = (json!({ "file": "meas/to_volts.lcf", "name": "To_volts" }), 3);
+    for at in 1..=changes {
+        refusing.refuse(at);
+        refused_with(&mut session, &memory, "function.rename", params.clone(), "file.unwritable");
+    }
+    refusing.refuse(changes + 1);
+    ok(&mut session, "function.rename", params);
+    for id in ["history.undo", "history.redo"] {
+        for at in 1..=changes {
+            refusing.refuse(at);
+            refused_with(&mut session, &memory, id, json!({}), "file.unwritable");
+        }
+        refusing.refuse(0);
+        ok(&mut session, id, json!({}));
+    }
+    assert!(memory.get("/p/meas/To_volts.lcf").is_some() && memory.get("/p/meas/to_volts.lcf").is_none());
 }

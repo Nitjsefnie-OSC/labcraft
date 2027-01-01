@@ -886,6 +886,9 @@ What all editing commands share (spec, section 11;
   cannot overwrite that change.
 - **`batch`.** Several commands in one call, applied in order, written once at the end, one step of undo. A
   command that fails rolls the whole batch back, and nothing is written.
+- **A write that the system refuses.** A command that writes several files writes them all or none, and so do undo and redo: those
+  written before the one that the system refuses (`file.unwritable`) are given back. The message names the files that the
+  system does not let go back, when there are some.
 - **The agent and a gesture.** While the user is in a gesture (a wire being drawn, a field being typed in), an
   editing command of the agent waits for the end of the gesture, then applies to the result; a stale
   `expected_revision` then refuses it as above. It waits at most 30 s, then is `gesture.busy`; until

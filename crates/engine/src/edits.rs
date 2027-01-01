@@ -1900,7 +1900,6 @@ pub(crate) fn extract_function(session: &mut Session, author: &Author, command: 
     extra.insert("names".to_owned(), names);
     extra.insert("renamed".to_owned(), renamed);
     let before = session.root_check_document()?;
-    // The new file first: when the system refuses it, the caller is not written either.
     let mut changes = Vec::new();
     if let Some(made) = edited.texts.get(&wanted) {
         changes.push(Change { path: new_path, shown: new_shown, before: None, after: Some(Arc::from(made.as_bytes())) });
@@ -1909,17 +1908,7 @@ pub(crate) fn extract_function(session: &mut Session, author: &Author, command: 
         let old = shared_bytes(session, &target.path, text.as_bytes().to_vec());
         changes.push(Change { path: target.path.clone(), shown: target.shown.clone(), before: Some(old), after: Some(Arc::from(now.as_bytes())) });
     }
-    if let Err(error) = write_changes(session, &changes, false) {
-        // The caller could not be written after the new file: the new file goes, so that nothing is half done.
-        if let Some(first) = changes.first()
-            && bytes_now(session, &first.path).ok().flatten().is_some()
-            && changes.len() > 1
-            && bytes_now(session, &target.path).ok().flatten().as_deref() == Some(text.as_bytes())
-        {
-            let _ = session.ws.remove_file(&first.path);
-        }
-        return Err(error);
-    }
+    write_changes(session, &changes, false)?;
     let step = record(session, author, command.label.to_owned(), changes.clone());
     result(session, step, &changes, false, &before, extra)
 }
@@ -2002,13 +1991,7 @@ pub(crate) fn rename_declaration(session: &mut Session, author: &Author, command
     let old_name = path.file_stem().map(|stem| stem.to_string_lossy().into_owned()).unwrap_or_default();
     // The list `private` of its library follows it (commands.md 9.12).
     changes.extend(private::renamed(session, &shown, &name)?);
-    if let Err(error) = write_changes(session, &changes, false) {
-        // Each file is given back, so that nothing is half done; one that the system refuses still holds what it held.
-        for change in &changes {
-            let _ = write_changes(session, std::slice::from_ref(change), true);
-        }
-        return Err(error);
-    }
+    write_changes(session, &changes, false)?;
     session.view.declaration_renamed(&shown, &name, &new_shown);
     let step = record(session, author, command.label.to_owned(), changes.clone());
     if let Some(number) = step {
@@ -2089,36 +2072,61 @@ pub(crate) fn note(session: &mut Session, change: &Change, backwards: bool) {
     session.wrote_now.push((change.shown.clone(), bytes.as_ref().map(|bytes| revision(bytes))));
 }
 
-/// Writes the bytes after each change, or before for undo; `None` removes the file.
+/// Writes the bytes after each change, or before for undo; `None` removes the file. All of them or none: when the system refuses one,
+/// those before it are given back.
 pub(crate) fn write_changes(session: &mut Session, changes: &[Change], backwards: bool) -> Result<(), CommandError> {
     if changes.is_empty() {
         return Ok(());
     }
     session.forget();
+    let ordered = in_order(changes, backwards);
+    for (at, change) in ordered.iter().enumerate() {
+        if let Err(error) = write_change(session, change, backwards) {
+            return Err(give_back(session, ordered.iter().take(at).copied(), backwards, error));
+        }
+    }
+    Ok(())
+}
+
+/// Takes back changes that were written, once the system refused one after them, which holds what it held. The error, with the files
+/// that the system does not let go back.
+fn give_back<'a>(session: &mut Session, written: impl IntoIterator<Item = &'a Change>, backwards: bool, error: CommandError) -> CommandError {
+    let mut lost = Vec::new();
+    for change in in_order(written, !backwards) {
+        if write_change(session, change, !backwards).is_err() {
+            lost.push(format!("`{}`", change.shown));
+        }
+    }
+    if lost.is_empty() {
+        return error;
+    }
+    CommandError { message: format!("{}; what these files held could not be given back: {}", error.message, lost.join(", ")), ..error }
+}
+
+/// The order in which changes are written.
+fn in_order<'a>(changes: impl IntoIterator<Item = &'a Change>, backwards: bool) -> Vec<&'a Change> {
     // Removals last, so that a file that moves is always somewhere on the disk, whenever the process stops. But undoing `file.rename` of
     // `Gain.lcf` to `gain.lcf` removes `gain.lcf`, then writes `Gain.lcf`, which is one file where names are compared without their case.
     let bytes_of = |change: &Change| if backwards { change.before.is_some() } else { change.after.is_some() };
     let key = |change: &Change| labcraft_check::case_key(&change.path.to_string_lossy());
-    let (written, removed): (Vec<&Change>, Vec<&Change>) = changes.iter().partition(|change| bytes_of(change));
+    let (written, removed): (Vec<&Change>, Vec<&Change>) = changes.into_iter().partition(|change| bytes_of(change));
     let kept: HashSet<String> = if removed.is_empty() { HashSet::new() } else { written.iter().map(|change| key(change)).collect() };
     let (first, last): (Vec<&Change>, Vec<&Change>) = removed.into_iter().partition(|change| kept.contains(&key(change)));
-    let ordered = first.into_iter().chain(written).chain(last);
-    for change in ordered {
-        let bytes = if backwards { &change.before } else { &change.after };
-        let unwritable = |error: io::Error| {
-            CommandError::of("file.unwritable", "file", format!("`{}` cannot be written: {}", change.shown, crate::walk::io_text(&error)))
-        };
-        match bytes {
-            Some(bytes) => {
-                if let Some(folder) = change.path.parent() {
-                    session.ws.create_folders(folder).map_err(unwritable)?;
-                }
-                session.ws.write(&change.path, bytes).map_err(unwritable)?;
+    first.into_iter().chain(written).chain(last).collect()
+}
+
+fn write_change(session: &mut Session, change: &Change, backwards: bool) -> Result<(), CommandError> {
+    let unwritable = |error: io::Error| crate::files::unwritable("file", &change.shown, &error);
+    match if backwards { &change.before } else { &change.after } {
+        Some(bytes) => {
+            if let Some(folder) = change.path.parent() {
+                session.ws.create_folders(folder).map_err(unwritable)?;
             }
-            None => session.ws.remove_file(&change.path).map_err(unwritable)?,
+            session.ws.write(&change.path, bytes).map_err(unwritable)?;
         }
-        note(session, change, backwards);
+        None => session.ws.remove_file(&change.path).map_err(unwritable)?,
     }
+    note(session, change, backwards);
     Ok(())
 }
 

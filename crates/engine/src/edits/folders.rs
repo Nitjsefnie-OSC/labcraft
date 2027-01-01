@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{held_now, record_step, write_changes};
+use super::{give_back, record_step, write_changes};
 use crate::error::CommandError;
 use crate::history::{Author, Change, Folder, FolderChange, Step, path_moved, shown_moved};
 use crate::session::Session;
@@ -38,16 +38,14 @@ pub(super) fn redo(session: &mut Session, step: &Step) -> Result<(), CommandErro
 
 /// Takes a step back: its files, then its folder. The folders it had made and that stay, since they hold something else now.
 pub(super) fn undo(session: &mut Session, step: &Step) -> Result<Vec<String>, CommandError> {
-    if let Err(error) = write_changes(session, &step.changes, true) {
-        return Err(given_back(session, &step.changes, false, error));
-    }
+    write_changes(session, &step.changes, true)?;
     let mut left = Vec::new();
     match &step.folder {
         None => {}
         Some(FolderChange::Made(folders)) => left = remove(session, folders),
         Some(FolderChange::Renamed { from, to }) => {
             if let Err(error) = rename(session, to, from) {
-                return Err(given_back(session, &step.changes, false, error));
+                return Err(give_back(session, &step.changes, true, error));
             }
         }
     }
@@ -69,7 +67,6 @@ fn forwards(session: &mut Session, folder: Option<&FolderChange>, changes: &[Cha
         Some(FolderChange::Renamed { from, to }) => rename(session, from, to)?,
     }
     let Err(error) = write_changes(session, changes, false) else { return Ok(()) };
-    let error = given_back(session, changes, true, error);
     Err(match folder {
         None => error,
         Some(FolderChange::Made(folders)) => {
@@ -88,23 +85,6 @@ fn forwards(session: &mut Session, folder: Option<&FolderChange>, changes: &[Cha
             }
         },
     })
-}
-
-/// Gives the files of a step back, once the system refused one of them: what they held before the step, or after it. The error, with
-/// the files that the system does not let go back.
-fn given_back(session: &mut Session, changes: &[Change], before: bool, error: CommandError) -> CommandError {
-    let mut lost = Vec::new();
-    for change in changes {
-        let wanted = if before { &change.before } else { &change.after };
-        let holds = held_now(session, &change.path, wanted.is_none()).is_ok_and(|now| now.as_deref() == wanted.as_deref());
-        if !holds && write_changes(session, std::slice::from_ref(change), before).is_err() {
-            lost.push(format!("`{}`", change.shown));
-        }
-    }
-    if lost.is_empty() {
-        return error;
-    }
-    CommandError { message: format!("{}; what these files held could not be given back: {}", error.message, lost.join(", ")), ..error }
 }
 
 /// Renames a folder on the disk, and what the session knows of its files.

@@ -2026,7 +2026,7 @@ text that does not read is `internal`, a bug of `edit`, which the fuzzing looks 
   `Workspace::rename` moves a folder at once, with what LabCraft does not read, and the session moves what it knew of its files
   with it, so that they are no external write. The changes of the step name its files under the new name; redo looks for them
   under the old one. When the system refuses a change, those before it are given back, and the error names what could not be.
-  Undo and redo give back so for a step of files alone too. The files are written before any is removed, but where names
+  `engine::edits::write_changes` does so for the files of every command, of undo and of redo. The files are written before any is removed, but where names
   differ only by their case. `Workspace::remove_folder` removes an empty folder only: nothing is
   ever removed with what it holds.
 - **The name of a library** (`library.rename`). What each `use` of a file finds comes from `check` (`DeclaredLibrary::imports`), and
