@@ -12,13 +12,14 @@ use kit_shell::behind::{self, Behind};
 use kit_shell::icon::{self, Icon};
 use kit_shell::icon_bar::Badge;
 use labcraft_diagram::{CallBlock, Drawing, StructureKind};
-use labcraft_editor::Dragged;
 use labcraft_editor::insertion::{self, Catalog, EntryKind};
 use labcraft_editor::sources::in_front;
+use labcraft_editor::{Dragged, own_name};
 use labcraft_engine::drawings::TracePart;
 use labcraft_engine::settings::Stores;
 use labcraft_engine::view::{Opened, Shown};
 use labcraft_types::listing::Typed;
+use labcraft_types::normalize;
 use serde_json::{Value, json};
 
 use crate::console::Console;
@@ -30,6 +31,7 @@ use crate::project::split_file;
 use crate::refused::{Fault, NotRun};
 use crate::running::{Lost, RunOn};
 use crate::search::{self, of_callable};
+use crate::structures::library_of;
 use crate::{keys, table};
 
 /// What a panel asks the window for.
@@ -379,6 +381,14 @@ impl Callable {
         !self.private || file.zip(self.file.as_deref()).is_some_and(|(file, own)| split_file(file).0 == split_file(own).0)
     }
 
+    /// Whether a drawing, and the tab of a function, name it `name`: by its folder, where the list names its library as a `use`
+    /// does, `meas.raw` for the folder `raw` of a project that its manifest names `meas` (spec 4.2).
+    pub(crate) fn is_drawn_as(&self, name: &str) -> bool {
+        let Some(file) = self.file.as_deref().filter(|_| !self.shipped()) else { return self.name == name };
+        let (library, own) = name.rsplit_once('.').unwrap_or(("", name));
+        own_name(&self.name) == own && normalize(&library_of(file)) == library
+    }
+
     fn read(entry: &Value) -> Option<Callable> {
         let text = |key: &str| entry.get(key).and_then(Value::as_str).map(str::to_owned);
         Some(Callable {
@@ -698,7 +708,8 @@ impl Callables {
             (true, "") => (placed.what.as_str(), true),
             (true, opens) => (opens, false),
         };
-        let named = || self.list.iter().filter(|callable| callable.name == name && (!primitive || callable.file.is_none()));
+        let is_named = |callable: &Callable| if placed.calls { callable.is_drawn_as(name) } else { callable.name == name };
+        let named = || self.list.iter().filter(|callable| is_named(callable) && (!primitive || callable.file.is_none()));
         named().find(|callable| callable.shipped() == shipped).or_else(|| named().next())
     }
 }

@@ -5366,7 +5366,7 @@ impl Ide {
         // those of a shipped library once one is shown.
         let listed = view.functions.iter().any(|listed| listed.function == function);
         let of_the_project =
-            || !function.contains('.') || self.callables.list.iter().any(|callable| callable.name == function && !callable.shipped());
+            || !function.contains('.') || self.callables.list.iter().any(|callable| !callable.shipped() && callable.is_drawn_as(&function));
         if !listed && of_the_project() {
             return Err(format!("`{function}` has no tab: no file of the project is named after it"));
         }

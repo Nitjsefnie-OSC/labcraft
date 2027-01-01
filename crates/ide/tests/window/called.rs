@@ -93,3 +93,50 @@ fn a_library_of_the_project_in_place_of_a_shipped_one_gives_its_own_function() {
     select(&mut harness, "y, probe");
     assert!(help_says(&harness, "x") && help_says(&harness, "Gives its input."));
 }
+
+/// A root whose manifest gives it a name names its sub-library `raw` `meas.raw` (spec 4.2), and its folder `meas/raw`
+/// `meas.meas.raw`: a call in each is of the function of its own folder.
+#[test]
+fn a_call_in_a_folder_with_a_name_is_of_the_function_of_its_folder() {
+    let half = |doc: &str, input: &str| format!("labcraft 1\n\n/// {doc}\nfn half({input}: f64) -> (out: f64) {{\n    out = {input}\n}}\n");
+    let look = "labcraft 1\n\nfn look(x: f64) -> (y: f64) {\n    y = half(x)\n}\n";
+    let (near, far) = (half("Halves a voltage.", "volts"), half("Halves a current.", "amps"));
+    let files = [
+        ("/p/labcraft.toml", "name = \"meas\"\nversion = \"1.2.0\"\n"),
+        ("/p/raw/half.lcf", near.as_str()),
+        ("/p/raw/look.lcf", look),
+        ("/p/meas/raw/half.lcf", far.as_str()),
+        ("/p/meas/raw/look.lcf", look),
+    ];
+    let mut harness = harness(fake_with(&files));
+    for (function, called) in [
+        ("raw.look", ["meas.raw.half", "Halves a voltage.", "volts", "out"]),
+        ("meas.raw.look", ["meas.meas.raw.half", "Halves a current.", "amps", "out"]),
+    ] {
+        harness.state().host.send("view.show_function", json!({ "function": function })).take().unwrap().unwrap();
+        steps(&mut harness, 6);
+        select(&mut harness, "y, half");
+        shot(&mut harness, &format!("help-in-a-named-folder-{function}"));
+        for text in called {
+            assert!(help_says(&harness, text), "`{text}` in `{function}`");
+        }
+    }
+}
+
+/// "Go to definition" on a call whose function is in a file of another name (`LC2023`): the window says that it has no tab, in
+/// a folder with a name too.
+#[test]
+fn a_function_with_no_tab_is_said_so_in_a_folder_with_a_name() {
+    let half = "labcraft 1\n\nfn half(volts: f64) -> (out: f64) {\n    out = volts\n}\n";
+    let look = "labcraft 1\n\nfn look(x: f64) -> (y: f64) {\n    y = half(x)\n}\n";
+    for manifest in ["version = \"1.2.0\"\n", "name = \"meas\"\nversion = \"1.2.0\"\n"] {
+        let files = [("/p/labcraft.toml", manifest), ("/p/raw/copy.lcf", half), ("/p/raw/look.lcf", look)];
+        let mut harness = harness(fake_with(&files));
+        harness.state().host.send("view.show_function", json!({ "function": "raw.look" })).take().unwrap().unwrap();
+        steps(&mut harness, 6);
+        select(&mut harness, "y, half");
+        harness.key_press(Key::F12);
+        steps(&mut harness, 4);
+        assert!(harness.query_by_label_contains("`raw.half` has no tab").is_some(), "{manifest}");
+    }
+}
