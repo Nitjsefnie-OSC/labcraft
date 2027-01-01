@@ -1034,9 +1034,13 @@ fn jogs(plan: &mut Plan, channels: usize, axis: Option<i64>, placed: bool, origi
             continue;
         }
         let verticals: Vec<&Vertical> = list.iter().filter_map(|&index| plan.verticals.get(index)).collect();
-        let right_of = constraints(&verticals);
+        let left_of = LeftOf::new(&verticals);
+        if left_of.waits.iter().all(Vec::is_empty) {
+            continue;
+        }
         let mut split = Vec::new();
-        for part in strongly_connected(&right_of) {
+        for mut part in strongly_connected(&left_of.graph()) {
+            part.retain(|&node| node < verticals.len());
             if part.len() < 2 {
                 continue;
             }
@@ -1167,29 +1171,86 @@ fn key(vertical: &Vertical) -> (u8, i64) {
     }
 }
 
-/// For each vertical of a channel, those it must stand left of: a vertical whose wire enters within 8 of the height
-/// where the wire of another leaves, another value.
-fn constraints(verticals: &[&Vertical]) -> Vec<Vec<usize>> {
-    let mut outs: Vec<(i64, usize)> =
-        verticals.iter().enumerate().flat_map(|(local, vertical)| vertical.outs.iter().map(move |&out| (out, local))).collect();
-    outs.sort_unstable();
-    verticals
-        .iter()
-        .map(|vertical| {
-            let low = outs.partition_point(|&(out, _)| out <= vertical.entry - style::wire_gap());
-            let high = outs.partition_point(|&(out, _)| out < vertical.entry + style::wire_gap());
-            let mut found: Vec<usize> = outs
-                .get(low..high)
-                .unwrap_or_default()
-                .iter()
-                .map(|&(_, other)| other)
-                .filter(|&other| verticals.get(other).is_some_and(|other| other.net != vertical.net))
-                .collect();
-            found.sort_unstable();
-            found.dedup();
-            found
-        })
-        .collect()
+/// Which verticals of a channel stand left of which: one whose wire enters within 8 of the height where the wire of another
+/// leaves, another value, stands left of it. As many wires can enter at a height as leave there, so the pairs are never
+/// written one by one (#1432): the verticals are the leaves of a tree, in the order of the heights where their wires enter, and
+/// each waits for the few parts of the tree that hold all those left of it, and no other.
+struct LeftOf {
+    /// The leaf of each vertical.
+    leaves: Vec<usize>,
+    /// For each vertical, the parts that it waits for, which share no leaf.
+    waits: Vec<Vec<usize>>,
+    /// For each part, numbered as in a [`Tree`], the verticals that wait for it.
+    waiting: Vec<Vec<usize>>,
+}
+
+impl LeftOf {
+    fn new(verticals: &[&Vertical]) -> LeftOf {
+        let mut entries: Vec<(i64, usize, usize)> =
+            verticals.iter().enumerate().map(|(local, vertical)| (vertical.entry, vertical.net, local)).collect();
+        entries.sort_unstable();
+        let size = entries.len().max(1).next_power_of_two();
+        let mut leaves = vec![0; verticals.len()];
+        // Where the verticals of each net are in that order: from one place to before another.
+        let mut runs: std::collections::HashMap<usize, Vec<(usize, usize)>> = std::collections::HashMap::new();
+        for (at, &(_, net, local)) in entries.iter().enumerate() {
+            if let Some(leaf) = leaves.get_mut(local) {
+                *leaf = size + at;
+            }
+            let own = runs.entry(net).or_default();
+            match own.last_mut() {
+                Some((_, end)) if *end == at => *end += 1,
+                _ => own.push((at, at + 1)),
+            }
+        }
+        let mut waiting: Vec<Vec<usize>> = vec![Vec::new(); 2 * size];
+        let mut waits: Vec<Vec<usize>> = vec![Vec::new(); verticals.len()];
+        for (local, (vertical, waits)) in verticals.iter().zip(&mut waits).enumerate() {
+            let mut wait = |start: usize, end: usize| {
+                if start < end {
+                    parts_of(size + start, size + end - 1, |part| {
+                        waits.push(part);
+                        if let Some(list) = waiting.get_mut(part) {
+                            list.push(local);
+                        }
+                    });
+                }
+            };
+            let own = runs.get(&vertical.net).map_or(&[][..], Vec::as_slice);
+            let mut outs = vertical.outs.clone();
+            outs.sort_unstable();
+            let mut next = 0;
+            for out in outs {
+                let low = entries.partition_point(|&(entry, ..)| entry <= out - style::wire_gap()).max(next);
+                let high = entries.partition_point(|&(entry, ..)| entry < out + style::wire_gap()).max(low);
+                let mut start = low;
+                let from = own.partition_point(|&(_, end)| end <= low);
+                for &(first, end) in own.get(from..).unwrap_or_default().iter().take_while(|&&(first, _)| first < high) {
+                    wait(start, first);
+                    start = end;
+                }
+                wait(start, high);
+                next = high;
+            }
+        }
+        LeftOf { leaves, waits, waiting }
+    }
+
+    /// The parts that hold the vertical `local`, from its leaf to the whole tree.
+    fn holding(&self, local: usize) -> impl Iterator<Item = usize> + use<> {
+        std::iter::successors(self.leaves.get(local).copied(), |part| Some(part / 2).filter(|&around| around > 0))
+    }
+
+    /// A graph with a path from a vertical to another where it stands left of it, of others between them or not: the
+    /// verticals, then the parts, each of which leads to the part around it and to those that wait for it.
+    fn graph(&self) -> Vec<Vec<usize>> {
+        let count = self.leaves.len();
+        let of_parts = self.waiting.iter().enumerate().map(|(part, waiting)| {
+            let around = (part > 1).then_some(count + part / 2);
+            waiting.iter().copied().chain(around).collect()
+        });
+        self.leaves.iter().map(|leaf| vec![count + leaf]).chain(of_parts).collect()
+    }
 }
 
 /// The strongly connected parts of a graph (Tarjan), without recursion, each in the order it is found.
@@ -1287,11 +1348,13 @@ fn slots(plan: &mut Plan, channels: usize) {
         let count = verticals.len();
         let keys: Vec<((u8, i64), usize)> = verticals.iter().enumerate().map(|(local, vertical)| (key(vertical), local)).collect();
         // Who must stand left of whom: an entry and an exit of two wires within 8.
-        let right_of = constraints(&verticals);
-        let mut before = vec![0usize; count];
-        for &other in right_of.iter().flatten() {
-            if let Some(count) = before.get_mut(other) {
-                *count += 1;
+        let left_of = LeftOf::new(&verticals);
+        // How many parts each vertical still waits for, and how many verticals of each part are not in the order yet.
+        let mut before: Vec<usize> = left_of.waits.iter().map(Vec::len).collect();
+        let mut missing = vec![0usize; left_of.waiting.len()];
+        for part in (0..count).flat_map(|local| left_of.holding(local)) {
+            if let Some(missing) = missing.get_mut(part) {
+                *missing += 1;
             }
         }
         // In the order of the keys, as far as the constraints allow; a cycle is broken at its smallest key.
@@ -1320,11 +1383,18 @@ fn slots(plan: &mut Plan, channels: usize) {
                 *flag = true;
             }
             order.push(local);
-            for &other in right_of.get(local).map_or(&[][..], Vec::as_slice) {
-                if let Some(count) = before.get_mut(other) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 && done.get(other) == Some(&false) {
-                        ready.push(std::cmp::Reverse((keys.get(other).map_or((0, 0), |entry| entry.0), other)));
+            for part in left_of.holding(local) {
+                let Some(missing) = missing.get_mut(part) else { continue };
+                *missing -= 1;
+                if *missing > 0 {
+                    continue;
+                }
+                for &other in left_of.waiting.get(part).into_iter().flatten() {
+                    if let Some(count) = before.get_mut(other) {
+                        *count -= 1;
+                        if *count == 0 && done.get(other) == Some(&false) {
+                            ready.push(std::cmp::Reverse((keys.get(other).map_or((0, 0), |entry| entry.0), other)));
+                        }
                     }
                 }
             }
@@ -1335,16 +1405,18 @@ fn slots(plan: &mut Plan, channels: usize) {
         ys.dedup();
         let at = |y: i64| ys.partition_point(|&known| known < y);
         let mut taken = Tree::new(vec![-1i64; ys.len()], -1, i64::max);
-        let mut floor = vec![0i64; count];
+        // By part of the tree of `left_of`, the slot right of all those of its verticals that have one.
+        let mut right_of = vec![0i64; left_of.waiting.len()];
         let mut slots = vec![0u32; count];
         for &local in &order {
             let Some(vertical) = verticals.get(local) else { continue };
             let (start, end) = (at(vertical.y0), at(vertical.y1.saturating_add(style::wire_gap())).saturating_sub(1));
-            let slot = (taken.query(start, end) + 1).max(floor.get(local).copied().unwrap_or(0));
+            let floor = left_of.waits.get(local).into_iter().flatten().filter_map(|&part| right_of.get(part).copied()).max();
+            let slot = (taken.query(start, end) + 1).max(floor.unwrap_or(0));
             taken.update(start, end, slot);
-            for &other in right_of.get(local).map_or(&[][..], Vec::as_slice) {
-                if let Some(at_least) = floor.get_mut(other) {
-                    *at_least = (*at_least).max(slot + 1);
+            for part in left_of.holding(local) {
+                if let Some(right) = right_of.get_mut(part) {
+                    *right = (*right).max(slot + 1);
                 }
             }
             if let Some(entry) = slots.get_mut(local) {
@@ -2828,6 +2900,54 @@ mod tests {
         }
         parts.sort();
         assert_eq!(parts, vec![vec![0, 1, 2], vec![3], vec![4]]);
+    }
+
+    /// Every pair of a few verticals drawn at random from a fixed seed, several of one value and several at one height, against
+    /// the rule read for each pair; and the same cycles.
+    #[test]
+    fn a_vertical_waits_for_those_left_of_it_alone() {
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |n: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % n
+        };
+        let (gap, mut pairs, mut cycles) = (style::wire_gap(), 0, 0);
+        for _ in 0..2_000 {
+            let verticals: Vec<Vertical> = (0..1 + below(13))
+                .map(|_| {
+                    // Heights half of 8 apart: one is the same, near, or at 8 exactly.
+                    let mut height = || below(12) as i64 * gap / 2;
+                    let (entry, outs) = (height(), vec![height(), height(), height()]);
+                    Vertical { net: below(5) as usize, channel: 0, y0: 0, y1: 0, entry, outs, slot: 0, lead: None }
+                })
+                .collect();
+            let all: Vec<&Vertical> = verticals.iter().collect();
+            let left_of = LeftOf::new(&all);
+            let near = |left: &Vertical, right: &Vertical| left.net != right.net && right.outs.iter().any(|out| (out - left.entry).abs() < gap);
+            let expected: Vec<Vec<usize>> = all.iter().map(|left| (0..all.len()).filter(|&right| near(left, all[right])).collect()).collect();
+            for (left, expected) in expected.iter().enumerate() {
+                let parts: Vec<usize> = left_of.holding(left).collect();
+                // Once each: the parts that a vertical waits for share no leaf.
+                let mut found: Vec<usize> = parts.iter().flat_map(|&part| left_of.waiting[part].iter().copied()).collect();
+                found.sort_unstable();
+                assert_eq!(&found, expected, "{left} of {verticals:?}");
+                pairs += found.len();
+            }
+            let cycles_of = |edges: &[Vec<usize>]| {
+                let mut found = strongly_connected(edges);
+                found.iter_mut().for_each(|part| part.retain(|&node| node < all.len()));
+                found.retain(|part| part.len() > 1);
+                found.iter_mut().for_each(|part| part.sort_unstable());
+                found.sort();
+                found
+            };
+            let found = cycles_of(&left_of.graph());
+            assert_eq!(found, cycles_of(&expected), "{verticals:?}");
+            cycles += found.len();
+        }
+        assert!(pairs > 0 && cycles > 0);
     }
 
     #[test]
