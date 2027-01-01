@@ -67,6 +67,11 @@ fn a_message_on_an_input_or_an_output_shows_its_unit_as_its_type_writes_it() {
         ("x: f64", "y: f64[mV/s]", "y = x", "x2 = core.with_unit(x, [mV/s])"),
         ("r: f64[mV/s]", "y: f64", "y = r", "r2 = core.unitless(r, [mV/s])"),
         ("r: f64[mV/s]", "y: f64", "y = core.unitless(r, [V])", "such as `[mV/s]`, and this is `[V]`"),
+        // Nested too deep to read back in a fix, which writes the name then.
+        ("", "y: f64[(((((((((mV*s)))))))))]", "y = 5", "no dimension (3.4)\n5 mWb"),
+        ("x: f64", "y: f64[(((((((((mV*s)))))))))]", "y = x", "x2 = core.with_unit(x, [mWb])"),
+        ("r: f64[(((((((((mV*s)))))))))]", "y: f64", "y = r", "r2 = core.unitless(r, [mWb])"),
+        ("r: f64[(((((((((mV*s)))))))))]", "y: f64", "y = core.unitless(r, [V])", "Use `[mWb]`\n[mWb]"),
     ];
     let differ: Vec<String> = rows
         .iter()

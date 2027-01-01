@@ -68,7 +68,7 @@ impl<'a> Units<'a> {
     pub(crate) fn part(self, place: usize) -> Self {
         match self {
             Units::Named => Units::Named,
-            Units::Written(spelling) => Units::Written(spelling.and_then(|spelling| spelling.part(place))),
+            Units::Written(spelling) => Units::Written(spelling.and_then(|spelling| spelling.part(place)).map(|part| &**part)),
         }
     }
 

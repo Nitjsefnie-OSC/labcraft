@@ -350,7 +350,7 @@ enum Origin<'a> {
 #[derive(Clone, Copy)]
 struct Typed<'s> {
     ty: TyId,
-    spelling: Option<&'s Spelling>,
+    spelling: Option<&'s Arc<Spelling>>,
 }
 
 impl From<TyId> for Typed<'_> {
@@ -441,7 +441,7 @@ struct Typer<'p, 'c, 'w, 'a> {
     origins: HashMap<Id, Origin<'a>>,
     /// How each input and output of the function spells its units, where that says more than the units, and so each panel element that
     /// has the name of one (3.3).
-    spellings: HashMap<Id, &'w Spelling>,
+    spellings: HashMap<Id, &'w Arc<Spelling>>,
     /// The named constants of this function, followed through other names (5.1).
     constants: HashMap<Id, NamedConstant<'a>>,
     /// What a constant makes for what is expected, once for each: `a2 = [a1, a1]` would double the work at each line.
@@ -647,9 +647,14 @@ fn unit_text(unit: &Unit) -> String {
     if *unit == Unit::ONE { "[1]".to_owned() } else { format!("[{unit}]") }
 }
 
-/// The text of the unit of a number, as its type writes it where one does (3.3).
-fn unit_as_written(unit: &Unit, spelling: Option<&Spelling>) -> String {
-    spelling.and_then(Spelling::unit).map_or_else(|| unit.to_string(), str::to_owned)
+/// The unit of a number as its type writes it (3.3), for a fix: none where it is nested too deep to read back.
+fn written_unit(spelling: Option<&Arc<Spelling>>) -> Option<&str> {
+    spelling?.unit().filter(|text| parse_unit(text, UNIT_NESTING).is_ok())
+}
+
+/// That text, or the name of the unit.
+fn unit_as_written(unit: &Unit, spelling: Option<&Arc<Spelling>>) -> String {
+    written_unit(spelling).map_or_else(|| unit.to_string(), str::to_owned)
 }
 
 impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
@@ -658,7 +663,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         let values = params.chain(signature.outputs.iter().map(|output| (output.id, false)));
         let written = values.zip(&declared.spellings).filter_map(|((id, variadic), spelling)| {
             let spelling = if variadic { &declared.variadic_spelling } else { spelling };
-            Some((id, spelling.as_deref()?))
+            Some((id, spelling.as_ref()?))
         });
         self.spellings = written.collect();
         for (param, declared) in signature.params.iter().zip(&declared.params) {
@@ -722,7 +727,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
 
     fn show<'s>(&self, ty: impl Into<Typed<'s>>) -> String {
         let Typed { ty, spelling } = ty.into();
-        self.pass.table.display_as(ty, spelling, self.viewer, self.pass.names)
+        self.pass.table.display_as(ty, spelling.map(|spelling| &**spelling), self.viewer, self.pass.names)
     }
 
     /// The type of this operand: the name of an input or an output, and no more than its name, has the spelling of that one. The text
@@ -1649,7 +1654,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
     fn judge_bound(&mut self, id: Id, bound: Bound, statement: &'a Statement, out: &Out<'a>, expected: TyId) {
         let (fit, found) = match out.operand {
             Some(operand) => (self.fit_of(operand, out.ty, expected), self.typed(operand, out.ty)),
-            None => (self.fit(out.ty, expected), Typed { ty: out.ty, spelling: out.spelling.as_deref() }),
+            None => (self.fit(out.ty, expected), Typed { ty: out.ty, spelling: out.spelling.as_ref() }),
         };
         // A carry has a name of its own.
         let spelling = match (bound, self.resolved.of(id)) {
@@ -2360,7 +2365,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
             if let (Arg::Value { value, .. }, Terminal::Param(position)) = (arg, terminal)
                 && let Some(param) = function.params.get(*position as usize)
             {
-                let expected = Typed { ty: param.ty, spelling: function.param_spelling(*position as usize).map(|spelling| &**spelling) };
+                let expected = Typed { ty: param.ty, spelling: function.param_spelling(*position as usize) };
                 if param.element {
                     // An `extern` one has its `LC5023` where it is declared.
                     if !function.external {
@@ -2681,13 +2686,13 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
 
     /// An array, a queue or a notifier against what its variable is already.
     fn judge_array(&mut self, operand: &'a Operand, param: &PrimitiveParam, found: TyId, known: TyId, variable: &Variable<'a>) {
-        let mut spelling = self.typed_variable(variable, known).spelling.map(|element| Arc::new(element.clone()));
+        let mut spelling = self.typed_variable(variable, known).spelling.cloned();
         let levels = if matches!(param.ty, PrimitiveTy::Rows(_)) { 2 } else { 1 };
         for _ in 0..levels {
             spelling = Spelling::of_parts([spelling]);
         }
         let expected = self.array_for(param.ty, known);
-        self.judge_input(operand, found, Typed { ty: expected, spelling: spelling.as_deref() }, param.name);
+        self.judge_input(operand, found, Typed { ty: expected, spelling: spelling.as_ref() }, param.name);
     }
 
     /// An array decides its variable, and what is in an array has no conversion.
@@ -2955,7 +2960,7 @@ impl<'p, 'c, 'w, 'a> Typer<'p, 'c, 'w, 'a> {
         }
         let Some(variable) = variables.first().filter(|variable| !variable.failed) else { return };
         let Some((ty, (_, expected))) = variable.ty.and_then(|ty| Some((ty, self.number_of(ty)?))) else { return };
-        let own_text = match self.typed_variable(variable, ty).spelling.and_then(Spelling::unit) {
+        let own_text = match written_unit(self.typed_variable(variable, ty).spelling) {
             Some(text) => format!("[{text}]"),
             None => unit_text(&expected),
         };

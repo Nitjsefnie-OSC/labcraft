@@ -200,8 +200,9 @@ an output `power: f64[W]` bound to `core.mul(r, i)` is rejected, because R × I 
   text (`mV/V`): in the report of a run and its trace, on the panel, in a message on an argument, in the diagram, and
   in a diagnostic on that input or output. A unit inside the type counts too, and a declared type shows the text of
   its declaration. The text follows the name that is shown, not where the value came from: the result of an operation,
-  a carry and any other name in a body keep the name of the unit, and so do `string.format`, a type variable and a
-  unit too long to show. Two spellings of a unit stay one type, and each text reads back to the same unit.
+  a carry and any other name in a body keep the name of the unit, and so do `string.format`, a type variable, a unit
+  too long to show and a few diagnostics, such as `LC3018` and `LC5013`. Two spellings of a unit stay one type, and
+  each text reads back to the same unit.
 - **Logarithmic scales** (dB, dBm, dBV): outside the type system; explicit conversion nodes
   (`to_dbm`, `from_dbv`).
 - **Primitives**: built-in unit rules. **Generic user functions over units**: a type variable

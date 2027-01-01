@@ -291,7 +291,7 @@ impl<'a> Typer<'_, '_, '_, 'a> {
         for (place, (param, declaration)) in signature.params.iter().zip(&declared.params).enumerate() {
             let Some(default) = param.default.as_ref().filter(|_| !declaration.variadic) else { continue };
             self.within = Within::Default(param.name);
-            let expected = Typed { ty: declaration.ty, spelling: declared.param_spelling(place).map(|spelling| &**spelling) };
+            let expected = Typed { ty: declaration.ty, spelling: declared.param_spelling(place) };
             match default {
                 Constant::Operand(operand) => self.check_piece(operand, expected, self.pass.names.resolve(param.name)),
                 Constant::Call(call) => {

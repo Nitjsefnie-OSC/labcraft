@@ -315,7 +315,7 @@ exist is not a file: its diagnostics stand alone.
 | `function` | no | The function at fault: the one whose body holds the place of `span` (and the line of `node`), even when what it calls has a part in the fault; for a diagnostic of its `panel`, `layout` or other section, the function of the file |
 | `node` | no | The name of its line (spec 5.2), absent if empty, and its text in canonical form |
 | `wires` | no | The wires or terminals at fault: `value`, the name of the wire; `from` and `to`, terminals (section 4.3). Each is present when it exists: a bad unit argument has only `to` (`n = core.unitless(voltage, [A])`: `to` is `n.unit`) |
-| `expected`, `found` | no | Types as written in the language, units included. The type of an input or an output of a function shows its units as its type writes them (`f64[mV/s]`), and so does the message; any other unit that has no name shows in its expanded form (`f64[m^2*g/s^4/A]`, spec 3.3). The language reads both back; a type that an error upstream left unknown shows as `unknown` |
+| `expected`, `found` | no | Types as written in the language, units included. The type of an input or an output of a function shows its units as its type writes them (`f64[mV/s]`), and so does the message, but for a few that keep the name of the unit, such as `LC3018` and `LC5013`; any other unit that has no name shows in its expanded form (`f64[m^2*g/s^4/A]`, spec 3.3). The language reads both back; a type that an error upstream left unknown shows as `unknown` |
 | `fixes` | no | A fix when one exists: a `title`, and `edits` to apply to the file when the fix is mechanical |
 | `related` | no | Other places: where a name is already defined, the first of two conflicting arms |
 

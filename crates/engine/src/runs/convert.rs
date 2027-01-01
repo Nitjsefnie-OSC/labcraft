@@ -86,7 +86,7 @@ impl<'a> Converter<'a> {
             Ty::Named { .. } => self.types.spellings.get(&ty).map(|spelling| &**spelling),
             _ => self.spelling,
         };
-        Converter { spelling: own.and_then(|own| own.part(place)), ..self }
+        Converter { spelling: own.and_then(|own| own.part(place)).map(|part| &**part), ..self }
     }
 
     /// Whether a value of this type cannot be given by an argument: it holds an opaque type or a function reference

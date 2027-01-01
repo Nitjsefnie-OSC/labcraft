@@ -8,7 +8,8 @@ use crate::unit::{Unit, parse_unit};
 
 /// The spelling of the units of a type that a signature writes: `mV/V`, whose unit is also that of `mm/m`. It goes beside the type, part by
 /// part, and never says which type it is: two spellings of a unit stay one type. Only what differs from [`Unit`]'s own text is kept.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// It can be as wide as the type, so it is shared and never copied: it has no `Clone`.
+#[derive(Debug, Default, PartialEq, Eq)]
 pub struct Spelling {
     /// Of the number that the type is.
     unit: Option<Box<str>>,
@@ -36,9 +37,9 @@ impl Spelling {
         self.unit.as_deref()
     }
 
-    pub fn part(&self, place: usize) -> Option<&Spelling> {
+    pub fn part(&self, place: usize) -> Option<&Arc<Spelling>> {
         let found = self.parts.binary_search_by_key(&place, |(at, _)| *at).ok()?;
-        self.parts.get(found).map(|(_, part)| &**part)
+        self.parts.get(found).map(|(_, part)| part)
     }
 }
 
@@ -110,8 +111,8 @@ mod tests {
         let whole = Spelling::of_parts([None, ratio.clone(), None, Spelling::of_parts([ratio])]).unwrap();
         assert_eq!(whole.unit(), None);
         assert_eq!(whole.part(0), None);
-        assert_eq!(whole.part(1).and_then(Spelling::unit), Some("mV/V"));
-        assert_eq!(whole.part(3).and_then(|part| part.part(0)).and_then(Spelling::unit), Some("mV/V"));
+        assert_eq!(whole.part(1).and_then(|part| part.unit()), Some("mV/V"));
+        assert_eq!(whole.part(3).and_then(|part| part.part(0)).and_then(|part| part.unit()), Some("mV/V"));
         assert_eq!(whole.part(4), None);
         assert_eq!(Spelling::of_parts([None, None]), None);
     }

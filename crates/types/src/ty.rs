@@ -615,7 +615,7 @@ impl TypeWriter<'_> {
             return;
         }
         let types = self.types;
-        let part = |place: usize| spelling.and_then(|spelling| spelling.part(place));
+        let part = |place: usize| spelling.and_then(|spelling| spelling.part(place)).map(|part| &**part);
         match types.get(id) {
             Ty::Error => self.text("unknown"),
             Ty::Bool => self.text("bool"),
