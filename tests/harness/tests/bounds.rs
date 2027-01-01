@@ -306,6 +306,7 @@ const CASES: &[Case] = &[
     Case { name: "drawn-crowded-loops", folders: drawn_crowded_loops, fmt: false, diagram: true, seconds: SECONDS, codes: None },
     Case { name: "drawn-loops-in-one-column", folders: drawn_loops_in_one_column, fmt: false, diagram: true, seconds: SECONDS, codes: None },
     Case { name: "drawn-heaps-of-nodes", folders: drawn_heaps_of_nodes, fmt: false, diagram: true, seconds: SECONDS, codes: None },
+    Case { name: "drawn-terminals-at-one-height", folders: drawn_terminals_at_one_height, fmt: false, diagram: true, seconds: SECONDS, codes: None },
     Case { name: "drawn-match-of-many-arms", folders: drawn_match_of_many_arms, fmt: false, diagram: true, seconds: SECONDS, codes: None },
     Case { name: "drawn-calls-of-huge-icons", folders: drawn_calls_of_huge_icons, fmt: false, diagram: true, seconds: SECONDS, codes: None },
     Case {
@@ -1711,6 +1712,17 @@ fn drawn_heaps_of_nodes() -> Vec<Folder> {
     let entries: String =
         (0..DRAWN / 2).map(|k| format!("    node a{k} at (80, 72)\n    node b{k} at (96, {})\n", if k % 2 == 0 { 72 } else { 200 })).collect();
     alone("f.lcf", format!("{HEAD}fn f(x: f64) -> () {{\n{lines}}}\n\nlayout {{\n{entries}}}\n"))
+}
+
+/// 8,000 inputs at one height, which go to outputs elsewhere, and as many outputs at that height, which other inputs feed: in
+/// the one channel between them, each wire that enters there stands left of each wire that leaves there (#1432).
+fn drawn_terminals_at_one_height() -> Vec<Folder> {
+    let each = |written: fn(usize) -> String| -> Vec<String> { (0..8_000).map(written).collect() };
+    let inputs = [each(|k| format!("a{k}: f64")), each(|k| format!("b{k}: f64"))].concat().join(", ");
+    let outputs = [each(|k| format!("c{k}: f64")), each(|k| format!("d{k}: f64"))].concat().join(", ");
+    let lines = each(|k| format!("    c{k} = a{k}\n    d{k} = b{k}\n")).concat();
+    let entries = each(|k| format!("    input a{k} at 8000\n    output d{k} at 8000\n")).concat();
+    alone("f.lcf", format!("{HEAD}fn f({inputs}) -> ({outputs}) {{\n{lines}}}\n\nlayout {{\n{entries}}}\n"))
 }
 
 /// 1,000 nodes, each reading the two before it: 2,000 wires.
