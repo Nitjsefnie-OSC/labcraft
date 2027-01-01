@@ -57,8 +57,8 @@ fn offered(harness: &mut Harness<'_, State>, title: &str, query: &str) -> Vec<St
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-/// Enter takes the first row for `query`, which must be `named`, before what is typed: what is wrong, if anything, in the rows, in
-/// the text of `path`, its `layout` left out, or in the errors of the project, whose codes must be `codes`.
+/// Enter takes the one row for `query`, which must be `named`, the two differing in their case alone: what is wrong, if anything, in
+/// the rows, in the text of `path`, its `layout` left out, or in the errors of the project, whose codes must be `codes`.
 fn wrong(harness: &mut Harness<'_, State>, title: &str, (query, named): (&str, &str), (path, text): (&str, &str), codes: &[&str]) -> Option<String> {
     let rows = offered(harness, title, query);
     harness.key_press(Key::Enter);
@@ -66,7 +66,7 @@ fn wrong(harness: &mut Harness<'_, State>, title: &str, (query, named): (&str, &
     let written = file(harness, path).unwrap_or_default();
     let written = written.split("\nlayout {").next().unwrap_or_default();
     let errors = errors(harness);
-    let right = rows == [named, query] && written == text && errors.iter().map(|error| &error["code"]).eq(codes);
+    let right = rows == [named] && written == text && errors.iter().map(|error| &error["code"]).eq(codes);
     (!right).then(|| format!("{path}: `{query}` offers {rows:?}, writes\n{written}and the check says {}", json!(errors)))
 }
 
@@ -184,7 +184,7 @@ fn a_type_of_the_root_is_offered_in_a_file_of_the_root_alone() {
     let mut harness = bench(&root);
     open_types_of_x(&mut harness, "driver.read");
     let rows = offered(&mut harness, title, "plan");
-    if rows != ["plan"] {
+    if rows != ["Write `plan` as typed"] {
         found.push(format!("driver/read.lcf: `plan` offers {rows:?}"));
     }
     let mut harness = bench(&root);

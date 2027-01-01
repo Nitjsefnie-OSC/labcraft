@@ -168,3 +168,44 @@ fn inspector_add_input_hint_says_it_takes_a_default() {
     let text = text_of(&harness, "/p/main.lcf");
     assert!(text.contains("voltage: f64[V] = 12 V"), "{text}");
 }
+
+/// "Type…" on the input `v`, and `typed` in the search field of the list.
+fn search_type(harness: &mut Harness<'_, State>, typed: &str) {
+    input_menu(harness, "v");
+    menu_entry(harness, "Type…").click();
+    steps(harness, 3);
+    harness.input_mut().events.push(egui::Event::Text(typed.to_owned()));
+    steps(harness, 3);
+}
+
+/// #1420: what is typed is told from the types, and is not offered when only its case differs from one. The signatures are
+/// written by hand from the issue.
+#[test]
+fn what_is_typed_is_told_from_the_types_of_the_list() {
+    for theme in ["light", "dark"] {
+        let files = [("/p/main.lcf", BENCH), ("/p/meas/raw/Mode.lct", MODE)];
+        let mut harness = harness_with(fake_with(&files), prefs_with("appearance.theme", json!(theme)));
+        harness.state().host.send("view.show_function", json!({ "function": "main" })).take().unwrap().unwrap();
+        steps(&mut harness, 6);
+        search_type(&mut harness, "mode");
+        assert!(harness.query_by_label("meas.raw.Mode").is_some(), "the type is listed");
+        assert!(harness.query_by_label_contains("as typed").is_none(), "`mode` is no type of its own");
+        harness.key_press(Key::Escape);
+        steps(&mut harness, 3);
+        search_type(&mut harness, "mod");
+        let (ty, typed) = (harness.get_by_label("meas.raw.Mode").rect(), harness.get_by_label("Write `mod` as typed").rect());
+        assert!(typed.top() > ty.bottom() + 4.0, "under a separator: {ty:?} {typed:?}");
+        shot(&mut harness, &format!("type-as-typed-{theme}"));
+        harness.key_press(Key::Escape);
+        steps(&mut harness, 3);
+        for written in ["[f64[V]]", "Nothing"] {
+            search_type(&mut harness, written);
+            assert!(harness.query_by_label(&format!("Write `{written}` as typed")).is_some(), "{written}");
+            take(&mut harness);
+            assert_eq!(text_of(&harness, "/p/main.lcf"), format!("labcraft 1\n\nfn main(v: {written}) -> () {{}}\n"));
+            harness.state().host.session.borrow_mut().execute("history.undo", &json!({})).unwrap();
+            harness.state().host.session.borrow_mut().files_changed();
+            steps(&mut harness, 6);
+        }
+    }
+}

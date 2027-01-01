@@ -1,6 +1,6 @@
 //! The list of types of a terminal of the function (notation 2.4; decision of the owner, 2026-11-19): after the name of a
 //! new terminal, or from "Type…", the types to choose from, searched as quick insertion searches, so that nobody types a
-//! type. What is typed and is no entry of the list is offered as it is (`f64[mV]`); the command judges it. The same list
+//! type. What is typed and is no type of the list is its last row, told from the types (`[f64[V]]`); the command judges it. The same list
 //! gives the type arguments of a call (0.7.0, notation 2.6): "Type…" of its block, one list per type variable, and the
 //! type of `queue.new` or `notifier.new` inserted. The units alone give the unit of a `core.with_unit` or a
 //! `core.unitless` (0.8.0, notation 2.7), searched the same way.
@@ -74,6 +74,18 @@ fn units_for(query: &str) -> Vec<String> {
     found.dedup();
     found.truncate(UNITS_SHOWN);
     found
+}
+
+/// Whether `typed` names `ty`, a type of the list, whatever its case, by its whole name or by its last part. Two units can differ by
+/// their case alone: `f64[S]`, in siemens, is not `f64[s]`.
+fn names(typed: &str, ty: &str) -> bool {
+    let typed_lower = typed.to_lowercase();
+    let same = ty.to_lowercase() == typed_lower || ty.rsplit('.').next().is_some_and(|last| last.to_lowercase() == typed_lower);
+    let another_unit = typed != ty
+        && typed.strip_suffix(']').and_then(|typed| typed.split_once('[')).is_some_and(|(kind, unit)| {
+            ty.split_once('[').is_some_and(|(of, _)| of == kind) && labcraft_types::unit_names(true).iter().any(|known| known == unit)
+        });
+    same && !another_unit
 }
 
 /// At most this many rows show.
@@ -232,7 +244,7 @@ impl TypeList {
         self.revision = revision;
     }
 
-    /// The rows for the query: the types that hold it, those of the language first; what is typed, when no row is it.
+    /// The rows for the query: the types that hold it, those of the language first; what is typed, when it names none of them.
     fn rows(&self) -> Vec<String> {
         if let Purpose::Unit { .. } | Purpose::MemberUnit { .. } = self.purpose {
             return self.unit_rows();
@@ -248,7 +260,7 @@ impl TypeList {
             }
         }
         let typed = self.query.trim();
-        if !typed.is_empty() && !rows.iter().any(|row| row == typed) {
+        if !typed.is_empty() && !rows.iter().any(|row| names(typed, row)) {
             rows.push(typed.to_owned());
         }
         if let Some((of, kind)) = self.of_element.as_ref().and_then(|of| Some((of, of.kind?))) {
@@ -266,6 +278,12 @@ impl TypeList {
             rows.insert(0, NO_TYPE.to_owned());
         }
         rows
+    }
+
+    /// Whether `row` is what is typed, and no type of the list. A unit typed is a row as the others.
+    fn is_as_typed(&self, row: &str) -> bool {
+        let of_units = matches!(self.purpose, Purpose::Unit { .. } | Purpose::MemberUnit { .. });
+        !of_units && row == self.query.trim() && !BUILT_IN.contains(&row) && !self.project.iter().any(|ty| ty == row)
     }
 
     /// The rows of the list of the units for the query: with nothing typed, the names of the table, then their prefixed
@@ -449,7 +467,12 @@ impl TypeList {
                 crate::list::choices(ui).show(ui, |ui| {
                     let refused = self.refusal().map(str::to_owned);
                     for (at, row) in rows.iter().take(SHOWN).enumerate() {
-                        let label = egui::Button::selectable(at == self.chosen, RichText::new(row).monospace());
+                        let as_typed = self.is_as_typed(row);
+                        if as_typed && at > 0 {
+                            ui.separator();
+                        }
+                        let text = if as_typed { RichText::new(format!("Write `{row}` as typed")).weak() } else { RichText::new(row).monospace() };
+                        let label = egui::Button::selectable(at == self.chosen, text);
                         let response = match &refused {
                             Some(why) if row == NO_TYPE => ui.add_enabled(false, label).on_disabled_hover_text(why),
                             _ => ui.add(label),
@@ -578,6 +601,33 @@ mod tests {
         assert_eq!(types.rows().first().map(String::as_str), Some("f64[kg]"));
         types.query = String::new();
         assert_eq!(types.rows().last().map(String::as_str), Some("Verdict"));
+    }
+
+    /// #1420, by hand from the issue: what is typed is a row of its own, last, unless it is the name of a type of the list in another
+    /// case, whole or its last part. A unit in another case is another unit, or none.
+    #[test]
+    fn what_is_typed_is_no_row_when_only_its_case_differs() {
+        let rows = |project: &[&str], query: &str| {
+            let mut types = list(Purpose::Set);
+            types.project = project.iter().map(|ty| (*ty).to_owned()).collect();
+            types.query = query.to_owned();
+            types.rows()
+        };
+        for ty in ["Mode", "meas.raw.Mode"] {
+            for query in ["mode", "MODE", "Mode", " mode "] {
+                assert_eq!(rows(&[ty], query), [ty], "{query}");
+            }
+            assert_eq!(rows(&[ty], "mod"), [ty, "mod"]);
+        }
+        assert_eq!(rows(&["meas.raw.Mode"], "MEAS.raw.mode"), ["meas.raw.Mode"]);
+        assert_eq!(rows(&["meas.raw.Mode"], "raw.Mode"), ["meas.raw.Mode", "raw.Mode"], "no file writes it so");
+        assert_eq!(rows(&["Mode"], "[mode]"), ["[mode]"]);
+        assert_eq!(rows(&["Mode"], "[f64[V]]"), ["[f64[V]]"]);
+        assert_eq!(rows(&["Mode"], "Nothing"), ["Nothing"]);
+        assert_eq!(rows(&[], "Bool"), ["bool"]);
+        // Siemens and seconds (spec 3.3); nothing is measured in `v`.
+        assert_eq!(rows(&[], "f64[S]"), ["f64[s]", "f64[S]"]);
+        assert_eq!(rows(&[], "f64[v]"), ["f64[V]"]);
     }
 
     /// The list of the units of a `core.with_unit` (notation 2.7, #378), written by hand from spec 3.3: with nothing typed,
