@@ -206,14 +206,14 @@ impl Code {
     }
 
     /// An error of this code in its file keeps a function from being drawn (`docs/cli.md`, 7.1): its file does not read
-    /// (`LC00`, `LC01`, `LC10`), two of its names conflict (`LC2012` to `LC2025`), one is private to another library (`LC2027`), or it
-    /// has a cycle (`LC4001`). A name that is not known
-    /// (`LC2001` to `LC2011`) is drawn as the text writes it, with its mark (notation 3.4).
+    /// (`LC00`, `LC01`, `LC10`), two of its names conflict (`LC2012` to `LC2025`), or it has a cycle (`LC4001`). A name that is not known
+    /// (`LC2001` to `LC2011`) is drawn as the text writes it, and one private to another library (`LC2027`) as what it names, each with
+    /// its mark (notation 3.4).
     pub fn keeps_from_drawing(self) -> bool {
         let text = self.as_str();
-        let unknown = ("LC2001"..="LC2011").contains(&text);
+        let marked = ("LC2001"..="LC2011").contains(&text) || self == Code::Lc2027;
         let stops = ["LC00", "LC01", "LC10", "LC20"].iter().any(|family| text.starts_with(family)) || self == Code::Lc4001;
-        self.severity() == Severity::Error && stops && !unknown
+        self.severity() == Severity::Error && stops && !marked
     }
 }
 
@@ -259,8 +259,10 @@ mod tests {
         let kept: Vec<&str> = Code::ALL.iter().filter(|code| code.keeps_from_drawing()).map(|code| code.as_str()).collect();
         assert!(kept.contains(&"LC0003") && kept.contains(&"LC0101") && kept.contains(&"LC1001") && kept.contains(&"LC2012"));
         assert!(kept.contains(&"LC2025") && kept.contains(&"LC4001"));
-        // Warnings, names that are not known, types, the other errors of dataflow, and those of `diagram` itself, are marked on a drawing.
-        for drawn in ["LC0005", "LC0009", "LC2001", "LC2003", "LC2011", "LC2016", "LC2020", "LC2101", "LC3001", "LC4002", "LC5001", "LC7002"] {
+        // Warnings, names that are not known or private, types, the other errors of dataflow, and those of `diagram` itself, are marked on a drawing.
+        for drawn in
+            ["LC0005", "LC0009", "LC2001", "LC2003", "LC2011", "LC2016", "LC2020", "LC2027", "LC2101", "LC3001", "LC4002", "LC5001", "LC7002"]
+        {
             assert!(!kept.contains(&drawn), "{drawn}");
         }
     }

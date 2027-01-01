@@ -918,6 +918,10 @@ token, as a hole is ([2.5](diagram-editing.md)) but with the name in it. The nod
   (`Gone`, `[Gone]`). **Its unit** alone, when only that is not known, and that of the result of `core.with_unit` in standard view:
   there too (`[Vx]`).
 
+A name private to another library (`LC2027`) is known: it is drawn as what it names, a call with its block, its inputs and its
+outputs, with no dashed outline. Its node has the outline and the disc of any error. Only what a private type does not have, a variant or
+a call, is drawn as a name that is not known.
+
 A pill of this kind covers no other name and no wire but its own. One that finds its place taken steps outward, as a
 constant does (3.2).
 

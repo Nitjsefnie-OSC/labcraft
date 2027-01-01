@@ -614,7 +614,8 @@ step to undo, which takes back the last step of the project; the button that fin
 appearance (`appearance.block_fill`, `appearance.color_by_type`, the colours of the libraries, [commands.md](commands.md)
 9.7) reaches the drawing kept: it is drawn again in it, from the folder as it was when the function last drew. A function that has
 never drawn has no drawing to keep: its frame shows its name and lists its diagnostics instead. A name that nothing has does not stop
-the drawing: it is drawn as the text writes it (notation 3.4), and the function is edited as any other (#1381).
+the drawing: it is drawn as the text writes it (notation 3.4), and the function is edited as any other (#1381). Nor does a name private
+to another library (`LC2027`), which is drawn as what it names (#1435).
 
 **An input that changes its kind** while the body reads it: the function draws, each reader with its mark, and the same band is over the
 canvas, which stays live under it. It says "`reading` is an element, and is read as a value", or "`reading` is a value, and is read with

@@ -23,6 +23,7 @@ mod next_outputs;
 mod notches;
 mod outputs;
 mod private;
+mod private_drawn;
 mod search;
 mod unknown_names;
 mod uses;
