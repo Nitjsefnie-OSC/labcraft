@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 
 use egui::{Pos2, Rect, Vec2};
-use labcraft_diagram::{Detail, Drawing, style};
+use labcraft_diagram::{Detail, Drawing, ElementPlace, TabKind, style};
 
-use crate::select::Hit;
+use crate::select::{Hit, Index};
 use crate::{Canvas, Frame, Theme, arrays, fields, lifting, open, paths, select, signature, wiring};
 
 /// What a click takes at a point.
@@ -247,10 +247,83 @@ pub(crate) fn around_a_square(drawing: &Drawing, port: usize) -> Option<(Rect, f
     Some((area.expand(AROUND), style::radius() as f32 / 100.0))
 }
 
+/// The line of what is lit, thinner than that of a selection.
+fn thin_line(theme: Theme, zoom: f32) -> egui::Stroke {
+    egui::Stroke::new((style::mark_width() as f32 / 200.0 * zoom).max(LEAST_LINE), theme.color("select.stroke"))
+}
+
+/// Paints the outline of an area lit, in units: the box of a constant, a tag, an arm.
+fn paint_area(painter: &egui::Painter, area: Rect, theme: Theme, zoom: f32, to_screen: &dyn Fn(Vec2) -> Pos2) {
+    let area = Rect::from_min_max(to_screen(area.min.to_vec2()), to_screen(area.max.to_vec2()));
+    painter.rect_stroke(area, style::radius() as f32 / 100.0 * zoom, thin_line(theme, zoom), egui::StrokeKind::Outside);
+}
+
+/// What names the elements selected on the panel beside the diagram, which lights with them (notation 3.1).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct OfElements {
+    /// The drawing and the elements that `places` are of.
+    of: Option<(u64, Vec<String>)>,
+    places: Vec<ElementPlace>,
+}
+
+impl OfElements {
+    /// Finds the places of `elements` on `drawing`, the one of `generation`, unless they were found there already.
+    pub(crate) fn follow(&mut self, drawing: &Drawing, generation: u64, elements: &[String]) {
+        if self.of.as_ref().is_some_and(|(at, of)| *at == generation && of == elements) {
+            return;
+        }
+        self.places = drawing.places_of_elements(elements);
+        self.of = Some((generation, elements.to_vec()));
+    }
+
+    /// Lights those that show, as what a click would take: a tag by its box, or by its node where the zoom leaves none; an arm by its
+    /// tab, or by its frame where it has none.
+    pub(crate) fn paint(&self, painter: &egui::Painter, frame: &Frame, index: &Index, theme: Theme, zoom: f32, to_screen: &dyn Fn(Vec2) -> Pos2) {
+        let drawing = &*frame.drawing;
+        let visible = |within: Option<usize>| frame.visible(within);
+        let coarse = zoom < style::factor(style::coarse_zoom());
+        let light = |taken: Clicked| paint(painter, drawing, &taken, theme, zoom, to_screen);
+        let node = |placed: usize| {
+            if index.node_shown(placed, &visible) {
+                light(Clicked::Selects(Hit::Node(placed), None));
+            }
+        };
+        for place in &self.places {
+            match *place {
+                ElementPlace::Terminal(hint) => light(Clicked::Selects(Hit::Terminal(hint), None)),
+                ElementPlace::Node(placed) => node(placed),
+                ElementPlace::Argument(at) => {
+                    let Some(port) = drawing.ports.get(at).filter(|port| visible(port.within)) else { continue };
+                    match (port.placed, port.tag) {
+                        (Some(placed), _) if coarse => node(placed),
+                        (_, Some(tag)) => paint_area(painter, fields::units(tag), theme, zoom, to_screen),
+                        _ => light(Clicked::Terminal(at)),
+                    }
+                }
+                ElementPlace::Arm(body) => {
+                    if let Some(area) = arm_area(frame, index, body) {
+                        paint_area(painter, area, theme, zoom, to_screen);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Where the arm `body` shows, in units: its tab, or its title in a selector; its frame where its structure has no tabs.
+fn arm_area(frame: &Frame, index: &Index, body: usize) -> Option<Rect> {
+    let (_, tabbed) = index.owner_of(body)?;
+    if let Some(arm) = tabbed {
+        let tab = frame.drawing.tabs.iter().find(|tab| tab.arm == arm && tab.kind != TabKind::Step && frame.tab_shown(tab))?;
+        return Some(frame.tab_area(tab));
+    }
+    select::body_rect(&frame.drawing, body).filter(|_| index.body_shown(body, &|within| frame.visible(within)))
+}
+
 /// Paints what is lit but a wire ([`paint_wire`]), in `select.stroke`, thinner than a selection (notation 2.5): an outline
 /// around a node, a square or the box of a constant, a ring around a terminal. The line and the ring keep a least size on the screen.
 pub(crate) fn paint(painter: &egui::Painter, drawing: &Drawing, taken: &Clicked, theme: Theme, zoom: f32, to_screen: &dyn Fn(Vec2) -> Pos2) {
-    let thin = egui::Stroke::new((style::mark_width() as f32 / 200.0 * zoom).max(LEAST_LINE), theme.color("select.stroke"));
+    let thin = thin_line(theme, zoom);
     let screen = |area: Rect| Rect::from_min_max(to_screen(area.min.to_vec2()), to_screen(area.max.to_vec2()));
     let around = |port: usize| {
         if let Some((area, radius)) = around_a_square(drawing, port) {
@@ -266,9 +339,7 @@ pub(crate) fn paint(painter: &egui::Painter, drawing: &Drawing, taken: &Clicked,
         return;
     }
     match taken {
-        Clicked::Constant(_, area) => {
-            painter.rect_stroke(screen(*area), style::radius() as f32 / 100.0 * zoom, thin, egui::StrokeKind::Outside);
-        }
+        Clicked::Constant(_, area) => paint_area(painter, *area, theme, zoom, to_screen),
         Clicked::Square(port) => around(*port),
         Clicked::Selects(Hit::Node(placed), _) => {
             // On the outline of a selection, corners included: the two are one when both show.

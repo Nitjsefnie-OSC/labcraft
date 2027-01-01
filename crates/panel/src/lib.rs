@@ -22,6 +22,7 @@
 mod behind;
 mod edit;
 pub mod list;
+mod mark;
 mod paint;
 pub mod plot;
 pub mod value;
@@ -36,6 +37,7 @@ use serde_json::Value;
 use behind::{Behind, in_front};
 
 pub use edit::{Dragged, Grip};
+pub use mark::says;
 pub use widgets::{Look, display_list};
 
 /// The room around the elements of a panel (spec 11.5).
@@ -677,6 +679,7 @@ pub fn sample(kind: &str, control: bool, size: labcraft_types::panel::Size) -> E
         ty: None,
         shows: false,
         heard: false,
+        terminal: Vec::new(),
         fixed: true,
     }
 }

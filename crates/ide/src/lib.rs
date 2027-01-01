@@ -5868,7 +5868,7 @@ impl Ide {
 
     /// The list of types for the terminal made from `element`, whose type nothing gives (ide.md 3): those that its kind shows.
     fn type_of_element(&mut self, view: &Published, file: &str, element: &labcraft_panel::Element) {
-        self.open_types(view, file, &panel_edit::terminal_of(element), types::Purpose::Add { default: None });
+        self.open_types(view, file, &element.terminal_name(), types::Purpose::Add { default: None });
         // A node inserted that waits for its type keeps its own list.
         if let Some(list) = self.types.as_mut().filter(|list| matches!(list.purpose(), types::Purpose::Add { .. })) {
             list.of_element = Some(types::OfElement {
@@ -8461,6 +8461,10 @@ impl Content<'_> {
         shown.catalog = self.ide.callables.seen_from(file.as_deref());
         shown.read_only = shipped.then(|| Said::kept_english(SHIPPED_READ_ONLY));
         shown.marks = marks;
+        let tab = tab_of(view, function);
+        if [Some(tab.view), tab.split].contains(&Some(ViewKind::Panel)) {
+            shown.elements = panel_selected(view, function).to_vec();
+        }
         drawn.canvas.cover(covered);
         if let Some((count, _)) = view.jumps.landed.as_ref().filter(|(_, landed)| landed == function)
             && self.ide.landed.replace(*count) != Some(*count)
@@ -9070,9 +9074,12 @@ impl Content<'_> {
                 chosen = panel_edit::menu(ui, names, elements, keymap).map(|chosen| (chosen, names.to_vec()));
                 chosen.is_some()
             };
+            // What is selected on the diagram beside lights the elements that it names (notation 3.1).
+            let window = self.view.window_of(function).filter(|window| diagram.is_some() && window.selection.function == function);
+            let lit = window.map(|window| drawing.elements_named_by(&window.selection.nodes, &window.selection.terminals)).unwrap_or_default();
             let diagram = diagram.map(|place| (drawing.function.as_str(), place));
             let (intents, response) =
-                egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| pane.edit(ui, shown, theme, selected, diagram, menu)).inner;
+                egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| pane.edit(ui, shown, theme, (selected, &lit), diagram, menu)).inner;
             // An empty panel says so, and how to fill it (decision 64 of the owner).
             if elements.is_empty() {
                 let hint = egui::Rect::from_center_size(response.rect.center(), egui::vec2(response.rect.width().min(420.0), 24.0));

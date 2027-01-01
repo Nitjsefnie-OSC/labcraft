@@ -56,6 +56,7 @@ mod written;
 pub use block::PITCH as PLACE_PITCH;
 pub use constant::{LINE, NODE_HEIGHT, below_corner, first_baseline};
 pub use crossing::{CLAUSE_SIGN, COLLECT_SIGN, LAST_SIGN, terminal_at as crossing_terminal_at};
+pub use elements::ElementPlace;
 pub use graph::{ARRAY, StructureKind};
 pub use holes::{Filled, Inlet, filled_as, inlets};
 pub use labcraft_check::{PathSegment, path_segments};

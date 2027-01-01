@@ -511,3 +511,101 @@ fn the_outline_of_a_node_lit_is_that_of_its_selection() {
         assert!(lit.rect.min.distance(look.screen(units_of((*x, *y)))) < 0.01, "{zoom}: {:?}", lit.rect);
     }
 }
+
+/// A panel whose `halt` the diagram names by two `ui.get`, an argument and an arm of an `events`, the input `limit` by its terminal, and
+/// `lamp` by nothing.
+const PANEL: &str = "labcraft 1\n\nuse ui\n\nfn main(limit: f64) -> (y: f64) {\n    a = ui.get(halt)\n    b = ui.get(halt)\n    \
+                     put = ui.set(count, limit)\n    reads = wait_for(stop: halt)\n    heard = events {\n        halt(v) => yield v\n        \
+                     timeout 1 s => yield false\n    }\n    y = limit\n}\n\npanel {\n    control halt: button\n    control limit: numeric\n    \
+                     indicator count: numeric\n    indicator lamp: led\n}\n";
+const WAITS: &str =
+    "labcraft 1\n\nuse ui\n\nfn wait_for(stop: element bool, n: i32 = 1) -> (reads: i32) {\n    pressed = ui.get(stop)\n    reads = n\n}\n";
+
+/// The drawing of `text` with the elements of its panel, as the window gives it while the view `Panel` shows beside.
+fn with_its_panel(text: &str, view: &ViewState) -> Arc<Drawing> {
+    let files = [("main.lcf", text), ("wait_for.lcf", WAITS)];
+    let (checked, names) = checked_of(&files);
+    let main = checked.files.iter().position(|file| file.shown == "main.lcf").unwrap();
+    let mut drawn = Drawing::clone(&drawing_of(&files, view));
+    drawn.panel = Some(labcraft_diagram::panel::own_panel(&checked, main, &names, false));
+    Arc::new(drawn)
+}
+
+/// What the elements selected on the panel light, with the pointer nowhere, sorted.
+fn of_elements(look: &mut Look, elements: &[&str]) -> Vec<Rect> {
+    look.shown.elements = elements.iter().map(|name| (*name).to_owned()).collect();
+    let shapes = look.frame(Vec::new()).0;
+    let seen = look.seen(&shapes);
+    assert_eq!((seen.rings.as_slice(), seen.lines.as_slice()), (&[][..], &[][..]), "{elements:?}");
+    sorted(seen.boxes)
+}
+
+fn sorted(mut areas: Vec<Rect>) -> Vec<Rect> {
+    areas.sort_by(|a, b| (a.min.x, a.min.y).partial_cmp(&(b.min.x, b.min.y)).unwrap());
+    areas
+}
+
+fn same(found: &[Rect], expected: Vec<Rect>) -> bool {
+    let near = |a: Pos2, b: Pos2| a.distance(b) < 0.1;
+    found.len() == expected.len() && found.iter().zip(&sorted(expected)).all(|(a, b)| near(a.min, b.min) && near(a.max, b.max))
+}
+
+fn outline_of(drawn: &Drawing, node: &str) -> Vec<Rect> {
+    let placed = drawn.placed.iter().position(|placed| placed.name == node).unwrap();
+    labcraft_diagram::selected_node(drawn, placed).iter().map(extent).collect()
+}
+
+/// Notation 3.1: an element selected on the panel lights each place that names it, and no other: the nodes, the tag of the argument, the
+/// arm; the terminal of the input that it shows. Nothing is selected by it. With no zoom for a tag, its node lights.
+#[test]
+fn an_element_selected_on_the_panel_lights_what_names_it() {
+    let drawn = with_its_panel(PANEL, &ViewState::default());
+    let tag = drawn.ports.iter().find(|port| port.name == "reads.stop").and_then(|port| port.tag).map(fields::units).unwrap();
+    let arm = drawn.bodies.iter().position(|body| body.arm == "halt(v)").and_then(|body| select::body_rect(&drawn, body)).unwrap();
+    let square = drawn.ports.iter().find(|port| signature::frame_terminal(port).as_deref() == Some("input limit")).and_then(|port| port.square);
+    let square = fields::units(square.unwrap()).expand(2.0);
+    let nodes = [outline_of(&drawn, "a"), outline_of(&drawn, "b")].concat();
+    let mut look = Look::new(&drawn, 1.0);
+    for (elements, expected) in [
+        (&["halt"][..], [nodes.clone(), vec![tag, arm]].concat()),
+        (&["limit"], vec![square]),
+        (&["count"], outline_of(&drawn, "put")),
+        (&["count", "limit"], [outline_of(&drawn, "put"), vec![square]].concat()),
+        (&["lamp"], Vec::new()),
+        (&[], Vec::new()),
+    ] {
+        let found = of_elements(&mut look, elements);
+        assert!(same(&found, expected.clone()), "{elements:?}: {found:?}, not {expected:?}");
+    }
+    look.again(0.25);
+    let found = of_elements(&mut look, &["halt"]);
+    let expected = [nodes, outline_of(&drawn, "reads"), vec![arm]].concat();
+    assert!(same(&found, expected.clone()), "at 25 %: {found:?}, not {expected:?}");
+    assert_eq!(look.shown.selection, Selection::default());
+}
+
+/// A node in an arm that does not show lights nothing; in tabs, an arm of an `events` lights by its tab.
+#[test]
+fn what_does_not_show_lights_nothing_and_an_arm_lights_by_its_tab() {
+    let text = "labcraft 1\n\nuse ui\n\nfn main(n: i64) -> (y: f64) {\n    y = match n {\n        0 => yield 1.0\n        _ => {\n            \
+                s = ui.get(level)\n            yield s\n        }\n    }\n}\n\npanel {\n    control level: numeric(default: 1.0)\n}\n";
+    let drawn = with_its_panel(text, &tabbed());
+    let mut look = Look::new(&drawn, 1.0);
+    for (arm, expected) in [(0, Vec::new()), (1, outline_of(&drawn, "s"))] {
+        look.shown.arms = [("y".to_owned(), arm)].into_iter().collect();
+        look.frame(Vec::new());
+        let found = of_elements(&mut look, &["level"]);
+        assert!(same(&found, expected.clone()), "arm {arm}: {found:?}, not {expected:?}");
+    }
+
+    let drawn = with_its_panel(PANEL, &tabbed());
+    let tab = drawn.tabs.iter().find(|tab| tab.caption.starts_with("halt")).unwrap();
+    let tab = Rect::from_min_size(units_of((tab.x, tab.y)), Vec2::new(tab.width as f32, tab.height as f32) / 100.0);
+    let mut look = Look::new(&drawn, 1.0);
+    for arm in [0, 1] {
+        look.shown.arms = [("heard".to_owned(), arm)].into_iter().collect();
+        look.frame(Vec::new());
+        let found = of_elements(&mut look, &["halt"]);
+        assert!(found.iter().any(|area| same(&[*area], vec![tab])), "arm {arm}: no {tab:?} in {found:?}");
+    }
+}

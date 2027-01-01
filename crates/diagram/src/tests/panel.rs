@@ -6,12 +6,14 @@ use labcraft_types::panel::{Rect, Size};
 
 use super::{checked, index_of};
 use crate::panel::{Element, own_panel};
+use crate::shape::{Paint, Shape};
+use crate::{DiagramLimits, Drawing, Drawn, ElementPlace, ViewState, draw};
 
 const MODE: &str = "labcraft 1\n\ntype Mode = enum {\n    Fast,\n    Slow,\n}\n";
 
 fn panel_of(function: &str) -> Vec<Element> {
     let (checked, names) = checked(&[("Mode.lct", MODE), ("f.lcf", function)]);
-    own_panel(&checked, index_of(&checked, "f.lcf"), &names)
+    own_panel(&checked, index_of(&checked, "f.lcf"), &names, false)
 }
 
 fn rect(x: i64, y: i64, width: i64, height: i64) -> Rect {
@@ -75,7 +77,7 @@ fn each_element_has_the_kinds_that_show_its_type() {
                     indicator trace: chart\n    indicator points: graph\n    indicator loose: numeric\n    control word: text_box\n}\n";
     let points = "labcraft 1\n\ntype Points = struct {\n    x: [f64],\n    y: [f64],\n}\n";
     let (checked, names) = checked(&[("Mode.lct", MODE), ("Points.lct", points), ("f.lcf", function)]);
-    let elements = own_panel(&checked, index_of(&checked, "f.lcf"), &names);
+    let elements = own_panel(&checked, index_of(&checked, "f.lcf"), &names, false);
     let kinds: Vec<(&str, Vec<&str>)> =
         elements.iter().map(|element| (element.name.as_str(), element.kinds.iter().map(String::as_str).collect())).collect();
     let every = vec!["numeric", "text_box", "button", "switch", "dropdown", "led", "chart", "graph", "error"];
@@ -169,4 +171,92 @@ fn a_numeric_carries_the_unit_it_shows() {
             ("rf", Some("V/s")),
         ]
     );
+}
+
+/// Notation 4.1, 4.3 and 5, by hand: the terminal that an element shows is that of the frame, a square of 12 with a terminal of 6 that
+/// laps 1 over it and 1 over the edge of the element, the brackets of an array on the side of the element. A live element and an element
+/// parameter (spec 10.1) show none.
+#[test]
+fn an_element_of_the_signature_shows_its_terminal_outside_its_edge() {
+    let function = "labcraft 1\n\nfn f(limit: f64, trace: [bool], go: element bool) -> (y: Mode) {\n}\n\npanel {\n    control go: button\n    \
+                    control limit: numeric\n    control trace: chart\n    indicator peak: numeric\n    indicator y: led\n}\n";
+    let (checked, names) = checked(&[("Mode.lct", MODE), ("f.lcf", function)]);
+    let terminals = |by_type: bool| -> Vec<(String, Vec<Shape>)> {
+        let elements = own_panel(&checked, index_of(&checked, "f.lcf"), &names, by_type);
+        elements.into_iter().map(|element| (element.name, element.terminal)).collect()
+    };
+    let found = terminals(false);
+    let of = |name: &str| found.iter().find(|(element, _)| element == name).map(|(_, terminal)| terminal.as_slice()).unwrap();
+    assert_eq!(of("go"), []);
+    assert_eq!(of("peak"), []);
+    let square = |x: i64, token| Shape::Rect { x, y: -600, width: 1200, height: 1200, radius: 240, paint: Paint::fill(token) };
+    let disc = |token| Shape::Circle { x: -200, y: 0, radius: 300, paint: Paint::fill(token) };
+    assert_eq!(of("limit"), [square(-1600, "wire.data"), disc("wire.data")]);
+    let triangle = Shape::Poly { points: vec![(-100, -300), (500, 0), (-100, 300)], closed: true, paint: Paint::fill("wire.data") };
+    assert_eq!(of("y"), [square(400, "wire.data"), triangle]);
+    let [passed, diamond, bracket] = of("trace") else { panic!("{:?}", of("trace")) };
+    assert_eq!(passed, &square(-1850, "wire.data"));
+    assert_eq!((crate::extent(diamond).0, crate::extent(diamond).2), (-750, -150));
+    assert_eq!(crate::extent(bracket).2, 100);
+    let by_type: Vec<_> = terminals(true).into_iter().filter(|(name, _)| name == "limit").flat_map(|(_, terminal)| terminal).collect();
+    assert_eq!(by_type, [square(-1600, "type.number"), disc("type.number")]);
+}
+
+/// A function that names `halt` by two `ui.get`, an argument and an arm, and `count` by a `ui.set`.
+const NAMING: &str = "labcraft 1\n\nuse ui\n\nfn f(limit: f64) -> (reads: i32) {\n    first = ui.get(halt)\n    second = ui.get(halt)\n    \
+                      put = ui.set(count, limit)\n    reads = wait_for(stop: halt)\n    heard = events {\n        halt(v) => yield v\n        \
+                      timeout 1 s => yield false\n    }\n}\n\npanel {\n    control halt: button\n    control limit: numeric\n    \
+                      indicator count: numeric\n    indicator lamp: led\n    indicator reads: numeric\n}\n";
+const WAITS: &str =
+    "labcraft 1\n\nuse ui\n\nfn wait_for(stop: element bool, n: i32 = 1) -> (reads: i32) {\n    pressed = ui.get(stop)\n    reads = n\n}\n";
+
+fn drawn_with_its_panel(function: &str) -> Drawing {
+    let (checked, names) = checked(&[("f.lcf", function), ("wait_for.lcf", WAITS)]);
+    let file = index_of(&checked, "f.lcf");
+    let Drawn::Drawing(mut drawing) = draw(&checked, file, &names, &ViewState::default(), &DiagramLimits::default()) else { panic!("not drawn") };
+    drawing.panel = Some(own_panel(&checked, file, &names, false));
+    drawing
+}
+
+/// The places that light with `element`, each as the file writes it.
+fn lit_by(drawing: &Drawing, element: &str) -> Vec<String> {
+    let said = |place: &ElementPlace| match *place {
+        ElementPlace::Terminal(hint) => drawing.hints[hint].selects.clone().unwrap(),
+        ElementPlace::Node(placed) => format!("node {}", drawing.placed[placed].name),
+        ElementPlace::Argument(port) => format!("argument {}", drawing.ports[port].name),
+        ElementPlace::Arm(body) => format!("arm {}", drawing.bodies[body].arm),
+    };
+    let mut found: Vec<String> = drawing.places_of_elements(&[element.to_owned()]).iter().map(said).collect();
+    found.sort();
+    found
+}
+
+/// Notation 3.1: an element and each place of the diagram that names it light each other. `reads` is the name of an output, which the
+/// element shows, and of a call, which does not name it.
+#[test]
+fn an_element_and_what_names_it_find_each_other() {
+    let drawing = drawn_with_its_panel(NAMING);
+    assert_eq!(lit_by(&drawing, "halt"), ["argument reads.stop", "arm halt(v)", "node first", "node second"]);
+    assert_eq!(lit_by(&drawing, "limit"), ["input limit"]);
+    assert_eq!(lit_by(&drawing, "count"), ["node put"]);
+    assert_eq!(lit_by(&drawing, "reads"), ["output reads"]);
+    assert_eq!(lit_by(&drawing, "lamp"), Vec::<String>::new());
+    let owned = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>();
+    let named = |nodes: &[&str], terminals: &[&str]| drawing.elements_named_by(&owned(nodes), &owned(terminals));
+    for node in ["first", "reads", "heard"] {
+        assert_eq!(named(&[node], &[]), ["halt"], "{node}");
+    }
+    assert_eq!(named(&["first", "put"], &["output reads"]), ["halt", "count", "reads"]);
+    assert_eq!(named(&[], &["input limit"]), ["limit"]);
+    assert_eq!(named(&[], &[]), Vec::<String>::new());
+}
+
+/// The drawing cuts a name at 200 characters, the panel does not: the two are one element all the same.
+#[test]
+fn an_element_with_a_name_too_long_to_draw_finds_its_places() {
+    let (halt, limit) = ("h".repeat(300), "l".repeat(300));
+    let drawing = drawn_with_its_panel(&NAMING.replace("halt", &halt).replace("limit", &limit));
+    assert_eq!(lit_by(&drawing, &halt).len(), 4);
+    assert_eq!(drawing.elements_named_by(&["first".to_owned()], &[]), [halt]);
+    assert_eq!(lit_by(&drawing, &limit).len(), 1);
 }

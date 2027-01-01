@@ -81,6 +81,11 @@ pub enum Shape {
         points: Vec<Point>,
         stroke: Stroke,
     },
+    /// A convex polygon filled.
+    Polygon {
+        points: Vec<Point>,
+        fill: Token,
+    },
     /// One line of text, its anchor on the middle of its height, cut with `…` at `width`.
     Text {
         anchor: Point,

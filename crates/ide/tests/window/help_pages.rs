@@ -253,7 +253,7 @@ fn the_second_page_draws_load_power_and_the_third_gives_it_its_panel() {
     settle(&mut harness);
     shot(&mut harness, "help-3-panel");
     // Step 3: dragged, an element has its place in `layout`.
-    let power = harness.query_all_by(|node| node.label().as_deref() == Some("power") && node.role() == Role::Label);
+    let power = harness.query_all_by(|node| node.label().is_some_and(|name| names_element(&name, "power")) && node.role() == Role::Label);
     let power = power.map(|node| node.rect().center()).next().expect("the indicator on the panel");
     drag_from(&mut harness, power, power + egui::vec2(200.0, -120.0));
     settle(&mut harness);

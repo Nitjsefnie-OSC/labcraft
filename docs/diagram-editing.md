@@ -177,6 +177,9 @@ Nothing is greyed out during a gesture, and nothing moves: a mark stays inside t
   around a node, around the square of a value on the edge of a structure or of the function or around the box of a constant, a line 3 wide along a wire, under the names and the nodes. The ring keeps a radius of 5 on
   the screen and the lines a width of 1.5, so that they show at a small zoom. On a branch of a wire, that branch alone lights;
   once it is selected alone, the whole value does, since the next click takes it. It is the same during a run.
+  - What names an element selected on the panel beside lights in the same way ([3.1](visual-notation.md)), all of it at once: a tag by its
+    box, or by its node at a zoom that draws none, and an arm of an `events` by its tab, or by its frame when it has none. What does not
+    show, in an arm that is hidden, lights nothing.
   - Nothing lights where the click selects nothing: a tab, a `+`, the pill of a field, the iteration selector of a loop. Nor with
     a button pressed, during a gesture, or while nodes glide.
   - With the modifier of a branch held (Alt, 2.6), the wire that the branch would leave lights, even beside a terminal.

@@ -11,7 +11,10 @@ use labcraft_types::panel::{self, Entry, Kind, Rect, Role, Size, Widget};
 use labcraft_types::{Interner, MAX_TEXT, Name, Spelling, Ty, TyId};
 use serde_json::Value;
 
-use crate::graph::{coordinate, definition, function_of};
+use crate::crossing::Crossing;
+use crate::graph::{Holds, coordinate, definition, family, function_of};
+use crate::shape::Shape;
+use crate::{size, style};
 
 /// An element of the panel, as a host gives it to the crate `panel`.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +58,11 @@ pub struct Element {
     pub shows: bool,
     /// An arm of an `events` of the function names it (spec 6.5).
     pub heard: bool,
+    /// The terminal that it shows, as the frame of the diagram draws it (notation 5): its square, then its terminal, which touches
+    /// the edge of the element at (0, 0), the left one for an input and the right one for an output. Empty for a live element, and
+    /// for one with the name of an element parameter, which is no element of the panel (spec 10.1).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub terminal: Vec<Shape>,
 }
 
 // A JSON value holds no NaN, so it equals itself.
@@ -81,6 +89,11 @@ impl Element {
         self.kind().map(|kind| kind.widget)
     }
 
+    /// The terminal of the function that it shows, or would once it is made one, as the commands name it.
+    pub fn terminal_name(&self) -> String {
+        format!("{} {}", if self.control { "input" } else { "output" }, self.name)
+    }
+
     /// Its kind in the table of the kinds; none for a kind that the table does not hold.
     pub fn kind(&self) -> Option<&'static Kind> {
         panel::kind(&self.kind)
@@ -88,8 +101,9 @@ impl Element {
 }
 
 /// The elements of the panel of the function of `checked.files[file]`, in the order of its `panel` section, each at its
-/// place: empty for a function without one. No value: those of a run come from the run.
-pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Element> {
+/// place: empty for a function without one. No value: those of a run come from the run. `by_type`: the terminals that they show
+/// in the mode of color by type (notation 4.3).
+pub fn own_panel(checked: &Checked, file: usize, names: &Interner, by_type: bool) -> Vec<Element> {
     let Some(file) = checked.files.get(file) else { return Vec::new() };
     let Some(section) = &file.file.panel else { return Vec::new() };
     // The first entry of each element counts (`LC5007`).
@@ -112,7 +126,10 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
     let function = function_of(file);
     let inputs: HashSet<Name> = function.iter().flat_map(|function| &function.signature.params).map(|param| param.name).collect();
     let outputs: HashSet<Name> = function.iter().flat_map(|function| &function.signature.outputs).map(|output| output.name).collect();
+    let parameters: HashSet<Name> =
+        function.iter().flat_map(|function| &function.signature.params).filter(|param| param.element).map(|param| param.name).collect();
     let heard = function.map(sources).unwrap_or_default();
+    let holds = Holds::default();
     let library = checked.libraries.get(file.library as usize);
     let viewer = library.map(|library| library.id);
     let declared = function.and_then(|function| library?.functions.get(&function.name));
@@ -145,6 +162,12 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
             } else {
                 Arc::from([])
             };
+            let shows = if control { inputs.contains(&item.name) } else { outputs.contains(&item.name) };
+            let terminal = if shows && !parameters.contains(&item.name) {
+                size::by_type(by_type, || beside(checked, (ty, control), &holds))
+            } else {
+                Vec::new()
+            };
             // An element whose type only its kind gives (spec 10, rule 2) takes another kind as well: every kind is offered,
             // as for a type not known, and `panel.set_kind` judges what its wires allow (decision of the owner, 2026-12-05).
             let in_signature = inputs.contains(&item.name) || outputs.contains(&item.name);
@@ -164,11 +187,20 @@ pub fn own_panel(checked: &Checked, file: usize, names: &Interner) -> Vec<Elemen
                 variants,
                 kinds,
                 ty: text,
-                shows: if control { inputs.contains(&item.name) } else { outputs.contains(&item.name) },
+                shows,
                 heard: heard.contains(&item.name),
+                terminal,
             }
         })
         .collect()
+}
+
+/// [`Element::terminal`] of an element of type `ty`: the element is on the side of the inside of the function, and the terminal laps
+/// over its outline as it does over that of a node.
+fn beside(checked: &Checked, (ty, control): (TyId, bool), holds: &Holds) -> Vec<Shape> {
+    let crossing = Crossing::of_signature(family(&checked.types, &checked.libraries, ty, holds), control);
+    let away = crossing.reach_inside() - style::outline();
+    crossing.drawn((if control { -away } else { away }, 0), !control).listed().0
 }
 
 /// How the types of some of the inputs or the outputs spell their units, where that is not by their names; by name.

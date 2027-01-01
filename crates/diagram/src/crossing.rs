@@ -110,6 +110,20 @@ impl<'t> Crossing<'t> {
         })
     }
 
+    /// That of an input (`input`) or an output of the function of this family, with its terminal inside alone.
+    pub fn of_signature(family: Family, input: bool) -> Crossing<'static> {
+        Crossing {
+            edge: if input { Edge::Input } else { Edge::Output },
+            outside: family,
+            inside: family,
+            bounds: None,
+            outer: 0,
+            ignored: false,
+            unread: false,
+            unknown: false,
+        }
+    }
+
     /// That of an outer value that the arms of a structure read, or of an output that they give.
     pub fn passing(terminal: &Terminal) -> Crossing<'static> {
         Crossing {

@@ -1470,7 +1470,8 @@ fn operator_panel(view: &View, function: &str) -> Option<Arc<[labcraft_diagram::
     }
     let checked = loaded.checked.as_ref()?;
     let index = *drawings::files_of(Some(checked)).get(file)?;
-    let work = || panel_at_rest(checked, index, &loaded.names);
+    // The operator window shows no terminal: their colours are those of any mode.
+    let work = || panel_at_rest(checked, index, &loaded.names, false);
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).ok().map(Arc::from)
 }
 
@@ -1623,7 +1624,9 @@ fn render_in(view: &View, loaded: &Loaded, name: &str, file: &str) -> Option<(Ar
             // The panel even when the function does not draw: what its file declares, which the view edits (ide.md 3, #611).
             if view.shows(name, window::ViewKind::Panel) {
                 // As for the block: a bug of the tool leaves the view without its panel, and says so.
-                let work = || (panel_at_rest(checked, index, &loaded.names), labcraft_diagram::panel::own_inputs(checked, index, &loaded.names));
+                let by_type = state.appearance.by_type;
+                let work =
+                    || (panel_at_rest(checked, index, &loaded.names, by_type), labcraft_diagram::panel::own_inputs(checked, index, &loaded.names));
                 match std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)) {
                     Ok((elements, inputs)) => (panel, panel_inputs) = (Some(elements), inputs),
                     Err(_) => {
@@ -1649,8 +1652,14 @@ fn render_in(view: &View, loaded: &Loaded, name: &str, file: &str) -> Option<(Ar
 }
 
 /// The panel of the function of file `index` with the starting values of its elements, as the view `Panel` shows it at rest.
-fn panel_at_rest(checked: &labcraft_check::Checked, index: usize, names: &labcraft_types::Interner) -> Vec<labcraft_diagram::panel::Element> {
-    let mut elements = labcraft_diagram::panel::own_panel(checked, index, names);
+/// `by_type`: as `own_panel` takes it.
+fn panel_at_rest(
+    checked: &labcraft_check::Checked,
+    index: usize,
+    names: &labcraft_types::Interner,
+    by_type: bool,
+) -> Vec<labcraft_diagram::panel::Element> {
+    let mut elements = labcraft_diagram::panel::own_panel(checked, index, names, by_type);
     starting_values(&mut elements, checked, index, names);
     elements
 }

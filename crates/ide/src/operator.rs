@@ -256,6 +256,7 @@ mod tests {
             ty: None,
             shows: false,
             heard: false,
+            terminal: Vec::new(),
         }
     }
 

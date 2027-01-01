@@ -273,6 +273,7 @@ mod tests {
             ty: None,
             shows: false,
             heard: false,
+            terminal: vec![labcraft_diagram::Shape::Circle { x: -300, y: 0, radius: 300, paint: labcraft_diagram::Paint::fill("wire.data") }],
             fixed: true,
         };
         for element in [

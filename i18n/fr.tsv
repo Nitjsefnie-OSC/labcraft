@@ -597,6 +597,7 @@
 	List the texts of the recovery folder that are newer than their file	Lister les textes du dossier de récupération plus récents que leur fichier
 	List where a type, or one of its members, is used in the project	Lister les endroits du projet où un type, ou l’un de ses membres, est utilisé
 	List: the list of the structures and the functions. Menu: a menu first, with Add a node and Paste.	Liste : la liste des structures et des fonctions. Menu : d’abord un menu, avec Ajouter un node et Coller.
+	Live: read and written by the diagram	En direct : lu et écrit par le diagramme
 	Look	Style
 	Look at the file itself, outside LabCraft: its name, its size, whether it can be read.	Examiner le fichier lui-même, hors de LabCraft : son nom, sa taille, s’il peut être lu.
 	Look at the inputs of this node: each one without a default takes one wire or one constant.	Examiner les entrées de ce node : chacune sans valeur par défaut prend un wire ou une constante.
@@ -708,6 +709,7 @@
 	No control or notifier without an arm: type a source, or timeout 1 s	Aucun contrôle ni notifier sans arm : saisir une source, ou timeout 1 s
 	No element on the panel.	Aucun élément sur le panneau.
 	No element on the panel. Drag one from the {palette}.	Aucun élément sur le panneau. En faire glisser un depuis la {palette}.
+	No element shows it	Aucun élément ne la montre
 	No error here	Aucune erreur ici
 	No file that LabCraft can show defines it: a primitive of the language, or a function of a folder outside the project	Aucun fichier que LabCraft peut montrer ne la définit : une primitive du langage, ou une fonction d’un dossier hors du projet
 	No folder open	Aucun dossier ouvert
@@ -1149,7 +1151,10 @@
 	Show the whole diagram in the view	Afficher tout le diagramme dans la vue
 	Show what is selected, and change it	Afficher ce qui est sélectionné, et le modifier
 	Show {pane}	Afficher {pane}
+	Shown by `{name}` ({kind})	Montrée par `{name}` ({kind})
 	Shows names, addresses and folders: nothing in it is hidden.	Montre des noms, des adresses et des dossiers : rien n’y est masqué.
+	Shows the input `{name}`	Montre l’entrée `{name}`
+	Shows the output `{name}`	Montre la sortie `{name}`
 	Signature	Signature
 	Simulated	Simulé
 	Simulation	Simulation

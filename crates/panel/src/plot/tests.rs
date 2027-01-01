@@ -25,6 +25,7 @@ fn element(kind: &str, value: Value, arguments: &[(&str, &str)]) -> Element {
         ty: None,
         shows: false,
         heard: false,
+        terminal: Vec::new(),
         fixed: false,
     }
 }

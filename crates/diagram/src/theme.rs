@@ -120,7 +120,7 @@ pub fn contrasts() -> Vec<(&'static str, &'static str, f64)> {
         "pill.text",
     ];
     // The panel (0.6.0): each text on the fills it is drawn on, the outline of a field and the colour of a state that is on.
-    const PANEL: [(&str, &str, f64); 23] = [
+    const PANEL: [(&str, &str, f64); 33] = [
         // The ticks of a plot, and its curves, on its ground.
         ("panel.label", "panel.readout", 4.5),
         ("panel.curve.1", "panel.readout", 3.0),
@@ -147,6 +147,17 @@ pub fn contrasts() -> Vec<(&'static str, &'static str, f64)> {
         ("panel.label", "panel.field", 3.0),
         ("select.stroke", "panel.fill", 3.0),
         ("select.stroke", "panel.field", 3.0),
+        // The mark of an element that shows a terminal (ide.md 3), in the colour of its wire or, by type, of its family (4.3).
+        ("wire.data", "panel.fill", 3.0),
+        ("wire.resource", "panel.fill", 3.0),
+        ("wire.channel", "panel.fill", 3.0),
+        ("wire.error", "panel.fill", 3.0),
+        ("type.number", "panel.fill", 3.0),
+        ("type.boolean", "panel.fill", 3.0),
+        ("type.text", "panel.fill", 3.0),
+        ("type.enum", "panel.fill", 3.0),
+        ("type.struct", "panel.fill", 3.0),
+        ("type.function", "panel.fill", 3.0),
     ];
     const OUTLINES: [&str; 6] = ["node.stroke", "frame.stroke", "pill.stroke", "probe.stroke", "node.active", "select.stroke"];
     const OWN: [(&str, &str); 25] = [
@@ -230,7 +241,7 @@ mod tests {
     #[test]
     fn the_contrasts_of_notation_8_hold() {
         assert_eq!(crate::style::contrast_problems(&crate::style::Style::default()), Vec::<String>::new());
-        assert_eq!(contrasts().len(), 5 * 23 + 23 + 2 + 25);
+        assert_eq!(contrasts().len(), 5 * 23 + 33 + 2 + 25);
     }
 
     /// The ratio of WCAG 2, by hand: white on black 21:1, a colour on itself 1:1, `#777777` on white 4.48:1.

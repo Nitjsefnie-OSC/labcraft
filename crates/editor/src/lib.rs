@@ -128,6 +128,8 @@ pub struct Shown {
     pub arms: HashMap<String, usize>,
     /// The selection of the window (`view.select`), as the host holds it.
     pub selection: Selection,
+    /// The elements selected on the panel of the function, when it shows beside the diagram: what names them lights (notation 3.1).
+    pub elements: Vec<String>,
     /// What a search found, marked.
     pub marks: Arc<Marks>,
     /// The setting "drag on the empty canvas pans" (notation 2.6): a drag on the empty canvas pans, and Shift with it
@@ -818,6 +820,8 @@ pub struct Canvas {
     told_at: Option<f64>,
     /// The lines of the wire lit, kept while it is.
     lit_lines: Option<lit::Lines>,
+    /// What the elements selected on the panel light.
+    of_elements: lit::OfElements,
     /// The settings that a drop reads, from the host ([`Shown`]).
     rules: Rules,
     /// The old wire that a new one replaces, retracting (notation 2.4): asked with the wire, started by the new drawing.
@@ -1088,6 +1092,7 @@ impl Canvas {
             square_focus: None,
             told_at: None,
             lit_lines: None,
+            of_elements: lit::OfElements::default(),
             rules: Rules::default(),
             retract: None,
             rerouting: None,
@@ -1624,6 +1629,7 @@ impl Canvas {
             });
         }
         self.marked.follow(&drawing, &self.index, self.generation, &shown.marks);
+        self.of_elements.follow(&drawing, self.generation, &shown.elements);
         self.discs.follow(&drawing, self.generation, &shown.selection);
         self.rules = rules_of(shown, false);
         let mut input = Input::default();
@@ -3927,6 +3933,7 @@ impl Canvas {
                 }
                 painter.circle_stroke(to_screen(select::hint_rect(hint).center().to_vec2()), hint.width.min(hint.height) as f32 / 200.0 * zoom, ring);
             }
+            self.of_elements.paint(&painter, frame, &self.index, theme, zoom, &to_screen);
             // What a click would take, over what is selected; a wire is lit where it is drawn, above.
             if let Some(taken) = lit {
                 lit::paint(&painter, drawing, taken, theme, zoom, &to_screen);

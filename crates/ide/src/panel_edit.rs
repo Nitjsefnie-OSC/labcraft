@@ -126,6 +126,7 @@ pub fn inspector(
     let words: Vec<&str> = directions.iter().map(|control| if *control { tl!("Control") } else { tl!("Indicator") }).collect();
     let chosen = directions.iter().position(|control| *control == element.control);
     fields.push(Field::choice(tl!("Direction"), "direction", &words, chosen));
+    fields.push(Field::new(tl!("Diagram"), labcraft_panel::says(element)));
     let mut arguments = Vec::new();
     for argument in element.kind().map(|kind| kind.arguments).unwrap_or_default() {
         let written = element.argument(argument.name);
@@ -312,11 +313,6 @@ pub fn free(names: &[String], file: &str, elements: &[Element]) -> (String, Valu
     fixing("panel.free", json!({ "elements": names }), en!("Remove fixed position"), file, elements)
 }
 
-/// The terminal of the function that shows in `element` once it is made one, as the commands name it.
-pub fn terminal_of(element: &Element) -> String {
-    format!("{} {}", if element.control { "input" } else { "output" }, element.name)
-}
-
 /// What the status bar says of a terminal made from an element, `written` as the signature writes it.
 pub fn said_made(control: bool, written: &str) -> Said {
     if control { says!("Made an input of the function: `{written}`", written) } else { says!("Made an output of the function: `{written}`", written) }
@@ -334,7 +330,7 @@ pub fn make(element: &Element, file: &str) -> Option<(String, Value, Said)> {
     let ty = element.ty.as_deref()?;
     let default = default_of(element);
     let mut written = format!("{}: {ty}", element.name);
-    let mut add = json!({ "terminal": terminal_of(element), "type": ty });
+    let mut add = json!({ "terminal": element.terminal_name(), "type": ty });
     let mut commands = Vec::new();
     if let Some(default) = default {
         let remove = json!({ "element": element.name, "argument": "default", "value": null });

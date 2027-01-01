@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use kit_i18n::{en, tc, text, tf, tl, tn};
 use kit_shell::inspector::{self, Field, Page, Section};
-use labcraft_diagram::{Drawing, Overlay, Placed};
+use labcraft_diagram::{Drawing, Nameable, Overlay, Placed};
 use labcraft_engine::view::{Listed, Published, Selection, Shown};
 use labcraft_types::WireName;
 use labcraft_types::listing::Slot;
@@ -649,6 +649,9 @@ fn of_terminal(
             fields.push(Field::text(tl!("Default"), "default", default, tl!("required")).pasting(labcraft_editor::path_as_value));
         }
     }
+    if !element {
+        fields.push(Field::new(tl!("Panel"), shown_by(drawing, side, caption)));
+    }
     let mut sections = vec![Section::plain(fields)];
     if let Some(slot) = slot {
         let hint = match side {
@@ -667,6 +670,16 @@ fn of_terminal(
     sections.push(Section::plain(vec![Field::danger("remove", remove)]));
     // The fields of each terminal keep their own typed text: a text typed for one never goes to the next selected.
     ui.push_id(("terminal", number), |ui| page.show(ui, (caption, what), &sections)).inner
+}
+
+/// Which element of the front panel shows the terminal `name` on `side`, `input` or `output` (spec 10), or that none does.
+fn shown_by(drawing: &Drawing, side: &str, name: &str) -> String {
+    let shows = |found: &&Nameable| !found.kind.is_empty() && found.control == (side == "input") && found.name == name;
+    drawing
+        .nameable
+        .iter()
+        .find(shows)
+        .map_or_else(|| tl!("No element shows it").to_owned(), |found| tf!("Shown by `{name}` ({kind})", name, kind = found.kind))
 }
 
 #[cfg(test)]

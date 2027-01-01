@@ -39,6 +39,7 @@ pub fn element(name: &str, kind: &str, control: bool, (x, y): (i64, i64), value:
         ty: None,
         shows: false,
         heard: false,
+        terminal: Vec::new(),
         fixed: false,
     }
 }

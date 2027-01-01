@@ -73,6 +73,12 @@ pub(crate) fn under_label(width: f32, height: f32) -> Area {
     area(0.0, LABEL, width, (height - LABEL).max(1.0))
 }
 
+/// The box that holds the value of an element: its widget, which is a `button` whole and anything else under its label.
+pub(crate) fn value_area(element: &Element) -> Area {
+    let (width, height) = (element.place.size.width as f32, element.place.size.height as f32);
+    if element.widget() == Some(Widget::Button) { area(0.0, 0.0, width, height) } else { under_label(width, height) }
+}
+
 /// The ring of the focus around an area.
 fn focus(around: Area, radius: f32) -> Shape {
     let ring = area(around.x - 2.0, around.y - 2.0, around.width + 4.0, around.height + 4.0);

@@ -6,12 +6,12 @@
 //! is the host's, given at each frame; a move or a resize asked is shown where it lands until the host gives the elements
 //! back changed, or [`Panel::cancel`] says it was refused.
 
-use egui::{DragAndDrop, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use egui::{DragAndDrop, Event, EventFilter, Id, Key, Modifiers, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use labcraft_diagram::DraggedElement;
 use labcraft_types::panel::{GAP, OTHER_LEAST, OTHER_SIZE, Size};
 
 use crate::behind::{Behind, in_front, taken};
-use crate::{Element, Hosted, Intent, Look, Panel, Theme, display_list, element_id, paint, place_size, widgets};
+use crate::{Element, Hosted, Intent, Look, Panel, Theme, display_list, element_id, mark, paint, place_size, widgets};
 
 /// The grid of the editor (spec 11.5).
 const GRID: i64 = GAP;
@@ -23,6 +23,8 @@ const RUN_SECONDS: f64 = 1.0;
 /// The side of a handle, and the band around it that takes the pointer.
 const HANDLE: f32 = 7.0;
 const HANDLE_GRAB: f32 = 12.0;
+/// The outline of an element lit, thinner than that of one selected (notation 3.1).
+const LIT: f32 = 0.75;
 
 /// The keys that the panel keeps while it has the keyboard.
 const KEYS: EventFilter = EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: true, escape: true };
@@ -173,8 +175,8 @@ pub(crate) struct Menu {
 }
 
 impl Panel {
-    /// Shows the panel to edit it, outside a run, with `selected` the elements of the selection of the host. A control is
-    /// not operated: a press selects it. The response is that of the ground, which has the keyboard of the panel. `menu`: the
+    /// Shows the panel to edit it, outside a run, with `selected` the elements of the selection of the host, and `lit` those that what
+    /// is selected on the diagram beside it names (notation 3.1), outlined and not selected. A control is not operated: a press selects it. The response is that of the ground, which has the keyboard of the panel. `menu`: the
     /// entries of the menu that a right click on an element opens, given the elements that it acts on, and whether one is chosen;
     /// an element outside the selection is selected first. `diagram`: the function, and where its diagram is on the screen, when
     /// it shows beside the panel: a drag goes on there as a [`DraggedElement`], which names the element grabbed, and moves
@@ -184,7 +186,7 @@ impl Panel {
         ui: &mut Ui,
         elements: &[Element],
         theme: Theme,
-        selected: &[String],
+        (selected, lit): (&[String], &[String]),
         diagram: Option<(&str, Rect)>,
         menu: impl FnOnce(&mut Ui, &[String]) -> bool,
     ) -> (Vec<Intent>, egui::Response) {
@@ -228,6 +230,11 @@ impl Panel {
         for element in &order {
             let response = ui.interact(rect_of(element), element_id(ui.scope_id(), &element.name), Sense::click_and_drag());
             crate::accessible(ui, &response, element, (None, None));
+            // What it is to the function, in its name too (ide.md 3): a run shows neither.
+            let _ = ui.ctx().accesskit_node_builder(response.id, |node| node.set_label(format!("{}. {}", element.label(), mark::says(element))));
+            let response = response.on_hover_ui(|ui| {
+                ui.label(mark::says(element));
+            });
             if response.drag_started() && !right {
                 pressed = Some(element);
             }
@@ -385,14 +392,26 @@ impl Panel {
             self.keys(ui, ground_id, (elements, &order), selected, now, &mut intents);
         }
 
-        // Drawn: the ground, the elements, the selection and its handles, the rectangle, the ghost.
+        // Drawn: the ground, the elements, the marks of those that show a terminal, what is lit, the selection and its handles, the
+        // rectangle, the ghost.
         let painter = ui.painter_at(ground);
         painter.rect_filled(ground, 0.0, theme.color("panel.fill"));
         let texts = paint::has_fonts(&painter);
         for element in &shown {
             paint::paint(&painter, origin + element.corner(), &display_list(element, Look::default()), (theme, texts));
         }
+        for element in &shown {
+            let Some((top, bottom)) = mark::band(element) else { continue };
+            let rect = rect_of(element);
+            let band = Rangef::new(rect.top() + top, rect.top() + bottom);
+            let beside = shown.iter().map(|other| rect_of(other)).filter(|other| other.y_range().intersects(band));
+            let room = room_beside(rect, element.control, ground, beside);
+            paint::paint(&painter, rect.min, &mark::mark(element, room), (theme, texts));
+        }
         let stroke = theme.color("select.stroke");
+        for element in shown.iter().filter(|element| lit.contains(&element.name) && !selected.contains(&element.name)) {
+            painter.rect_stroke(rect_of(element).expand(2.0), 2.0, Stroke::new(LIT, stroke), StrokeKind::Outside);
+        }
         for element in shown.iter().filter(|element| selected.contains(&element.name)) {
             let rect = rect_of(element);
             painter.rect_stroke(rect.expand(2.0), 2.0, Stroke::new(1.5, stroke), StrokeKind::Outside);
@@ -589,6 +608,16 @@ fn merged(mut kept: Vec<String>, added: impl IntoIterator<Item = String>) -> Vec
         }
     }
     kept
+}
+
+/// The room on the left of a control, or on the right of an indicator, up to the nearest of what is `beside` it or to the edge of the
+/// ground.
+fn room_beside(rect: Rect, control: bool, ground: Rect, beside: impl Iterator<Item = Rect>) -> f32 {
+    if control {
+        rect.left() - beside.filter(|other| other.left() < rect.left()).map(|other| other.right()).fold(ground.left(), f32::max)
+    } else {
+        beside.filter(|other| other.right() > rect.right()).map(|other| other.left()).fold(ground.right(), f32::min) - rect.right()
+    }
 }
 
 /// To the nearest point of the grid.

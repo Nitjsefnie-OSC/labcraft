@@ -1,14 +1,17 @@
 //! What names an element (spec 10.1): the elements that a function can name, and the inputs where it names one, with the
-//! elements that fit each, for the list that the editor opens on such an input (notation 2.6, #525).
+//! elements that fit each, for the list that the editor opens on such an input (notation 2.6, #525); and where the diagram
+//! names an element of the panel, which lights there when the element is selected, and the element when it is (notation 3.1).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use labcraft_check::{Checked, CheckedFile};
 use labcraft_graph::{Function, PanelDirection};
 use labcraft_types::panel::Press;
-use labcraft_types::{Interner, Name, TyId, panel};
+use labcraft_types::{Interner, Name, TyId, cut_text, panel};
 
 use crate::graph::{ELEMENT, Expects, Graph, Kind, Node, definition};
+use crate::panel::Element;
 use crate::shape::{Drawing, ElementInput, Nameable};
 
 /// An element that the function can name, with what the rule of `LC5024` reads of it.
@@ -16,6 +19,74 @@ struct Candidate {
     shown: Nameable,
     ty: TyId,
     kind: Option<&'static panel::Kind>,
+}
+
+/// A place of the diagram that names an element of the panel (notation 3.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElementPlace {
+    /// The terminal of the function that the element shows, by its index in [`Drawing::hints`].
+    Terminal(usize),
+    /// A `ui.get` or a `ui.set`, by its index in [`Drawing::placed`].
+    Node(usize),
+    /// The argument of an element parameter, by the index of its terminal in [`Drawing::ports`].
+    Argument(usize),
+    /// An arm of an `events`, by its index in [`Drawing::bodies`].
+    Arm(usize),
+}
+
+/// What the places that name `element` say, as [`places`] gives it.
+fn said_of(element: &Element) -> impl Iterator<Item = Cow<'_, str>> {
+    let name = cut_text(&element.name);
+    let side = if element.control { "input" } else { "output" };
+    let terminal = (!element.terminal.is_empty()).then(|| Cow::Owned(format!("{side} {name}")));
+    std::iter::once(name).chain(terminal)
+}
+
+/// Every place of `drawing` that names an element, with what it says: a terminal of the function its name in the commands, `input x`,
+/// which no element has; another place the name of the element, cut as the drawing cuts it.
+fn places(drawing: &Drawing) -> impl Iterator<Item = (ElementPlace, Cow<'_, str>)> {
+    let terminals = drawing.hints.iter().enumerate().filter_map(|(at, hint)| Some((ElementPlace::Terminal(at), hint.selects.as_deref()?.into())));
+    let inputs = drawing.element_inputs.iter().filter(|input| !input.named.is_empty());
+    let inputs = inputs.map(|input| (input.port.map_or(ElementPlace::Node(input.placed), ElementPlace::Argument), input.named.as_str().into()));
+    let arms = drawing.bodies.iter().enumerate().filter(|(_, body)| body.events);
+    terminals.chain(inputs).chain(arms.map(|(at, body)| (ElementPlace::Arm(at), cut_text(source_of(&body.arm)))))
+}
+
+/// The source of an arm of an `events`, without the name of its value; that of a `timeout` holds a space, as no element does.
+fn source_of(arm: &str) -> &str {
+    arm.split_once('(').map_or(arm, |(source, _)| source).trim_end()
+}
+
+impl Drawing {
+    /// The places of the diagram that name the elements `names` of its panel.
+    pub fn places_of_elements(&self, names: &[String]) -> Vec<ElementPlace> {
+        let names: HashSet<&str> = names.iter().map(String::as_str).collect();
+        let said: HashSet<Cow<'_, str>> =
+            self.panel.iter().flatten().filter(|element| names.contains(element.name.as_str())).flat_map(said_of).collect();
+        if said.is_empty() { Vec::new() } else { places(self).filter(|(_, says)| said.contains(&**says)).map(|(place, _)| place).collect() }
+    }
+
+    /// The elements of the panel that these nodes and these terminals of the function name, each given as `view.select` names it: a node
+    /// by its face, its arguments and its arms.
+    pub fn elements_named_by(&self, nodes: &[String], terminals: &[String]) -> Vec<String> {
+        if nodes.is_empty() && terminals.is_empty() {
+            return Vec::new();
+        }
+        let nodes: HashSet<&str> = nodes.iter().map(String::as_str).collect();
+        let terminals: HashSet<&str> = terminals.iter().map(String::as_str).collect();
+        let is_selected = |placed: Option<usize>| placed.and_then(|at| self.placed.get(at)).is_some_and(|node| nodes.contains(node.name.as_str()));
+        let said: HashSet<Cow<'_, str>> = places(self)
+            .filter(|(place, says)| match *place {
+                ElementPlace::Terminal(_) => terminals.contains(&**says),
+                ElementPlace::Node(placed) => is_selected(Some(placed)),
+                ElementPlace::Argument(port) => is_selected(self.ports.get(port).and_then(|port| port.placed)),
+                ElementPlace::Arm(body) => is_selected(self.bodies.get(body).and_then(|body| body.owner)),
+            })
+            .map(|(_, says)| says)
+            .collect();
+        let named = self.panel.iter().flatten().filter(|element| said_of(element).any(|says| said.contains(&*says)));
+        named.map(|element| element.name.clone()).collect()
+    }
 }
 
 /// Whether a node names an element: a `ui.get`, a `ui.set`, or a call with an element parameter.

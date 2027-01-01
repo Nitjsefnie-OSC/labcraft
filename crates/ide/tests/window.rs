@@ -4523,7 +4523,7 @@ fn the_view_panel_shows_the_elements_and_says_when_there_is_none() {
     // Each element by the role of its kind and its label, its `label:` or its name (the query by label alone skips a node
     // of the role `Label`).
     let element = |role: egui::accesskit::Role, label: &'static str| {
-        harness.query_all(By::new().role(role).predicate(move |node| node.label().as_deref() == Some(label))).count()
+        harness.query_all(By::new().role(role).predicate(move |node| node.label().is_some_and(|name| names_element(&name, label)))).count()
     };
     assert_eq!(element(egui::accesskit::Role::SpinButton, "Limit"), 1);
     assert_eq!(element(egui::accesskit::Role::Label, "y"), 1);
@@ -4560,7 +4560,13 @@ fn live() -> (n: f64) {
 
 /// The value that the AccessKit tree gives the element of this label.
 fn spoken(harness: &Harness<'_, State>, label: &'static str) -> Option<String> {
-    harness.query_all(By::new().predicate(move |node| node.label().as_deref() == Some(label))).find_map(|node| node.value())
+    harness.query_all(By::new().predicate(move |node| node.label().is_some_and(|name| names_element(&name, label)))).find_map(|node| node.value())
+}
+
+/// Whether `name`, of the AccessKit tree, is that of the element of the panel with this label: followed by what it is to the
+/// function where the panel is edited (ide.md 3), alone during a run.
+fn names_element(name: &str, label: &str) -> bool {
+    name.strip_prefix(label).is_some_and(|rest| rest.is_empty() || rest.starts_with(". Shows the ") || rest.starts_with(". Live: "))
 }
 
 /// Scenario 9, point 1, and ide.md 3: with `Record values` off, `Run` on the clock by default runs a function that reads its
@@ -4793,7 +4799,7 @@ fn field_holds(harness: &Harness<'_, State>, text: &str) -> bool {
 
 /// Where the element of this label is on the screen.
 fn element_rect(harness: &Harness<'_, State>, label: &'static str) -> egui::Rect {
-    harness.query_all(By::new().predicate(move |node| node.label().as_deref() == Some(label))).last().expect(label).rect()
+    harness.query_all(By::new().predicate(move |node| node.label().is_some_and(|name| names_element(&name, label)))).last().expect(label).rect()
 }
 
 /// A press at `from`, a drag to `to` in a few moves, and the release there; with `shown`, a picture before the release.
@@ -6368,6 +6374,8 @@ mod menus;
 mod messages;
 #[path = "window/open.rs"]
 mod open;
+#[path = "window/panel_terminals.rs"]
+mod panel_terminals;
 #[path = "window/planned.rs"]
 mod planned;
 #[path = "window/problem_lines.rs"]

@@ -6,7 +6,8 @@ use kit_i18n::Said;
 use labcraft_types::panel::{Rect, Size};
 use serde_json::{Value, json};
 
-use crate::list::{Align, Shape};
+use crate::list::{Align, Shape, area, point};
+use crate::mark::mark;
 use crate::{Element, Look, display_list, size, value, widgets};
 
 fn element(kind: &str, control: bool, value: Option<Value>) -> Element {
@@ -25,6 +26,7 @@ fn element(kind: &str, control: bool, value: Option<Value>) -> Element {
         ty: None,
         shows: false,
         heard: false,
+        terminal: Vec::new(),
         fixed: false,
     }
 }
@@ -69,7 +71,7 @@ fn every_token_of_every_widget_is_of_the_theme() {
                         let tokens = match &shape {
                             Shape::Rect { fill, stroke, .. } | Shape::Circle { fill, stroke, .. } => [*fill, stroke.map(|stroke| stroke.token)],
                             Shape::Line { stroke, .. } | Shape::Polyline { stroke, .. } => [Some(stroke.token), None],
-                            Shape::Text { token, .. } => [Some(*token), None],
+                            Shape::Text { token, .. } | Shape::Polygon { fill: token, .. } => [Some(*token), None],
                         };
                         for token in tokens.into_iter().flatten() {
                             assert!(labcraft_diagram::style::color(token, false).is_some(), "{kind}: {token}");
@@ -407,4 +409,68 @@ fn a_field_starts_from_a_text_that_reads_as_its_value() {
     let cut = element("text_box", true, Some(json!({ "$head": "ASRL", "$len": 5_000_000 })));
     assert_eq!(value::to_correct(&cut), "");
     assert_eq!(value::to_correct(&element("text_box", true, Some(json!("ASRL3::INSTR")))), "ASRL3::INSTR");
+}
+
+/// The square of a mark as the diagram gives it, in hundredths of a unit, 12 across and 4 from the edge of the element.
+fn square(control: bool) -> labcraft_diagram::Shape {
+    let x = if control { -1600 } else { 400 };
+    labcraft_diagram::Shape::Rect { x, y: -600, width: 1200, height: 1200, radius: 240, paint: labcraft_diagram::Paint::fill("wire.data") }
+}
+
+/// The element of this kind, in its default size or `size`, whose mark is its square and `more`.
+fn marked(kind: &str, control: bool, size: Option<(i64, i64)>, more: Vec<labcraft_diagram::Shape>) -> Element {
+    let mut element = element(kind, control, None);
+    if let Some((width, height)) = size {
+        element.place.size = Size { width, height };
+    }
+    element.terminal = std::iter::once(square(control)).chain(more).collect();
+    element
+}
+
+/// ide.md 3, by hand: the mark is outside the left edge of a control and the right edge of an indicator, 144 wide, at the middle of the
+/// field under the label, 18 high: 18 + 30 / 2. The middle of a tall field is its own, and a `button` is its field whole.
+#[test]
+fn the_mark_of_an_element_is_outside_its_edge_at_the_middle_of_its_field() {
+    let corner = |element: &Element| match mark(element, 100.0).as_slice() {
+        [Shape::Rect { area, radius: 2.4, fill: Some("wire.data"), stroke: None }] => *area,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(corner(&marked("numeric", true, None, Vec::new())), area(-16.0, 27.0, 12.0, 12.0));
+    assert_eq!(corner(&marked("numeric", false, None, Vec::new())), area(148.0, 27.0, 12.0, 12.0));
+    assert_eq!(corner(&marked("graph", false, Some((320, 218)), Vec::new())), area(324.0, 112.0, 12.0, 12.0));
+    assert_eq!(corner(&marked("button", true, Some((96, 40)), Vec::new())), area(-16.0, 14.0, 12.0, 12.0));
+    assert_eq!(mark(&element("numeric", true, None), 100.0), []);
+}
+
+/// ide.md 3: with less room beside the element than its 16, the mark is smaller and reaches as far as the room; never under half.
+#[test]
+fn a_mark_is_smaller_where_there_is_less_room() {
+    let disc = labcraft_diagram::Shape::Circle { x: -200, y: 0, radius: 300, paint: labcraft_diagram::Paint::fill("wire.data") };
+    let control = marked("numeric", true, None, vec![disc]);
+    let painted = |room: f32| match mark(&control, room).as_slice() {
+        [Shape::Rect { area, .. }, Shape::Circle { center, radius, .. }] => (*area, *center, *radius),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(painted(16.0), (area(-16.0, 27.0, 12.0, 12.0), point(-2.0, 33.0), 3.0));
+    assert_eq!(painted(12.0), (area(-12.0, 28.5, 9.0, 9.0), point(-1.5, 33.0), 2.25));
+    for room in [8.0, 2.0, -20.0] {
+        assert_eq!(painted(room), (area(-8.0, 30.0, 6.0, 6.0), point(-1.0, 33.0), 1.5), "{room}");
+    }
+}
+
+/// The chevron of an error is hollow on its left, so it is filled as two triangles; a diamond is filled whole.
+#[test]
+fn a_polygon_of_a_mark_is_filled_in_convex_parts() {
+    let filled = |points: &[(i64, i64)]| {
+        let paint = labcraft_diagram::Paint::fill("wire.error");
+        let shape = labcraft_diagram::Shape::Poly { points: points.to_vec(), closed: true, paint };
+        let corners = |shape: Shape| match shape {
+            Shape::Polygon { points, fill: "wire.error" } => points.iter().map(|at| (at.x, at.y)).collect::<Vec<_>>(),
+            other => panic!("{other:?}"),
+        };
+        mark(&marked("numeric", false, None, vec![shape]), 100.0).into_iter().skip(1).map(corners).collect::<Vec<_>>()
+    };
+    assert_eq!(filled(&[(300, -300), (600, 0), (300, 300), (0, 0)]), [[(147.0, 30.0), (150.0, 33.0), (147.0, 36.0), (144.0, 33.0)]]);
+    let hollow = (145.0, 33.0);
+    assert_eq!(filled(&[(0, -300), (600, 0), (0, 300), (100, 0)]), [[hollow, (144.0, 30.0), (150.0, 33.0)], [hollow, (150.0, 33.0), (144.0, 36.0)]]);
 }

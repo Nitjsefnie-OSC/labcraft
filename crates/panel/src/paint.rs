@@ -43,6 +43,10 @@ pub fn shapes(painter: &Painter, origin: Pos2, list: &[Shape], (theme, texts): (
         }
         Shape::Line { from, to, stroke } => Some(egui::Shape::line_segment([at(*from), at(*to)], line(*stroke))),
         Shape::Polyline { points, stroke } => Some(PathShape::line(points.iter().map(|p| at(*p)).collect(), line(*stroke)).into()),
+        Shape::Polygon { points, fill } => {
+            let points = points.iter().map(|p| at(*p)).collect();
+            Some(PathShape::convex_polygon(points, theme.color(fill), egui::Stroke::NONE).into())
+        }
         Shape::Text { anchor, align, size, token, text, width } if texts => {
             Some(label(painter, (at(*anchor), *align), (*size, theme.color(token)), text, *width))
         }

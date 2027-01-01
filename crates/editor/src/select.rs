@@ -267,6 +267,11 @@ impl Index {
         visible(self.within.get(placed).copied().flatten())
     }
 
+    /// The structure that holds the body `body`, and the arm in tabs that the body is, by its index in [`Drawing::arms`].
+    pub(crate) fn owner_of(&self, body: usize) -> Option<(usize, Option<usize>)> {
+        self.owners.get(&body).copied()
+    }
+
     /// Whether a body shows: the function's, or one that its structure shows, the arm shown of one in tabs.
     pub(crate) fn body_shown(&self, body: usize, visible: &dyn Fn(Option<usize>) -> bool) -> bool {
         match self.owners.get(&body) {

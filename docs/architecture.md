@@ -2706,7 +2706,8 @@ As `editor` takes the shapes of `diagram` and gives intents (12.6), `panel` take
   theme. Whether a function reads its panel live, whose controls are operated only in a run in real time (ide.md 3), is
   found by `check` (`Resolved::reads_panel_live`).
 - **The display list.** Each widget turns an element and its value into a list of what to draw, in data: rectangles,
-  lines, polylines, circles, texts, each with a token of the theme, never an egui call. One painter turns the lists into
+  lines, polylines, polygons, circles, texts, each with a token of the theme, never an egui call. The mark of an element that shows an
+  input or an output is such a list too, made from the shapes of its terminal that `diagram` gives (`Element::terminal`). One painter turns the lists into
   egui shapes. Every widget draws that way, which is the interface a widget of a plugin will
   have (M9, outline.md), and which an SVG of the panel can use later. A chart of 100,000 points draws at most four points
   per pixel of its width (the first, the least, the most and the last of the points behind each column, so that the line
