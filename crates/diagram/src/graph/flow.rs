@@ -509,6 +509,7 @@ impl<'a> Builder<'a> {
                     terminal.ignored = false;
                     if let Some(operand) = arm_of.yields.values.get(index) {
                         terminal.set_in_parts(self.values_in(operand));
+                        self.set_written(&mut terminal, operand);
                         if super::is_constant(operand, self.resolved()) {
                             terminal.constant = Some(Box::new(self.constant(operand)));
                             terminal.set_literal(self.literal(operand));
@@ -527,6 +528,7 @@ impl<'a> Builder<'a> {
     fn filled_by(&self, name: String, operand: &Operand, edge: Edge) -> FrameTerminal {
         let mut terminal = self.frame_terminal(name, self.resolved().ty(operand.id()), edge);
         terminal.terminal.set_in_parts(self.values_in(operand));
+        self.set_written(&mut terminal.terminal, operand);
         if super::is_constant(operand, self.resolved()) {
             terminal.terminal.constant = Some(Box::new(self.constant(operand)));
             terminal.terminal.set_literal(self.literal(operand));

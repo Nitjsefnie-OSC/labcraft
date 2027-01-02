@@ -871,8 +871,7 @@ pub struct Canvas {
 
 /// The readers of the branch that a click at `at` takes alone, within `reach`, both in units (notation 2.5).
 fn branch_at(drawing: &Drawing, group: usize, at: Pos2, reach: f32) -> Option<std::collections::BTreeSet<usize>> {
-    let hundredths = |unit: f32| (unit * 100.0).round() as i64;
-    drawing.groups.get(group)?.wire.as_ref()?.branch_at((hundredths(at.x), hundredths(at.y)), hundredths(reach))
+    drawing.groups.get(group)?.wire.as_ref()?.branch_at(wiring::hundredths(at), wiring::hundredths_of(reach))
 }
 
 /// The wires of a value that the file routes (`via`), as `layout.arrange` names them in `wires`.
@@ -4158,8 +4157,15 @@ impl Canvas {
         let bubble = bubble();
         // Beside a terminal, in its reach at a small zoom, the pin of a fixed one keeps its own.
         let on_a_pin = input.hint.is_none() && input.note.is_some();
-        let of_a_terminal = lit.filter(|_| bubble.is_none() && !on_a_pin).and_then(|taken| lit::terminal_hint(drawing, taken, &visible));
+        // What `check` says (diagram-editing.md 2.5): a disc, over what it is on, then a name that is not known, in its pill.
+        let at_fault = frame.at.filter(|_| frame.offsets.is_none() && bubble.is_none() && !self.busy());
+        let of_a_disc = at_fault.and_then(|unit| self.discs.said_at(frame, to_screen(unit.to_vec2()), zoom, &to_screen));
+        let in_a_pill = at_fault.filter(|&unit| of_a_disc.is_none() && !self.on_a_plain_rectangle(frame, unit));
+        let of_a_pill = in_a_pill.and_then(|unit| discs::said(&drawing.said_on_pill(wiring::hundredths(unit), &visible)));
+        let of_a_terminal =
+            lit.filter(|_| bubble.is_none() && of_a_disc.is_none() && !on_a_pin).and_then(|taken| lit::terminal_hint(drawing, taken, &visible));
         if let Some(text) = of_a_terminal {
+            let text = of_a_pill.unwrap_or(text);
             self.told_at = Some(frame.now);
             lit::tell_at_once(&response, text);
             return response;
@@ -4182,7 +4188,7 @@ impl Canvas {
             Some(_) => (None, None, None),
         };
         let over_a_terminal = over_a_terminal.map(|text| lit::hint_says(&text));
-        let text = bubble.or(over_a_terminal).or_else(|| input.note.clone()).or_else(|| title(node));
+        let text = bubble.or(of_a_disc).or(of_a_pill).or(over_a_terminal).or_else(|| input.note.clone()).or_else(|| title(node));
         let pinned = self.pinned.filter(|_| readable.is_some()).map(|(group, _)| group);
         match (text, wire) {
             (Some(text), _) => response.on_hover_text_at_pointer(text),
@@ -4190,7 +4196,12 @@ impl Canvas {
             (None, Some(group)) if pinned == Some(group) => response,
             (None, Some(group)) => {
                 let series = if readable.is_some() { self.series_of(frame, group) } else { None };
-                match (self.named(frame, group), series) {
+                let named = self.named(frame, group).map(|named| {
+                    let reach = wiring::hundredths_of(wire_reach(zoom));
+                    let said = at_fault.and_then(|unit| discs::said(&drawing.said_on_wire(group, wiring::hundredths(unit), reach)));
+                    said.map_or_else(|| named.clone(), |said| format!("{said}\n{named}"))
+                });
+                match (named, series) {
                     (Some(title), Some(series)) => response.on_hover_ui_at_pointer(|ui| {
                         let wire_token = series::wire_token(&frame.drawing, group);
                         series::show(ui, &title, &series, theme, wire_token, false);

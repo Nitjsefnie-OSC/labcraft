@@ -126,6 +126,8 @@ pub struct Seldom {
     /// result of `core.with_unit`, its unit in brackets when it is not in the table (`LC2008`); for a terminal of the frame, its type when
     /// that is not known, or holds a name that is not (`LC2003`).
     pub unknown_type: Option<String>,
+    /// As [`crate::Port::written`].
+    pub written: Option<crate::shape::Written>,
 }
 
 impl labcraft_check::places::Slot for Terminal {
@@ -325,6 +327,7 @@ impl Terminal {
             variadic: false,
             not_an_input: None,
             unknown_type: None,
+            written: None,
         };
         self.seldom.as_deref().unwrap_or(&NONE)
     }
@@ -361,8 +364,8 @@ impl Terminal {
 
     /// Says that no input has the name `written` (notation 3.4): in front of its constant, or of what its wire reads
     /// ([`Builder::pills`]). Nothing without one.
-    fn is_no_input(&mut self, written: Option<String>) {
-        let Some(name) = written else { return };
+    fn is_no_input(&mut self, written: Option<(String, Option<crate::shape::Written>)>) {
+        let Some((name, at)) = written else { return };
         if let Some(constant) = &mut self.constant {
             constant.text = format!("{name}: {}", constant.text);
             if !constant.is_hole() {
@@ -373,7 +376,9 @@ impl Terminal {
             self.expects = Expects::Never(NO_INPUT);
         }
         self.name.clone_from(&name);
-        self.seldom_mut().not_an_input = Some(name);
+        let seldom = self.seldom_mut();
+        seldom.not_an_input = Some(name);
+        seldom.written = at;
     }
 
     /// Makes it a required input that the call leaves out: drawn as a hole (notation 2.5), which the file does not write,
@@ -2066,6 +2071,20 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Says where the file writes `operand` when it may hold a name that `check` does not know: written there, or a field that its value
+    /// does not have, in the pill of its wire.
+    fn set_written(&self, terminal: &mut Terminal, operand: &Operand) {
+        if self.is_unknown(operand) || matches!(operand, Operand::Path(path) if !path.rest.is_empty()) {
+            terminal.seldom_mut().written = self.written(operand.id());
+        }
+    }
+
+    /// Where the file writes what has this id.
+    fn written(&self, id: Id) -> Option<crate::shape::Written> {
+        let span = self.file.source_map.span(id)?;
+        Some(((span.start.line, span.start.column), (span.end.line, span.end.column)))
+    }
+
     fn is_unknown_unit(&self, unit: &UnitExpr) -> bool {
         matches!(unit_of(unit, self.names), Err(UnitError::Unknown(_)))
     }
@@ -2583,14 +2602,14 @@ impl<'a> Builder<'a> {
         let calls = self.resolved().call(call.id).map_or(Meaning::None, |resolved| resolved.callee);
         let names: LazyCell<HashSet<&str>, _> = LazyCell::new(|| callee.params.iter().map(|param| param.name.as_str()).collect());
         let unknown_name = |index: usize| {
-            let Some(Arg::Value { name: Some(name), .. }) = call.args.get(index) else { return None };
+            let Some(Arg::Value { id, name: Some(name), .. }) = call.args.get(index) else { return None };
             let name = self.text(*name);
             let known = match calls {
                 Meaning::Function { .. } | Meaning::Primitive { .. } => callee.open || names.contains(name.as_str()),
                 // The values of a variant have no name; nothing says what those of an unknown function are.
                 other => !matches!(other, Meaning::Variant { .. }),
             };
-            (!known).then_some(name)
+            (!known).then(|| (name, self.written(*id)))
         };
         for &(position, index, operand) in &wired {
             // The parameters that come before, and that no argument wires: a terminal each, so that the drawing shows
@@ -2833,6 +2852,7 @@ impl<'a> Builder<'a> {
         terminal.set_literal(literal);
         terminal.reads = self.reads(operand);
         terminal.set_in_parts(self.values_in(operand));
+        self.set_written(&mut terminal, operand);
         // What the call settles is what it receives, not what it takes.
         if !declared.is_some_and(|ty| !self.types().has_error(ty)) {
             terminal.expects = Expects::Any;
@@ -3032,7 +3052,8 @@ impl<'a> Builder<'a> {
             .iter()
             .map(|field| {
                 let mut input = self.input(self.text(field.name), &field.value, None);
-                input.is_no_input((!place.is_empty() && !place.contains_key(&field.name)).then(|| self.text(field.name)));
+                let unknown = !place.is_empty() && !place.contains_key(&field.name);
+                input.is_no_input(unknown.then(|| (self.text(field.name), self.written(field.id))));
                 input
             })
             .collect();

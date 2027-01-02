@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use labcraft_types::{Code, Diagnostic, MAX_TEXT, Severity, text};
 
-use crate::shape::{Drawing, Group, Mark, Paint, Placed, Run, Shape, TabKind, Token, WireStyle, token_of};
+use crate::shape::{Drawing, Group, Mark, Paint, Placed, Run, Shape, Tab, TabKind, Token, WireStyle, token_of};
 use crate::size::Text;
 use crate::style;
 
@@ -19,10 +19,10 @@ pub const MAX_LINES: usize = 32;
 pub fn undrawn(function: &str, diagnostics: &[Diagnostic], total: u64) -> Drawing {
     let title = Text::new(function, crate::size::any_text(), crate::size::large());
     let (x, y) = (style::margin(), style::margin());
-    let mut lines: Vec<(String, Shape)> = Vec::new();
+    let mut lines: Vec<(&Diagnostic, Shape)> = Vec::new();
     for (index, diagnostic) in diagnostics.iter().take(MAX_LINES).enumerate() {
         let middle = y + style::frame_header() + style::grid() + style::mark_line() * index as i64;
-        lines.push((diagnostic.code().as_str().to_owned(), line(diagnostic, x + style::label_start(), middle)));
+        lines.push((diagnostic, line(diagnostic, x + style::label_start(), middle)));
     }
     let left_out = total.saturating_sub(lines.len() as u64);
     let mut loose = Vec::new();
@@ -48,10 +48,25 @@ pub fn undrawn(function: &str, diagnostics: &[Diagnostic], total: u64) -> Drawin
         width: x + width + style::margin(),
         height: y + height + style::margin(),
         loose,
-        marks: lines.into_iter().map(|(code, shape)| Mark { code, shapes: vec![shape], within: None, nodes: Vec::new(), yields: None }).collect(),
+        marks: lines.into_iter().enumerate().map(|(rank, (diagnostic, shape))| Mark { shapes: vec![shape], ..said(diagnostic, rank) }).collect(),
         undrawn: true,
         style: style::current(),
         ..Drawing::default()
+    }
+}
+
+/// The mark of a diagnostic before it marks anything: what it says.
+fn said(diagnostic: &Diagnostic, rank: usize) -> Mark {
+    Mark {
+        code: diagnostic.code().as_str().to_owned(),
+        message: diagnostic.message.clone(),
+        rank,
+        shapes: Vec::new(),
+        within: None,
+        nodes: Vec::new(),
+        wires: Vec::new(),
+        ports: Vec::new(),
+        yields: None,
     }
 }
 
@@ -96,19 +111,19 @@ fn line(diagnostic: &Diagnostic, x: i64, middle: i64) -> Shape {
 /// has no mark: the report lists it.
 pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
     let mut marks = Vec::new();
-    for diagnostic in diagnostics.iter().filter(|diagnostic| diagnostic.severity() == Severity::Error) {
-        let mut found = Found::default();
+    for (rank, diagnostic) in diagnostics.iter().enumerate().filter(|(_, diagnostic)| diagnostic.severity() == Severity::Error) {
+        let mut found = Found { said: said(diagnostic, rank), marks: Vec::new() };
         let mut over: Vec<(Option<usize>, &[Shape])> = Vec::new();
         for wire in &diagnostic.wires {
             match &wire.value {
                 // The path of the reader it names, from the source; else the first one, from its source.
                 Some(value) => {
-                    for group in &drawing.groups {
+                    for (index, group) in drawing.groups.iter().enumerate() {
                         let Some(of) = &group.wire else { continue };
                         // A wire left open is marked by its entry: it has no reader to name it, and the other wires of its value are sound.
                         if diagnostic.code() == Code::Lc5025 {
                             if of.left_open.is_some() && of.left_open == diagnostic.span.map(|span| span.start.line) {
-                                found.add(group.within, group.shapes.iter().cloned());
+                                found.wire(group.within, index, group.shapes.iter().cloned());
                                 over_wire(drawing, group, group.open_line(), &mut over);
                             }
                             continue;
@@ -123,7 +138,7 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
                             (wire.to.is_none() || *form == wire.to) && (of.value == *value || read_as(*rank) == Some(value.as_str()))
                         });
                         if let Some((_, (_, points))) = path {
-                            found.add(group.within, [Shape::Wire { points: points.clone(), style: invalid(group) }]);
+                            found.wire(group.within, index, [Shape::Wire { points: points.clone(), style: invalid(group) }]);
                             over_wire(drawing, group, points, &mut over);
                         }
                     }
@@ -138,7 +153,7 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
                 }
             }
         }
-        if found.0.is_empty() {
+        if found.marks.is_empty() {
             let line = diagnostic.span.map(|span| span.start.line);
             let node = match diagnostic.node.as_ref().and_then(|node| node.name.as_deref()) {
                 Some(name) => named(drawing, name, line.unwrap_or(0)),
@@ -149,7 +164,7 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
             }
         }
         // Nothing of the drawing: the frame of the function, which only its mark draws (notation 5).
-        if found.0.is_empty() {
+        if found.marks.is_empty() {
             let frame = drawing.bodies.first().map(|body| {
                 let (x, y, width, height) = body.frame;
                 Shape::Rect { x, y, width, height, radius: style::radius(), paint: Paint::stroke("mark.invalid", style::mark_width()) }
@@ -159,32 +174,62 @@ pub fn mark(drawing: &mut Drawing, diagnostics: &[Diagnostic]) {
         for (within, shapes) in over {
             found.add(within, shapes.iter().cloned());
         }
-        let code = diagnostic.code().as_str();
         // A `yield` is no node: its error names the structure.
         let yields = diagnostic.span.and_then(|span| drawing.arm_of_yield(span.start.line));
-        marks.extend(found.0.into_iter().map(|(within, shapes, nodes)| Mark { code: code.to_owned(), shapes, within, nodes, yields }));
+        let ports = pills_of(drawing, diagnostic);
+        marks.extend(found.marks.into_iter().map(|mark| Mark { ports: ports.clone(), yields, ..mark }));
     }
     drawing.marks.extend(marks);
 }
 
-/// What a diagnostic marks, by the arm in tabs that holds it, with the nodes it outlines: one list when every arm is unfolded.
-#[derive(Default)]
-struct Found(Vec<(Option<usize>, Vec<Shape>, Vec<usize>)>);
+/// What a diagnostic marks, a mark for each arm in tabs that holds some of it: one when every arm is unfolded.
+struct Found {
+    /// The mark of the diagnostic, which marks nothing yet.
+    said: Mark,
+    marks: Vec<Mark>,
+}
 
 impl Found {
     fn add(&mut self, within: Option<usize>, shapes: impl IntoIterator<Item = Shape>) {
-        match self.0.iter_mut().find(|(arm, ..)| *arm == within) {
-            Some((_, held, _)) => held.extend(shapes),
-            None => self.0.push((within, shapes.into_iter().collect(), Vec::new())),
-        }
+        self.change(within, |mark| mark.shapes.extend(shapes));
+    }
+
+    fn wire(&mut self, within: Option<usize>, group: usize, shapes: impl IntoIterator<Item = Shape>) {
+        self.change(within, |mark| {
+            mark.shapes.extend(shapes);
+            mark.wires.push(group);
+        });
     }
 
     fn outline(&mut self, node: Node<'_>) {
-        self.add(node.within, [around(node.placed)]);
-        if let Some((.., nodes)) = self.0.iter_mut().find(|(arm, ..)| *arm == node.within) {
-            nodes.push(node.index);
-        }
+        self.change(node.within, |mark| {
+            mark.shapes.push(around(node.placed));
+            mark.nodes.push(node.index);
+        });
     }
+
+    /// Changes the mark of an arm, which is made when a diagnostic first marks something in it.
+    fn change(&mut self, within: Option<usize>, change: impl FnOnce(&mut Mark)) {
+        if let Some(mark) = self.marks.iter_mut().find(|mark| mark.within == within) {
+            return change(mark);
+        }
+        let mut mark = Mark { within, ..self.said.clone() };
+        change(&mut mark);
+        self.marks.push(mark);
+    }
+}
+
+/// Whether a code is that of a name that `check` does not know, which stands in a pill (notation 3.4).
+fn of_a_name(code: &str) -> bool {
+    ("LC2001"..="LC2011").contains(&code)
+}
+
+/// The terminals whose pill holds the name that `diagnostic` says is not known: where the file writes it is in what the pill holds.
+fn pills_of(drawing: &Drawing, diagnostic: &Diagnostic) -> Vec<usize> {
+    let Some(span) = diagnostic.span.filter(|_| of_a_name(diagnostic.code().as_str())) else { return Vec::new() };
+    let (from, to) = ((span.start.line, span.start.column), (span.end.line, span.end.column));
+    let holds = |port: &crate::Port| port.written.is_some_and(|(start, end)| start <= from && to <= end);
+    drawing.ports.iter().enumerate().filter(|(_, port)| holds(port)).map(|(index, _)| index).collect()
 }
 
 /// Adds to `over`, once each, the names and the constants at the terminals of the frame around the wire `group` that lie over it
@@ -364,6 +409,56 @@ impl Drawing {
         }
     }
 
+    /// The messages of the errors that a disc leads to, each once, in the order of the report (diagram-editing.md 2.5). `waiting` as in
+    /// [`Drawing::discs`].
+    pub fn said_by_disc(&self, disc: &Disc, waiting: Option<usize>) -> Vec<&str> {
+        match disc.on {
+            DiscOn::Node { placed, .. } => self.messages(|mark| mark.nodes.contains(&placed)),
+            DiscOn::Tab(tab) => {
+                let Some(tab) = self.tabs.get(tab) else { return Vec::new() };
+                let leads = |arm: &Option<usize>| arm.is_some_and(|arm| self.leads_to(tab, arm));
+                self.messages(|mark| !waits(mark, waiting) && [mark.within, mark.yields].iter().any(leads))
+            }
+        }
+    }
+
+    /// The messages of the errors that draw the wire of `group` again at `at`, within `reach`: one of its branches may have an error alone.
+    pub fn said_on_wire(&self, group: usize, at: (i64, i64), reach: i64) -> Vec<&str> {
+        let on = |shape: &Shape| matches!(shape, Shape::Wire { points, .. } if points.windows(2).any(|ends| near(ends, at, reach)));
+        self.messages(|mark| mark.wires.contains(&group) && mark.shapes.iter().any(on))
+    }
+
+    /// The messages of the errors on the names that are not known in the pill at `at` (notation 3.4): that of an argument, of a field that a
+    /// wire reads, of a named constant. `visible`: whether an arm in tabs shows.
+    pub fn said_on_pill(&self, at: (i64, i64), visible: &dyn Fn(Option<usize>) -> bool) -> Vec<&str> {
+        let inside = |area: &crate::Area| (area.0..=area.0 + area.2).contains(&at.0) && (area.1..=area.1 + area.3).contains(&at.1);
+        let on_port = |port: &usize| {
+            let port = self.ports.get(*port).filter(|port| visible(port.within));
+            port.is_some_and(|port| port.constant.iter().chain(port.pills.iter().map(|pill| &pill.area)).any(inside))
+        };
+        let on_node = |node: &usize| self.placed.get(*node).and_then(|node| node.constant.as_ref()).is_some_and(inside);
+        self.messages(|mark| of_a_name(&mark.code) && (mark.ports.iter().any(on_port) || (visible(mark.within) && mark.nodes.iter().any(on_node))))
+    }
+
+    /// The messages of the marks that `says` takes, once for a diagnostic that has several.
+    fn messages(&self, says: impl Fn(&Mark) -> bool) -> Vec<&str> {
+        let mut found: Vec<&Mark> = self.marks.iter().filter(|mark| says(mark)).collect();
+        found.dedup_by_key(|mark| mark.rank);
+        found.into_iter().map(|mark| mark.message.as_str()).collect()
+    }
+
+    /// Whether the disc of `tab` stands for what is in `arm`: in the arm of a tab, at any depth; in another arm of the same structure for
+    /// the title of a selector, which shows its own.
+    fn leads_to(&self, tab: &Tab, arm: usize) -> bool {
+        let structure = |arm: usize| self.arms.get(arm).map(|arm| &arm.structure);
+        let mut around = std::iter::successors(Some(arm), |&arm| self.arms.get(arm)?.within).take(self.arms.len());
+        around.any(|arm| match tab.kind {
+            TabKind::Tab => arm == tab.arm,
+            TabKind::Name => arm != tab.arm && structure(arm) == structure(tab.arm),
+            TabKind::Step => false,
+        })
+    }
+
     /// The centre of the disc of a node: the top-right corner of its outline, or above it or on its right where it would cover a
     /// terminal, the label or the name of the node.
     fn disc_of_node(&self, placed: usize) -> Option<(i64, i64)> {
@@ -386,6 +481,13 @@ impl Drawing {
         }
         Some((x, y))
     }
+}
+
+/// Whether a line between two points passes within `reach` of `at`, both straight up or across as a wire goes.
+fn near(ends: &[(i64, i64)], (x, y): (i64, i64), reach: i64) -> bool {
+    let &[(ax, ay), (bx, by)] = ends else { return false };
+    let within = |a: i64, b: i64, at: i64| (a.min(b) - reach..=a.max(b) + reach).contains(&at);
+    within(ax, bx, x) && within(ay, by, y)
 }
 
 /// Whether a mark is that of the node `waiting` alone.

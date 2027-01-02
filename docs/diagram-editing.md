@@ -184,8 +184,9 @@ Nothing is greyed out during a gesture, and nothing moves: a mark stays inside t
   - Nothing lights where the click selects nothing: a tab, a `+`, the pill of a field, the iteration selector of a loop. Nor with
     a button pressed, during a gesture, or while nodes glide.
   - With the modifier of a branch held (Alt, 2.6), the wire that the branch would leave lights, even beside a terminal.
-  - The tooltip is that of what is lit. The one of a terminal comes at once, the others after the usual delay. Two keep their own
-    all the same: a terminal that no command names, over the node or the wire that lights, and the pin of a fixed terminal (2.4).
+  - The tooltip is that of what is lit. The one of a terminal comes at once, the others after the usual delay. Three keep their own
+    all the same: a terminal that no command names, over the node or the wire that lights, the pin of a fixed terminal (2.4), and the
+    disc of an error, over what it is on.
   - While a context menu is open, what it acts on stays lit, wherever the pointer goes.
 
 **Drawing a wire.** Nothing is written during the gesture (2.4).
@@ -252,12 +253,15 @@ list of diagnostics. The shape of a mark doubles its color (principle
 - **A name that is not known** (`LC2001` to `LC2011`): the name in a pill dashed as that of a hole, where a known one would
   stand ([3.4](visual-notation.md)). It is edited as a constant, wired as an input that holds one, and Delete takes it away. An
   argument that the function does not have has nothing to edit and takes no wire: Enter and a double-click say so in the status bar.
+  Its tooltip is the message alone, without the type of its terminal.
 - **A broken wire** (`LC3001`, written with "accept it"): in `mark.invalid`, stopped short of the terminal as a unit
   error is ([4.2](visual-notation.md)), with the disc of an error on it. An export draws it whole, as [4.2](visual-notation.md) says.
 - **A diagnostic on a node**: a mark on the top-right corner of its body, a disc of 14 in `mark.invalid` with a `!` in `badge.text`
   for an error, a triangle of 16 in `mark.warning` with a white `!` for a warning (`LC4101`, an `err` wired nowhere).
   The top-left corner is the pin's. The disc stands higher, or further right, where it would cover a terminal, the label or the name of
   the node. On the canvas, it is never smaller than 10 points of the screen *(proposed)*, so that it is seen at any zoom.
+  Its tooltip has a line for each error of the node, in the order of `Problems`: three at most, then how many more there are. That of a tab
+  has those of the errors that it leads to.
 - **An error in an arm in tabs** ([5.2](visual-notation.md)), at any depth: the disc is on the tab of that arm too, whichever arm is shown. On a
   selector, it is on the title while an arm that is not shown holds an error, and in the list on the line of each arm that holds one.
 - **A node just added** nearly always has empty inputs: its disc, and the one that it would give a tab, wait until the user leaves the node,

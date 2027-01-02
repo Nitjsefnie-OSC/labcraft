@@ -909,6 +909,10 @@ pub struct Port {
     /// input of the function, its default. Empty for another terminal, or a constant above `LITERAL_BYTES`.
     #[cfg_attr(feature = "serde", serde(default))]
     pub literal: String,
+    /// Where the file writes what its pill holds, when `check` may not know a name there (notation 3.4): from a line and a column to
+    /// others, the end left out. None otherwise.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub written: Option<Written>,
     /// Where the constant that it holds is drawn, its whole box (notation 2.7), for a hole too, and for the default of an
     /// input of the function: what the pointer asks. For an input of the function that is [`Port::required`], the `?` in the place of
     /// its default. None without one.
@@ -1524,11 +1528,20 @@ pub struct WaitOutside {
     pub label: String,
 }
 
-/// The mark of a diagnostic: what shows where it is, and its code.
+/// A place of the file, from a line and a column to others, the end left out.
+pub type Written = ((u32, u32), (u32, u32));
+
+/// The mark of a diagnostic: what shows where it is, its code and its message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Mark {
     pub code: String,
+    /// What `check` says, for the tooltip of what it marks (diagram-editing.md 2.5).
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub message: String,
+    /// The rank of the diagnostic among those given: its marks in several arms in tabs share it.
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub rank: usize,
     pub shapes: Vec<Shape>,
     /// As [`Group::within`]: a diagnostic of two arms in tabs has a mark in each.
     #[cfg_attr(feature = "serde", serde(default))]
@@ -1536,6 +1549,12 @@ pub struct Mark {
     /// The nodes that it outlines, by their index in [`Drawing::placed`].
     #[cfg_attr(feature = "serde", serde(default))]
     pub nodes: Vec<usize>,
+    /// The wires that it draws again, by their index in [`Drawing::groups`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub wires: Vec<usize>,
+    /// The terminals whose pill holds the name that it says is not known, by their index in [`Drawing::ports`].
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub ports: Vec<usize>,
     /// The arm in tabs whose `yield` is at fault, by its index in [`Drawing::arms`]: the mark is on its structure, outside of it.
     #[cfg_attr(feature = "serde", serde(default))]
     pub yields: Option<usize>,

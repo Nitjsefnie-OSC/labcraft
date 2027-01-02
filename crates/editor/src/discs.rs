@@ -4,9 +4,13 @@
 use std::sync::Arc;
 
 use egui::{Pos2, Vec2};
+use kit_i18n::{tl, tn};
 use labcraft_diagram::{DISC, Disc, Drawing};
 
-use crate::Selection;
+use crate::{Frame, Selection};
+
+/// The messages that a tooltip gives at most; then it says how many more `Problems` lists.
+const MOST_SAID: usize = 3;
 
 /// The least size across of a disc, in points of the screen *(proposed)*.
 const LEAST: f32 = 10.0;
@@ -66,9 +70,29 @@ impl Discs {
         }
     }
 
+    /// What the disc under `pointer` says, both on the screen: that painted last, on a zoom where two meet.
+    pub(crate) fn said_at(&self, frame: &Frame, pointer: Pos2, zoom: f32, to_screen: &dyn Fn(Vec2) -> Pos2) -> Option<String> {
+        let drawing = &frame.drawing;
+        let under = |disc: &&Disc| {
+            let (at, scale) = placed(to_screen(Vec2::new(disc.x as f32, disc.y as f32) / 100.0), zoom);
+            at.distance(pointer) <= DISC as f32 / 100.0 * scale
+        };
+        let disc = self.discs.iter().rev().filter(|disc| drawing.disc_shown(&frame.arms, disc)).find(under)?;
+        said(&drawing.said_by_disc(disc, self.of.and_then(|(_, waiting)| waiting)))
+    }
+
     pub(crate) fn arm_is_at_fault(&self, arm: usize) -> bool {
         self.arms.get(arm).copied().unwrap_or(false)
     }
+}
+
+/// The messages of errors as a tooltip gives them, a line each, in the language shown. None without one.
+pub(crate) fn said(messages: &[&str]) -> Option<String> {
+    let mut lines: Vec<String> = messages.iter().take(MOST_SAID).map(|message| kit_i18n::message(message)).collect();
+    if messages.len() > MOST_SAID {
+        lines.push(tn!(messages.len() - MOST_SAID, "{n} more in {problems}", "{n} more in {problems}", problems = tl!("Problems")));
+    }
+    (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
 impl Added {
