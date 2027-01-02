@@ -1,16 +1,19 @@
 //! The Web Worker of the session (`docs/architecture.md`, 12.9): each message of the page goes to [`Host`], and its answer
 //! goes back, in `postcard`. It says first that it listens, and names each function just before it draws it, so that the
 //! page puts a trap of WASM down to that drawing. A bug that panics traps the worker, which the page sees and restarts.
+//! A `File` in place of a message is a zip to unpack ([`unzip`]): the page starts a worker for it alone, which it can end.
 
 use std::cell::RefCell;
 
 use js_sys::Uint8Array;
+use kit_i18n::says;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
-use web_sys::{DedicatedWorkerGlobalScope, MessageEvent};
+use web_sys::{DedicatedWorkerGlobalScope, FileReaderSync, MessageEvent};
 
 use crate::host::Host;
-use crate::protocol::{Answer, Changed, FromWorker, ToWorker, decode, encode};
+use crate::protocol::{Answer, Changed, Folder, FromWorker, ToWorker, decode, encode};
+use crate::unzip;
 
 thread_local! {
     /// The scope of the worker, for [`announce`], which `engine` calls as a plain function.
@@ -25,6 +28,9 @@ pub fn start() {
     SCOPE.with_borrow_mut(|kept| *kept = Some(scope.clone()));
     let mut host = Host::new(Some(announce)).with_files(say_files);
     let on_message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
+        if let Some(zip) = event.data().dyn_ref::<web_sys::File>() {
+            return post(&FromWorker::Unpacked(unpacked(zip)));
+        }
         let bytes = Uint8Array::new(&event.data()).to_vec();
         let message = decode::<ToWorker>(&bytes);
         // The folder of an `Open` is held once more while it is taken, not twice.
@@ -40,6 +46,16 @@ pub fn start() {
     // The worker listens until the page ends it.
     on_message.forget();
     post(&FromWorker::Ready);
+}
+
+fn unpacked(zip: &web_sys::File) -> Result<(Folder, Option<String>), String> {
+    let name = zip.name();
+    let bytes = FileReaderSync::new().and_then(|reader| reader.read_as_array_buffer(zip)).map_err(|error| {
+        let why = error.dyn_ref::<js_sys::Error>().map_or_else(|| format!("{error:?}"), |error| String::from(error.message()));
+        says!("`{path}` could not be read: {why}", path = &name, why).english()
+    })?;
+    let opened = unzip::open(&name, &Uint8Array::new(&bytes).to_vec());
+    opened.map(|(folder, notice)| (folder, notice.map(|notice| notice.english()))).map_err(|why| why.english())
 }
 
 /// Tells the page which files the message changed, before the session draws again.

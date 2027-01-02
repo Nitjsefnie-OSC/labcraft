@@ -60,6 +60,9 @@ pub enum FromWorker {
     Files(Changed),
     /// The answer to a message.
     Answer(Box<Answer>),
+    /// The folder that a zip holds and what the page must say of it, or why it does not open ([`unzip::open`](crate::unzip::open)),
+    /// in English: the answer to a zip, which the page sends as the `File` of the browser.
+    Unpacked(Result<(Folder, Option<String>), String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

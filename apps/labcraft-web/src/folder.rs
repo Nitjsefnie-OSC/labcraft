@@ -85,20 +85,15 @@ pub fn plan(files: &[String], folders: &[String]) -> Plan {
     Plan { read, folders: given, config }
 }
 
-/// Whether what was dropped or chosen is one zip and no other file: the page opens the folder that it holds
-/// ([`unzip`](crate::unzip)).
-pub fn a_zip_alone(files: &[String]) -> bool {
-    matches!(files, [only] if is_a_zip(only))
-}
-
-/// Why the page refuses what was dropped or chosen, when it holds no program file to read, and a zip among other files:
-/// it opens one project.
-pub fn a_zip_among_others(files: &[String], plan: &Plan) -> Option<Said> {
+/// Why the page refuses what was dropped or chosen, when it holds no program file to read, and a zip: the page opens the
+/// folder of a zip ([`unzip`](crate::unzip)) only when the zip itself is what was dropped or chosen.
+pub fn a_zip_inside(files: &[String], plan: &Plan) -> Option<Said> {
     let zip = files.iter().find(|path| is_a_zip(path)).filter(|_| plan.read.is_empty())?;
-    Some(says!("`{zip}` is a zip among other files: drop it alone, or choose it with Open a zip", zip))
+    Some(says!("`{zip}` is a zip in a folder or among other files: drop it alone, or choose it with Open a zip", zip))
 }
 
-fn is_a_zip(path: &str) -> bool {
+/// Whether a file is a zip, by its name.
+pub fn is_a_zip(path: &str) -> bool {
     Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
@@ -232,20 +227,19 @@ mod tests {
         assert!(config_too_large(MAX_CONFIG + 1).map(|why| why.english()).is_some_and(|why| why.contains("1 MiB") && why.contains(CONFIG)));
     }
 
-    /// A zip alone opens; one among files that are no program is refused with what to do; one beside program files is not
-    /// the matter of the page.
+    /// A zip in a folder, alone there or among files that are no program, is refused with what to do; one beside program
+    /// files is not the matter of the page.
     #[test]
-    fn a_zip_opens_alone_and_is_refused_among_others() {
-        assert!(a_zip_alone(&paths(&["examples.ZIP"])) && !a_zip_alone(&paths(&["a.lcf"])) && !a_zip_alone(&[]));
-        for others in [["notes.txt", "old.zip"], ["old.zip", "older.zip"]].map(|files| paths(&files)) {
-            assert!(!a_zip_alone(&others));
-            let refused = a_zip_among_others(&others, &plan(&others, &[])).unwrap().english();
+    fn a_zip_inside_a_folder_is_refused() {
+        assert!(is_a_zip("examples.ZIP") && !is_a_zip("a.lcf"));
+        for files in [&["old.zip"][..], &["notes.txt", "old.zip"], &["old.zip", "older.zip"]].map(paths) {
+            let refused = a_zip_inside(&files, &plan(&files, &[])).unwrap().english();
             assert!(refused.contains("`old.zip`") && refused.contains("alone"), "{refused}");
         }
         let beside = paths(&["a.lcf", "old.zip"]);
-        assert_eq!(a_zip_among_others(&beside, &plan(&beside, &[])), None);
+        assert_eq!(a_zip_inside(&beside, &plan(&beside, &[])), None);
         let nothing = paths(&["notes.txt"]);
-        assert_eq!(a_zip_among_others(&nothing, &plan(&nothing, &[])), None, "the walk of `engine` says there is nothing to check");
+        assert_eq!(a_zip_inside(&nothing, &plan(&nothing, &[])), None, "the walk of `engine` says there is nothing to check");
     }
 
     /// The entries of a zip: each file, and each folder that holds nothing given; past the limit of a zip, refused.

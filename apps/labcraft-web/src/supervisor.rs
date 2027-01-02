@@ -262,6 +262,8 @@ impl Supervisor {
                 self.take_files(changed);
                 return Vec::new();
             }
+            // From the worker of a zip alone, which the page hears itself.
+            Ok(FromWorker::Unpacked(_)) => return Vec::new(),
             Ok(FromWorker::Answer(answer)) => {
                 let mut answer = *answer;
                 let zip = answer.zip.take();

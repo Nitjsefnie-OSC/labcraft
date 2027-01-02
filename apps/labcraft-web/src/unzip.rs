@@ -2,7 +2,9 @@
 //! a folder that another program zipped. Its central directory is judged whole before anything is unpacked (the format
 //! of PKWARE's APPNOTE): no zip64, no encryption, stored or deflated entries, [`MAX_ENTRIES`] at most, each with a path
 //! that stays in the folder. Then the files that [`folder::plan`] keeps are unpacked, as the page reads those of a folder,
-//! with the same bounds on the bytes that come out, whatever size the zip says.
+//! with the same bounds on the bytes that come out, whatever size the zip says. Those bytes do not bound the time: deflate
+//! can hold any number of blocks that give none. So the page unpacks a zip in a worker of its own, which it ends after
+//! [`MAX_SECONDS`].
 
 use std::io::Read as _;
 use std::path::Path;
@@ -10,13 +12,17 @@ use std::path::Path;
 use flate2::read::DeflateDecoder;
 use kit_i18n::{Said, says};
 
-use crate::archive::{DEFLATED, MAX_ENTRIES, STORED, UTF8, plain};
+use labcraft_types::cut_text;
+
+use crate::archive::{COMMENT, DEFLATED, MAX_ENTRIES, STORED, UTF8, plain};
 use crate::folder::{self, Budget, MAX_CONFIG, MAX_READ};
 use crate::protocol::{File, Folder};
 
 /// The largest zip that the page takes *(proposed)*: it holds it whole while it unpacks it. Every project that the page
 /// holds fits, its files being [`MAX_READ`] at most.
 pub const MAX_ZIP: u64 = 2 * MAX_READ;
+/// How long the page lets a zip be unpacked *(proposed)*.
+pub const MAX_SECONDS: u32 = 10;
 
 /// The signatures of the records, and the sizes of their fixed parts.
 const LOCAL: (u64, u64) = (0x0403_4b50, 30);
@@ -32,8 +38,13 @@ const IN_ZIP64_SHORT: u64 = 0xFFFF;
 /// The folder that macOS adds to a zip, for what its disks keep beside the files.
 const OF_MACOS: &str = "__MACOSX";
 /// The upper half of code page 437, the names of a zip that does not say UTF-8.
-const CP437: &str =
-    "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}";
+const CP437: [char; 128] = [
+    'Ç', 'ü', 'é', 'â', 'ä', 'à', 'å', 'ç', 'ê', 'ë', 'è', 'ï', 'î', 'ì', 'Ä', 'Å', 'É', 'æ', 'Æ', 'ô', 'ö', 'ò', 'û', 'ù', 'ÿ', 'Ö', 'Ü', '¢', '£',
+    '¥', '₧', 'ƒ', 'á', 'í', 'ó', 'ú', 'ñ', 'Ñ', 'ª', 'º', '¿', '⌐', '¬', '½', '¼', '¡', '«', '»', '░', '▒', '▓', '│', '┤', '╡', '╢', '╖', '╕', '╣',
+    '║', '╗', '╝', '╜', '╛', '┐', '└', '┴', '┬', '├', '─', '┼', '╞', '╟', '╚', '╔', '╩', '╦', '╠', '═', '╬', '╧', '╨', '╤', '╥', '╙', '╘', '╒', '╓',
+    '╫', '╪', '┘', '┌', '█', '▄', '▌', '▐', '▀', 'α', 'ß', 'Γ', 'π', 'Σ', 'σ', 'µ', 'τ', 'Φ', 'Θ', 'Ω', 'δ', '∞', 'φ', 'ε', '∩', '≡', '±', '≥', '≤',
+    '⌠', '⌡', '÷', '≈', '°', '∙', '·', '√', 'ⁿ', '²', '■', '\u{a0}',
+];
 
 /// An entry, as the central directory lists it.
 struct Member {
@@ -50,10 +61,14 @@ struct Member {
 }
 
 /// The folder that the zip named `name` holds, and what the page must say of what it left out: the one folder that all
-/// its entries are in, under the name of that folder; else what the zip holds, under the name of the zip. Or why it
-/// does not open.
+/// its entries are in, under the name of that folder, unless the zip says that its root is the project; else what the zip
+/// holds, under the name of the zip. Or why it does not open.
 pub fn open(name: &str, zip: &[u8]) -> Result<(Folder, Option<Said>), Said> {
-    unpacked(name, zip).map_err(|why| says!("`{zip}` does not open: {why}", zip = name, why))
+    unpacked(name, zip).map_err(|why| does_not_open(name, why))
+}
+
+pub fn does_not_open(name: &str, why: Said) -> Said {
+    says!("`{zip}` does not open: {why}", zip = name, why)
 }
 
 /// Why a zip of `size` bytes named `name` is not read at all, if it is not: over [`MAX_ZIP`].
@@ -63,8 +78,8 @@ pub fn too_large(name: &str, size: u64) -> Option<Said> {
 }
 
 fn unpacked(name: &str, zip: &[u8]) -> Result<(Folder, Option<Said>), Said> {
-    let (mut members, start) = directory(zip)?;
-    let name = match one_root(&members) {
+    let (mut members, start, is_project) = directory(zip)?;
+    let name = match one_root(&members).filter(|_| !is_project) {
         Some(root) => {
             let under = format!("{root}/");
             members.retain_mut(|member| {
@@ -102,8 +117,9 @@ fn unpacked(name: &str, zip: &[u8]) -> Result<(Folder, Option<Said>), Said> {
     Ok((Folder { name, files, folders: plan.folders }, folder::together([budget.notice(), config])))
 }
 
-/// What the zip holds, and where its central directory starts; or why the page refuses the zip.
-fn directory(zip: &[u8]) -> Result<(Vec<Member>, u64), Said> {
+/// What the zip holds, where its central directory starts, and whether the zip says that its root is the project: with
+/// the comment of `Download`, or with an entry for the root itself (`./`). Or why the page refuses the zip.
+fn directory(zip: &[u8]) -> Result<(Vec<Member>, u64, bool), Said> {
     let damaged = || says!("it is not a zip, or it is damaged");
     let zip64 = || says!("it is a zip64, which the web page does not read");
     let end = end_record(zip).ok_or_else(damaged)?;
@@ -122,6 +138,7 @@ fn directory(zip: &[u8]) -> Result<(Vec<Member>, u64), Said> {
     if field(4, 4)? != 0 || field(8, 2)? != count || start + size != end {
         return Err(damaged());
     }
+    let mut is_project = usize::try_from(end + END.1).is_ok_and(|from| zip.get(from..) == Some(COMMENT));
     let mut members = Vec::new();
     let mut at = start;
     let mut data = 0u64;
@@ -135,32 +152,43 @@ fn directory(zip: &[u8]) -> Result<(Vec<Member>, u64), Said> {
         let length = field(28, 2)?;
         let name = part(zip, at + CENTRAL.1, length).ok_or_else(damaged)?;
         at += CENTRAL.1 + length + field(30, 2)? + field(32, 2)?;
-        let shown = text_of(name, flags);
         if [compressed, size, offset].contains(&IN_ZIP64) {
             return Err(zip64());
         }
+        // Two entries that share their bytes would be unpacked twice: a small zip could then take any time.
+        data += LOCAL.1 + length + compressed;
+        if data > start {
+            return Err(damaged());
+        }
+        // Windows PowerShell 5.1 writes `\`.
+        let whole = text_of(name, flags).replace('\\', "/");
+        let shown = cut_text(&whole);
         if flags & ENCRYPTED != 0 {
             return Err(says!("`{path}` is encrypted", path = shown));
         }
         if ![STORED, DEFLATED].map(u64::from).contains(&method) {
             return Err(says!("`{path}` is compressed in a way that the web page does not read: only stored and deflated files open", path = shown));
         }
-        let (path, is_folder) = shown.strip_suffix('/').map_or((shown.as_str(), false), |path| (path, true));
-        if !stays(path) {
-            return Err(says!("the path `{path}` is not one inside a folder, with `/`", path = &shown));
+        let (path, is_folder) = whole.strip_suffix('/').map_or((whole.as_str(), false), |path| (path, true));
+        let parts: Vec<&str> = path.split('/').filter(|part| *part != ".").collect();
+        if parts.is_empty() && is_folder {
+            is_project = true;
+            continue;
         }
-        data += LOCAL.1 + length + compressed;
+        let path = parts.join("/");
+        if !stays(&path) {
+            return Err(says!("the path `{path}` is not one inside a folder, with `/`", path = shown));
+        }
         if path.split('/').next() != Some(OF_MACOS) {
-            members.push(Member { path: path.to_owned(), name: name.to_vec(), is_folder, method, crc, compressed, size, offset });
+            members.push(Member { path, name: name.to_vec(), is_folder, method, crc, compressed, size, offset });
         }
     }
-    // Two entries that share their bytes would be unpacked twice: a small zip could then take any time.
-    if at != end || data > start {
+    if at != end {
         return Err(damaged());
     }
     match twice(&mut members) {
-        Some(path) => Err(says!("it holds `{path}` twice", path)),
-        None => Ok((members, start)),
+        Some(path) => Err(says!("it holds `{path}` twice", path = cut_text(&path))),
+        None => Ok((members, start, is_project)),
     }
 }
 
@@ -211,7 +239,7 @@ fn text_of(name: &[u8], flags: u64) -> String {
         Err(_) if flags & u64::from(UTF8) != 0 => String::from_utf8_lossy(name).into_owned(),
         Err(_) => {
             let letter = |byte: &u8| match byte.checked_sub(0x80) {
-                Some(high) => CP437.chars().nth(usize::from(high)).unwrap_or(char::REPLACEMENT_CHARACTER),
+                Some(high) => CP437.get(usize::from(high)).copied().unwrap_or(char::REPLACEMENT_CHARACTER),
                 None => char::from(*byte),
             };
             name.iter().map(letter).collect()
@@ -223,7 +251,7 @@ impl Member {
     /// The first `most` bytes of the file, in a zip whose central directory is at `start`. A file that ends before them
     /// is as long as the zip says, with its checksum.
     fn unpack(&self, zip: &[u8], start: u64, most: u64) -> Result<Vec<u8>, Said> {
-        let damaged = || says!("`{path}` is damaged", path = &self.path);
+        let damaged = || says!("`{path}` is damaged", path = cut_text(&self.path));
         let data = self.data(zip, start).ok_or_else(damaged)?;
         let mut bytes = Vec::new();
         let read = if self.method == u64::from(STORED) {
@@ -258,6 +286,21 @@ fn number(zip: &[u8], at: u64, length: u64) -> Option<u64> {
     Some(part(zip, at, length)?.iter().rev().fold(0, |value, byte| (value << 8) | u64::from(*byte)))
 }
 
+/// A zip that holds one empty file, `a.lcf`, whose data is `groups` times four deflate blocks that give no byte: the
+/// larger it is, the longer it takes to unpack, with nothing to count. For the tests, and the smoke test of the page.
+pub fn endless(groups: usize) -> Vec<u8> {
+    let name = b"a.lcf";
+    // Fixed Huffman blocks of ten bits, `010` then `0000000`, and the last one.
+    let data = [[0x02, 0x08, 0x20, 0x80, 0].repeat(groups), vec![0x03, 0]].concat();
+    let small = |length: usize| u32::try_from(length).unwrap_or(u32::MAX).to_le_bytes();
+    // What both headers hold: version 2.0, no flags, deflated, no time, no checksum, the sizes, the length of the name.
+    let fields = [&[20, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0][..], &small(data.len()), &[0; 4], &[5, 0, 0, 0]].concat();
+    let local = [&b"PK\x03\x04"[..], &fields, name, &data].concat();
+    let central = [&b"PK\x01\x02\x14\0"[..], &fields, &[0; 14], name].concat();
+    let end = [&b"PK\x05\x06\0\0\0\0\x01\0\x01\0"[..], &small(central.len()), &small(local.len()), &[0; 2]].concat();
+    [local, central, end].concat()
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(target_arch = "wasm32")]
@@ -271,8 +314,18 @@ mod tests {
         Entry::File { path: path.to_owned(), bytes: bytes.to_vec() }
     }
 
-    fn zip(entries: &[Entry]) -> Vec<u8> {
+    /// As `Download` writes it.
+    fn saved(entries: &[Entry]) -> Vec<u8> {
         archive::write(entries, Stamp::default()).unwrap()
+    }
+
+    /// As another program writes it: with no comment.
+    fn zip(entries: &[Entry]) -> Vec<u8> {
+        let mut zip = saved(entries);
+        zip.truncate(zip.len() - COMMENT.len());
+        let length = zip.len() - 2;
+        zip[length..].copy_from_slice(&[0, 0]);
+        zip
     }
 
     /// The zip with each `from` in it made `to`, of the same length: in a local header and in the central directory.
@@ -309,7 +362,7 @@ mod tests {
     #[test]
     fn a_zip_of_download_opens_as_the_folder_it_was_saved_from() {
         let text = "labcraft 1\n\nfn main() -> () {}\n".repeat(40);
-        let saved = zip(&[
+        let whole = saved(&[
             file(".labcraft/config.toml", b"[editor]\ndrag_pans = true\n"),
             Entry::Folder("empty".to_owned()),
             file("main.lcf", text.as_bytes()),
@@ -317,12 +370,56 @@ mod tests {
             file("meas/ünï.lcf", b"x"),
             file("notes.txt", b"not read"),
         ]);
-        let (folder, notice) = open("bench.zip", &saved).unwrap();
+        let (folder, notice) = open("bench.zip", &whole).unwrap();
         assert_eq!((folder.name.as_str(), notice), ("bench", None));
         assert_eq!(paths(&folder), ["main.lcf", "meas/ünï.lcf", "meas/labcraft.toml", CONFIG]);
         assert_eq!(folder.files[0].bytes, text.as_bytes(), "deflated");
         assert_eq!(folder.files[1].bytes, b"x", "stored");
         assert_eq!(folder.folders, ["empty"]);
+    }
+
+    /// A project whose root holds one folder and no file opens with that folder, and a zip with an entry for its root too.
+    #[test]
+    fn a_zip_that_says_its_root_keeps_its_one_folder() {
+        let meas = [file("meas/labcraft.toml", b"name = \"meas\"\n"), file("meas/volt.lcf", b"x")];
+        let (folder, _) = open("bench.zip", &saved(&meas)).unwrap();
+        assert_eq!((folder.name.as_str(), paths(&folder)), ("bench", vec!["meas/volt.lcf", "meas/labcraft.toml"]));
+        let (folder, _) = open("bench.zip", &saved(&[Entry::Folder("empty".to_owned())])).unwrap();
+        assert_eq!((folder.name.as_str(), folder.folders), ("bench", vec!["empty".to_owned()]));
+        // `tar -a -c -f bench.zip .` of Windows.
+        let of_tar = patched(zip(&[&[Entry::Folder("@".to_owned())][..], &meas[..]].concat()), b"@/", b"./");
+        let (folder, _) = open("bench.zip", &of_tar).unwrap();
+        assert_eq!((folder.name.as_str(), paths(&folder)), ("bench", vec!["meas/volt.lcf", "meas/labcraft.toml"]));
+        assert!(folder.folders.is_empty());
+    }
+
+    /// `\` separates as `/` does (`Compress-Archive` of Windows PowerShell 5.1), and a part `.` is left out.
+    #[test]
+    fn the_paths_that_windows_writes_are_read() {
+        let whole = zip(&[Entry::Folder("bench/empty".to_owned()), file("bench/main.lcf", b"x")]);
+        let of_powershell = patched(patched(whole, b"bench/main.lcf", b"bench\\main.lcf"), b"bench/empty/", b"bench\\empty\\");
+        let (folder, _) = open("p.zip", &of_powershell).unwrap();
+        assert_eq!((folder.name.as_str(), paths(&folder), folder.folders.clone()), ("bench", vec!["main.lcf"], vec!["empty".to_owned()]));
+        for path in ["././a.lcf", ".\\.\\a.lcf"] {
+            let (folder, _) = open("p.zip", &patched(zip(&[file("1/2/a.lcf", b"x")]), b"1/2/a.lcf", path.as_bytes())).unwrap();
+            assert_eq!((folder.name.as_str(), paths(&folder)), ("p", vec!["a.lcf"]), "{path:?}");
+        }
+        let both = patched(zip(&[file("a/b.lcf", b"1"), file("a!b.lcf", b"2")]), b"a!b.lcf", b"a\\b.lcf");
+        assert!(refused(&both).contains("`a/b.lcf` twice"));
+    }
+
+    /// One entry of blocks that give no byte: an empty file, which takes as long as the zip is large.
+    #[test]
+    fn blocks_that_give_nothing_unpack_to_nothing() {
+        let (folder, _) = open("p.zip", &endless(1000)).unwrap();
+        assert_eq!((paths(&folder), folder.files[0].bytes.len()), (vec!["a.lcf"], 0));
+    }
+
+    /// A refusal shows the start of a long path.
+    #[test]
+    fn a_long_path_is_cut_in_a_refusal() {
+        let long = zip(&[file(&format!("@@/{}", "x".repeat(60_000)), b"x")]);
+        assert!(refused(&patched(long, b"@@/", b"../")).len() < 1000);
     }
 
     /// One folder that holds everything is the project, and gives it its name; what macOS adds beside it does not count.
@@ -348,7 +445,9 @@ mod tests {
     #[test]
     fn a_path_that_leaves_the_folder_is_refused() {
         let whole = zip(&[file("aa/bb.lcf", b"x")]);
-        for path in ["../bb.lcf", "/a/bb.lcf", "C:/bb.lcf", "aa\\bb.lcf", "a//bb.lcf", "a/./b.lcf", "a/../.lcf", "aa/bb.lc\0"] {
+        for path in
+            ["../bb.lcf", "/a/bb.lcf", "C:/bb.lcf", "a//bb.lcf", "a/../.lcf", "aa/bb.lc\0", "..\\bb.lcf", "\\a\\bb.lcf", "C:\\bb.lcf", "a\\..\\.lcf"]
+        {
             assert!(refused(&patched(whole.clone(), b"aa/bb.lcf", path.as_bytes())).contains("is not one inside a folder"), "{path:?}");
         }
     }
@@ -468,7 +567,6 @@ mod tests {
         assert_eq!(text_of("é.lcf".as_bytes(), 0), "é.lcf");
         assert_eq!(text_of(b"\x82\xff.lcf", 0), "é\u{a0}.lcf");
         assert_eq!(text_of(b"\x82.lcf", u64::from(UTF8)), "\u{fffd}.lcf");
-        assert_eq!(CP437.chars().count(), 128);
     }
 
     /// A zip of another writer, the `zip` crate, with a comment.
