@@ -131,3 +131,59 @@ fn a_node_selected_lights_its_element_and_delete_takes_it_alone() {
         assert_eq!(outlines_in(&harness, panel), 1, "{theme}");
     }
 }
+
+/// Whether the square of the mark of this element is painted: in the colour of a wire, 10 from its left edge for a control or from its
+/// right edge for an indicator, at the middle of its field, 33 under its top.
+fn has_mark(harness: &Harness<'_, State>, name: &'static str, control: bool) -> bool {
+    let element = element_rect(harness, name);
+    let at = egui::pos2(if control { element.left() - 10.0 } else { element.right() + 10.0 }, element.top() + 33.0);
+    let wire = labcraft_panel::Theme::Light.color("wire.data");
+    let is_square = |shape: &egui::Shape| matches!(shape, egui::Shape::Rect(shape) if shape.fill == wire && shape.rect.contains(at));
+    harness.output().shapes.iter().any(|clipped| is_square(&clipped.shape))
+}
+
+/// ide.md 3: what an element is to the function shows while the view edits. During a run its mark and the words are gone, and an element
+/// that was selected lights nothing on the diagram beside; the operator window shows neither.
+#[test]
+#[expect(clippy::disallowed_methods, reason = "a native test, never built for WASM, where the clock traps")]
+fn a_run_and_the_operator_window_show_no_marks() {
+    let text = LIVE
+        .replace("fn live()", "fn live(pace: f64 = 2.0)")
+        .replace("core.add(i, 1.0)", "core.add(i, pace)")
+        .replace("    control stop", "    control pace: numeric\n    indicator n: numeric\n    control stop");
+    let project = || fake_on(&[("/p/live.lcf", &text)], Arc::new(Real(std::time::Instant::now())));
+    let mut harness = harness_with(project(), prefs_with("appearance.theme", json!("light")));
+    for (id, params) in [
+        ("view.show_function", json!({ "function": "live" })),
+        ("view.set_view", json!({ "function": "live", "view": "panel", "split": "diagram" })),
+        ("view.select", json!({ "function": "live", "elements": ["count"] })),
+    ] {
+        harness.state().host.send(id, params).take().unwrap().unwrap();
+    }
+    steps(&mut harness, 6);
+    let canvas = harness.get_by_label("Diagram of live").rect();
+    assert!(named(&harness, "pace. Shows the input `pace`") && named(&harness, "n. Shows the output `n`"));
+    assert!(has_mark(&harness, "pace", true) && has_mark(&harness, "n", false));
+    assert_eq!(outlines_in(&harness, canvas), 1, "the `ui.set` of the element selected");
+
+    harness.key_press(Key::F5);
+    for _ in 0..300 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        steps(&mut harness, 1);
+        if spoken(&harness, "count").is_some_and(|count| count != "0.0") {
+            break;
+        }
+    }
+    assert_ne!(spoken(&harness, "count").as_deref(), Some("0.0"), "CONTROL: the panel shows the values of the run");
+    assert!(named(&harness, "pace") && named(&harness, "n"), "the names alone");
+    assert!(!has_mark(&harness, "pace", true) && !has_mark(&harness, "n", false));
+    assert_eq!(outlines_in(&harness, canvas), 0);
+
+    // The operator window, over a window that shows no panel.
+    let mut harness = harness_with(project(), prefs_with("appearance.theme", json!("light")));
+    harness.state().host.session.borrow_mut().execute("view.operator_window", &json!({ "function": "live" })).unwrap();
+    steps(&mut harness, 6);
+    assert!(harness.query_by_label_contains("live: operator").is_some(), "the operator window is open");
+    assert!(named(&harness, "pace") && named(&harness, "n"), "the names alone");
+    assert!(!has_mark(&harness, "pace", true) && !has_mark(&harness, "n", false));
+}

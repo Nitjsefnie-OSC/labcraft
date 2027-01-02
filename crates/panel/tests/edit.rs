@@ -3,7 +3,7 @@
 
 mod common;
 
-use egui::{DragAndDrop, Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use egui::{DragAndDrop, Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{By, Queryable};
 use labcraft_diagram::DraggedElement;
@@ -257,25 +257,71 @@ fn an_element_that_shows_a_terminal_says_so_and_has_its_mark() {
     assert_eq!(squares(&harness), [Rect::from_center_size(b.right_top() + vec2(10.0, 33.0), vec2(12.0, 12.0))]);
 }
 
+/// Whether each of these squares is the one of a mark at this scale: 12 wide at 1, its middle 10 from the edge of its element, which is on
+/// its left for an indicator.
+fn are_marks(painted: &[Rect], wanted: &[(Pos2, f32)]) -> bool {
+    painted.len() == wanted.len()
+        && painted.iter().zip(wanted).all(|(square, (edge, scale))| {
+            let middle = *edge + vec2(10.0 * scale, 0.0);
+            (square.center() - middle).length() < 0.01 && (square.size() - vec2(12.0, 12.0) * scale.abs()).length() < 0.01
+        })
+}
+
+/// Where the mark of an element is from: the edge beside it, at the middle of its field.
+fn from(rect: Rect, control: bool) -> Pos2 {
+    pos2(if control { rect.left() } else { rect.right() }, rect.top() + 33.0)
+}
+
 /// ide.md 3: the mark of the leftmost control fits in the margin of the panel at its full size, and that of a control 8 from its neighbour
-/// fits between the two. An element above or under is no neighbour.
+/// fits between the two, as far from one as from the other. An element above or under is no neighbour.
 #[test]
 fn a_mark_fits_in_the_room_beside_its_element() {
     let mut harness = editing(&[]);
     let (a, b) = (rect(&harness, "a"), rect(&harness, "b"));
-    for element in &mut harness.state_mut().elements {
-        element.control = true;
-        element.terminal = vec![square(true)];
-    }
-    harness.run_steps(1);
-    let whole = |rect: Rect| Rect::from_center_size(rect.left_top() + vec2(-10.0, 33.0), vec2(12.0, 12.0));
-    assert_eq!(squares(&harness), [whole(a), whole(b)]);
     let move_a = |harness: &mut Harness<'_, Editing>, (x, y): (i64, i64)| {
         (harness.state_mut().elements[0].place.x, harness.state_mut().elements[0].place.y) = (x, y);
         harness.run_steps(1);
         squares(harness)
     };
-    let half = Rect::from_center_size(b.left_top() + vec2(-5.0, 33.0), vec2(6.0, 6.0));
-    assert_eq!(move_a(&mut harness, (8, 0))[1], half);
-    assert_eq!(move_a(&mut harness, (8, 56))[1], whole(b));
+    harness.state_mut().elements[0].terminal = vec![square(true)];
+    harness.state_mut().elements[1].control = true;
+    harness.state_mut().elements[1].terminal = vec![square(true)];
+    let painted = move_a(&mut harness, (-16, 0));
+    assert!(are_marks(&painted[..1], &[(from(a, true), -1.0)]), "{painted:?}");
+    let b_at = |harness: &Harness<'_, Editing>| from(named(harness, "b. Shows the input `b`"), true);
+    assert!(are_marks(&painted[1..], &[(b_at(&harness), -1.0)]), "{painted:?}");
+    let painted = move_a(&mut harness, (8, 0));
+    assert!(are_marks(&painted[1..], &[(b_at(&harness), -0.4)]), "{painted:?}");
+    let painted = move_a(&mut harness, (8, 56));
+    assert!(are_marks(&painted[1..], &[(b_at(&harness), -1.0)]), "{painted:?}");
+    assert_eq!(b_at(&harness), from(b, true));
+}
+
+/// ide.md 3: the marks of an indicator and of a control on its right share the room between the two, each nearer to its own element. With
+/// no room there is none, and a mark alone is not drawn on a neighbour that is live.
+#[test]
+fn two_marks_that_face_each_other_share_the_room() {
+    let mut harness = editing(&[]);
+    for (element, control) in harness.state_mut().elements.iter_mut().zip([false, true]) {
+        element.control = control;
+        element.terminal = vec![square(control)];
+    }
+    let mut at = |gap: i64| {
+        harness.state_mut().elements[1].place.x = 144 + gap;
+        harness.run_steps(1);
+        let (a, b) = (named(&harness, "a. Shows the output `a`"), named(&harness, "b. Shows the input `b`"));
+        (squares(&harness), from(a, false), from(b, true))
+    };
+    for gap in [40, 24, 16, 8] {
+        let (painted, a, b) = at(gap);
+        let scale = (gap as f32 / 36.0).min(1.0);
+        assert_eq!(b.x - a.x, gap as f32);
+        assert!(are_marks(&painted, &[(a, scale), (b, -scale)]), "{gap}: {painted:?}");
+        let between = painted[1].left() - painted[0].right();
+        assert!(between > painted[0].left() - a.x - 0.01, "{gap}: {painted:?}");
+    }
+    assert_eq!(at(0).0, []);
+    harness.state_mut().elements[1].terminal.clear();
+    harness.run_steps(1);
+    assert_eq!(squares(&harness), []);
 }

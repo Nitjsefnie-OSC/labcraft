@@ -526,7 +526,7 @@ terminals (N-15).
   line (2.1): under another name, or when the project is opened again, it is folded by default.
 - **Nodes of `ui`** (`ui.set`, `ui.get`, spec 10): the element is written in the header of the node (`ui.set live_voltage`), and
   under the block in compact view (3.2), with no terminal for it, since it is no wire. An element named like an input or an output of the function is also that terminal of the
-  function. With the panel beside the diagram, what names an element selected lights up, and is not selected: the terminal of the
+  function. With the panel beside the diagram, outside a run, what names an element selected lights up, and is not selected: the terminal of the
   function that the element shows, its `ui.get` and `ui.set` nodes, its tags (below) and the arms of an `events` that wait on it. One of
   these selected lights the element in the same way ([ide.md](ide.md) 3). The default of an input has one field in the inspector,
   shared with the pill on its terminal, since it belongs to the signature.

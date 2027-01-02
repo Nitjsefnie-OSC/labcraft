@@ -25,6 +25,7 @@ pub mod list;
 mod mark;
 mod paint;
 pub mod plot;
+mod room;
 pub mod value;
 pub mod widgets;
 

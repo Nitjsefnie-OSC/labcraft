@@ -8451,6 +8451,9 @@ impl Content<'_> {
             return KeysAt::awaited(coming);
         }
         self.land(function);
+        // What the panel beside shows selected lights what names it (notation 3.1): a run shows nothing selected there.
+        let tab = tab_of(view, function);
+        let lights = [Some(tab.view), tab.split].contains(&Some(ViewKind::Panel)) && self.ide.panel_editable(view, function);
         let Some(drawn) = self.ide.drawn.get_mut(function) else { return KeysAt::Nowhere };
         let mut shown = window.map(|window| canvas_shown(window, &self.ide.settings)).unwrap_or_default();
         // It no longer draws: its last drawing stays, dimmed and read only, under a band (ide.md 3).
@@ -8461,8 +8464,7 @@ impl Content<'_> {
         shown.catalog = self.ide.callables.seen_from(file.as_deref());
         shown.read_only = shipped.then(|| Said::kept_english(SHIPPED_READ_ONLY));
         shown.marks = marks;
-        let tab = tab_of(view, function);
-        if [Some(tab.view), tab.split].contains(&Some(ViewKind::Panel)) {
+        if lights {
             shown.elements = panel_selected(view, function).to_vec();
         }
         drawn.canvas.cover(covered);
