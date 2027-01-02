@@ -1389,7 +1389,7 @@ A chat with the agent inside the window, in the panel `Agent`, and a visible poi
 
 - **The start page** opens when the IDE starts with no folder, and from the house of the top bar. It is for someone who has
   never seen LabCraft:
-  - on its left, the version, `New project…` and `Open folder…`, then, small, `Connect an AI agent…` and `Settings…`;
+  - on its left, the version, `New project…` and `Open folder…`, `Open a zip…` on the web (section 12), then, small, `Connect an AI agent…` and `Settings…`;
   - the recent projects first, when there are any: 12 at most, a project that is no longer there marked "not found", the
     check made off the window thread;
   - `Learn`: three help pages, each one screen long, which open in the browser: *Install and run an example*,
@@ -1453,7 +1453,7 @@ their own is decided when a second IDE starts.
 ## 12. The web
 
 The web page is the same window, written once for the desktop and the browser. The
-web page edits a project held in memory (the examples, or a folder dropped on it), which `Download` saves as a zip;
+web page edits a project held in memory (the examples, or a folder or a zip dropped on it), which `Download` saves as a zip;
 it has no agent attached, and a detached tab floats in the page (9). The settings of the user are kept in the
 `localStorage` of the page, those of the project in its `.labcraft/config.toml`, in memory and in the zip. `Download`
 (`File`, on the web only) saves `NAME.zip`, `NAME` being the name of the folder: every file the page holds but the
@@ -1461,12 +1461,17 @@ journal (the program files, the simulation files of an example, `.labcraft/confi
 its empty folders. It still does once the session of the project stopped twice (`LC0099`), when no other command runs. A folder dropped on the page or chosen is read for its program files and its
 `.labcraft/config.toml`, 1 MiB at most: a larger or unreadable one is left out, and the page says so; its other files
 are not in the zip. A folder of more entries than a zip holds (65,534 files and empty folders) is refused when it
-opens, and the page points to the desktop app. A zip dropped with no program file beside it is refused, and the
-page says to unzip it first: the page opens a folder, not a zip. Opening a folder of the computer to write it in place (the File System
+opens, and the page points to the desktop app. A zip dropped alone, or chosen with `Open a zip…` (`File` and the start
+page, on the web only), opens as the folder it holds, read as a folder is: what `Download` saved opens again. When all
+its entries are in one folder, the project is that folder, under its name; else the project has the name of the zip.
+The folder `__MACOSX` that macOS adds does not count. The page refuses a zip of more than 128 MiB, a zip64, one that
+is encrypted or damaged, one with an entry neither stored nor deflated, or with a path that leaves the folder or is
+there twice; it says why, and the project open stays. A zip among other files, none of them a program, is refused
+too. Opening a folder of the computer to write it in place (the File System
 Access API, which only Chromium has) is not built ([architecture.md](architecture.md), 12.9).
 
 Its start page has `Learn` too (section 10): the first page says how to install LabCraft, and the second that the web page runs
-no program. It holds the project in memory: an example opens as it is, with no copy and nothing written on a disk; `New project` makes `main` in memory; `Open folder` chooses a folder, or one is
+no program. It holds the project in memory: an example opens as it is, with no copy and nothing written on a disk; `New project` makes `main` in memory; `Open folder` chooses a folder and `Open a zip` a zip, or one is
 dropped on the page; no project is recent. The page holds one project: another replaces it, and when the project
 changed (a file written, or a step in its history) the page asks first, as it does before it is left or reloaded; a
 project saved by `Download` counts as unchanged until it changes again. A report (section 2) names the web page in place of an operating system, and has no `Send`. The page asks too while a text typed, in a

@@ -4,7 +4,7 @@
 //! The library is what both ends need, and what is tested without a browser: what they say to each other
 //! ([`protocol`]), what the worker does ([`host`]), what the page knows of its worker and does when it traps
 //! ([`supervisor`]), the walk of a folder dropped on the page ([`folder`]), its address ([`link`]), the zip of
-//! `Download` ([`archive`]), the folders it bundles. The page and the worker themselves, in the browser only, carry
+//! `Download` ([`archive`]), a zip opened as a folder ([`unzip`]), the folders it bundles. The page and the worker themselves, in the browser only, carry
 //! bytes and draw.
 #![deny(
     clippy::unwrap_used,
@@ -26,6 +26,7 @@ pub mod link;
 pub mod page;
 pub mod protocol;
 pub mod supervisor;
+pub mod unzip;
 #[cfg(target_arch = "wasm32")]
 pub mod worker;
 

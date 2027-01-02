@@ -377,7 +377,7 @@ character boundary, and these crates hold little numerical code.
 | `bounds` | `fmt` of each file of scenario 4, and `check` of a folder that holds only that file, take at most 2 s and 512 MB, the library of 100,000 files at most 60 s: the corpora, and files built to cost the most just under the limit of size (section 8); `run.start` of programs built to cost the most up to a default limit of the run, 2 s and 512 MB, 4 s when the trace reaches its bound, `--max-memory` and 30 % when the run fills its memory (10.11). In release, each case in a process of its own; the memory on Linux only |
 | `wasm` | `format`, `check`, `trace` and `ir` build for `wasm32-unknown-unknown`, and pass the corpora there, at `opt-level = 0`, on the call stack of V8 in a worker (section 4); some test must have run. The deterministic part of `runtime`, and `engine` without runs build there too (section 10), and so do `diagram`, `editor` and `labcraft-web`, whose library passes its tests there (section 11.5) |
 | `web` | Clippy of `labcraft-web` for WASM, then `trunk build --release` into `target/web` (section 11.5). Not part of `ci`, which needs no Trunk: the job `web` runs it |
-| `web-smoke` | `target/web` in headless Chrome: the page draws a function, traps its worker, and a new one draws again; then scenario 8 of [acceptance-m1.md](acceptance-m1.md): it edits, undoes and redoes, sets a setting of the user and one of the project, posts the zip of `Download`, which is unpacked and checked, and loads again with the setting of the user (section 11.5). Not part of `ci`, which needs no browser: the job `web` runs it |
+| `web-smoke` | `target/web` in headless Chrome: the page draws a function, traps its worker, and a new one draws again; then scenario 8 of [acceptance-m1.md](acceptance-m1.md): it edits, undoes and redoes, sets a setting of the user and one of the project, posts the zip of `Download`, which is unpacked and checked, opens that zip, and loads again with the setting of the user (section 11.5). Not part of `ci`, which needs no browser: the job `web` runs it |
 | `web-serve` | Not a check: serves `target/web` on the loopback, to try the viewer in a browser |
 | `frames` | Not a check: writes the function of 1,000 nodes and 2,000 wires of `bounds` into `target/frames/`, builds `labcraft` in release, and opens it there with `LABCRAFT_FRAMES` (cli.md 8), to see 60 frames/s by hand before a tag (section 11.6) |
 | `assets` | Every file of `assets/`, and every file that `unicode` writes, has its line in `ATTRIBUTION.md`, and every file that it names exists |
@@ -1746,7 +1746,7 @@ not hosted.
   libraries shipped, gives no error, the file edited differs from that of `examples/` and holds the node, every other
   program file of `examples/` is there byte for byte, and `.labcraft/config.toml` holds the key of the project. With the zip
   saved, leaving the page must ask nothing, but while a letter typed in the field of `Rename` is not written. The page
-  then loads itself again (`?smoke&reloaded`) and reports whether its session holds the setting of the user. WebGPU
+  then opens that zip as one dropped, which must give the same name and the same files, and loads itself again (`?smoke&reloaded`) and reports whether its session holds the setting of the user. WebGPU
   itself is seen only in a browser that has it. The server serves only the names of `target/web`, on the loopback, one
   request at a time.
 - **The order of a trap.** A trap is put down to a drawing when the message that names it reaches the page before the
@@ -1778,7 +1778,7 @@ of the files, from the same code, which a test compares on `examples/`.
 | File change to new drawing within 200 ms, through the session and the watcher, without a window; such a test of the clock goes in `timing.rs`, which runs alone (`.config/nextest.toml`) | `apps/labcraft/tests/timing.rs` | 6.3 |
 | The test-group `clock` of `.config/nextest.toml`: `timing.rs` and every test of `apps/` that bounds a duration from above against a budget, one at a time, which `cargo xtask test` runs last, alone, after every other test. `threads-required` keeps the other tests out, not the windows, servers and processes they leave closing, which take the processor while the clock is read (#420). A test that only bounds a duration from below, or a wait far above what it waits for, which only turns a hang into a failure, stays out; no test is retried. Each file of the group checks that its filter still names its tests | `apps/labcraft/tests/timing.rs`, `elsewhere.rs`, `agents.rs`, `session.rs` | — |
 | On Windows, the whole of `elsewhere.rs` in the test-group `clock`: beside other tests, a connection relayed by `labcraft-cli mcp` may be reset as it closes, or a question may stay in the window that was not chosen. The lock of the file keeps its tests apart under `cargo test`, but nextest runs each test in a process of its own. The file checks that the filter still names it | `apps/labcraft/tests/elsewhere.rs` | — |
-| The web viewer: the messages of the page and the worker, the session of the worker on every bundled function, a drawing that traps (the first function's included) and a folder that traps twice, the walk of a folder at its limits, the zip of `Download` read back by another reader, natively and in WASM; the page in headless Chrome, which draws, traps its worker and draws again, then plays scenario 8 of [acceptance-m1.md](acceptance-m1.md) | `apps/labcraft-web`, `cargo xtask web-smoke` | 6.5 |
+| The web viewer: the messages of the page and the worker, the session of the worker on every bundled function, a drawing that traps (the first function's included) and a folder that traps twice, the walk of a folder at its limits, the zip of `Download` read back by another reader and by the page, and the zips that the page refuses, natively and in WASM; the page in headless Chrome, which draws, traps its worker and draws again, then plays scenario 8 of [acceptance-m1.md](acceptance-m1.md) | `apps/labcraft-web`, `cargo xtask web-smoke` | 6.5 |
 | Every example opened, no file changed | `apps/labcraft/tests` | 6.6 |
 | Fuzzing placement and routing (target `diagram`, which also checks the rules of 2.2), and the reader of a trace | `fuzz/` | 4 |
 | 60 frames/s with 1,000 nodes and 2,000 wires, on a reference machine | by hand, before a tag: `cargo xtask frames`, its motion of 12 s, then the window moved by hand | 6.4 |
@@ -2570,7 +2570,7 @@ embeds them, for the desktop and the web alike: nothing is read from the disk. `
   and the version of the system, and the folder of the user, which a report writes `~`. `labcraft_cli::machine` reads it for `labcraft` and
   `labcraft-cli mcp`; the web page names itself, with no folder.
 - **`labcraft-web`**: the same window, its session in a worker (10.8). The project is in memory (`engine::Memory`): an
-  example, or a folder dropped on the page; `Download` gives it as a zip, written in the worker from the files of its
+  example, or a folder or a zip dropped on the page; `Download` gives it as a zip, written in the worker from the files of its
   session: every file under the root but the journal (the program files, the simulation files of an example, `.labcraft/config.toml` and its `.gitignore`,
   `.labcraft/recovery/` when there) and each empty folder; deflated, or stored when deflate does not make a file
   smaller; names in UTF-8 with `/`; no zip64, so that a project past 65,534 entries or 4 GiB is refused,
@@ -2598,7 +2598,10 @@ embeds them, for the desktop and the web alike: nothing is read from the disk. `
   the history, the other tabs, their views and the selection go with it; a trap after the files changed counts again
   as a first. A folder read keeps its program files and its `.labcraft/config.toml`, 1 MiB at most (a larger or
   unreadable one is left out, and said); one of more entries than a zip holds, `archive::MAX_ENTRIES`, is refused
-  when it opens (`folder::too_many`).
+  when it opens (`folder::too_many`). A zip alone is unpacked in the page (`unzip`) into what the page reads of a folder:
+  its central directory is judged whole first, then `folder::plan` chooses the files, and their bounds count the bytes that
+  come out, not the size that the zip gives. The compressed sizes of its entries fit in it together, so that no two
+  share their bytes and the time to unpack it stays in proportion to its size.
   The address names the folder always, `?folder=examples&fn=check_voltage`. The settings of the window are kept as JSON in `localStorage`.
 - **`labcraft-cli`** has the editing commands through `engine`, one per process, with no history (commands.md 9.5).
 

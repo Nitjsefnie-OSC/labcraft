@@ -271,6 +271,7 @@ static TABLE: LazyLock<Vec<Row>> = LazyLock::new(|| {
         row(RUN, en!("Run"), en!("Run the function shown")).keyed_on_desktop(&["F5"]),
         row(STOP, en!("Abort"), en!("End the run now")).keyed_on_desktop(&["Shift+F5"]),
         row(REAL_HARDWARE, en!("Real hardware"), en!("Run on the real instruments and devices, or on the simulation again")),
+        row(OPEN_ZIP, en!("Open a zip…"), en!("Open the folder that a zip holds, such as one that Download saved")),
         row(OPEN_TRACE, en!("Open a trace…"), en!("Show the values that a trace file holds")),
         row(EXPORT_DIAGRAM, en!("Export the diagram…"), en!("Write the diagram of the function, whole, in a PNG or an SVG file")),
         // Help.

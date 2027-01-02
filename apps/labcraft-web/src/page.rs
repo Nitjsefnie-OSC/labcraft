@@ -1,7 +1,7 @@
 //! The page (`docs/architecture.md`, 12.9): the window of `ide`, the same as the desktop's, in a canvas of the browser,
 //! eframe on WebGPU, or WebGL2 where the browser lacks it (`?webgl` asks for it); the session in a worker, which the
 //! [`Supervisor`] starts, feeds and restarts, behind the [`Shared`] host the window talks to. The project is in memory
-//! (ide.md 12): a bundled folder, a new project, or a folder dropped on the page or chosen, read once; a second one
+//! (ide.md 12): a bundled folder, a new project, or a folder or a zip dropped on the page or chosen, read once; a second one
 //! replaces it, after asking when it changed. No trace in the browser: a run needs threads (D-22).
 //!
 //! The address names the bundled folder and the function shown ([`link`](crate::link)), and the page writes it back as
@@ -37,6 +37,7 @@ use crate::folder::{self, Budget};
 use crate::link::Link;
 use crate::protocol::{File, Folder};
 use crate::supervisor::{Action, Shared, Supervisor};
+use crate::unzip;
 use smoke::Smoke;
 
 /// Inter 4.1 Regular, the face of the panels (architecture 11.5; `ATTRIBUTION.md`).
@@ -345,7 +346,8 @@ impl Page {
                 }
             }
             // Asked once the folder is read, as for a folder dropped.
-            Outward::OpenFolder(_) => pick_folder(&self.inbox),
+            Outward::OpenFolder(_) => pick(&self.inbox, Pick::Folder),
+            Outward::OpenZip => pick(&self.inbox, Pick::Zip),
             Outward::OpenExample(at) => {
                 if let Some(example) = labcraft_ide::catalog::FOLDERS.get(at)
                     && let Some(bundled) = BUNDLED.iter().find(|bundled| bundled.name == example.folder)
@@ -610,11 +612,36 @@ struct Listed {
     stopped: Option<Said>,
 }
 
-/// Reads the files of a folder that [`folder::plan`] keeps, and opens it.
-async fn read_folder(listed: Listed, inbox: Inbox) {
+/// Reads a zip, and opens the folder it holds.
+async fn read_zip(found: Found, inbox: Inbox) {
+    let file = match found.file().await {
+        Ok(file) => file,
+        Err(why) => return inbox.push(Incoming::Failed(why)),
+    };
+    let name = file.name();
+    if let Some(why) = unzip::too_large(&name, file.size() as u64) {
+        return inbox.push(Incoming::Failed(why));
+    }
+    match bytes_of(&file, unzip::MAX_ZIP).await {
+        Ok(bytes) => inbox.push(match unzip::open(&name, &bytes) {
+            Ok((folder, notice)) => Incoming::Folder(folder, notice),
+            Err(why) => Incoming::Failed(why),
+        }),
+        Err(why) => inbox.unreadable(&name, why),
+    }
+}
+
+/// Reads the files of a folder that [`folder::plan`] keeps, and opens it; or the folder that a zip holds, when there is
+/// nothing else.
+async fn read_folder(mut listed: Listed, inbox: Inbox) {
     let paths: Vec<String> = listed.files.iter().map(|(path, _)| path.clone()).collect();
+    if folder::a_zip_alone(&paths)
+        && let Some((_, zip)) = listed.files.pop()
+    {
+        return read_zip(zip, inbox).await;
+    }
     let plan = folder::plan(&paths, &listed.folders);
-    if let Some(why) = folder::only_a_zip(&paths, &plan) {
+    if let Some(why) = folder::a_zip_among_others(&paths, &plan) {
         return inbox.push(Incoming::Failed(why));
     }
     let mut found: Vec<Option<(String, Found)>> = listed.files.into_iter().map(Some).collect();
@@ -653,24 +680,40 @@ async fn read_folder(listed: Listed, inbox: Inbox) {
     if let Some(why) = folder::too_many(&paths, &plan.folders) {
         return inbox.push(Incoming::Failed(why));
     }
-    let notices = [listed.stopped, budget.notice(), config].into_iter().flatten();
-    let notice = notices.reduce(|first, next| says!("{first}; {next}", first, next));
+    let notice = folder::together([listed.stopped, budget.notice(), config]);
     let folder = Folder { name: listed.name, files, folders: plan.folders };
     inbox.push(Incoming::Folder(folder, notice));
 }
 
-/// The dialog of the browser that chooses a folder: its files come with their paths, the name of the folder first.
-fn pick_folder(inbox: &Inbox) {
+/// What the dialog of the browser chooses: it has no way to offer both.
+#[derive(Clone, Copy)]
+enum Pick {
+    /// Its files come with their paths, the name of the folder first.
+    Folder,
+    Zip,
+}
+
+/// The dialog of the browser that chooses a folder or a zip, and the page then opens it.
+fn pick(inbox: &Inbox, what: Pick) {
     let Some(document) = web_sys::window().and_then(|window| window.document()) else { return };
     let Some(input) = document.create_element("input").ok().and_then(|element| element.dyn_into::<HtmlInputElement>().ok()) else { return };
     input.set_type("file");
-    input.set_multiple(true);
-    let _ = input.set_attribute("webkitdirectory", "");
+    match what {
+        Pick::Folder => {
+            input.set_multiple(true);
+            let _ = input.set_attribute("webkitdirectory", "");
+        }
+        Pick::Zip => input.set_accept(".zip"),
+    }
     let chosen = input.clone();
     let to = inbox.clone();
-    let on_change = Closure::once_into_js(move || match chosen.files() {
-        Some(files) => spawn_local(read_folder(chosen_files(&files), to)),
-        None => to.push(Incoming::Failed(says!("no folder was chosen"))),
+    let on_change = Closure::once_into_js(move || match (what, chosen.files()) {
+        (Pick::Folder, Some(files)) => spawn_local(read_folder(chosen_files(&files), to)),
+        (Pick::Folder, None) => to.push(Incoming::Failed(says!("no folder was chosen"))),
+        (Pick::Zip, files) => match files.and_then(|files| files.item(0)) {
+            Some(zip) => spawn_local(read_zip(Found::File(zip), to)),
+            None => to.push(Incoming::Failed(says!("no zip was chosen"))),
+        },
     });
     input.set_onchange(Some(on_change.unchecked_ref()));
     input.click();
@@ -694,8 +737,8 @@ fn chosen_files(files: &FileList) -> Listed {
     Listed { name: name.unwrap_or_default(), files: found, folders: Vec::new(), stopped: None }
 }
 
-/// What is dropped on the page: a folder, read as a folder chosen is; files and folders together, as the files of a
-/// folder named `dropped`.
+/// What is dropped on the page: a folder, read as a folder chosen is; a zip, as one chosen is; files and folders
+/// together, as the files of a folder named `dropped`.
 fn listen_to_drops(inbox: &Inbox) {
     let Some(window) = web_sys::window() else { return };
     let over = Closure::<dyn FnMut(DragEvent)>::new(|event: DragEvent| event.prevent_default());

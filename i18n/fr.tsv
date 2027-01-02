@@ -797,12 +797,14 @@
 	Open a project first	Ouvrir d’abord un projet
 	Open a project to write its settings	Ouvrir un projet pour écrire ses réglages
 	Open a trace…	Ouvrir une trace…
+	Open a zip…	Ouvrir un zip…
 	Open another project? The changes to `{name}` are lost: the page holds one project, in memory.	Ouvrir un autre projet ? Les modifications de `{name}` seront perdues : la page garde un seul projet, en mémoire.
 	Open each function in a window of its own, beside a narrow window of the project	Ouvrir chaque fonction dans sa propre fenêtre, à côté d’une fenêtre étroite du projet
 	Open folder…	Ouvrir un dossier…
 	Open in a window	Ouvrir dans une fenêtre
 	Open in a window of its own	Ouvrir dans sa propre fenêtre
 	Open the file	Ouvrir le fichier
+	Open the folder that a zip holds, such as one that Download saved	Ouvrir le dossier que contient un zip, par exemple un zip enregistré par Télécharger
 	Open the front panel in a window of its own: the person who runs the bench sees the panel, and nothing else.	Ouvrir le panneau dans sa propre fenêtre : la personne qui fait tourner le banc voit le panneau, et rien d’autre.
 	Open the function of the call selected, or show where the name at the cursor is defined	Ouvrir la fonction de l’appel sélectionné, ou montrer où est défini le nom sous le curseur
 	Open the operator window of a function: its panel alone, with Run and Abort	Ouvrir la fenêtre opérateur d’une fonction : son panneau seul, avec Lancer et Interrompre
@@ -1520,6 +1522,9 @@
 	`{path}` cannot name an entry of a zip: a path from the project, with `/`	`{path}` ne peut pas nommer une entrée d’un zip : il faut un chemin depuis le projet, avec `/`
 	`{path}` could not be read ({why}): its settings are left out	`{path}` n’a pas pu être lu ({why}) : ses réglages sont ignorés
 	`{path}` could not be read: {why}	`{path}` n’a pas pu être lu : {why}
+	`{path}` is compressed in a way that the web page does not read: only stored and deflated files open	`{path}` est compressé d’une façon que la page web ne lit pas : seuls s’ouvrent les fichiers stockés ou compressés par deflate
+	`{path}` is damaged	`{path}` est endommagé
+	`{path}` is encrypted	`{path}` est chiffré
 	`{problems}` lists no problem of `{function}`	`{problems}` ne liste aucun problème de `{function}`
 	`{role}` of the `terminals` section (spec 11.2)	`{role}` de la section `terminals` (spec 11.2)
 	`{value}` cannot be seen from there: a value of the same name hides it (R-3)	`{value}` n’est pas visible de là : une valeur de même nom la masque (R-3)
@@ -1530,7 +1535,9 @@
 	`{variable}` stands for any type. Each call has its own.	`{variable}` désigne n’importe quel type. Chaque appel a le sien.
 	`{word}`: click, then draw it from corner to corner; or drag it to the canvas	`{word}` : cliquer, puis le dessiner d’un coin à l’autre ; ou le faire glisser sur le canvas
 	`{word}`: drag it to the canvas	`{word}` : faire glisser sur le canvas
-	`{zip}` is a zip, and the web page opens a folder only: unzip it, then drop the folder or choose it with Open folder	`{zip}` est un zip, et la page web n’ouvre que des dossiers : le décompresser, puis déposer le dossier ou le choisir avec Ouvrir un dossier
+	`{zip}` does not open: {why}	`{zip}` ne s’ouvre pas : {why}
+	`{zip}` holds {size} bytes: the web page opens a zip of {limit} MiB at most	`{zip}` contient {size} octets : la page web ouvre un zip de {limit} MiB au plus
+	`{zip}` is a zip among other files: drop it alone, or choose it with Open a zip	`{zip}` est un zip parmi d’autres fichiers : le déposer seul, ou le choisir avec Ouvrir un zip
 	a bool or an integer without a unit	un bool ou un entier sans unité
 	a carry is for a `for` or a `loop`	un carry est pour un `for` ou une `loop`
 	a hole	un hole
@@ -1591,6 +1598,10 @@
 	input {terminal} of {node}	entrée {terminal} de {node}
 	insert	insérer
 	it could not be reached: {error}	impossible de le joindre : {error}
+	it holds `{path}` twice	il contient `{path}` deux fois
+	it holds more than {most} files and folders	il contient plus de {most} fichiers et dossiers
+	it is a zip64, which the web page does not read	c’est un zip64, que la page web ne lit pas
+	it is not a zip, or it is damaged	ce n’est pas un zip, ou il est endommagé
 	it stopped before it listened	il s’est arrêté avant d’être à l’écoute
 	its node	son node
 	label `{label}` removed	label `{label}` supprimé
@@ -1622,6 +1633,7 @@
 	no link	pas de lien
 	no unit	aucune unité
 	no value	aucune valeur
+	no zip was chosen	aucun zip n’a été choisi
 	node	node
 	none	aucun
 	not JSON: {error}	pas du JSON : {error}
@@ -1679,6 +1691,7 @@
 	the page has no body	la page n’a pas de corps
 	the page has no document	la page n’a pas de document
 	the page has no window	la page n’a pas de fenêtre
+	the path `{path}` is not one inside a folder, with `/`	le chemin `{path}` n’est pas celui d’un élément d’un dossier, avec `/`
 	the path `{path}` is too long for a zip	le chemin `{path}` est trop long pour un zip
 	the program files of the folder pass {limit} MiB: the viewer read the first ones only	les fichiers de programme du dossier dépassent {limit} MiB : le viewer n’a lu que les premiers
 	the program that waits for the installer stopped	le programme qui attend l’installateur s’est arrêté

@@ -35,6 +35,8 @@ pub const LAB: &str = "ide.look_lab";
 pub const LABCRAFT: &str = "ide.look_labcraft";
 pub const REDUCED_MOTION: &str = "ide.reduced_motion";
 pub const VALUES: &str = "ide.values";
+/// `Open a zip`: the folder that a zip holds, as the project; on the web only (ide.md 12), where `Open folder` chooses no file.
+pub const OPEN_ZIP: &str = "ide.open_zip";
 pub const OPEN_TRACE: &str = "ide.open_trace";
 /// The dialog of `diagram.export` (ide.md 2).
 pub const EXPORT_DIAGRAM: &str = "ide.export_diagram";
@@ -429,6 +431,7 @@ impl Offers {
             "view.toggle_panel" => self.ai || command.params.get("panel").and_then(serde_json::Value::as_str) != Some("agent"),
             REAL_HARDWARE => self.hardware,
             CHECK_UPDATES => self.updates,
+            OPEN_ZIP => self.in_memory,
             "view.set_view" => {
                 let param = |name: &str| command.params.get(name).and_then(serde_json::Value::as_str);
                 // The tab of a type has no split.
@@ -467,7 +470,7 @@ fn entries(ids: &[&str]) -> Vec<Node> {
 /// user turns on and off while working; what is set once is in the dialog `Settings`.
 pub fn menus(offers: &Offers) -> MenuBar {
     let submenu = |title: &str, held: Vec<Vec<Node>>| Node::submenu(title, groups(offers, held));
-    let mut file = entries(&["project.new", "project.open"]);
+    let mut file = entries(&["project.new", "project.open", OPEN_ZIP]);
     if offers.in_memory {
         file.push(entry(DOWNLOAD));
     }
@@ -680,9 +683,9 @@ mod tests {
         }
     }
 
-    /// `Download`, right after `Open folder…`, only where the project is in memory (ide.md 12).
+    /// `Open a zip…` and `Download`, right after `Open folder…`, only where the project is in memory (ide.md 12).
     #[test]
-    fn download_is_in_the_file_menu_of_a_project_in_memory_only() {
+    fn a_zip_is_opened_and_saved_from_the_file_menu_of_a_project_in_memory_only() {
         let file = |in_memory: bool| -> Vec<String> {
             let bar = menus(&Offers { in_memory, ..DESKTOP });
             let children = bar.menus.first().map(|menu| menu.children.clone()).unwrap_or_default();
@@ -696,8 +699,8 @@ mod tests {
         };
         let in_memory = file(true);
         let at = in_memory.iter().position(|id| id == DOWNLOAD).unwrap();
-        assert_eq!(in_memory.get(at - 1).map(String::as_str), Some("project.open"));
-        assert!(!file(false).iter().any(|id| id == DOWNLOAD));
+        assert_eq!(in_memory.get(at - 2..at), Some(&["project.open".to_owned(), OPEN_ZIP.to_owned()][..]));
+        assert!(!file(false).iter().any(|id| [DOWNLOAD, OPEN_ZIP].contains(&id.as_str())));
     }
 
     /// The path of each entry of a menu: the submenu that holds it, and its label.

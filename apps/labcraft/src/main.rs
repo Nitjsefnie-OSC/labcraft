@@ -1082,6 +1082,8 @@ impl App {
             }
             // The window never asks it here, whose files are on the disk (`catalog::DOWNLOAD_ON_DISK`).
             Outward::Download => {}
+            // Nor this one: it offers it on the web only (`keys::Offers::has`).
+            Outward::OpenZip => {}
         }
     }
 

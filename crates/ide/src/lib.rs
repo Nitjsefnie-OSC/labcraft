@@ -337,6 +337,8 @@ pub enum Outward {
     NewProject(Option<String>),
     /// `project.open`: open the folder given, or one asked for.
     OpenFolder(Option<String>),
+    /// `Open a zip`: ask for one, and open the folder it holds (ide.md 12); only the web page asks it.
+    OpenZip,
     /// `project.download`: save the project held in memory as a zip (ide.md 12); only the web page asks it.
     Download,
     OpenRecent(usize),
@@ -3730,7 +3732,7 @@ impl Ide {
             let id = command.id.as_str();
             let param = |name: &str| command.params.get(name).and_then(Value::as_str).map(str::to_owned);
             match id {
-                "project.new" | "project.open" | keys::HOME | keys::PALETTE | keys::DARK | keys::COLOR_BY_TYPE | keys::ABOUT => {
+                "project.new" | "project.open" | keys::OPEN_ZIP | keys::HOME | keys::PALETTE | keys::DARK | keys::COLOR_BY_TYPE | keys::ABOUT => {
                     let checked = match id {
                         keys::DARK => Some(self.settings.dark),
                         keys::COLOR_BY_TYPE => Some(self.settings.by_type),
@@ -4040,7 +4042,7 @@ impl Ide {
     fn start_page(&self, ui: &mut egui::Ui, start: &StartList, alone: bool) -> Option<start::Chosen> {
         let lasting = self.messages.lasting(self.settings.ai).filter(|_| alone).map(|notice| notice.text.to_string());
         let problems = start.problem.as_ref().map(Said::to_string).into_iter().chain(lasting).collect::<Vec<_>>().join("\n");
-        let StartActions { main, more } = start_actions(&self.keymap, self.offers_agents());
+        let StartActions { main, more } = start_actions(&self.keymap, self.offers_agents(), self.in_memory);
         // Made at each frame, in the language of now.
         let examples = if start.examples { catalog::folders(start.in_memory) } else { Vec::new() };
         start::show(
@@ -4060,7 +4062,7 @@ impl Ide {
     }
 
     fn chose_on_start(&mut self, chosen: start::Chosen, host: Option<&dyn Host>, view: &Published, outward: &mut Vec<Outward>) {
-        let StartActions { main, more } = start_actions(&self.keymap, self.offers_agents());
+        let StartActions { main, more } = start_actions(&self.keymap, self.offers_agents(), self.in_memory);
         let action = match chosen {
             start::Chosen::Action(at) => main.get(at),
             start::Chosen::More(at) => more.get(at),
@@ -6091,6 +6093,7 @@ impl Ide {
                 let folder = params.get("folder").and_then(Value::as_str).filter(|folder| !folder.is_empty()).map(str::to_owned);
                 outward.push(if id == "project.new" { Outward::NewProject(folder) } else { Outward::OpenFolder(folder) });
             }
+            keys::OPEN_ZIP => outward.push(Outward::OpenZip),
             keys::DOWNLOAD if !self.in_memory => self.say(says!("Download: {why}", why = Said::kept_english(catalog::DOWNLOAD_ON_DISK))),
             keys::DOWNLOAD if host.is_none() => self.say(says!("Download: open a project first")),
             keys::DOWNLOAD => outward.push(Outward::Download),
@@ -7349,11 +7352,12 @@ struct StartActions {
 }
 
 /// `Connect an AI agent` where the window shows something of AI.
-fn start_actions(keymap: &Keymap, agents: bool) -> StartActions {
+fn start_actions(keymap: &Keymap, agents: bool, in_memory: bool) -> StartActions {
     let key = |id: &str| keys::key_of(keymap, &CommandRef::new(id));
     let entry = |id: &str| palette::Entry { key: key(id), ..palette::Entry::new(id, table::name(id)) };
     let more = agents.then_some(keys::CONNECT_AGENT).into_iter().chain([keys::SETTINGS]);
-    StartActions { main: vec![entry("project.new"), entry("project.open")], more: more.map(entry).collect() }
+    let main = ["project.new", "project.open"].into_iter().chain(in_memory.then_some(keys::OPEN_ZIP));
+    StartActions { main: main.map(entry).collect(), more: more.map(entry).collect() }
 }
 
 /// A file that `Project` asked to delete.

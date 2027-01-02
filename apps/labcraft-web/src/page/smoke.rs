@@ -4,7 +4,8 @@
 //! give the edit back, as keys that egui hands the window; sets a setting of the user and one of the project; shows the
 //! view `Panel` of an example, whose elements must come from the worker; runs
 //! `project.download` as the menu does, and posts the zip and the name the page would save it under to the server that
-//! served it, once the zip counts as saved and leaving the page asks nothing, but while a name is half typed; and loads itself again
+//! served it, once the zip counts as saved and leaving the page asks nothing, but while a name is half typed; opens that
+//! zip as one dropped, which must give the same project; and loads itself again
 //! (`?smoke&reloaded`), where it reads the setting of the user from the session and reports. One step each frame.
 
 use std::sync::Arc;
@@ -20,8 +21,10 @@ use wasm_bindgen::prelude::JsValue;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
 use web_sys::RequestInit;
 
-use super::{LEAVING_LOSES, PREFS_KEY, Page, address, js, stored};
+use super::{Found, LEAVING_LOSES, Listed, PREFS_KEY, Page, address, js, read_folder, stored};
+use crate::folder;
 use crate::link::{self, DEFAULT_FUNCTION};
+use crate::protocol::{File, Folder};
 use crate::supervisor::Supervisor;
 
 /// How long the smoke test waits for each step, in seconds.
@@ -92,6 +95,8 @@ enum Step {
     Typed,
     /// Escape pressed in the field: until leaving the page asks nothing, which the reload then shows.
     GivenUp,
+    /// The zip was given to the page as one dropped: until a new worker has the project it holds.
+    Dropped,
 }
 
 /// What the test presses at the next frame.
@@ -124,8 +129,10 @@ pub(super) struct Editing {
     typed: bool,
     /// The copy of the file before the last key.
     last: Vec<u8>,
-    /// What goes to the server once the zip is saved.
+    /// What goes to the server once the zip is saved, and opened again.
     sent: Option<Sent>,
+    /// What the zip must open as.
+    project: Folder,
 }
 
 impl Page {
@@ -171,6 +178,7 @@ impl Page {
                             typed: false,
                             last: Vec::new(),
                             sent: None,
+                            project: Folder::default(),
                         };
                         Smoke::Editing(Box::new(editing))
                     }
@@ -259,6 +267,18 @@ impl Page {
     fn page_copy(&self, path: &str) -> Option<Vec<u8>> {
         let supervisor = self.shared.supervisor.borrow();
         supervisor.folder()?.files.iter().find(|file| file.path == path).map(|file| file.bytes.clone())
+    }
+
+    /// The project that the page holds, of what the page reads of a folder: its name, and its program files, its manifests
+    /// and its settings, by path.
+    fn project(&self) -> Option<Folder> {
+        let supervisor = self.shared.supervisor.borrow();
+        let folder = supervisor.folder()?;
+        let paths: Vec<String> = folder.files.iter().map(|file| file.path.clone()).collect();
+        let plan = folder::plan(&paths, &[]);
+        let mut files: Vec<File> = plan.read.iter().chain(&plan.config).filter_map(|&index| folder.files.get(index).cloned()).collect();
+        files.sort_by(|one, other| one.path.cmp(&other.path));
+        Some(Folder { name: folder.name.clone(), files, folders: Vec::new() })
     }
 
     /// One step of the edit, once the command before it answered.
@@ -383,7 +403,7 @@ impl Page {
                     // As the page does once `save` gave the zip to the browser (`save` itself is tried by hand).
                     self.shared.supervisor.borrow_mut().mark_saved();
                     let said = format!(
-                        "{}; `{DOWNLOAD}` gave {} bytes, to save as `{name}`, and leaving the page then asks nothing, but while a name is half typed; the page loads again",
+                        "{}; `{DOWNLOAD}` gave {} bytes, to save as `{name}`, and leaving the page then asks nothing, but while a name is half typed",
                         editing.said,
                         zip.len()
                     );
@@ -415,8 +435,48 @@ impl Page {
             }
             Step::GivenUp => {
                 if !LEAVING_LOSES.with(std::cell::Cell::get)
-                    && let Some(sent) = editing.sent.take()
+                    && let (Some(sent), Some(project)) = (&editing.sent, self.project())
                 {
+                    let file = match file_of(&sent.name, &sent.zip) {
+                        Ok(file) => file,
+                        Err(why) => return fail(&format!("{}; then the browser made no file of the zip: {why}", editing.said)),
+                    };
+                    let listed = Listed {
+                        name: "dropped".to_owned(),
+                        files: vec![(sent.name.clone(), Found::File(file))],
+                        folders: Vec::new(),
+                        stopped: None,
+                    };
+                    spawn_local(read_folder(listed, self.inbox.clone()));
+                    editing.project = project;
+                    editing.step = Step::Dropped;
+                    editing.since = now;
+                }
+            }
+            Step::Dropped => {
+                // One worker drew first, one after the trap; the project that the zip holds starts the third.
+                let snapshot = self.shared.snapshot();
+                if let Some(why) = snapshot.notices.first() {
+                    return fail(&format!("{}; then the zip dropped gave {why:?}", editing.said));
+                }
+                let opened = self.started == 3 && !self.shared.supervisor.borrow().busy() && snapshot.view.folder.is_some();
+                if opened
+                    && !LEAVING_LOSES.with(std::cell::Cell::get)
+                    && let Some(mut sent) = editing.sent.take()
+                {
+                    let project = self.project().unwrap_or_default();
+                    if project != editing.project {
+                        let paths = |folder: &Folder| folder.files.iter().map(|file| file.path.clone()).collect::<Vec<_>>().join(", ");
+                        return fail(&format!(
+                            "{}; then the zip dropped opened as `{}` ({}), where `{}` ({}) was saved",
+                            editing.said,
+                            project.name,
+                            paths(&project),
+                            editing.project.name,
+                            paths(&editing.project)
+                        ));
+                    }
+                    sent.said = format!("{}; dropped, that zip opened as `{}` with the same {} files", sent.said, project.name, project.files.len());
                     spawn_local(send_zip_and_reload(sent));
                     return Smoke::Done;
                 }
@@ -424,6 +484,12 @@ impl Page {
         }
         Smoke::Editing(editing)
     }
+}
+
+/// The zip as the browser gives a file that is dropped.
+fn file_of(name: &str, zip: &[u8]) -> Result<web_sys::File, String> {
+    let parts = js_sys::Array::of1(&Uint8Array::from(zip));
+    web_sys::File::new_with_u8_array_sequence(&parts, name).map_err(js)
 }
 
 /// Reports a failure, which ends the test.

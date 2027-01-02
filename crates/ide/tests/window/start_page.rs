@@ -147,3 +147,18 @@ fn on_the_web_the_page_speaks_of_no_copy() {
     assert!(harness.query_by_label_contains("copied").is_none());
     assert!(harness.query_by_label_contains("in memory").is_some());
 }
+
+/// `Open a zip…` (ide.md 12) is on the start page and in `File` of the web page, whose app asks for the zip; the desktop
+/// opens folders, and has it nowhere.
+#[test]
+fn open_a_zip_asks_the_app_for_one_on_the_web_only() {
+    let mut harness = page(Vec::new());
+    assert!(harness.query_by_label("Open folder…").is_some() && harness.query_by_label("Open a zip…").is_none());
+    harness.state_mut().start.in_memory = true;
+    steps(&mut harness, 2);
+    harness.get_by_label("Open a zip…").click();
+    steps(&mut harness, 2);
+    assert_eq!(harness.state().outward, [Outward::OpenZip]);
+    menus::open(&mut harness, &["File", "Open a zip…"]);
+    assert_eq!(harness.state().outward, [Outward::OpenZip, Outward::OpenZip]);
+}

@@ -85,20 +85,37 @@ pub fn plan(files: &[String], folders: &[String]) -> Plan {
     Plan { read, folders: given, config }
 }
 
-/// Why the page refuses what was dropped or chosen, when it holds no program file to read and a zip: the page opens a
-/// folder, not a zip, which the user unzips first.
-pub fn only_a_zip(files: &[String], plan: &Plan) -> Option<Said> {
-    if !plan.read.is_empty() {
-        return None;
-    }
-    let zip = files.iter().find(|path| Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("zip")))?;
-    Some(says!("`{zip}` is a zip, and the web page opens a folder only: unzip it, then drop the folder or choose it with Open folder", zip))
+/// Whether what was dropped or chosen is one zip and no other file: the page opens the folder that it holds
+/// ([`unzip`](crate::unzip)).
+pub fn a_zip_alone(files: &[String]) -> bool {
+    matches!(files, [only] if is_a_zip(only))
+}
+
+/// Why the page refuses what was dropped or chosen, when it holds no program file to read, and a zip among other files:
+/// it opens one project.
+pub fn a_zip_among_others(files: &[String], plan: &Plan) -> Option<Said> {
+    let zip = files.iter().find(|path| is_a_zip(path)).filter(|_| plan.read.is_empty())?;
+    Some(says!("`{zip}` is a zip among other files: drop it alone, or choose it with Open a zip", zip))
+}
+
+fn is_a_zip(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
 /// Why the page leaves out [`CONFIG`] of `size` bytes, if it does: over [`MAX_CONFIG`].
 pub fn config_too_large(size: u64) -> Option<Said> {
     (size > MAX_CONFIG)
         .then(|| says!("`{file}` holds {size} bytes, over {limit} MiB: its settings are left out", file = CONFIG, size, limit = MAX_CONFIG >> 20))
+}
+
+/// What the page says of a folder that it opens without all it holds, in one sentence.
+pub fn together(notices: impl IntoIterator<Item = Option<Said>>) -> Option<Said> {
+    notices.into_iter().flatten().reduce(|first, next| says!("{first}; {next}", first, next))
+}
+
+/// How much of a program file the page reads at most: one byte past the largest that `check` reads.
+pub fn most_of_a_file() -> u64 {
+    Limits::default().max_file_size.saturating_add(1)
 }
 
 /// The entries of the zip of what the page holds, as [`archive`](crate::archive) counts them: the files, and the folders
@@ -142,7 +159,7 @@ pub struct Budget {
 impl Budget {
     /// How much of a file of `size` bytes to read; `None` once the budget is spent, after which nothing is read.
     pub fn take(&mut self, size: u64) -> Option<u64> {
-        let taken = size.min(Limits::default().max_file_size.saturating_add(1));
+        let taken = size.min(most_of_a_file());
         if self.spent || self.read.saturating_add(taken) > MAX_READ {
             self.spent = true;
             return None;
@@ -215,16 +232,20 @@ mod tests {
         assert!(config_too_large(MAX_CONFIG + 1).map(|why| why.english()).is_some_and(|why| why.contains("1 MiB") && why.contains(CONFIG)));
     }
 
-    /// A zip alone is refused with what to do; a zip beside program files is not the matter of the page.
+    /// A zip alone opens; one among files that are no program is refused with what to do; one beside program files is not
+    /// the matter of the page.
     #[test]
-    fn a_zip_dropped_alone_is_refused_with_what_to_do() {
-        let zip = paths(&["examples.ZIP"]);
-        let refused = only_a_zip(&zip, &plan(&zip, &[])).unwrap().english();
-        assert!(refused.contains("`examples.ZIP`") && refused.contains("unzip it"), "{refused}");
+    fn a_zip_opens_alone_and_is_refused_among_others() {
+        assert!(a_zip_alone(&paths(&["examples.ZIP"])) && !a_zip_alone(&paths(&["a.lcf"])) && !a_zip_alone(&[]));
+        for others in [["notes.txt", "old.zip"], ["old.zip", "older.zip"]].map(|files| paths(&files)) {
+            assert!(!a_zip_alone(&others));
+            let refused = a_zip_among_others(&others, &plan(&others, &[])).unwrap().english();
+            assert!(refused.contains("`old.zip`") && refused.contains("alone"), "{refused}");
+        }
         let beside = paths(&["a.lcf", "old.zip"]);
-        assert_eq!(only_a_zip(&beside, &plan(&beside, &[])), None);
+        assert_eq!(a_zip_among_others(&beside, &plan(&beside, &[])), None);
         let nothing = paths(&["notes.txt"]);
-        assert_eq!(only_a_zip(&nothing, &plan(&nothing, &[])), None, "the walk of `engine` says there is nothing to check");
+        assert_eq!(a_zip_among_others(&nothing, &plan(&nothing, &[])), None, "the walk of `engine` says there is nothing to check");
     }
 
     /// The entries of a zip: each file, and each folder that holds nothing given; past the limit of a zip, refused.
