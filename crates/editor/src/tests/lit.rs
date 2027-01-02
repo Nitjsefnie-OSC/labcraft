@@ -637,3 +637,124 @@ fn what_does_not_show_lights_nothing_and_an_arm_lights_by_its_tab() {
         assert!(found.iter().any(|area| same(&[*area], vec![tab])), "arm {arm}: no {tab:?} in {found:?}");
     }
 }
+
+/// One node with one error, `a`, one with many, `b`, two names that are not known in one call, `c`, a wire in error, `w`, a field that is
+/// not known, `f`, a named constant that is not known, `k`, and a node without error, `d`.
+const AT_FAULT: &str = "labcraft 1\n\nuse core\n\nfn main(x: f64, flag: bool) -> (y: f64) {\n    a = core.add(x)\n    b = core.add(p, q, r, other: s)\n    c = core.mul(middle, high)\n    w = core.mul(x, flag)\n    f = core.neg(x.low)\n    k = nowhere\n    d = core.neg(x)\n    y = core.sub(d, x)\n}\n";
+
+/// The drawing with its marks, and the messages that `check` has on the lines that `of` takes, in the order of the report.
+fn at_fault(text: &str, view: &ViewState, of: impl Fn(&str) -> bool) -> (Arc<Drawing>, Vec<String>) {
+    let (checked, _) = checked_of(&[("main.lcf", text)]);
+    let line = |diagnostic: &labcraft_types::Diagnostic| diagnostic.span.and_then(|span| text.lines().nth(span.start.line as usize - 1));
+    let on = |diagnostic: &&labcraft_types::Diagnostic| line(diagnostic).is_some_and(|line| of(line.trim_start()));
+    let messages = checked.report.diagnostics().iter().filter(on).map(|diagnostic| diagnostic.message.clone()).collect();
+    (super::discs::marked(text, view), messages)
+}
+
+/// The tooltip at `at`, whole, long after the pointer came.
+fn says(drawn: &Arc<Drawing>, at: Pos2, zoom: f32) -> Vec<String> {
+    let mut look = Look::new(drawn, zoom);
+    look.now += 2.0;
+    told(&mut look, at, 1.0)
+}
+
+/// Where the disc of a node is, or of the first tab that has one.
+fn disc_on(drawn: &Drawing, node: Option<&str>) -> Pos2 {
+    let on = |disc: &labcraft_diagram::Disc| match (disc.on, node) {
+        (labcraft_diagram::DiscOn::Node { placed, .. }, Some(name)) => drawn.placed[placed].name == name,
+        (labcraft_diagram::DiscOn::Tab(_), None) => true,
+        _ => false,
+    };
+    drawn.discs(None).into_iter().find(on).map(|disc| units_of((disc.x, disc.y))).expect("a disc")
+}
+
+/// diagram-editing.md 2.5: the disc of a node says each of its errors, three at most and how many others there are, after the delay of the
+/// others; a node without one keeps its own tooltip.
+#[test]
+fn the_disc_of_a_node_says_its_errors() {
+    for (node, least, most) in [("a", 1, 1), ("b", 4, 20)] {
+        let (drawn, messages) = at_fault(AT_FAULT, &ViewState::default(), |line| line.starts_with(&format!("{node} =")));
+        assert!((least..=most).contains(&messages.len()), "{node}: {messages:?}");
+        let mut expected = messages.iter().take(3).cloned().collect::<Vec<_>>().join("\n");
+        if messages.len() > 3 {
+            expected.push_str(&format!("\n{} more in Problems", messages.len() - 3));
+        }
+        let at = disc_on(&drawn, Some(node));
+        for zoom in [1.0, 0.25] {
+            assert_eq!(says(&drawn, at, zoom), [expected.clone()], "{node}, {zoom}");
+        }
+        let mut look = Look::new(&drawn, 1.0);
+        look.now += 2.0;
+        assert_eq!(told(&mut look, at, 0.0), [""; 0], "{node}: it waits");
+    }
+    let (drawn, _) = at_fault(AT_FAULT, &ViewState::default(), |_| false);
+    assert_eq!(says(&drawn, centre_of(&drawn, "d"), 1.0), ["core.neg"], "no error");
+    assert_eq!(says(&drawn, centre_of(&drawn, "a"), 1.0), ["core.add"], "beside the disc");
+}
+
+/// The disc of a tab says the errors in its arm, at any depth and that of its `yield`; that of the title of a selector, those of the arms
+/// that it does not show.
+#[test]
+fn the_disc_of_a_tab_says_the_errors_it_leads_to() {
+    let arms = |count: usize, faulty: &[usize]| {
+        let arm = |rank: usize| {
+            let pattern = if rank + 1 == count { "_".to_owned() } else { rank.to_string() };
+            let (second, given) = if faulty.contains(&rank) { (format!("lost{rank}"), format!("gone{rank}")) } else { ("1.0".into(), "z".into()) };
+            format!(
+                "        {pattern} => {{\n            z = for i in 0..3 {{\n                t = core.add(x, {second})\n                last t\n            }}\n            yield {given}\n        }}\n"
+            )
+        };
+        let arms: String = (0..count).map(arm).collect();
+        format!("labcraft 1\n\nuse core\n\nfn main(x: f64, n: i32) -> (y: f64) {{\n    y = match n {{\n{arms}    }}\n}}\n")
+    };
+    // Two errors in one arm; then, by the title that shows the first of 40 arms, one error of each of two arms and one left out.
+    for (count, faulty, lines) in [(3, vec![1], 2), (40, vec![2, 5], 4)] {
+        let text = arms(count, &faulty);
+        let (drawn, messages) = at_fault(&text, &tabbed(), |_| true);
+        assert_eq!(messages.len(), lines, "{messages:?}");
+        let selector = drawn.tabs.iter().any(|tab| tab.kind == labcraft_diagram::TabKind::Name);
+        assert_eq!(selector, count == 40, "{count} arms");
+        let said = says(&drawn, disc_on(&drawn, None), 1.0);
+        let [said] = said.as_slice() else { panic!("{said:?}") };
+        let mut expected: Vec<&str> = messages.iter().take(3).map(String::as_str).collect();
+        expected.extend((lines > 3).then_some("1 more in Problems"));
+        assert_eq!(said.lines().collect::<Vec<_>>(), expected, "{count} arms");
+    }
+}
+
+/// A wire in error says it before its name and its type; another wire says those alone.
+#[test]
+fn a_wire_in_error_says_it_first() {
+    let (drawn, messages) = at_fault(AT_FAULT, &ViewState::default(), |line| line.starts_with("w ="));
+    let [message] = messages.as_slice() else { panic!("{messages:?}") };
+    let middle = |points: &[(i64, i64)]| {
+        let longest = points.windows(2).max_by_key(|ends| (ends[0].0 - ends[1].0).abs() + (ends[0].1 - ends[1].1).abs()).expect("a wire");
+        units_of(((longest[0].0 + longest[1].0) / 2, (longest[0].1 + longest[1].1) / 2))
+    };
+    let line = |shapes: &[labcraft_diagram::Shape]| {
+        shapes.iter().find_map(|shape| if let labcraft_diagram::Shape::Wire { points, .. } = shape { Some(middle(points)) } else { None })
+    };
+    let marked = drawn.marks.iter().find_map(|mark| line(&mark.shapes)).expect("the one wire that a mark draws again");
+    assert_eq!(says(&drawn, marked, 1.0), [format!("{message}\nflag: bool")]);
+    let sound = drawn.groups.iter().find(|group| group.wire.as_ref().is_some_and(|wire| wire.value == "d")).expect("the wire of `d`");
+    assert_eq!(says(&drawn, line(&sound.shapes).expect("a wire"), 1.0), ["d: f64"]);
+}
+
+/// The pill of a name that is not known says that, each its own, in place of a type.
+#[test]
+fn the_pill_of_an_unknown_name_says_it() {
+    let view = ViewState { fields: true, ..ViewState::default() };
+    let of = |node: &'static str| move |line: &str| line.starts_with(node);
+    let (drawn, messages) = at_fault(AT_FAULT, &view, of("c ="));
+    let pill = |name: &str| drawn.ports.iter().find(|port| port.name == name).and_then(|port| port.constant).map(fields::units).expect(name).center();
+    assert_eq!(messages.len(), 2, "{messages:?}");
+    for (port, message) in ["c.a", "c.b"].into_iter().zip(&messages) {
+        assert_eq!(says(&drawn, pill(port), 1.0), std::slice::from_ref(message), "{port}");
+    }
+    let (_, messages) = at_fault(AT_FAULT, &view, of("k ="));
+    let constant = drawn.placed.iter().find(|node| node.name == "k").and_then(|node| node.constant).map(fields::units).expect("`k`").center();
+    assert_eq!(says(&drawn, constant, 1.0), messages, "a named constant");
+    let (_, messages) = at_fault(AT_FAULT, &view, of("f ="));
+    let field = drawn.ports.iter().find(|port| port.name == "f.x").and_then(|port| port.pills.first()).map(|pill| fields::units(pill.area));
+    assert_eq!(says(&drawn, field.expect("the pill of a field").center(), 1.0), messages, "a field");
+}
