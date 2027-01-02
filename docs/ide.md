@@ -689,12 +689,14 @@ function has no panel to show now: see Problems", as the view `Block` does: neve
 - **What each element is to the function** (spec 10) shows while the view edits, not during a run nor in the operator window. A control
   that shows an input has that input beside its left edge, outside it, as the frame of the diagram draws it: its square with its terminal
   (notation 5, and 4.3 in the mode of color by type). An indicator that shows an output has it beside its right edge; a live element has
-  none. It stands at the middle of the field that holds the value, a tall one too, and is smaller, down to half, where a neighbour or
-  the edge of the panel leaves it less room. The hover says ``Shows the input `gain` ``, ``Shows the output `total` `` or
-  `Live: read and written by the diagram`.
-- **With the diagram beside**, an element selected lights what names it there, and what is selected there lights the elements that it
-  names, in an outline thinner than that of a selection (notation 3.1). What is lit is not selected: Delete and the `Inspector` act on
-  what was clicked.
+  none. An input that nothing reads is drawn filled here and hollow on the frame. The mark stands at the middle of the field that holds
+  the value, a tall one too. It covers neither another mark nor another element: where there is less room it is smaller, so that it is no
+  nearer to a neighbour than to its own element, and two marks that face each other share the room between them. Under a third of its
+  size, as where two elements touch or two marks face each other 8 apart, it is not drawn. The hover says
+  ``Shows the input `gain` ``, ``Shows the output `total` `` or `Live: read and written by the diagram`.
+- **With the diagram beside**, outside a run, an element selected lights what names it there, and what is selected there lights the
+  elements that it names, in an outline thinner than that of a selection (notation 3.1). What is lit is not selected: Delete and the
+  `Inspector` act on what was clicked.
 - **During a run, the view operates.** The elements show the values of the run as they come (`run.panel`, commands.md
   9.9), each at most once per frame of the window, the last value set; a `chart` keeps its history until the next run,
   which clears it when it starts. A control is operated as a user expects: a click on a `button` presses it (held, it
@@ -988,7 +990,8 @@ the text of its manifest. A click on its line in `Project` folds it, as today; a
     Value or Element (spec 10.1): `signature.set_type` with `element T` or `T`, the type kept; an input with a default
     loses it in the same step, `signature.set_default` with `null` first in one `commands.batch`, since an element
     parameter has none; an element parameter shows no default, and the type chosen in the list keeps `element`
-    (#525). "Panel" says which element shows an input or an output, or that none does. What read the input reads it no more, so the diagram is kept until the button of its band, or an undo (section 3, #1377);
+    (#525). What read the input reads it no more, so the diagram is kept until the button of its band, or an undo (section 3, #1377).
+    "Panel" says which element shows an input or an output, or that none does;
   - nothing: the function itself, with its file, its problems and its signature; `Documentation`, a field
     (`function.set_doc`), with the same limit as a description; `Terminals`, each input and output with its type, a field
     as on the terminal selected (`signature.set_type`, which keeps `element`); `Drawing`, its `frame size` and its number of

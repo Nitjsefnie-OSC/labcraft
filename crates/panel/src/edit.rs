@@ -6,12 +6,14 @@
 //! is the host's, given at each frame; a move or a resize asked is shown where it lands until the host gives the elements
 //! back changed, or [`Panel::cancel`] says it was refused.
 
-use egui::{DragAndDrop, Event, EventFilter, Id, Key, Modifiers, Pos2, Rangef, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
+use std::collections::HashSet;
+
+use egui::{DragAndDrop, Event, EventFilter, Id, Key, Modifiers, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, Vec2, pos2, vec2};
 use labcraft_diagram::DraggedElement;
 use labcraft_types::panel::{GAP, OTHER_LEAST, OTHER_SIZE, Size};
 
 use crate::behind::{Behind, in_front, taken};
-use crate::{Element, Hosted, Intent, Look, Panel, Theme, display_list, element_id, mark, paint, place_size, widgets};
+use crate::{Element, Hosted, Intent, Look, Panel, Theme, display_list, element_id, mark, paint, place_size, room, widgets};
 
 /// The grid of the editor (spec 11.5).
 const GRID: i64 = GAP;
@@ -400,16 +402,15 @@ impl Panel {
         for element in &shown {
             paint::paint(&painter, origin + element.corner(), &display_list(element, Look::default()), (theme, texts));
         }
-        for element in &shown {
-            let Some((top, bottom)) = mark::band(element) else { continue };
-            let rect = rect_of(element);
-            let band = Rangef::new(rect.top() + top, rect.top() + bottom);
-            let beside = shown.iter().map(|other| rect_of(other)).filter(|other| other.y_range().intersects(band));
-            let room = room_beside(rect, element.control, ground, beside);
-            paint::paint(&painter, rect.min, &mark::mark(element, room), (theme, texts));
+        for (element, scale) in shown.iter().zip(room::scales(&shown, (ground.left() - origin.x, ground.right() - origin.x))) {
+            paint::paint(&painter, origin + element.corner(), &mark::mark(element, scale), (theme, texts));
         }
         let stroke = theme.color("select.stroke");
-        for element in shown.iter().filter(|element| lit.contains(&element.name) && !selected.contains(&element.name)) {
+        let mut lit: HashSet<&str> = lit.iter().map(String::as_str).collect();
+        for name in selected {
+            lit.remove(name.as_str());
+        }
+        for element in shown.iter().filter(|element| lit.contains(element.name.as_str())) {
             painter.rect_stroke(rect_of(element).expand(2.0), 2.0, Stroke::new(LIT, stroke), StrokeKind::Outside);
         }
         for element in shown.iter().filter(|element| selected.contains(&element.name)) {
@@ -608,16 +609,6 @@ fn merged(mut kept: Vec<String>, added: impl IntoIterator<Item = String>) -> Vec
         }
     }
     kept
-}
-
-/// The room on the left of a control, or on the right of an indicator, up to the nearest of what is `beside` it or to the edge of the
-/// ground.
-fn room_beside(rect: Rect, control: bool, ground: Rect, beside: impl Iterator<Item = Rect>) -> f32 {
-    if control {
-        rect.left() - beside.filter(|other| other.left() < rect.left()).map(|other| other.right()).fold(ground.left(), f32::max)
-    } else {
-        beside.filter(|other| other.right() > rect.right()).map(|other| other.left()).fold(ground.right(), f32::min) - rect.right()
-    }
 }
 
 /// To the nearest point of the grid.

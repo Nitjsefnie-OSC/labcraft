@@ -8,9 +8,6 @@ use crate::Element;
 use crate::list::{Align, Area, Point, Shape, Stroke, Token, point, stroke};
 use crate::widgets::value_area;
 
-/// The least that a mark is drawn at: two elements 8 apart, the step of the grid, have room for it.
-const LEAST: f32 = 0.5;
-
 /// What `element` is to its function, as the hover, its name for AccessKit and the `Inspector` say it: the input or the output that it shows, or
 /// that it is live (spec 10).
 pub fn says(element: &Element) -> String {
@@ -29,20 +26,33 @@ struct Place {
     scale: f32,
 }
 
-/// The top and the bottom of the mark of `element` in its box, which are those of its square; none for a live element.
-pub(crate) fn band(element: &Element) -> Option<(f32, f32)> {
-    let Some(Drawn::Rect { height, .. }) = element.terminal.first() else { return None };
-    let (middle, half) = (value_area(element).center().y, *height as f32 / 200.0);
-    Some((middle - half, middle + half))
+/// The square of a mark at its full size, which comes first in the terminal and is the farthest out.
+pub(crate) struct Square {
+    /// How far it goes from the edge of the element, and the space that it leaves there.
+    pub out: f64,
+    pub clear: f64,
+    /// The height of its middle on the panel, and the half of its own height.
+    pub middle: f64,
+    pub half: f64,
 }
 
-/// The mark of `element`, from the top-left corner of its box, smaller where the `room` beside it is less than it takes; nothing for a
-/// live one.
-pub(crate) fn mark(element: &Element, room: f32) -> Vec<Shape> {
-    // The square comes first and is the farthest out.
-    let Some(Drawn::Rect { x, width, .. }) = element.terminal.first() else { return Vec::new() };
-    let (edge, out) = if element.control { (0.0, -x) } else { (element.place.size.width as f32, x + width) };
-    let scale = (room * 100.0 / out as f32).clamp(LEAST, 1.0);
+impl Square {
+    /// None for a live element.
+    pub(crate) fn of(element: &Element) -> Option<Square> {
+        let Some(Drawn::Rect { x, width, height, .. }) = element.terminal.first() else { return None };
+        let out = if element.control { -x } else { x + width };
+        let units = |hundredths: i64| hundredths as f64 / 100.0;
+        let middle = element.place.y as f64 + f64::from(value_area(element).center().y);
+        Some(Square { out: units(out), clear: units(out - width), middle, half: units(*height) / 2.0 })
+    }
+}
+
+/// The mark of `element` at this `scale` ([`crate::room::scales`]), from the top-left corner of its box; nothing for a live one, or at 0.
+pub(crate) fn mark(element: &Element, scale: f32) -> Vec<Shape> {
+    if scale <= 0.0 {
+        return Vec::new();
+    }
+    let edge = if element.control { 0.0 } else { element.place.size.width as f32 };
     let place = Place { edge, middle: value_area(element).center().y, scale };
     element.terminal.iter().flat_map(|shape| place.converted(shape)).collect()
 }

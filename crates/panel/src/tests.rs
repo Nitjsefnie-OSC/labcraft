@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::list::{Align, Shape, area, point};
 use crate::mark::mark;
-use crate::{Element, Look, display_list, size, value, widgets};
+use crate::{Element, Hosted, Look, display_list, size, value, widgets};
 
 fn element(kind: &str, control: bool, value: Option<Value>) -> Element {
     let (width, height) = labcraft_types::panel::kind(kind).map_or((144, 48), |kind| (kind.size.width, kind.size.height));
@@ -431,7 +431,7 @@ fn marked(kind: &str, control: bool, size: Option<(i64, i64)>, more: Vec<labcraf
 /// field under the label, 18 high: 18 + 30 / 2. The middle of a tall field is its own, and a `button` is its field whole.
 #[test]
 fn the_mark_of_an_element_is_outside_its_edge_at_the_middle_of_its_field() {
-    let corner = |element: &Element| match mark(element, 100.0).as_slice() {
+    let corner = |element: &Element| match mark(element, 1.0).as_slice() {
         [Shape::Rect { area, radius: 2.4, fill: Some("wire.data"), stroke: None }] => *area,
         other => panic!("{other:?}"),
     };
@@ -439,23 +439,114 @@ fn the_mark_of_an_element_is_outside_its_edge_at_the_middle_of_its_field() {
     assert_eq!(corner(&marked("numeric", false, None, Vec::new())), area(148.0, 27.0, 12.0, 12.0));
     assert_eq!(corner(&marked("graph", false, Some((320, 218)), Vec::new())), area(324.0, 112.0, 12.0, 12.0));
     assert_eq!(corner(&marked("button", true, Some((96, 40)), Vec::new())), area(-16.0, 14.0, 12.0, 12.0));
-    assert_eq!(mark(&element("numeric", true, None), 100.0), []);
+    assert_eq!(mark(&element("numeric", true, None), 1.0), []);
 }
 
-/// ide.md 3: with less room beside the element than its 16, the mark is smaller and reaches as far as the room; never under half.
+/// A mark at a smaller scale is smaller around the point where the middle of its field meets the edge; at 0 there is none.
 #[test]
-fn a_mark_is_smaller_where_there_is_less_room() {
+fn a_mark_is_drawn_at_its_scale() {
     let disc = labcraft_diagram::Shape::Circle { x: -200, y: 0, radius: 300, paint: labcraft_diagram::Paint::fill("wire.data") };
     let control = marked("numeric", true, None, vec![disc]);
-    let painted = |room: f32| match mark(&control, room).as_slice() {
+    let painted = |scale: f32| match mark(&control, scale).as_slice() {
         [Shape::Rect { area, .. }, Shape::Circle { center, radius, .. }] => (*area, *center, *radius),
         other => panic!("{other:?}"),
     };
-    assert_eq!(painted(16.0), (area(-16.0, 27.0, 12.0, 12.0), point(-2.0, 33.0), 3.0));
-    assert_eq!(painted(12.0), (area(-12.0, 28.5, 9.0, 9.0), point(-1.5, 33.0), 2.25));
-    for room in [8.0, 2.0, -20.0] {
-        assert_eq!(painted(room), (area(-8.0, 30.0, 6.0, 6.0), point(-1.0, 33.0), 1.5), "{room}");
+    assert_eq!(painted(1.0), (area(-16.0, 27.0, 12.0, 12.0), point(-2.0, 33.0), 3.0));
+    assert_eq!(painted(0.5), (area(-8.0, 30.0, 6.0, 6.0), point(-1.0, 33.0), 1.5));
+    assert_eq!(mark(&control, 0.0), []);
+}
+
+/// A `numeric`, 144 × 48, at this place: one that shows a terminal, or one that is live.
+fn placed(control: bool, shows: bool, (x, y): (i64, i64)) -> Element {
+    let mut element = if shows { marked("numeric", control, None, Vec::new()) } else { element("numeric", control, None) };
+    (element.place.x, element.place.y) = (x, y);
+    element
+}
+
+/// The scales of the marks on a ground wider than what the marks take.
+fn scales(elements: &[Element]) -> Vec<f32> {
+    crate::room::scales(&elements.iter().collect::<Vec<_>>(), (-100.0, 1000.0))
+}
+
+/// ide.md 3, by hand. A mark takes 16: a space of 4, and its square of 12. Two that face each other keep the same space between them, so
+/// they take 4 + 12 + 4 + 12 + 4 = 36; one beside an element with no mark there takes 4 + 12 + 4 = 20. Under a third there is none.
+#[test]
+fn a_mark_is_as_large_as_the_room_it_has() {
+    for (gap, facing, alone) in [
+        (0, 0.0, 0.0),
+        (4, 0.0, 0.0),
+        (8, 0.0, 0.4),
+        (12, 12.0 / 36.0, 0.6),
+        (16, 16.0 / 36.0, 0.8),
+        (24, 24.0 / 36.0, 1.0),
+        (36, 1.0, 1.0),
+        (40, 1.0, 1.0),
+    ] {
+        let beside = |control: bool, shows: bool, y: i64| placed(control, shows, (144 + gap, y));
+        let indicator = placed(false, true, (0, 0));
+        assert_eq!(scales(&[indicator.clone(), beside(true, true, 0)]), [facing, facing], "{gap}");
+        assert_eq!(scales(&[beside(true, true, 0), indicator.clone()]), [facing, facing], "{gap}");
+        for live in [beside(true, false, 0), beside(false, false, 0), beside(true, false, 20), beside(true, false, -20)] {
+            assert_eq!(scales(&[indicator.clone(), live]), [alone, 0.0], "{gap}");
+        }
+        assert_eq!(scales(&[placed(true, false, (0, 0)), beside(true, true, 0)]), [0.0, alone], "{gap}");
     }
+    // The square goes from 27 to 39: what ends above it, or starts under it, is not beside it.
+    for y in [-48, -21, 39, 56] {
+        assert_eq!(scales(&[placed(false, true, (0, 0)), placed(true, false, (152, y))]), [1.0, 0.0], "{y}");
+    }
+    // At heights where the element is beside the mark and its own mark is not, no mark faces it.
+    assert_eq!(scales(&[placed(false, true, (0, 0)), placed(true, true, (160, 16))]), [0.8, 0.8]);
+    // The edge of the ground is no element: the mark goes to it.
+    let edges = |elements: &[&Element]| crate::room::scales(elements, (-16.0, 152.0));
+    assert_eq!(edges(&[&placed(true, true, (0, 0)), &placed(false, true, (0, 56))]), [1.0, 0.5]);
+    // Where the element itself is over another, its mark would be on that one; with one edge for both, it would be beside both.
+    assert_eq!(scales(&[placed(false, true, (0, 0)), placed(false, false, (40, 8))]), [0.0, 0.0]);
+    assert_eq!(scales(&[placed(false, true, (0, 0)), placed(false, true, (0, 8))]), [0.0, 0.0]);
+}
+
+/// On panels made at random, no mark covers another mark nor an element, and one with nothing near it is whole.
+#[test]
+fn no_mark_covers_another_nor_an_element() {
+    let mut state = 20_270_102_u64;
+    let mut below = |most: u64| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        ((state >> 33) % most) as i64
+    };
+    let (mut drawn, mut whole) = (0, 0);
+    for _ in 0..500 {
+        let elements: Vec<Element> = (0..12).map(|_| placed(below(2) == 0, below(4) > 0, (below(140) * 8, below(40) * 4))).collect();
+        let boxes: Vec<egui::Rect> =
+            elements.iter().map(|element| egui::Rect::from_min_size(element.corner().to_pos2(), crate::place_size(element))).collect();
+        let squares: Vec<(usize, egui::Rect)> =
+            (elements.iter().zip(crate::room::scales(&elements.iter().collect::<Vec<_>>(), (-100.0, 2000.0))).enumerate())
+                .filter_map(|(at, (element, scale))| match mark(element, scale).first() {
+                    Some(Shape::Rect { area, .. }) => {
+                        let corner = element.corner().to_pos2() + egui::vec2(area.x, area.y);
+                        Some((at, egui::Rect::from_min_size(corner, egui::vec2(area.width, area.height))))
+                    }
+                    _ => None,
+                })
+                .collect();
+        for (at, square) in &squares {
+            let others = squares.iter().filter(|(other, _)| other != at).map(|(_, square)| square);
+            for other in boxes.iter().chain(others) {
+                let both = square.intersect(*other);
+                assert!(both.width() < 0.01 || both.height() < 0.01, "{square:?} covers {other:?}: {elements:?}");
+            }
+        }
+        for (at, element) in elements.iter().enumerate().filter(|(_, element)| !element.terminal.is_empty()) {
+            let own = boxes[at];
+            let side = if element.control { own.left() - 36.0..=own.left() } else { own.right()..=own.right() + 36.0 };
+            let near = egui::Rect::from_x_y_ranges(side, own.top() + 21.0..=own.top() + 45.0);
+            if boxes.iter().enumerate().all(|(other, area)| other == at || !area.intersects(near)) {
+                whole += 1;
+                assert!(squares.iter().any(|(drawn, square)| *drawn == at && square.width() == 12.0), "{element:?}: {elements:?}");
+            }
+        }
+        drawn += squares.len();
+    }
+    assert!(whole > 500 && drawn > whole + 100, "{drawn} marks, {whole} of them with nothing near");
 }
 
 /// The chevron of an error is hollow on its left, so it is filled as two triangles; a diamond is filled whole.
@@ -468,7 +559,7 @@ fn a_polygon_of_a_mark_is_filled_in_convex_parts() {
             Shape::Polygon { points, fill: "wire.error" } => points.iter().map(|at| (at.x, at.y)).collect::<Vec<_>>(),
             other => panic!("{other:?}"),
         };
-        mark(&marked("numeric", false, None, vec![shape]), 100.0).into_iter().skip(1).map(corners).collect::<Vec<_>>()
+        mark(&marked("numeric", false, None, vec![shape]), 1.0).into_iter().skip(1).map(corners).collect::<Vec<_>>()
     };
     assert_eq!(filled(&[(300, -300), (600, 0), (300, 300), (0, 0)]), [[(147.0, 30.0), (150.0, 33.0), (147.0, 36.0), (144.0, 33.0)]]);
     let hollow = (145.0, 33.0);
