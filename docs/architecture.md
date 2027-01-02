@@ -1746,7 +1746,7 @@ not hosted.
   libraries shipped, gives no error, the file edited differs from that of `examples/` and holds the node, every other
   program file of `examples/` is there byte for byte, and `.labcraft/config.toml` holds the key of the project. With the zip
   saved, leaving the page must ask nothing, but while a letter typed in the field of `Rename` is not written. The page
-  then opens that zip as one dropped, which must give the same name and the same files, and loads itself again (`?smoke&reloaded`) and reports whether its session holds the setting of the user. WebGPU
+  gives up a zip that takes minutes to unpack, while it draws, then opens that zip as one dropped, which must give the same name and the same files, and loads itself again (`?smoke&reloaded`) and reports whether its session holds the setting of the user. WebGPU
   itself is seen only in a browser that has it. The server serves only the names of `target/web`, on the loopback, one
   request at a time.
 - **The order of a trap.** A trap is put down to a drawing when the message that names it reaches the page before the
@@ -2598,10 +2598,12 @@ embeds them, for the desktop and the web alike: nothing is read from the disk. `
   the history, the other tabs, their views and the selection go with it; a trap after the files changed counts again
   as a first. A folder read keeps its program files and its `.labcraft/config.toml`, 1 MiB at most (a larger or
   unreadable one is left out, and said); one of more entries than a zip holds, `archive::MAX_ENTRIES`, is refused
-  when it opens (`folder::too_many`). A zip alone is unpacked in the page (`unzip`) into what the page reads of a folder:
+  when it opens (`folder::too_many`). A zip is unpacked (`unzip`) into what the page reads of a folder, in a worker of its own, which
+  the page ends after `unzip::MAX_SECONDS`, since deflate data can take any time and give no byte:
   its central directory is judged whole first, then `folder::plan` chooses the files, and their bounds count the bytes that
   come out, not the size that the zip gives. The compressed sizes of its entries fit in it together, so that no two
-  share their bytes and the time to unpack it stays in proportion to its size.
+  share their bytes. `Download` marks its zips with a comment, `archive::COMMENT`: the root of such a zip is the project, even when it
+  holds one folder alone.
   The address names the folder always, `?folder=examples&fn=check_voltage`. The settings of the window are kept as JSON in `localStorage`.
 - **`labcraft-cli`** has the editing commands through `engine`, one per process, with no history (commands.md 9.5).
 

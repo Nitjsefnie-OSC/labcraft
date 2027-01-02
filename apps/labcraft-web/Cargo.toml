@@ -49,6 +49,7 @@ web-sys = { workspace = true, features = [
     "EventTarget",
     "File",
     "FileList",
+    "FileReaderSync",
     "FileSystemDirectoryEntry",
     "FileSystemDirectoryReader",
     "FileSystemEntry",

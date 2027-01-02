@@ -1537,7 +1537,7 @@
 	`{word}`: drag it to the canvas	`{word}` : faire glisser sur le canvas
 	`{zip}` does not open: {why}	`{zip}` ne s’ouvre pas : {why}
 	`{zip}` holds {size} bytes: the web page opens a zip of {limit} MiB at most	`{zip}` contient {size} octets : la page web ouvre un zip de {limit} MiB au plus
-	`{zip}` is a zip among other files: drop it alone, or choose it with Open a zip	`{zip}` est un zip parmi d’autres fichiers : le déposer seul, ou le choisir avec Ouvrir un zip
+	`{zip}` is a zip in a folder or among other files: drop it alone, or choose it with Open a zip	`{zip}` est un zip dans un dossier ou parmi d’autres fichiers : le déposer seul, ou le choisir avec Ouvrir un zip
 	a bool or an integer without a unit	un bool ou un entier sans unité
 	a carry is for a `for` or a `loop`	un carry est pour un `for` ou une `loop`
 	a hole	un hole
@@ -1603,6 +1603,7 @@
 	it is a zip64, which the web page does not read	c’est un zip64, que la page web ne lit pas
 	it is not a zip, or it is damaged	ce n’est pas un zip, ou il est endommagé
 	it stopped before it listened	il s’est arrêté avant d’être à l’écoute
+	it takes more than {limit} s to unpack	sa décompression prend plus de {limit} s
 	its node	son node
 	label `{label}` removed	label `{label}` supprimé
 	later	plus tard
@@ -1712,6 +1713,7 @@
 	the worker of the session could not start: {why}	le worker de la session n’a pas pu démarrer : {why}
 	the worker of the session could not start: {why}; `{download}` still saves its files	le worker de la session n’a pas pu démarrer : {why} ; `{download}` enregistre encore ses fichiers
 	the worker of the session gave no zip	le worker de la session n’a donné aucun zip
+	the worker that unpacks it stopped	le worker qui le décompresse s’est arrêté
 	the zip asked for before is being written: it is saved once written	le zip demandé avant est en cours d’écriture : il sera enregistré une fois écrit
 	this LabCraft has no version that reads ({running})	ce LabCraft n’a pas de version lisible ({running})
 	this function has no file now: write it again once the project is read	cette fonction n’a plus de fichier : l’écrire à nouveau une fois le projet lu

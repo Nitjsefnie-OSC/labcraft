@@ -35,7 +35,7 @@ use crate::BUNDLED;
 use crate::archive;
 use crate::folder::{self, Budget};
 use crate::link::Link;
-use crate::protocol::{File, Folder};
+use crate::protocol::{self, File, Folder};
 use crate::supervisor::{Action, Shared, Supervisor};
 use crate::unzip;
 use smoke::Smoke;
@@ -114,6 +114,10 @@ fn js(error: JsValue) -> String {
 enum Incoming {
     /// From the worker of this number.
     Worker(u64, FromWorker),
+    /// A zip dropped or chosen.
+    Zip(web_sys::File),
+    /// From the worker that unpacks the zip of this number.
+    Unpacking(u64, FromWorker),
     /// A folder read, and why its walk stopped, if it did.
     Folder(Folder, Option<Said>),
     Failed(Said),
@@ -158,6 +162,15 @@ impl Drop for Running {
     }
 }
 
+/// A zip being unpacked, in a worker of its own: dropping it ends it.
+struct Unpacking {
+    number: u64,
+    zip: web_sys::File,
+    running: Running,
+    /// When the page ends it, [`unzip::MAX_SECONDS`] after the worker listens (the time of egui).
+    ends: Option<f64>,
+}
+
 struct Page {
     ide: Ide,
     shared: Shared,
@@ -165,6 +178,9 @@ struct Page {
     running: Option<Running>,
     /// The workers started, the first counting 1: what a worker ended says is not for the one that runs.
     started: u64,
+    /// The zip that the page is to open, and how many it took: a later one, or another project, replaces it.
+    unpacking: Option<Unpacking>,
+    zips: u64,
     start: StartList,
     /// The bundled folder open, which has an address; `None` for a project of the developer's.
     bundled: Option<&'static str>,
@@ -211,6 +227,8 @@ impl Page {
             inbox,
             running: None,
             started: 0,
+            unpacking: None,
+            zips: 0,
             start: StartList { recent: Vec::new(), examples: true, problem: None, in_memory: true },
             bundled: None,
             written: None,
@@ -260,6 +278,7 @@ impl Page {
     /// A project of the developer's (`bundled`: `None`) or a bundled folder, on `function` when it has it.
     fn open(&mut self, folder: Folder, bundled: Option<&'static str>, notice: Option<Said>, function: Option<String>) {
         self.bundled = bundled;
+        self.unpacking = None;
         self.start.problem = None;
         if let Some(notice) = notice {
             self.ide.say(notice);
@@ -280,7 +299,8 @@ impl Page {
                     Action::Start => {
                         self.running = None;
                         self.started += 1;
-                        match spawn(self.started, &self.inbox) {
+                        let number = self.started;
+                        match spawn(&self.inbox, move |said| Incoming::Worker(number, said)) {
                             Ok(running) => self.running = Some(running),
                             Err(error) => self.shared.with(|supervisor| supervisor.not_started(Said::as_it_is(error))),
                         }
@@ -299,8 +319,69 @@ impl Page {
         }
     }
 
+    /// Starts the worker that unpacks a zip.
+    fn unpack(&mut self, zip: web_sys::File) {
+        self.unpacking = None;
+        if let Some(why) = unzip::too_large(&zip.name(), zip.size() as u64) {
+            return self.say(why);
+        }
+        self.zips += 1;
+        let number = self.zips;
+        match spawn(&self.inbox, move |said| Incoming::Unpacking(number, said)) {
+            Ok(running) => self.unpacking = Some(Unpacking { number, zip, running, ends: None }),
+            Err(error) => self.say(unzip::does_not_open(&zip.name(), Said::as_it_is(error))),
+        }
+    }
+
+    /// What the worker of the zip says: it listens, and gets the zip; or the folder that the zip holds.
+    fn unpacking(&mut self, said: FromWorker, now: f64) {
+        let Some(unpacking) = &mut self.unpacking else { return };
+        let name = unpacking.zip.name();
+        let why = match said {
+            FromWorker::Message(bytes) => match protocol::decode(&bytes) {
+                Ok(protocol::FromWorker::Ready) => {
+                    unpacking.ends = Some(now + f64::from(unzip::MAX_SECONDS));
+                    match unpacking.running.worker.post_message(&unpacking.zip) {
+                        Ok(()) => return,
+                        Err(error) => unzip::does_not_open(&name, says!("it could not be reached: {error}", error = js(error))),
+                    }
+                }
+                Ok(protocol::FromWorker::Unpacked(Ok((folder, notice)))) => {
+                    self.unpacking = None;
+                    return self.opened(folder, notice.map(Said::message));
+                }
+                Ok(protocol::FromWorker::Unpacked(Err(why))) => Said::message(why),
+                Ok(_) => return,
+                Err(error) => unzip::does_not_open(&name, Said::message(error)),
+            },
+            FromWorker::Trapped => unzip::does_not_open(&name, says!("the worker that unpacks it stopped")),
+        };
+        self.unpacking = None;
+        self.say(why);
+    }
+
+    /// Ends the worker of a zip that takes too long.
+    fn end_unpacking(&mut self, now: f64, ctx: &egui::Context) {
+        let Some(unpacking) = &self.unpacking else { return };
+        ctx.set_cursor_icon(egui::CursorIcon::Progress);
+        let Some(left) = unpacking.ends.map(|ends| ends - now) else { return };
+        if left > 0.0 {
+            return ctx.request_repaint_after_secs(left as f32);
+        }
+        let name = unpacking.zip.name();
+        self.unpacking = None;
+        self.say(unzip::does_not_open(&name, says!("it takes more than {limit} s to unpack", limit = unzip::MAX_SECONDS)));
+    }
+
+    /// A folder read, or that a zip holds, opened when it may replace the project.
+    fn opened(&mut self, folder: Folder, notice: Option<Said>) {
+        if self.may_replace() {
+            self.open(folder, None, notice, None);
+        }
+    }
+
     /// What came since the last frame.
-    fn take_incoming(&mut self) {
+    fn take_incoming(&mut self, now: f64) {
         for incoming in self.inbox.take() {
             match incoming {
                 Incoming::Worker(worker, _) if worker != self.started => {}
@@ -309,11 +390,13 @@ impl Page {
                     self.running = None;
                     self.shared.with(Supervisor::trapped);
                 }
-                Incoming::Folder(folder, notice) => {
-                    if self.may_replace() {
-                        self.open(folder, None, notice, None);
+                Incoming::Zip(zip) => self.unpack(zip),
+                Incoming::Unpacking(number, said) => {
+                    if self.unpacking.as_ref().is_some_and(|unpacking| unpacking.number == number) {
+                        self.unpacking(said, now);
                     }
                 }
+                Incoming::Folder(folder, notice) => self.opened(folder, notice),
                 Incoming::Failed(why) => self.say(why),
             }
             self.perform();
@@ -435,7 +518,8 @@ impl eframe::App for Page {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.take_incoming();
+        let now = ui.input(|input| input.time);
+        self.take_incoming(now);
         loop {
             let downloaded = self.shared.supervisor.borrow_mut().take_download();
             let Some(zip) = downloaded else { break };
@@ -457,7 +541,7 @@ impl eframe::App for Page {
             LEAVING_LOSES.with(|loses| loses.set(changed));
         }
         self.write_address();
-        let now = ui.input(|input| input.time);
+        self.end_unpacking(now, ui.ctx());
         self.smoke(now, ui.ctx());
     }
 }
@@ -497,18 +581,18 @@ fn write_prefs(prefs: &Prefs) {
     }
 }
 
-/// Starts a worker whose messages and trap go to `inbox`, under the number `number`.
-fn spawn(number: u64, inbox: &Inbox) -> Result<Running, String> {
+/// Starts a worker whose messages and trap go to `inbox`, as what `incoming` makes of them.
+fn spawn(inbox: &Inbox, incoming: impl Fn(FromWorker) -> Incoming + Copy + 'static) -> Result<Running, String> {
     let worker = Worker::new(WORKER).map_err(js)?;
     let to = inbox.clone();
     let message = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
-        to.push(Incoming::Worker(number, FromWorker::Message(Uint8Array::new(&event.data()).to_vec())));
+        to.push(incoming(FromWorker::Message(Uint8Array::new(&event.data()).to_vec())));
     });
     let to = inbox.clone();
     let error = Closure::<dyn FnMut(ErrorEvent)>::new(move |event: ErrorEvent| {
         // The page answers for it: the browser need not print it again.
         event.prevent_default();
-        to.push(Incoming::Worker(number, FromWorker::Trapped));
+        to.push(incoming(FromWorker::Trapped));
     });
     worker.set_onmessage(Some(message.as_ref().unchecked_ref()));
     worker.set_onerror(Some(error.as_ref().unchecked_ref()));
@@ -612,36 +696,16 @@ struct Listed {
     stopped: Option<Said>,
 }
 
-/// Reads a zip, and opens the folder it holds.
+/// Gives the page a zip, whose folder it then opens.
 async fn read_zip(found: Found, inbox: Inbox) {
-    let file = match found.file().await {
-        Ok(file) => file,
-        Err(why) => return inbox.push(Incoming::Failed(why)),
-    };
-    let name = file.name();
-    if let Some(why) = unzip::too_large(&name, file.size() as u64) {
-        return inbox.push(Incoming::Failed(why));
-    }
-    match bytes_of(&file, unzip::MAX_ZIP).await {
-        Ok(bytes) => inbox.push(match unzip::open(&name, &bytes) {
-            Ok((folder, notice)) => Incoming::Folder(folder, notice),
-            Err(why) => Incoming::Failed(why),
-        }),
-        Err(why) => inbox.unreadable(&name, why),
-    }
+    inbox.push(found.file().await.map_or_else(Incoming::Failed, Incoming::Zip));
 }
 
-/// Reads the files of a folder that [`folder::plan`] keeps, and opens it; or the folder that a zip holds, when there is
-/// nothing else.
-async fn read_folder(mut listed: Listed, inbox: Inbox) {
+/// Reads the files of a folder that [`folder::plan`] keeps, and opens it.
+async fn read_folder(listed: Listed, inbox: Inbox) {
     let paths: Vec<String> = listed.files.iter().map(|(path, _)| path.clone()).collect();
-    if folder::a_zip_alone(&paths)
-        && let Some((_, zip)) = listed.files.pop()
-    {
-        return read_zip(zip, inbox).await;
-    }
     let plan = folder::plan(&paths, &listed.folders);
-    if let Some(why) = folder::a_zip_among_others(&paths, &plan) {
+    if let Some(why) = folder::a_zip_inside(&paths, &plan) {
         return inbox.push(Incoming::Failed(why));
     }
     let mut found: Vec<Option<(String, Found)>> = listed.files.into_iter().map(Some).collect();
@@ -753,6 +817,12 @@ fn listen_to_drops(inbox: &Inbox) {
         let roots: Vec<FileSystemEntry> = (0..items.length()).filter_map(|index| items.get(index)?.webkit_get_as_entry().ok().flatten()).collect();
         let to = to.clone();
         spawn_local(async move {
+            if let [only] = roots.as_slice()
+                && only.is_file()
+                && folder::is_a_zip(&only.name())
+            {
+                return read_zip(Found::Entry(only.clone().unchecked_into()), to).await;
+            }
             match dropped_files(roots).await {
                 Ok(listed) => read_folder(listed, to).await,
                 Err((path, why)) => to.unreadable(&path, why),

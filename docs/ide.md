@@ -1462,11 +1462,14 @@ its empty folders. It still does once the session of the project stopped twice (
 `.labcraft/config.toml`, 1 MiB at most: a larger or unreadable one is left out, and the page says so; its other files
 are not in the zip. A folder of more entries than a zip holds (65,534 files and empty folders) is refused when it
 opens, and the page points to the desktop app. A zip dropped alone, or chosen with `Open a zip…` (`File` and the start
-page, on the web only), opens as the folder it holds, read as a folder is: what `Download` saved opens again. When all
-its entries are in one folder, the project is that folder, under its name; else the project has the name of the zip.
-The folder `__MACOSX` that macOS adds does not count. The page refuses a zip of more than 128 MiB, a zip64, one that
+page, on the web only), opens as the folder it holds, read as a folder is: what `Download` saved opens again, but the simulation files of an
+example. When all its entries are in one folder, the project is that folder, under its name; else the project has the
+name of the zip. A zip that `Download` saved says so in its comment, `LabCraft project`, and one with an entry for its
+root, `./`, holds the project too: each keeps its one folder. In a path, `\` counts as `/`, as Windows PowerShell 5.1
+writes it. The folder `__MACOSX` that macOS adds does not count. The page refuses a zip of more than 128 MiB, a zip64, one that
 is encrypted or damaged, one with an entry neither stored nor deflated, or with a path that leaves the folder or is
-there twice; it says why, and the project open stays. A zip among other files, none of them a program, is refused
+there twice; it says why, and the project open stays. A zip is unpacked away from the window, which never waits for it,
+and given up after 10 s *(proposed)*. A zip in a folder, or among other files, none of them a program, is refused
 too. Opening a folder of the computer to write it in place (the File System
 Access API, which only Chromium has) is not built ([architecture.md](architecture.md), 12.9).
 
