@@ -187,3 +187,40 @@ fn a_run_and_the_operator_window_show_no_marks() {
     assert!(named(&harness, "pace") && named(&harness, "n"), "the names alone");
     assert!(!has_mark(&harness, "pace", true) && !has_mark(&harness, "n", false));
 }
+
+/// Throwaway: the pictures of the marks that face each other, at gaps of 40, 24, 16, 8 and 0, and of one mark alone beside a live element.
+#[test]
+fn facing_marks_pictured() {
+    let gaps = [40, 24, 16, 8, 0];
+    let mut text = String::from("labcraft 1\n\nuse core\n\nfn facing(");
+    text += &gaps.iter().map(|gap| format!("in_{gap}: f64")).collect::<Vec<_>>().join(", ");
+    text += ") -> (";
+    text += &gaps.iter().map(|gap| format!("out_{gap}: f64, alone_{gap}: f64")).collect::<Vec<_>>().join(", ");
+    text += ") {\n";
+    for gap in gaps {
+        text += &format!("    out_{gap} = core.add(in_{gap}, 1.0)\n    alone_{gap} = core.add(in_{gap}, 2.0)\n");
+    }
+    text += "}\n\npanel {\n";
+    for gap in gaps {
+        text += &format!("    indicator out_{gap}: numeric\n    control in_{gap}: numeric\n    indicator alone_{gap}: numeric\n    control live_{gap}: numeric(default: 1.0)\n");
+    }
+    text += "}\n\nlayout {\n";
+    for (row, gap) in gaps.iter().enumerate() {
+        let y = row * 56;
+        text += &format!("    element out_{gap} at (0, {y})\n    element in_{gap} at ({}, {y})\n", 144 + gap);
+        text += &format!("    element alone_{gap} at (400, {y})\n    element live_{gap} at ({}, {y})\n", 544 + gap);
+    }
+    text += "}\n";
+    for theme in ["light", "dark"] {
+        let mut harness = harness_with(fake_with(&[("/p/facing.lcf", &text)]), prefs_with("appearance.theme", json!(theme)));
+        harness.set_size(egui::vec2(1280.0, 860.0));
+        for (id, params) in [
+            ("view.show_function", json!({ "function": "facing" })),
+            ("view.set_view", json!({ "function": "facing", "view": "panel" })),
+        ] {
+            harness.state().host.send(id, params).take().unwrap().unwrap();
+        }
+        steps(&mut harness, 8);
+        shot(&mut harness, &format!("panel-facing-{theme}"));
+    }
+}
